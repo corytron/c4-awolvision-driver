@@ -7,10 +7,12 @@
 -- tests/spec/fake_harness_spec.lua at b73ec58), whose driver brought two
 -- proxies of its own.
 --
--- The projector driver is a combo driver (the scaffold's), so a runtime of
--- it owns no proxy device, and the first proxy AddDevice hands out is 3001.
+-- The projector driver declares one proxy, a tv on binding 5001
+-- (src/awol_projector/driver.xml), so a runtime of it owns proxy device 3001
+-- (OWN_PROXY) and the first proxy AddDevice hands out is 3002 (NEXT_PROXY).
 -- The specs of the proxy bookkeeping between runtimes give a loaded runtime
--- the file of a defined driver with two proxies (as_pair_driver below).
+-- the file of a defined driver with two proxies (as_pair_driver below), whose
+-- proxies then take the first ids, 3001 and 3002.
 
 local fake = require("helpers.fake_c4")
 local log = require("common.log")
@@ -62,8 +64,11 @@ local BARE_XML = [[
 	</proxies>
 </devicedata>]]
 
--- The first proxy id AddDevice hands out in a spec with one runtime.
-local NEXT_PROXY = 3001
+-- The runtime's own proxy device (the projector driver's tv proxy), and the
+-- first proxy id AddDevice hands out in a spec with one runtime.
+local OWN_PROXY = 3001
+local NEXT_PROXY = 3002
+local FIRST_PROXY = 3001   -- the first proxy id of a fresh project
 
 -- The binding fake.pair makes when a spec asks for one.
 local BIND = { provider_binding = 1, consumer_binding = 1, class = "EXAMPLE_LINK" }
@@ -262,7 +267,16 @@ describe("fake C4 harness", function()
 			local own = fake.project.devices[15]
 			assert.same({ NAME, 7, "awol_projector.c4z", NAME }, { own.name, own.room_id, own.c4i, own.driver_name })
 			assert.same({ 15 }, protocols())
-			assert.same({ 15 }, keys(fake.project.devices), "the projector driver, a combo driver, brings no proxy")
+			assert.same({ 15, OWN_PROXY }, keys(fake.project.devices), "the projector driver brings its tv proxy")
+			assert.same({ proxy_id = OWN_PROXY, proxy_binding = 5001 }, { proxy_id = own.proxy_id,
+				proxy_binding = own.proxy_binding })
+			assert.same({ name = NAME, room_id = 7, c4i = "tv.c4i", protocol_id = 15, driver_name = NAME },
+				fake.project.devices[OWN_PROXY])
+			assert.same({ [OWN_PROXY] = NAME }, c4:GetBoundConsumerDevices(15, 5001))
+			assert.same({ [OWN_PROXY] = NAME }, c4:GetBoundConsumerDevices(0, 5001), "0 is this device [API 32/_3]")
+			assert.equal(15, c4:GetBoundProviderDevice(OWN_PROXY, 5001))
+			c4:Bind(77, 1, 15, 2, "EXAMPLE_LINK")
+			assert.equal(77, c4:GetBoundProviderDevice(0, 2), "0 is this device [API 32/_4]")
 			assert.equal("awol_projector.c4z", c4:GetDriverFileName())
 		end)
 
@@ -306,8 +320,10 @@ describe("fake C4 harness", function()
 			local id = fake.pair(provider, consumer)
 			assert.equal(2001, id)
 			assert.same({ 15, 2001 }, protocols())
-			assert.same({ 15, 2001 }, keys(fake.project.devices), "the consumer's placeholder at 15 is gone")
+			assert.same({ 15, 2001, OWN_PROXY, OWN_PROXY + 1 }, keys(fake.project.devices),
+				"the consumer's placeholder at 15 is gone; its proxy id went back to the provider")
 			assert.equal("awol_projector.c4z", fake.project.devices[15].c4i)
+			assert.same({ OWN_PROXY, OWN_PROXY + 1 }, { fake.proxy_id(provider), fake.proxy_id(consumer) })
 			assert.equal(NAME, provider.C4:GetDeviceDisplayName(2001))
 			assert.equal(2001, consumer.C4:GetDeviceID())
 		end)
@@ -403,16 +419,18 @@ describe("fake C4 harness", function()
 			assert.same({ [tv] = { deviceName = "Pair", driverFileName = "tv.c4i" },
 				[light] = { deviceName = "Pair", driverFileName = "light_v2.c4i" } },
 				c4:GetDevices({ DeviceIds = "2001" })[2001].proxies)
-			assert.same({ [tv] = "Pair" }, c4:GetDevicesByC4iName("tv.c4i"))
+			assert.same({ [OWN_PROXY] = NAME, [tv] = "Pair" }, c4:GetDevicesByC4iName("tv.c4i"),
+				"the projector's own tv proxy, and the pair's")
 		end)
 
 		it("answers fake.proxy_id for each binding of a loaded driver, the first declared without one", function()
 			local env = fake.load_driver(DRIVER, {})
-			assert.is_nil(fake.proxy_id(env), "the projector driver, a combo driver, has none")
-			assert.is_nil(fake.proxy_id(env, 5001))
+			assert.equal(OWN_PROXY, fake.proxy_id(env), "the projector driver's tv proxy")
+			assert.equal(OWN_PROXY, fake.proxy_id(env, 5001))
+			assert.is_nil(fake.proxy_id(env, 5002))
 			as_pair_driver(env)
 			fake.reset_project()
-			local tv, light = NEXT_PROXY, NEXT_PROXY + 1
+			local tv, light = FIRST_PROXY, FIRST_PROXY + 1
 			assert.equal(tv, fake.proxy_id(env, 5001))
 			assert.equal(light, fake.proxy_id(env, 5002))
 			assert.equal(light, fake.proxy_id(env, "5002"), "a numeric string names the same binding")
@@ -431,16 +449,16 @@ describe("fake C4 harness", function()
 			as_pair_driver(provider)
 			as_pair_driver(consumer)
 			fake.reset_project()
-			assert.same({ NEXT_PROXY, NEXT_PROXY + 1 }, { fake.proxy_id(consumer, 5001), fake.proxy_id(consumer, 5002) },
+			assert.same({ FIRST_PROXY, FIRST_PROXY + 1 }, { fake.proxy_id(consumer, 5001), fake.proxy_id(consumer, 5002) },
 				"the consumer's placeholder at 15 holds the first ids")
 			local id = fake.pair(provider, consumer, {})
 			assert.equal(2001, id)
 			assert.same({ 15, 2001, 3001, 3002, 3003, 3004 }, keys(fake.project.devices),
 				"the consumer's proxies follow the provider's: the placeholder's ids went back")
-			assert.same({ NEXT_PROXY, NEXT_PROXY + 1 }, { fake.proxy_id(provider, 5001), fake.proxy_id(provider, 5002) })
-			assert.same({ NEXT_PROXY + 2, NEXT_PROXY + 3 },
+			assert.same({ FIRST_PROXY, FIRST_PROXY + 1 }, { fake.proxy_id(provider, 5001), fake.proxy_id(provider, 5002) })
+			assert.same({ FIRST_PROXY + 2, FIRST_PROXY + 3 },
 				{ fake.proxy_id(consumer, 5001), fake.proxy_id(consumer, 5002) })
-			assert.same({ [NEXT_PROXY + 3] = "Example Pair" }, consumer.C4:GetBoundConsumerDevices(2001, 5002))
+			assert.same({ [FIRST_PROXY + 3] = "Example Pair" }, consumer.C4:GetBoundConsumerDevices(2001, 5002))
 		end)
 
 		it("reads a bare <proxy> as binding 5001 and mixed forms in document order", function()
@@ -463,7 +481,7 @@ describe("fake C4 harness", function()
 			c4:Bind(NEXT_PROXY + 1, 5002, 7, 1, "LIGHT_V2")
 			local removed = fake.delete_device(2001)
 			assert.equal(NEXT_PROXY, removed.proxy_id)
-			assert.same({ 15 }, keys(fake.project.devices))
+			assert.same({ 15, OWN_PROXY }, keys(fake.project.devices))
 			assert.equal(0, #c4.bindings, "a binding on the second proxy goes too")
 		end)
 	end)
@@ -497,7 +515,8 @@ describe("fake C4 harness", function()
 			assert.same({ 2001, 2002 }, keys(c4:GetDevices({ C4iNames = "example_light.c4z" })))
 			local own = c4:GetDevices({ C4iNames = "awol_projector.c4z" })
 			assert.same({ 15 }, keys(own))
-			assert.is_nil(own[15].proxies, "the projector driver is a combo driver")
+			assert.same({ [OWN_PROXY] = { deviceName = NAME, driverFileName = "tv.c4i" } }, own[15].proxies,
+				"the projector driver's tv proxy")
 			c4:AddDevice("example_pair.c4z", 7, "Pair", function() end)
 			assert.same({ [NEXT_PROXY + 2] = { deviceName = "Pair", driverFileName = "tv.c4i" },
 				[NEXT_PROXY + 3] = { deviceName = "Pair", driverFileName = "light_v2.c4i" } },
@@ -517,12 +536,12 @@ describe("fake C4 harness", function()
 			assert.same({ 2001, 2002 }, keys(c4:GetDevices(lights, "3,9")))
 			assert.same({ 2001, 2002 }, keys(c4:GetDevices(lights, 2)), "the building")
 			assert.same({}, keys(c4:GetDevices(lights, 99)))
-			assert.same({ 7, 15 }, keys(c4:GetDevices({}, 7)), "the room and the projector in it")
+			assert.same({ 7, 15, OWN_PROXY }, keys(c4:GetDevices({}, 7)), "the room, the projector and its proxy in it")
 		end)
 
 		it("returns everything, rooms included, for an empty or missing filter", function()
 			local got = c4:GetDevices({})
-			assert.same({ 7, 8, 9, 15, 2001, 2002, NEXT_PROXY, NEXT_PROXY + 1 }, keys(got))
+			assert.same({ 7, 8, 9, 15, 2001, 2002, OWN_PROXY, NEXT_PROXY, NEXT_PROXY + 1 }, keys(got))
 			assert.same({ deviceName = "Second Room", roomId = 8, roomName = "Second Room",
 				driverFileName = "roomdevice.c4i" }, got[8])
 			assert.same(keys(got), keys(c4:GetDevices()))
@@ -546,6 +565,7 @@ describe("fake C4 harness", function()
 			assert.same({ [2001] = "Ceiling Light" }, c4:GetDevicesByC4iName("example_light.c4z"))
 			assert.same({ [NEXT_PROXY] = "Ceiling Light" }, c4:GetDevicesByC4iName("light_v2.c4i"))
 			assert.same({ [15] = NAME }, c4:GetDevicesByC4iName("awol_projector.c4z"))
+			assert.same({ [OWN_PROXY] = NAME }, c4:GetDevicesByC4iName("tv.c4i"), "the projector's own proxy")
 			assert.same({ [7] = "Example Room", [8] = "Second Room" }, c4:GetDevicesByC4iName("roomdevice.c4i"))
 			assert.same({}, c4:GetDevicesByC4iName("nothing.c4z"))
 			assert.same({ { "example_light.c4z" } }, { c4.calls_to("GetDevicesByC4iName")[1] })
@@ -724,7 +744,7 @@ describe("fake C4 harness", function()
 			assert.equal(NAME, removed.name)
 			assert.equal(0, #consumer.C4.active_timers(), "OnDriverDestroyed kills the timers")
 			assert.same({}, provider.C4.bindings)
-			assert.same({ 15 }, keys(fake.project.devices), "the consumer is gone, the provider stays")
+			assert.same({ 15, OWN_PROXY }, keys(fake.project.devices), "the consumer is gone, the provider stays")
 			assert.is_nil(provider.C4:GetBoundConsumerDevices(15, 1))
 
 			-- Messages to the dead id vanish; the id cannot be deleted twice.
@@ -746,7 +766,7 @@ describe("fake C4 harness", function()
 			assert.equal(NEXT_PROXY, removed.proxy_id)
 			assert.same({ { "projector", 1, "EXAMPLE_LINK", false, 2001, 1 } }, seen,
 				"the side still in the project hears the unbinding; the proxy's other end is no runtime")
-			assert.same({ 15 }, keys(fake.project.devices))
+			assert.same({ 15, OWN_PROXY }, keys(fake.project.devices))
 			assert.equal(0, #c4.bindings)
 			assert.has_error(function() fake.delete_device(99) end)
 		end)

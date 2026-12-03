@@ -1,0 +1,234 @@
+<devicedata>
+	<!-- AWOL probe: network (awol_probe_net.c4z), a throwaway package for the
+	     controller checks K1, K2, K3, K8, K9, K14, K15 and K16 of
+	     docs/v1-design.md section 11.5 and docs/edge-cases-control4.md
+	     section 12; tools/probes/README.md is the runbook. It is not the real
+	     driver (src/awol_projector), lives outside src/ so tools/build.sh and
+	     the Release workflow never see it, and is packed by
+	     tools/probes/build.sh. Its file, <name>, <model> and proxy name are its
+	     own (docs/edge-cases-control4.md section 12: never the real file's).
+
+	     Doc paths below are relative to ~/c4-tools/reference/, each under
+	     source/includes: XML = docs-driverworks-xml, FUND =
+	     docs-driverworks-fundamentals, API = docs-driverworks-api.
+	     Paraphrased, never quoted. -->
+	<copyright>Copyright 2026 Cory Fair. Licensed under the Apache License, Version 2.0 (see LICENSE). Not affiliated with AWOL Vision or Snap One.</copyright>
+	<creator>c4-awolvision-driver</creator>
+	<manufacturer>AWOL probe</manufacturer>
+	<name>AWOL probe: network (delete after the session)</name>
+	<model>AWOL probe: network checks K1 K2 K3 K8 K9 K14 K15 K16</model>
+	<created>12/02/2026 12:00 PM</created>
+	<modified>12/02/2026 12:00 PM</modified>
+	<!-- tools/probes/build.sh stamps <version> (minutes since 2026-01-01 UTC)
+	     and <modified> through dp3 [XML 15_common_xml/_25-version.md]. -->
+	<version>1</version>
+	<control>lua_gen</control>
+	<controlmethod>IP</controlmethod>
+	<driver>DriverWorks</driver>
+	<!-- The real driver's value (docs/v1-design.md V3). -->
+	<minimum_os_version>3.3.0</minimum_os_version>
+	<config>
+		<!-- LuaJIT, Lua 5.1 semantics [XML 15_common_xml/_71-script.md]. No
+		     <documentation>: a probe needs no Documentation tab. -->
+		<script jit="1" file="driver.lua"/>
+		<properties>
+			<!-- Read-only rows the Windows session reads through UI Automation
+			     [XML 20_properties/_20-type.md, _25-readonly.md, _30-tooltip.md]. -->
+			<property>
+				<name>Probe</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+				<tooltip>Which probe this is, its version and its checks; delete it after the session</tooltip>
+			</property>
+			<property>
+				<name>Last Result</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+				<tooltip>One line on the last action: what it did and what came back</tooltip>
+			</property>
+			<property>
+				<name>UDP 4352 Listener</name>
+				<default>not bound</default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+				<tooltip>K9: whether this probe holds UDP 4352 on the controller</tooltip>
+			</property>
+			<!-- K3: the address the action "K3 Set Address" writes into 6001 with
+			     C4:SetBindingAddress. Nothing connects to it by itself. -->
+			<property>
+				<name>K3 New Address</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+				<tooltip>K3 only: an IPv4 address for "K3 Set Address" (the Windows VM's, say); empty refuses the action</tooltip>
+			</property>
+		</properties>
+		<!-- Every action reaches ExecuteCommand as LUA_ACTION with its <command>
+		     in ACTION [API 5_director_command/_1-ExecuteCommand.md; FUND
+		     15_composerpro_interface_into_the_sdk/_6-ACTIONS.md]; sort_order on
+		     each [XML 30_actions/_45-sortorder.md]. No action has parameters, so
+		     no parameter dialog remembers old values. -->
+		<actions>
+			<action>
+				<name>Print Log (in 5 s)</name>
+				<command>PRINT_LOG</command>
+				<sort_order>0</sort_order>
+			</action>
+			<action>
+				<name>Clear Log</name>
+				<command>CLEAR_LOG</command>
+				<sort_order>1</sort_order>
+			</action>
+			<action>
+				<name>Show State</name>
+				<command>SHOW_STATE</command>
+				<sort_order>2</sort_order>
+			</action>
+			<action>
+				<name>K2 Route A: NetDisconnect from a timer</name>
+				<command>K2_ROUTE_A_TIMER</command>
+				<sort_order>3</sort_order>
+			</action>
+			<action>
+				<name>K2 Route A: NetDisconnect inside ReceivedFromNetwork</name>
+				<command>K2_ROUTE_A_INSIDE</command>
+				<sort_order>4</sort_order>
+			</action>
+			<action>
+				<name>K2 Route C: CreateTCPClient, Close from a timer</name>
+				<command>K2_ROUTE_C</command>
+				<sort_order>5</sort_order>
+			</action>
+			<action>
+				<name>K2 Binding Status: online</name>
+				<command>K2_STATUS_ONLINE</command>
+				<sort_order>6</sort_order>
+			</action>
+			<action>
+				<name>K2 Binding Status: offline</name>
+				<command>K2_STATUS_OFFLINE</command>
+				<sort_order>7</sort_order>
+			</action>
+			<action>
+				<name>K3 Set Address</name>
+				<command>K3_SET_ADDRESS</command>
+				<sort_order>8</sort_order>
+			</action>
+			<action>
+				<name>K8 List Network Connections</name>
+				<command>K8_LIST</command>
+				<sort_order>9</sort_order>
+			</action>
+			<action>
+				<name>K9 Bind UDP 4352</name>
+				<command>K9_BIND</command>
+				<sort_order>10</sort_order>
+			</action>
+			<action>
+				<name>K9 Release UDP 4352</name>
+				<command>K9_RELEASE</command>
+				<sort_order>11</sort_order>
+			</action>
+			<action>
+				<name>K14 Close inside OnRead (ReadUntil with a function)</name>
+				<command>K14_CLOSE_IN_READ</command>
+				<sort_order>12</sort_order>
+			</action>
+			<action>
+				<name>K14 Two Writes 1 s Apart</name>
+				<command>K14_TWO_WRITES</command>
+				<sort_order>13</sort_order>
+			</action>
+			<action>
+				<name>K14 Refused Port (4361)</name>
+				<command>K14_REFUSED</command>
+				<sort_order>14</sort_order>
+			</action>
+			<action>
+				<name>K14 Silent Port (4362), cancel at 3 s</name>
+				<command>K14_SILENT</command>
+				<sort_order>15</sort_order>
+			</action>
+			<action>
+				<name>K14 Silent Port (4362), wait 45 s</name>
+				<command>K14_SILENT_LONG</command>
+				<sort_order>16</sort_order>
+			</action>
+			<action>
+				<name>K15 Digests and MD5</name>
+				<command>K15_MD5</command>
+				<sort_order>17</sort_order>
+			</action>
+			<action>
+				<name>K16 Wake-on-LAN to port 8096</name>
+				<command>K16_WOL</command>
+				<sort_order>18</sort_order>
+			</action>
+			<action>
+				<name>K16 Broadcast SRCH to port 4352</name>
+				<command>K16_SRCH</command>
+				<sort_order>19</sort_order>
+			</action>
+		</actions>
+	</config>
+	<!-- A combo driver: no Control4 proxy, its UI is Composer's own (the
+	     <combo> element and a proxy entry naming the driver itself) [FUND
+	     5_important_concepts_and_terminology/_2.5-COMBODRIVER.md], the shape of
+	     the Hue project's Hue Bridge, which runs on this house. It joins no
+	     room path. -->
+	<proxies>
+		<proxy name="AWOL Probe Network">awol_probe_net</proxy>
+	</proxies>
+	<combo>true</combo>
+	<connections>
+		<!-- K1: the static network connection of docs/v1-design.md section 3.3,
+		     6001 "Projector Network": class TCP, ports 4352 and 4660, each with
+		     auto_connect, monitor_connection, keep_connection and keep_alive
+		     False and suppress_connection_events True, no delimiter. Type 4,
+		     consumer True [XML 15_common_xml/_34-connections.md, the TV
+		     example's network connection, whose two ports stand in two <ports>
+		     blocks as here; API 32_serial_network_device/_29-SampleTCPConnection.md
+		     puts the flags inside <port>; API 7_event/_8-SupressingSystemEvents.md
+		     for suppress_connection_events; XML 50_connections_xml/_95-autoconnect.md,
+		     _100-monitorconnection.md, _105-keepconnection.md, _110-delimiter.md].
+		     Not hidden: the session types the VM's address on Connections >
+		     Network [XML 50_connections_xml/_60-hidden.md]. -->
+		<connection>
+			<id>6001</id>
+			<facing>6</facing>
+			<connectionname>Projector Network</connectionname>
+			<type>4</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>TCP</classname>
+					<ports>
+						<port>
+							<number>4352</number>
+							<auto_connect>False</auto_connect>
+							<monitor_connection>False</monitor_connection>
+							<keep_connection>False</keep_connection>
+							<keep_alive>False</keep_alive>
+							<suppress_connection_events>True</suppress_connection_events>
+						</port>
+					</ports>
+					<ports>
+						<port>
+							<number>4660</number>
+							<auto_connect>False</auto_connect>
+							<monitor_connection>False</monitor_connection>
+							<keep_connection>False</keep_connection>
+							<keep_alive>False</keep_alive>
+							<suppress_connection_events>True</suppress_connection_events>
+						</port>
+					</ports>
+				</class>
+			</classes>
+		</connection>
+	</connections>
+</devicedata>

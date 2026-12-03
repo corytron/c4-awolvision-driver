@@ -20,12 +20,13 @@
 #   e2e          tools/e2e_projector.sh: Lua through the socket bridge against the fake
 #                projector, loopback only (docs/fake-projector-design.md, section 7.6);
 #                run on the VM, not among CI's jobs
-#   shell        shellcheck -S style tools/*.sh (and setup-vm.sh if present)
+#   shell        shellcheck -S style tools/*.sh tools/probes/*.sh (and setup-vm.sh if present)
 #   python-lint  ruff check tools; ruff format --check tools
 #   python-test  python3 -B -m unittest discover -s tools/tests, one process a test module
 #                (tools/parallel.py unittest; -B: no __pycache__, whose constant-folded
 #                test vectors the secrets tree scan would flag)
-#   xml          every src/*/driver.xml is well-formed (xml.etree, no xmllint)
+#   xml          every src/*/driver.xml and tools/probes/*/driver.xml is well-formed
+#                (xml.etree, no xmllint)
 #   powershell   Invoke-ScriptAnalyzer over tools/composer (skipped without pwsh)
 #   workflows    actionlint; zizmor --min-severity medium .github/workflows
 #   secrets      nothing under local/ (the owner's private notes, which git ignores and
@@ -111,7 +112,7 @@ check_e2e() {
 }
 
 check_shell() {
-	local files=(tools/*.sh)
+	local files=(tools/*.sh tools/probes/*.sh)
 	if [[ -f setup-vm.sh ]]; then
 		files+=(setup-vm.sh)
 	fi
@@ -149,7 +150,7 @@ for path in sys.argv[1:]:
         print(path + ": " + str(error), file=sys.stderr)
         rc = 1
 sys.exit(rc)
-' src/*/driver.xml
+' src/*/driver.xml tools/probes/*/driver.xml
 }
 
 check_powershell() {

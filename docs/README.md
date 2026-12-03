@@ -103,9 +103,17 @@ follow them, and each says where its numbers are cited.
   servers with their quirks, Wake-on-LAN, the fault switches, the control
   interface, and how it is checked against the real projector.
 
-The v1 contract comes next, written from the research before any driver
-code, with the move from AWOL's own driver as its own part and a "Control4
-guidelines" section (`CLAUDE.md`).
+- [`v1-design.md`](v1-design.md) (contract): version 1 of the driver: what
+  "every command lands" means and how it is tested, the decisions (settled,
+  or pending a named hardware or Composer check with the default the code is
+  built with), the frame that can never change after the first install, each
+  module's interface, the wire contracts, the state machines, the answer to
+  every edge case and guideline, the move from AWOL's own driver, the
+  Composer surface, and the hardware session that settles what is pending.
+
+The Composer probe packages for that session, throwaway drivers that answer
+questions about Director and are never part of the real driver, have their
+runbook in [`../tools/probes/README.md`](../tools/probes/README.md).
 
 ## Research
 

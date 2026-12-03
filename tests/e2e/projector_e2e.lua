@@ -1,0 +1,360 @@
+-- The driver's own flows end to end (docs/v1-design.md §11.2, §11.3): the
+-- real driver (src/awol_projector/driver.lua in the fake runtime,
+-- tests/helpers/fake_c4.lua) against the Python fake projector's real
+-- loopback sockets, through the socket bridge (tests/helpers/real_net.lua,
+-- docs/fake-projector-design.md §7.6). The same core cases as
+-- tests/spec/complaint_spec.lua: a start that only reads, an input, a key, a
+-- laser blank, an off, a wake with its input read back, and a round of the
+-- held PJLink thread. Run by tools/e2e_projector.sh (never by busted or CI):
+-- loopback only, fake time at the fake's --time-scale.
+--
+-- Environment (set by tools/e2e_projector.sh):
+--   E2E_STATE_DIR   the running fake's state directory (its server.json)
+--   E2E_TRACE       non-empty: print every bridge call
+--
+-- Output: PASS, FAIL or SKIP and the check's name per check, then
+-- "e2e: N passed, N failed, N skipped". Every check is skipped, with the
+-- reason, until the driver is integrated (driver.lua wired to the modules,
+-- driver.xml's frame of §3). Exit 1 when a check failed.
+
+package.path = "tests/?.lua;src/?.lua;src/awol_projector/?.lua;" .. package.path
+
+local fake = require("helpers.fake_c4")
+local real_net = require("helpers.real_net")
+local log = require("common.log")
+local config = require("projector.config")
+
+local DRIVER = "awol_projector"
+local HOST = "10.0.2.160"         -- the placeholder projector (docs/scaffold-design.md)
+local PROXY, NET = 5001, 6001
+local STATE_DIR = os.getenv("E2E_STATE_DIR") or "build/fakepj"
+local HHMM = "^%d%d:%d%d "
+local EPOCH0 = os.time({ year = 2026, month = 12, day = 3, hour = 20, min = 0, sec = 0 })
+local ON_WINDOW = config.WAKE_WINDOW_MS + config.BOOT_SETTLE_MS + config.INPUT_WINDOW_MS + 30000
+local OFF_WINDOW = config.FRESH_READ_MS + config.CONNECT_MS + config.GREETING_MS + config.REPLY_MS
+	+ config.OFF_WINDOW_MS + 30000
+local INPUT_WINDOW = config.INPUT_WINDOW_MS + 2 * (config.CONNECT_MS + config.GREETING_MS + config.REPLY_MS) + 10000
+local KEY_WINDOW = config.KEY_REPLY_MS + config.CONNECT_MS + config.GREETING_MS + config.K01_REPLY_MS + 10000
+local SETTLE = 10000
+
+local trace = (os.getenv("E2E_TRACE") or "") ~= "" and function(line) print("  " .. line) end or nil
+local counts = { pass = 0, fail = 0, skip = 0 }
+
+local function read_file(path)
+	local f = io.open(path, "rb")
+	if not f then return nil end
+	local text = f:read("*a")
+	f:close()
+	return text
+end
+
+-- What the driver still waits for (the gate of tests/spec/complaint_spec.lua, in short).
+local function missing()
+	local out = {}
+	for _, name in ipairs({ "transport", "queue", "power", "wol", "inputs", "keys", "picture", "identity", "listener",
+		"store", "texts", "surface", "proxy", "actions", "pjlink", "k01" }) do
+		if not read_file("src/awol_projector/projector/" .. name .. ".lua") then
+			out[#out + 1] = "projector/" .. name .. ".lua"
+		end
+	end
+	for _, name in ipairs({ "tcp_tx", "md5" }) do
+		if not read_file("src/common/" .. name .. ".lua") then out[#out + 1] = "common/" .. name .. ".lua" end
+	end
+	if not (read_file("src/awol_projector/driver.lua") or ""):find("projector%.%a") then
+		out[#out + 1] = "driver.lua wired to the modules (§4.18)"
+	end
+	local xml = (read_file("src/awol_projector/driver.xml") or ""):gsub("<!%-%-.-%-%->", "")
+	if not (xml:find('proxybindingid="5001"', 1, true) and xml:find("<id>6001</id>", 1, true)) then
+		out[#out + 1] = "driver.xml's frame of §3 (proxy 5001, connection 6001)"
+	end
+	return out
+end
+local WAITING = missing()
+
+local function check(name, fn)
+	if #WAITING > 0 then
+		counts.skip = counts.skip + 1
+		print("SKIP " .. name .. ": waits for " .. table.concat(WAITING, "; "))
+		return
+	end
+	local ok, err = pcall(fn)
+	if ok then
+		counts.pass = counts.pass + 1
+		print("PASS " .. name)
+	else
+		counts.fail = counts.fail + 1
+		print("FAIL " .. name .. ": " .. tostring(err))
+	end
+end
+
+local function expect(cond, ...)
+	if not cond then error(table.concat({ ... }, ""), 2) end
+end
+
+local function plain(text)
+	return (tostring(text):gsub("%p", "%%%0"))
+end
+
+-- A world: a fresh runtime of the driver on the fake, which is put back to its start state (on,
+-- no fault) or jumped to `power` (PW12). os.time and os.date follow the runtime's clock.
+local real_time, real_date = os.time, os.date
+local World = {}
+World.__index = World
+
+local function world(power)
+	local w = setmetatable({ actions = {}, proxy = {} }, World)
+	log.sink = function() end
+	w.env, w.c4 = fake.load_driver(DRIVER, {})
+	local c4 = w.c4
+	local t0 = c4.now_ms
+	rawset(os, "time", function(t)
+		if t ~= nil then return real_time(t) end
+		return EPOCH0 + math.floor((c4.now_ms - t0) / 1000)
+	end)
+	rawset(os, "date", function(fmt, t)
+		return real_date(fmt or "%c", t == nil and os.time() or t)
+	end)
+	local update, send = c4.UpdateProperty, c4.SendToProxy
+	c4.UpdateProperty = function(me, name, value)
+		if name == "Last Action" then w.actions[#w.actions + 1] = tostring(value) end
+		return update(me, name, value)
+	end
+	c4.SendToProxy = function(me, binding, cmd, params, kind)
+		if tonumber(binding) == PROXY then w.proxy[#w.proxy + 1] = { cmd = cmd, params = params or {} } end
+		return send(me, binding, cmd, params, kind)
+	end
+	w.T = real_net.new({ state_dir = STATE_DIR, trace = trace, c4 = c4 })
+	local pj = w.T:control_get("projectors").projectors[1]
+	w.mac = pj.mac
+	w.T:control("reset", {})
+	if power and power ~= "on" then w.T:control("set", { path = "power", value = power }) end
+	w.T:route(HOST, pj.id, "fake")
+	w.T:install(fake)
+	expect(w.T.attached, "the fake runtime did not take the transport")
+	fake.as(w.env, w.env.OnDriverInit, "DIT_ADDING")
+	fake.as(w.env, w.env.OnDriverLateInit, "DIT_ADDING")
+	w.start_seq = w:mark("start")
+	fake.identify_network(w.env, NET, HOST, w.mac)
+	return w
+end
+
+function World:close()
+	self.T:uninstall(fake)
+	self.T:close()
+	rawset(os, "time", real_time)
+	rawset(os, "date", real_date)
+end
+
+function World:mark(label)
+	return self.T:control("mark", { label = label }).seq
+end
+
+function World:count(filter)
+	return self.T:control_get("count", filter).count
+end
+
+function World:state(path)
+	return self.T:control_get("state", { path = path }).value
+end
+
+function World:send(cmd, params)
+	fake.as(self.env, self.env.ReceivedFromProxy, PROXY, cmd, params or {})
+end
+
+function World:command(name, params)
+	fake.as(self.env, self.env.ExecuteCommand, name, params or {})
+end
+
+function World:run(pred, max_ms)
+	return self.T:run_until(pred, max_ms)
+end
+
+function World:settle(word, max_ms)
+	local ok = self:run(function() return self.env.Properties["Power State"] == word end, max_ms or 120000)
+	expect(ok, "Power State never read ", word, " (", tostring(self.env.Properties["Power State"]), ")")
+end
+
+-- The Last Action writes from index `from` on that report `what`.
+function World:outcome(from, what, max_ms)
+	local function find()
+		for i = from + 1, #self.actions do
+			if self.actions[i]:find(HHMM .. plain(what) .. "[: ]") then return self.actions[i] end
+		end
+	end
+	expect(self:run(function() return find() ~= nil end, max_ms), "no outcome for ", what, "; Last Action ",
+		tostring(self.env.Properties["Last Action"]))
+	return find()
+end
+
+-- AC6: what the projector logged since `seq` that changes it, done for the driver.
+function World:changes(seq)
+	local out, holders = {}, {}
+	local entries = self.T:control_get("log", { since = seq, n = 20000 }).entries
+	for _, e in ipairs(entries) do
+		if e.holder then holders[e.conn] = true end
+	end
+	for _, e in ipairs(entries) do
+		local mine = not (e.holder or (e.conn and holders[e.conn]))
+		local cmd = tostring(e.cmd or "")
+		if mine and e.kind == "exec" and (e.channel == "pjlink" or e.channel == "k01" or e.channel == "wol") then
+			out[#out + 1] = "executed " .. tostring(e.action)
+		elseif mine and e.kind == "rx" and e.server == "pjlink" and not cmd:find("%?$") then
+			out[#out + 1] = "PJLink line " .. tostring(e.bytes)
+		elseif mine and e.kind == "rx" and e.server == "k01" then
+			out[#out + 1] = "4660 chunk " .. tostring(e.bytes)
+		elseif e.kind == "wol" then
+			out[#out + 1] = "magic packet"
+		end
+	end
+	return out
+end
+
+function World:notified(from, cmd)
+	local out = {}
+	for i = from + 1, #self.proxy do
+		if self.proxy[i].cmd == cmd then out[#out + 1] = self.proxy[i] end
+	end
+	return out
+end
+
+-- The checks ---------------------------------------------------------------------
+
+check("a start with the projector on only reads, and tells Control4 ON and HDMI 1 (AC6, AC7)", function()
+	local w = world("on")
+	local ok, err = pcall(function()
+		w:settle("On")
+		w:run(function() return false end, 60000)
+		local changes = w:changes(w.start_seq)
+		expect(#changes == 0, "state-changing at start-up: ", table.concat(changes, ", "))
+		expect(#w:notified(0, "ON") == 1, #w:notified(0, "ON"), " proxy ON")
+		local changed = w:notified(0, "INPUT_CHANGED")
+		expect(#changed == 1 and tostring(changed[1].params.INPUT) == "1000", "INPUT_CHANGED ", #changed)
+	end)
+	w:close()
+	if not ok then error(err, 0) end
+end)
+
+check("one SET_INPUT lands with one line, read back (AC2)", function()
+	local w = world("on")
+	local ok, err = pcall(function()
+		w:settle("On")
+		local seq, from = w:mark("press"), #w.actions
+		w:send("SET_INPUT", { INPUT = "1001" })
+		local text = w:outcome(from, "HDMI 2", INPUT_WINDOW)
+		w:run(function() return false end, SETTLE)
+		expect(text:find(HHMM .. "HDMI 2: landed in [%d%.]+ s$"), "Last Action ", text)
+		local lines = w:count({ kind = "rx", server = "pjlink", cmd = "INPT 32", since = seq })
+			+ w:count({ kind = "rx", server = "k01", frame = "input_hdmi2", since = seq })
+		expect(lines == 1, lines, " input lines")
+		expect(w:state("source") == "hdmi2", "source ", tostring(w:state("source")))
+		local changed = w:notified(0, "INPUT_CHANGED")
+		expect(tostring(changed[#changed].params.INPUT) == "1001", "no INPUT_CHANGED 1001")
+	end)
+	w:close()
+	if not ok then error(err, 0) end
+end)
+
+check("one key is injected once and ends accepted (AC2, AC4)", function()
+	local w = world("on")
+	local ok, err = pcall(function()
+		w:settle("On")
+		local seq, from = w:mark("press"), #w.actions
+		w:send("UP")
+		local text = w:outcome(from, "Key Up", KEY_WINDOW)
+		w:run(function() return false end, SETTLE)
+		expect(text:find(HHMM .. "Key Up: accepted$"), "Last Action ", text)
+		local n = w:count({ kind = "exec", action = "key:up", since = seq })
+		expect(n == 1, n, " injections")
+	end)
+	w:close()
+	if not ok then error(err, 0) end
+end)
+
+check("the laser blank lands, the projector storing what was set, and lights again (V13)", function()
+	local w = world("on")
+	local ok, err = pcall(function()
+		w:settle("On")
+		local seq, from = w:mark("blank"), #w.actions
+		w:command("Picture Blank", { State = "On" })
+		local text = w:outcome(from, "Picture blank", INPUT_WINDOW)
+		expect(text:find(HHMM .. "Picture blank On: landed %(the projector stores On%)$"), "Last Action ", text)
+		expect(w:count({ kind = "rx", server = "pjlink", cmd = "AVMT 11", since = seq }) == 1, "AVMT 11 once")
+		expect(w:state("laser") == false, "the laser is still lit")
+		from = #w.actions
+		w:command("Picture Blank", { State = "Off" })
+		text = w:outcome(from, "Picture blank", INPUT_WINDOW)
+		expect(text:find(HHMM .. "Picture blank Off: landed %(the projector stores Off%)$"), "Last Action ", text)
+		expect(w:state("laser") == true, "the laser is still blanked")
+	end)
+	w:close()
+	if not ok then error(err, 0) end
+end)
+
+check("one OFF sends the off once and lands on confirmed silence (AC2, AC4, AC7)", function()
+	local w = world("on")
+	local ok, err = pcall(function()
+		w:settle("On")
+		local seq, from, said = w:mark("off"), #w.actions, #w.proxy
+		w:send("OFF")
+		local text = w:outcome(from, "Off", OFF_WINDOW)
+		w:run(function() return false end, SETTLE)
+		expect(text:find(HHMM .. "Off: landed in %d+ s$"), "Last Action ", text)
+		local offs = w:count({ kind = "rx", server = "k01", frame = "power_off", since = seq })
+			+ w:count({ kind = "rx", server = "pjlink", cmd = "POWR 0", since = seq })
+		expect(offs == 1, offs, " off lines")
+		local want = config.POWER_OFF_PATH == "shutdown" and "off" or "standby"
+		expect(w:state("power") == want, "power ", tostring(w:state("power")))
+		expect(#w:notified(said, "OFF") == 1, "proxy OFF ", #w:notified(said, "OFF"))
+	end)
+	w:close()
+	if not ok then error(err, 0) end
+end)
+
+check("from standby, one ON with one SET_INPUT boots the projector once and reads HDMI 1 back (AC2)", function()
+	local w = world("on")   -- the MAC is learned only from an answer (EP A8): added while it was on
+	local ok, err = pcall(function()
+		w:settle("On")
+		w.T:control("key", { key = "power" })
+		w:settle("Off", 300000)
+		local seq, from = w:mark("press"), #w.actions
+		w:send("ON")
+		w:send("SET_INPUT", { INPUT = "1000" })
+		local text = w:outcome(from, "On", ON_WINDOW)
+		w:run(function() return false end, SETTLE)
+		expect(text:find(HHMM .. "On: landed in %d+ s %(HDMI 1 confirmed%)$"), "Last Action ", text)
+		local boots = w:count({ kind = "exec", action = "power:resume", since = seq })
+		expect(boots == 1, boots, " boots")
+		expect(w:state("power") == "on", "power ", tostring(w:state("power")))
+		local lines = w:count({ kind = "rx", server = "pjlink", cmd = "INPT 31", since = seq })
+		expect(lines <= 1, lines, " input lines")
+	end)
+	w:close()
+	if not ok then error(err, 0) end
+end)
+
+check("with PJLink held, an input goes through 4660 within 5 s, accepted, not confirmed (AC3)", function()
+	local w = world("on")
+	local ok, err = pcall(function()
+		w:settle("On")
+		w.T:control("fault", { kind = "holder", server = "pjlink", params = { hold_s = 30, gap_s = 0.1 } })
+		w:run(function() return false end, 1000)
+		local seq, from = w:mark("press"), #w.actions
+		w:send("SET_INPUT", { INPUT = "1001" })
+		local sent = w:run(function()
+			return w:count({ kind = "rx", server = "k01", frame = "input_hdmi2", since = seq }) > 0
+		end, 5000)
+		expect(sent, "no 4660 input frame within 5 s")
+		local text = w:outcome(from, "HDMI 2", INPUT_WINDOW)
+		expect(text:find(HHMM .. "HDMI 2: accepted by the projector, not confirmed %(PJLink held by another system%)$"),
+			"Last Action ", text)
+		for _, e in ipairs(w.T:control_get("log", { kind = "rx", server = "k01", since = seq, n = 1000 }).entries) do
+			expect(e.verdict ~= "unmatched", "an unmatched 4660 chunk (AC5): ", tostring(e.bytes))
+		end
+		w.T:control("clear", { kind = "holder" })
+	end)
+	w:close()
+	if not ok then error(err, 0) end
+end)
+
+print(string.format("e2e: %d passed, %d failed, %d skipped", counts.pass, counts.fail, counts.skip))
+os.exit(counts.fail == 0 and 0 or 1)

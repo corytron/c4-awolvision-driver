@@ -713,9 +713,22 @@ function P:t_ms()
 	return self.cur - self.t0
 end
 
+-- Every entry is logged at the time of what it records. While a server runs the model for one line
+-- or chunk, the model's entries (its actions, transitions, notifications) wait in self.capture until
+-- the server has logged the `rx` they follow, then join the log at once (flush), whatever then
+-- happens to the reply: the log says what the projector did, and separately what it sent.
 function P:log_entry(e)
+	e.t_ms, e.pj = self:t_ms(), self.pj_id
+	if self.capture then
+		self.capture[#self.capture + 1] = e
+		return e
+	end
+	return self:append_log(e)
+end
+
+function P:append_log(e)
 	self.log_seq = self.log_seq + 1
-	e.seq, e.t_ms, e.pj = self.log_seq, self:t_ms(), self.pj_id
+	e.seq = self.log_seq
 	self.logs[#self.logs + 1] = e
 	if #self.logs > M.LOG_MAX then table.remove(self.logs, 1) end
 	return e
@@ -729,24 +742,15 @@ function P:conn_entry(conn, kind, fields)
 	return self:log_entry(e)
 end
 
--- An action of the model: logged at once, or kept for the server layer while it runs a line or a
--- chunk (so that a reply can be logged before the effect, as the Python servers do).
+-- An action of the model (§6.5): an `exec` entry, logged when it runs.
 function P:act(action, channel, conn)
-	local rec = { action = action, channel = channel, conn = conn and conn.log_id }
-	if self.capture then
-		self.capture[#self.capture + 1] = rec
-	else
-		self:log_act(rec)
-	end
+	self:log_entry({ server = SERVER_OF[channel] or channel, conn = conn and conn.log_id, kind = "exec",
+		action = action, channel = channel })
 end
 
-function P:log_act(rec)
-	self:log_entry({ server = SERVER_OF[rec.channel] or rec.channel, conn = rec.conn, kind = "exec",
-		action = rec.action, channel = rec.channel })
-end
-
-function P:flush(acts)
-	for _, rec in ipairs(acts or {}) do self:log_act(rec) end
+-- The entries the model wrote while a server ran it, into the log in their order.
+function P:flush(entries)
+	for _, e in ipairs(entries or {}) do self:append_log(e) end
 end
 
 local function matches(e, filter)
@@ -800,7 +804,7 @@ end
 function P:notifications(since)
 	local out = {}
 	for _, n in ipairs(self.sent) do
-		if since == nil or n.seq > since then out[#out + 1] = n.payload end
+		if since == nil or (n.entry.seq or math.huge) > since then out[#out + 1] = n.payload end
 	end
 	return out
 end
@@ -1165,10 +1169,10 @@ function P:notify(payload, channel)
 	local ip, port = st.settings.notify_ip, st.settings.notify_port
 	local id = "u" .. self:ephemeral("u")
 	local drop = self:udp_drop("notify")
-	self:log_entry({ server = "udp", conn = id, peer = ip .. ":" .. port, kind = "datagram_out",
+	local sent_entry = self:log_entry({ server = "udp", conn = id, peer = ip .. ":" .. port, kind = "datagram_out",
 		bytes = escape(data), fault = fault_mark(drop), note = drop and "notify dropped" or "notify" })
 	if drop then return end
-	self.sent[#self.sent + 1] = { seq = self.log_seq, payload = data }
+	self.sent[#self.sent + 1] = { entry = sent_entry, payload = data }
 	local from = self.prof.switches["udp.notify_from"] == "4352" and M.UDP_PORT or self:ephemeral("port")
 	if ip == self.controller and self.listeners[port] then self:emit_datagram(port, data, from) end
 end
@@ -2071,14 +2075,11 @@ function P:pj_execute(conn, line, shown, guess, before, at_eof)
 			verdict = r.verdict, fault = fault_mark(after or lose or cut) })
 		if r.close ~= "keep" then self:pj_discarded(conn) end
 	end
+	self:flush(acts)   -- what the line did, logged now, whatever happens to the reply
 	local reply_first = r.order == "reply_first"
 	local extra = after and after.params.ms or 0
-	if not reply_first then self:flush(acts) end
 	if lose then
-		return self:pj_later(reply_first and 0 or r.delay, function(s)
-			if reply_first then s:flush(acts) end
-			s:pj_lost(conn, lose)
-		end)
+		return self:pj_later(reply_first and 0 or r.delay, function(s) s:pj_lost(conn, lose) end)
 	end
 	local function finish(s)
 		if r.reply == nil or r.close ~= "keep" or at_eof then
@@ -2095,15 +2096,11 @@ function P:pj_execute(conn, line, shown, guess, before, at_eof)
 			if cut then
 				local n = val(cut.params.bytes) or math.floor(#r.reply / 2)
 				s:pj_send(conn, r.reply:sub(1, math.min(n, #r.reply)), cut)
-				if reply_first then s:flush(acts) end
 				return s:pj_close(conn, "rst", cut)
 			end
 			s:pj_send(conn, r.reply, after)
 		end
-		if reply_first then
-			s:flush(acts)
-			return s:pj_later(r.delay, finish)
-		end
+		if reply_first then return s:pj_later(r.delay, finish) end
 		finish(s)
 	end)
 end
@@ -2482,16 +2479,15 @@ function P:k01_execute(conn, chunk, before)
 		self:conn_entry(conn, "rx", { bytes = escape(chunk), cmd = r.row, frame = r.row, verdict = r.verdict,
 			fault = fault_mark(after or lose or cut) })
 	end
+	self:flush(acts)   -- what the chunk did, logged now, whatever happens to the reply
 	local reply_first = r.order == "reply_first"
 	local extra = after and after.params.ms or 0
-	if not reply_first then self:flush(acts) end
 	local function next_chunk(s)
 		conn.state = "idle"
 		s:k01_wake(conn)
 	end
 	if lose then
 		return self:k01_later(conn, reply_first and 0 or r.delay, function(s)
-			if reply_first then s:flush(acts) end
 			local th = val(lose.params["then"]) or "keep"
 			if th == "rst" then return s:k01_end(conn, "rst", lose, "reply lost", "reset") end
 			if th == "fin" then return s:k01_end(conn, "fin", lose, "reply lost", "closed") end
@@ -2505,16 +2501,12 @@ function P:k01_execute(conn, chunk, before)
 				local n = val(cut.params.bytes) or math.floor(#r.reply / 2)
 				s:conn_entry(conn, "tx", { bytes = escape(r.reply:sub(1, n)), fault = fault_mark(cut) })
 				s:emit(conn, "data", r.reply:sub(1, n))
-				if reply_first then s:flush(acts) end
 				return s:k01_end(conn, "rst", cut, nil, "reset")
 			end
 			s:conn_entry(conn, "tx", { bytes = escape(r.reply), fault = fault_mark(after) })
 			s:emit(conn, "data", r.reply)
 		end
-		if reply_first then
-			s:flush(acts)
-			return s:k01_later(conn, r.delay, next_chunk)
-		end
+		if reply_first then return s:k01_later(conn, r.delay, next_chunk) end
 		next_chunk(s)
 	end)
 end
