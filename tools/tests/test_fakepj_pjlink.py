@@ -403,8 +403,15 @@ class PJLinkTest(unittest.TestCase):
     def test_port_change_by_address(self):
         pj = self.start()
         old = pj.ports["pjlink"]
-        pj.event("address", ports={"pjlink": 0})
+        # Not "port 0": once the old listener is closed the system may hand the same port back.
+        wanted = old
+        while wanted == old:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.bind((HOST, 0))
+                wanted = probe.getsockname()[1]
+        pj.event("address", ports={"pjlink": wanted})
         new = pj.ports["pjlink"]
+        self.assertEqual(new, wanted)
         self.assertNotEqual(new, old)
         self.assertEqual(wire.pjlink_exchange(HOST, new, b"%1POWR ?\r")["reply"], "%1POWR=1\\r")
         self.assertIn(
