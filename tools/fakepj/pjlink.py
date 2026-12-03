@@ -286,6 +286,7 @@ class PJLinkServer:
     def _line(self, conn, line, end, seed, password, first, reader):
         """Execute one line; the model's LineResult, or None when the connection ended here."""
         o = self.owner
+        rx_ms = o.fake_ms(conn.rx_at)  # the rx entry carries the time the line was read
         body = line[32:] if seed else line
         guess_cmd, klass = parse_cmd(body)
         shown = o.redact_line(line + end, seed, password)
@@ -294,7 +295,7 @@ class PJLinkServer:
             if before is not None:
                 o.faults.use(before)
         if before is not None:
-            o.log_conn(conn, "rx", bytes=shown, cmd=guess_cmd, cls=klass, fault=faults_mod.mark(before))
+            o.log_conn(conn, "rx", bytes=shown, cmd=guess_cmd, cls=klass, fault=faults_mod.mark(before), t_ms=rx_ms)
             self._log_discarded(conn, reader)
             if not o.sleep_until(conn.rx_at + before["params"]["ms"] / 1000.0, conn):
                 return None
@@ -310,17 +311,19 @@ class PJLinkServer:
                     if f is not None:
                         o.faults.use(f)
         pre, ops = pending
-        o.emit(pre)
+        early, late = o.split_at(pre, rx_ms)  # the model's own steps, in time order around the rx
+        o.emit(early)
         if before is None:
             altered = next((faults_mod.mark(f) for f in (after, lose, cut) if f is not None), None)
             shown = o.redact_line(line + end, seed, password, result.verdict)
-            o.log_conn(conn, "rx", bytes=shown, cmd=cmd, cls=klass, verdict=result.verdict, fault=altered)
+            o.log_conn(conn, "rx", bytes=shown, cmd=cmd, cls=klass, verdict=result.verdict, fault=altered, t_ms=rx_ms)
             if result.close != "keep":
                 self._log_discarded(conn, reader)
+        o.emit(late)
+        o.emit(ops)  # what the line did, logged now (right after its rx), whatever happens to the reply (#16)
         if result.verdict == SERVER_DIED:
             # 08 R2.1: an exception the thread does not catch; its socket is never closed. The port's mode from now
             # on is the model's (the service is back at the next network-up).
-            o.emit(ops)
             o.end_conn(conn, "leak", keep_socket=True, note="the PJLink thread died")
             self._leak(conn)
             return None
@@ -328,14 +331,13 @@ class PJLinkServer:
         delay = float(getattr(result, "delay_s", 0) or 0)
         anchor = conn.rx_at + (before["params"]["ms"] / 1000.0 if before is not None else 0.0)
         if lose is not None:
-            o.emit(ops)
             if not reply_first and not o.sleep_until(anchor + delay, conn):
                 return None
             self._lost_reply(conn, lose, anchor + (0.0 if reply_first else delay))
             return None
         extra = after["params"]["ms"] / 1000.0 if after is not None else 0.0
         mark = faults_mod.mark(after) if after is not None else None
-        if not o.reply(conn, result.reply, ops, reply_first, delay, extra_s=extra, mark=mark, cut=cut, anchor=anchor):
+        if not o.reply(conn, result.reply, reply_first, delay, extra_s=extra, mark=mark, cut=cut, anchor=anchor):
             return None
         if result.reply is None or result.close != "keep":
             o.close_conn(conn, reader_rest=b"", note=None if result.reply is not None else "no reply")
@@ -344,7 +346,7 @@ class PJLinkServer:
     def _log_discarded(self, conn, reader):
         if reader.buf:
             rest, reader.buf = reader.buf, b""
-            self.owner.log_conn(conn, "rx", bytes=rest, verdict="discarded")
+            self.owner.log_conn(conn, "rx", bytes=rest, verdict="discarded", t_ms=self.owner.fake_ms(conn.rx_at))
 
     def _lost_reply(self, conn, fault, since):
         o = self.owner

@@ -6,8 +6,10 @@ after every accepted connection (08 R3.3), so a burst is accepted about ten a se
 backlog. K3: each recv of at most CHUNK bytes is handed to the model as a whole (Projector.k01_chunk), whatever has
 arrived: two frames in one segment are one chunk, a frame split over two segments is two. The model matches the
 chunk against the table (K4), says the reply (an ACK, a NAK, a query's text, or None: nothing is sent, K5), the
-delay and the order (`reply_first`: the reply is written before the effect is logged, as for keys, inputs and
-Power_Off, 08 R3.2), and this module writes exactly those bytes. When the peer closes, the connection's thread
+delay and the order (`reply_first`: the reply goes out at once and the thread stays busy for the delay after it,
+as for keys, inputs and Power_Off, 08 R3.2), and this module writes exactly those bytes. What the chunk did is in
+the log right after its `rx`, when it ran, whatever happens to the reply (#16); the reply is logged as `tx` when it
+is sent, or never. When the peer closes, the connection's thread
 returns without closing its socket (08 R3.3): the socket stays open (at most MAX_LEFT_OPEN, the oldest closed
 first) until the fake stops.
 
@@ -167,6 +169,7 @@ class K01Server:
     def _chunk(self, conn, chunk):
         """Handle one chunk; False when the connection ended here."""
         o = self.owner
+        rx_ms = o.fake_ms(conn.rx_at)  # the rx entry carries the time the chunk was read
         with o.lock:
             before = None
             for record in o.faults.active("reply_delay", "k01"):
@@ -182,7 +185,9 @@ class K01Server:
                 o.faults.use(record)
                 break
         if before is not None:
-            o.log_conn(conn, "rx", bytes=chunk, fault=faults_mod.mark(before), note="held before the action")
+            o.log_conn(
+                conn, "rx", bytes=chunk, fault=faults_mod.mark(before), note="held before the action", t_ms=rx_ms
+            )
             if not o.sleep_until(conn.rx_at + before["params"]["ms"] / 1000.0, conn):
                 return False
         with o.lock:
@@ -197,15 +202,17 @@ class K01Server:
                     if f is not None:
                         o.faults.use(f)
         pre, ops = pending
-        o.emit(pre)
+        early, late = o.split_at(pre, rx_ms)  # the model's own steps, in time order around the rx
+        o.emit(early)
         if before is None:
             altered = next((faults_mod.mark(f) for f in (after, lose, cut) if f is not None), None)
-            o.log_conn(conn, "rx", bytes=chunk, cmd=row, frame=row, verdict=result.verdict, fault=altered)
+            o.log_conn(conn, "rx", bytes=chunk, cmd=row, frame=row, verdict=result.verdict, fault=altered, t_ms=rx_ms)
+        o.emit(late)
+        o.emit(ops)  # what the chunk did, logged now (right after its rx), whatever happens to the reply (#16)
         reply_first = getattr(result, "order", "act_first") == "reply_first"
         delay = float(getattr(result, "delay_s", 0) or 0)
         anchor = conn.rx_at + (before["params"]["ms"] / 1000.0 if before is not None else 0.0)
         if lose is not None:
-            o.emit(ops)
             if not reply_first and not o.sleep_until(anchor + delay, conn):
                 return False
             mark = faults_mod.mark(lose)
@@ -220,7 +227,7 @@ class K01Server:
             return True
         extra = after["params"]["ms"] / 1000.0 if after is not None else 0.0
         mark = faults_mod.mark(after) if after is not None else None
-        return o.reply(conn, result.reply, ops, reply_first, delay, extra_s=extra, mark=mark, cut=cut, anchor=anchor)
+        return o.reply(conn, result.reply, reply_first, delay, extra_s=extra, mark=mark, cut=cut, anchor=anchor)
 
     def close_all(self, fault=None, note=None):
         for conn in list(self.owner.conns["k01"]):
