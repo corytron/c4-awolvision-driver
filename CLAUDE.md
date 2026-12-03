@@ -55,8 +55,8 @@ Custom Control4 DriverWorks driver for the AWOL Vision LTV-3500 Pro ultra-short-
 - **Control4:** must work on OS 3.x and OS 4.x controllers, managed from Composer Pro 3.x-era builds and the newer date-versioned Composer Pro releases. The house runs OS 3.4.3. Stick to documented APIs and set an explicit minimum OS in `driver.xml` (3.3.0 stands in, as in the owner's other drivers, until the v1 contract justifies it), checked at run time.
 - **Lua:** the controller's Lua sandbox (Lua 5.1 semantics). No Lua 5.2+ features, no C modules, no `require` of anything not packaged in the driver.
 - **Projector:** local network only, plain TCP and UDP, no TLS. What the research found (`docs/research/00-summary.md`; each line there says whether it was seen on the unit, read in the firmware or only documented):
-  - **PJLink on TCP 4352** (a menu switch). The projector's server is one thread that takes **one command per connection** and has no timeout: the client opens, reads the greeting, sends one line, reads the reply and closes. `POWR 1` does nothing, `POWR ?` always answers on, `POWR 0` is a full shutdown. Inputs 31 to 34, laser off and on through `AVMT`, and a vendor command for nine navigation keys.
-  - **A second control server on TCP 4660** (always on, not documented by AWOL): a kept connection works there, and it has a standby equal to the remote's power key, a power query, absolute volume and picture modes. Not yet exercised on the unit.
+  - **PJLink on TCP 4352** (a menu switch). The projector's server is one thread that takes **one command per connection** and has no timeout: the client opens, reads the greeting, sends one line, reads the reply and closes. `POWR 1` does nothing, `POWR ?` always answers on, `POWR 0` is a full shutdown. Inputs 31 to 34, laser off and on through `AVMT`, and a vendor command for nine navigation keys. Every read-back the driver can get comes from here.
+  - **A second control server on TCP 4660** (always on, not documented by AWOL): a kept connection works there and no other client can block it. It has a power-off equal to the remote's power key (a standby, and a toggle), inputs, ten keys and volume steps, and **reads nothing back**: no status query is reachable, and its absolute-volume, mute and picture-preset commands do nothing (`docs/research/08-firmware-reread.md`). Not yet exercised on the unit.
   - **Wake-on-LAN** is the only network power-on (`C4:SendWOL`, API `32_serial_network_device/_22-SendWOL.md`).
   - **UDP 4352:** the projector answers the PJLink search with its MAC and sends status datagrams to the address in its "remote IP" setting, which is not an access list.
   - IR (NEC) is the fallback. No RS-232, no trigger.
@@ -65,10 +65,10 @@ Custom Control4 DriverWorks driver for the AWOL Vision LTV-3500 Pro ultra-short-
 
 - Add the projector by its address in Composer; learn and keep its MAC for Wake-on-LAN; say plainly when the address no longer answers as this projector.
 - Power on and off that always lands: Wake-on-LAN bursts, then wait for the control port, then the input; power off by the standby that Wake-on-LAN can undo; the booting and shutting-down states shown, and commands during them queued or refused with a reason.
-- One command in flight, each confirmed by the projector's own answer and retried once; the driver knows and shows whether a command landed.
+- One command in flight; a command counts as landed when a read-back shows it; set-to-value commands may be retried, key presses, steps and toggles never; the driver knows and shows whether a command landed.
 - Inputs (HDMI 1 to 3, AV); in the house the projector stays on the receiver's input.
-- Navigation keys for the projector's own menus, laser blank, picture mode.
-- No volume in the house (the receiver owns audio); offered only where the projector's speakers are the room's audio.
+- Navigation keys for the projector's own menus, laser blank. Picture presets only if a hardware check finds a working path.
+- No volume in v1: the receiver owns audio in the house, and no channel reads the projector's volume back.
 - Live state: what the projector sends on its own, plus light polling; status properties in Composer; events, conditions and variables for programming.
 - Offline, address change, a PJLink password, a firmware update that resets the projector's settings (PJLink and Wake-on-LAN switched off again): detected and reported.
 - Replacing AWOL's own driver is a manual step the manual describes; `<replaces>` is not used.
@@ -77,7 +77,7 @@ Later, not v1: the Android side (apps, the home screen) beyond a "home" key; oth
 
 ## Things to settle before designing (the research answered the first round; these are what is left)
 
-1. Which control server is primary, 4660 or PJLink, decided by the hardware tests listed in `docs/research/00-summary.md`.
+1. The power-off path: the 4660 standby (a toggle) or the PJLink shutdown, decided by the standby matrix. PJLink is the primary channel, since only it reads anything back.
 2. The standby matrix: what answers in each off state, what Wake-on-LAN wakes, and how long each takes.
 3. The `tv` proxy or the `projector` proxy: two skeletons compared in Composer and Navigator. The choice cannot change after release.
 4. Which DriverWorks networking call opens and closes a connection per command on OS 3.x, and whether a driver can listen on UDP 4352 on the controller.

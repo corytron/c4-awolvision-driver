@@ -17,6 +17,9 @@
 #   lua-limits   python3 tools/lua_limits.py: no function of a Lua file under src/ has more
 #                than 180 locals or 50 upvalues (luac5.1 -p -l -l; Lua 5.1 stops at 200 and 60;
 #                the tool's own description says why)
+#   e2e          tools/e2e_projector.sh: Lua through the socket bridge against the fake
+#                projector, loopback only (docs/fake-projector-design.md, section 7.6);
+#                run on the VM, not among CI's jobs
 #   shell        shellcheck -S style tools/*.sh (and setup-vm.sh if present)
 #   python-lint  ruff check tools; ruff format --check tools
 #   python-test  python3 -B -m unittest discover -s tools/tests, one process a test module
@@ -40,9 +43,6 @@
 #                and stylesheet addresses (the Hue project's security review of 2026-11-13,
 #                finding I-7)
 #
-# There is no e2e check yet: the Hue project's runs its sync box driver against a fake
-# box, and this project has no end-to-end harness for the projector so far.
-#
 # The checks run at the same time (the Hue project's #456): each one's output is kept apart
 # and reported in the order above as soon as it and every check before it are
 # done, so the output is that of a serial run. secrets starts once python-lint
@@ -62,7 +62,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.local/bin:$PATH"
 
-ALL_CHECKS=(lua-lint lua-test lua-limits shell python-lint python-test xml powershell workflows secrets house changelog links doc-tabs)
+ALL_CHECKS=(lua-lint lua-test lua-limits e2e shell python-lint python-test xml powershell workflows secrets house changelog links doc-tabs)
 
 usage() {
 	echo "usage: tools/check.sh [--strict] [--only <name>...]" >&2
@@ -76,6 +76,7 @@ tools_for() {
 		lua-lint) echo luacheck python3 ;;
 		lua-test) echo busted python3 ;;
 		lua-limits) echo luac5.1 python3 ;;
+		e2e) echo curl lua5.1 python3 ;;
 		shell) echo shellcheck ;;
 		python-lint) echo ruff ;;
 		python-test | xml | house | changelog | doc-tabs) echo python3 ;;
@@ -103,6 +104,10 @@ check_lua_test() {
 
 check_lua_limits() {
 	run python3 -I tools/lua_limits.py
+}
+
+check_e2e() {
+	run tools/e2e_projector.sh
 }
 
 check_shell() {

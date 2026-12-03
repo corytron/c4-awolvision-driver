@@ -98,9 +98,14 @@ follow them, and each says where its numbers are cited.
 
 ## Feature contracts
 
-None yet. The v1 contract comes first, written from the research before any
-driver code, with the move from AWOL's own driver as its own part and a
-"Control4 guidelines" section (`CLAUDE.md`).
+- [`fake-projector-design.md`](fake-projector-design.md) (contract): a fake
+  LTV-3500 Pro on the VM for the driver's tests: the model, both control
+  servers with their quirks, Wake-on-LAN, the fault switches, the control
+  interface, and how it is checked against the real projector.
+
+The v1 contract comes next, written from the research before any driver
+code, with the move from AWOL's own driver as its own part and a "Control4
+guidelines" section (`CLAUDE.md`).
 
 ## Research
 
@@ -123,6 +128,10 @@ the projector, read in its firmware, documented, reported or assumed.
   keymap.
 - [`research/05-control4-side.md`](research/05-control4-side.md) (record):
   proxy, `driver.xml`, networking calls, power sequencing, minimum OS.
+- [`research/08-firmware-reread.md`](research/08-firmware-reread.md) (record):
+  the second read of the firmware: what the second control port really does
+  (it reads nothing back), PJLink reply details, timing. Where it differs
+  from `04`, it wins.
 - [`research/07-devops-port-plan.md`](research/07-devops-port-plan.md)
   (record): the plan the scaffold was built from;
   [`scaffold-design.md`](scaffold-design.md) is the contract that came of it.
