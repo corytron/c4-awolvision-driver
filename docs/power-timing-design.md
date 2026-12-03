@@ -46,7 +46,8 @@
 > sequence and the timing row second, v1's earlier text third. That replaces the
 > sentence above that this text wins where the two differ, and the decision
 > set amends this file in six places, each marked where it stands: **PTQ1 to
-> PTQ3 are open questions to the owner, not answered** (section 11; v1 §13 Q14);
+> PTQ3 are open questions to the owner, not answered** (section 11; v1 §13 Q14; **superseded
+> 2026-12-03: Q14 is answered**, see the settling note above);
 > **PTK1 also tests N = 90** (V39; section 10.9); **PTH1 is the first step of
 > part C, not step B4** (V44; sections 10.9 and 10.10); **the properties are
 > rows 18 to 20** (V60; section 5.1); **the work split of section 10.11 is
@@ -70,6 +71,14 @@
 > `power_seq.lua`, `surface.lua`, `texts.lua`, `store.lua`, the ledger fixture
 > and spec, `tools/hwcheck.py`, `tools/probes/awol_probe_tv/`) have **one
 > writer for all of them**; the coordinator merges the briefs (10.11).
+
+> **Settled by the hardware session of 2026-12-03 (`v1-design.md` V68, issue #30).**
+> PTH1, PTH2 and PTH3 ran (09:31 to 11:20 EST; part A, with PTK1 and PTK2, has not). Their results are
+> in sections 4.3, 4.6, 7.4 and 7.5 ("Result, 2026-12-03") and the constants of 10.4 carry
+> the settled values: the wake and boot windows 120 s (PJLink answered 41 to 43 s after the wake),
+> `BOOT_SETTLE_MS` 1000, `INPUT_AFTER_READY_MS` 0 and the other input constants kept. V68 records that
+> `BOOT_SETTLE_MS` and `INPUT_AFTER_READY_MS` depart from the letter of V41's outcome (i) and of 7.4's first
+> row, on the evidence. PTQ1 and PTQ4 are answered, PTQ5 does not arise (section 11).
 
 The owner wants Control4 told the projector is on at its first answer, with a
 dealer-settable delay for sequencing problems in the rest of the chain; and,
@@ -116,6 +125,7 @@ Placeholders only: projector 10.0.2.160, controller 10.0.2.10, receiver
 | "the goal is to never use IR" | nothing here uses it; if H7 shows network power-on impossible it is decided then (`CLAUDE.md`) |
 | "should be fully AV compliant to C4 best practices" | section 9 |
 | His replies 5 to 7 and the project's read-only probe of his unit: the projector was on and on HDMI 2 when read (reply 5); the receiver, a Denon AVR-X2600H (the model is reply 6), feeds the projector's HDMI 2 (reply 5 and his answer to the coordinator's first questions, 2026-12-02 evening, item 4); he said to skip the PJLink password test (reply 7), and the probe's greeting was `PJLINK 0`, no password set (relayed to him in chat at 06:22); the probe's `INPT ?` answered `32` every time | UNIT: code 32 is HDMI 2 on this unit (H23 settles 31, 33 and 34). The house's input is 1001, so examples and checks use HDMI 2 |
+| Q14 and Q16 (a), about 09:25 EST on 2026-12-03, as the coordinator relayed them in summary: the delay is to hold the chain's next item until the projector is completely online; Default Source HDMI 2, discrete inputs wanted, CEC off, HDMI Auto Detect off, no sleep timer, no fast boot | PT2, PT3, section 11 (PTQ1, PTQ4); `v1-design.md` §13.1a, V68 |
 
 **Which "HDMI switch".** The owner's words allow two readings: the
 projector's own input select (HDMI 1 to 3, AV In), and the receiver's HDMI
@@ -259,9 +269,9 @@ driver did not start.
 
 | # | Stage (mark) | Proves | Detected by | Cadence | Deadline | PJLink thread |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `wake` | the burst started | `wol:start` | one round per 2 s after the burst of 3 | `WAKE_WINDOW_MS` (180 s) | none |
-| 2 | `up` | a control port serves | a 4660 connect accepted (the probe), or any PJLink reply | a 4660 probe every `POLL_TRANSITION_MS` (2 s) while WAKING | `WAKE_WINDOW_MS` | none: PJLink is not touched before something answered, because a connection to a port whose app is not serving yet may be abandoned and costs the projector a socket (V5, `08` R2.1) |
-| 3 | `pjlink` | the PJLink app serves; nothing about video | the first `INPT ?` reply line, `ERR3` included | one `INPT ?` every 2 s while BOOTING, alternating with a 4660 probe after a refusal (v1) | `BOOT_WINDOW_MS` (180 s); then rule (c) of 4.3 | one exchange per 2 s |
+| 1 | `wake` | the burst started | `wol:start` | one round per 2 s after the burst of 3 | `WAKE_WINDOW_MS` (120 s since V68; 180 s when this was written) | none |
+| 2 | `up` | a control port serves | a 4660 connect accepted (the probe), or any PJLink reply | one read every `POLL_TRANSITION_MS` (2 s) while WAKING, PJLink's `INPT ?` and the 4660 probe in turn (V68 item 5; the first wording here, a 4660 probe alone, would have waited for 4660, which answered once in nine wakes) | `WAKE_WINDOW_MS` | one `INPT ?` every 4 s: a connect to a port whose app is not serving yet is refused or goes unanswered and sends nothing, so it holds no thread (the session's own wake loops read `INPT ?` every 2 s from the first packet in all nine wakes, and PJLink first answered at 41 to 43 s every time) |
+| 3 | `pjlink` | the PJLink app serves; nothing about video | the first `INPT ?` reply line, `ERR3` included | one `INPT ?` every 2 s while BOOTING, alternating with a 4660 probe after a refusal (v1); while WAKING the two alternate from the start (V68 item 5) | `BOOT_WINDOW_MS` (120 s since V68; 180 s when this was written); then rule (c) of 4.3 | one exchange per 2 s |
 | 4 | `tvapp` | LiveTV runs with a source in front | `TVAPP_CONFIRMS` (2) consecutive `INPT ?` answers `31` to `34` from any read of this boot (a poll, the input step's reads); any other answer restarts the count. **Recorded whether or not the evidence rule is on**, because the row is how a dealer and PTH2 see when it happened | the reads the driver makes anyway | none | none beyond those reads |
 | 5 | `ready` | the projector takes commands: the moment Powered On fires and the input step starts | the rule of 4.3 | evaluated at each read and at the settle's end | — | none |
 | 6 | `told` | Control4 was told `ON` | the proxy `ON` leaving (at the first contact, or the release of a hold) | — | the hold's timer | at most one refresh read (4.5) |
@@ -280,7 +290,7 @@ BOOTING ends in **ready** at the first of:
   `TVAPP_CONFIRMS` `INPT ?` answers since the first contact are all `31` to
   `34`, with a PJLink answer since the first contact.
 - **(b) settle** (v1): a PJLink answer has come since the first contact and
-  `BOOT_SETTLE_MS` (5 s) have passed **since the first contact**.
+  `BOOT_SETTLE_MS` (5 s when this was written, 1 s since V68) have passed **since the first contact**.
 - **(c) 4660 only** (v1): PJLink is unusable for a reason of §6.2 (busy,
   resting, switched off, password), the 4660 link is up and `BOOT_SETTLE_MS`
   have passed since the first up; or `BOOT_WINDOW_MS` ends with 4660 up and
@@ -340,6 +350,21 @@ rule that waited for a source code would never end in that setting.
 The input step does not depend on getting this exactly right: a switch that
 goes out too early is lost harmlessly and the read-back loop of section 7
 repeats it. Readiness makes that rare; the loop makes it harmless.
+
+**Result, 2026-12-03 (PTH2; `v1-design.md` V68).** The sample ran as four earliest-set boots (the cold boot
+of C10b and C13's cycles 2a, 2b and 2c, after standby gaps of 17 s, 31 s, 5 minutes and a random gap; every
+off by a path that Wake-on-LAN undoes). Every earliest set, sent at the first PJLink answer, landed on the
+first try: **L = 0 s in all four**; the read-back at 2 s showed the new input at 2.1 to 2.3 s; there was no
+revert in the 15 s watch. At the first PJLink answer the unit already read `INPT=32` and `IRES=3840 2160`
+(Default Source HDMI 2): the source picture had been up since 30.1 to 32.6 s after the wake, about 10 s
+before PJLink first answered (41.2 to 42.6 s after the wake in nine wakes; a ping answered at 17.6 to
+20.6 s; 4660 did not answer within the timeline's reads except once, at 58 s). **Outcome (i) applies (L is at
+most 6 s in all four) and its text says keep the defaults. The settling contract departs from that, on the
+evidence and by its own decision (V68):** the sample beats the rule's threshold by the whole 6 s, the owner
+asked to poll until it is known and to wait only as long as needed (his reply 9), and the read-back loop makes
+an early set harmless; so `BOOT_SETTLE_MS` is **1000** and the first set goes at ready (`INPUT_AFTER_READY_MS`
+**0**, 7.4). `TVAPP_EVIDENCE` stays false: by this section's own rule evidence can end the wait earlier than
+the settle only when the settle is above 5 s, and no boot needed it.
 
 ### 4.4 What it costs on the single PJLink thread
 
@@ -409,6 +434,13 @@ fresh 4660 up, and **never** the kept-link probe.
   only after the input landed), exempt from the queue's persisted
   "unsupported" learning (a boot-time transient must not disable it until the
   firmware changes). None of that is built now.
+
+**Result, 2026-12-03 (PTH1, step C0; `v1-design.md` V68).** The first `%2IRES ?` drew nothing on the screen
+(the owner watched), answered within `REPLY_MS` and read `3840 2160` with a picture and `null` on a no-signal
+input, so the read joined the session's timelines and the no-signal reads of C4 and C13. This settles the
+positive form and the side effect of the read, and the form of a no-signal answer (`null`, not banner text);
+what stays as written is the reason for leaving it out: it gates nothing, and the driver still reads no IRES
+in release 1 (PT9). Gate (3) of the list above, that a dealer would use the stage, is for a later contract.
 
 ## 5. The dealer controls
 
@@ -489,6 +521,14 @@ range and default (V39, the table after V67 of `v1-design.md`).
   following `INPUT_CHANGED`) never wait.
 
 ### 5.4 An illustration (not measurements)
+
+**The numbers below are an illustration. What the house unit really does, measured 2026-12-03 (`v1-design.md`
+V68): a ping answers 18 s after the Wake-on-LAN packet, the source picture shows at 30 to 33 s, and PJLink
+answers at 41 to 43 s, already reading `INPT=32` (the first contact: 4660 was seen answering once, at 58 s, and not
+in the reads of the other eight wakes; the driver's wake poll alternates PJLink and 4660, so it notices PJLink up to
+4 s late, v1 V68 item 5); the boot settle is 1 s, so ready is at about 43 to 48 s and a landing, when a set is
+needed, follows in about 2.3 s (the real modules against the shared fake: Starting at 45 s, On at 46 s, landed
+at 46 s with no set and at about 52 s with one).**
 
 A source picked, the house's chain, Default Source on the receiver's input,
 so the projector comes up on HDMI 2 by itself; `Power On Delay (s)` 0 or 10;
@@ -673,6 +713,15 @@ row shows a landing later than the settled constants re-runs these rules with
 that sample. A revert (R of 1 or more) is the one result that goes to the
 owner: whether to switch back is PTQ5 (a departure from `EP` R3 and R4).
 
+**Result, 2026-12-03 (PTH2; `v1-design.md` V68).** The figures over the four boots: **L = 0 s**, the largest
+**W = 2.3 s** (the first set to its landing), the slowest set-to-agreeing-read-back **T = 2.3 s** and **R = 0**
+(no revert in the 15 s watch after any landing); E was not needed, evidence staying off. By the table:
+`INPUT_AFTER_READY_MS` is **0** (the table says it stays 1000; V68 departs from that row as it does from V41's
+outcome (i), for the reason given in 4.3), `INPUT_RETRY_GAP_MS` stays **5000** (T is at most 4 s),
+`INPUT_WINDOW_ON_MS` stays **60000** and `INPUT_TRIES_ON` **12** (W is at most 45 s), and `INPUT_HOLD_MS`
+stays **3000** (R = 0). `INPUT_SETTLE_MS` stays 2000: a discrete selection shows on the screen 0.3 s after the
+set and the read-back at 2 s agreed every time. No revert showed, so PTQ5 does not arise.
+
 ### 7.5 No-signal recovery: not in release 1
 
 Re-selecting the input after N seconds without signal is a state change that
@@ -692,6 +741,11 @@ early flash is acceptable, a later contract decides whether a dealer property
 exists; properties may be added by an update (`EC` F4, F5, reboot need
 ASSUMED, PE3). Until then the dealer sees in the timing row that the input
 landed and looks at the receiver when no picture arrives.
+
+**Result, 2026-12-03 (PTH3, step C13b; `v1-design.md` V68).** With the receiver switched off, the receiver
+passed a source through in standby; the no-signal moment lasted only a few seconds and reads 5 s apart never
+caught it. So the session saw no late signal or failed handshake that a re-select could cure, and nothing
+here changes: no recovery in release 1, no `SIGNAL_*` constant (PT9, PT10).
 
 ## 8. Lifecycle and corner cases
 
@@ -726,11 +780,11 @@ without a click.
 | PE9 | The delay is longer than the boot | A: told at first contact + D; Powered On at ready, earlier; the input step may land before the release, its `INPUT_CHANGED` held until after the `ON`; the `ON` record ends at the release, naming the delay |
 | PE10 | The delay is shorter than readiness | A: the proxy `ON` goes at first contact + D, before ready; Powered On at ready: as D = 0 in order |
 | PE11 | The projector is turned on outside Control4, or found on at a start | A: no hold (PT3); proxy `ON` at once as v1; no input step; the row reads "turned on outside Control4" with no `told` delay |
-| PE12 | A network blip | A: silence confirmed then answering: if a Control4 `ON` runs it ended `turned_off_again` (v1), else it is an outside boot with no hold. UNREACHABLE (180 s of refusals) sends no `OFF`, so `told` stays `ON`: the next answer tells nothing again and arms no hold (a hold arms only when it would tell) |
+| PE12 | A network blip | A: silence confirmed then answering: if a Control4 `ON` runs it ended `turned_off_again` (v1), else it is an outside boot with no hold. UNREACHABLE (`BOOT_WINDOW_MS` of refusals, 120 s since V68) sends no `OFF`, so `told` stays `ON`: the next answer tells nothing again and arms no hold (a hold arms only when it would tell) |
 | PE13 | Default Source is the Android home or an app | A: `INPT ?` is `ERR3` for good; ready by settle (b); the input step sets and reads back; the row says `TV app not seen`. O: the manual's setup step (Default Source = the room's input) |
 | PE14 | Default Source is another input than the wanted one | A: evidence (a) if it is on, else settle; the fresh read disagrees; wait; recheck; set; hold read |
 | PE15 | Default Source is `Last Time` | A: the projector comes up on whatever it showed at standby: the wanted input (no set at all) or another (PE14). Nothing to decide; the fresh read tells which |
-| PE16 | PJLink is switched off, held by another system or asks a password | A: the first boot after PJLink is switched off still tries `INPT ?` and is refused (the transport enters `off` only after `BOOT_WINDOW_MS` of refusals), so ready comes by `ready_4660` at `BOOT_WINDOW_MS` (180 s), and by rule (c) once the transport says `off`; the hold's release uses a new 4660 connection (4.5); the input step ends accepted, not confirmed; Attention as v1 |
+| PE16 | PJLink is switched off, held by another system or asks a password | A: the first boot after PJLink is switched off still tries `INPT ?` and is refused (the transport enters `off` only after `BOOT_WINDOW_MS` of refusals), so ready comes by `ready_4660` at `BOOT_WINDOW_MS` (120 s since V68; 180 s when this was written), and by rule (c) once the transport says `off`; the hold's release uses a new 4660 connection (4.5); the input step ends accepted, not confirmed; Attention as v1 |
 | PE17 | The receiver is off or slow: no picture | A: the `ON` lands, Powered On fires; nothing in the driver sees the missing signal (PT9); the manual says so. F: gating anything on a signal; re-selecting (PT10) |
 | PE18 | The projector flips input after the landing (Default Source applied late, USB/HDMI auto-detection, CEC, the stick in the bay, a remote press) | A: the hold read (7.2 step 4) catches it within `INPUT_HOLD_MS`: failed `input_reverted`, **no re-send** (`EP` R1, R3, R4). Later changes are ordinary outside changes (Input Changed, never corrected). PTQ5 if PTH2 shows it happens |
 | PE19 | An input set is lost during the boot | A: repeated after each disagreeing read, at least the gap apart, within the window and the tries; then Power On Failed `input_failed` with the tries |
@@ -964,10 +1018,10 @@ Power On Delay + INPUT_AFTER_READY_MS + Input Switch Delay + INPUT_WINDOW_ON_MS
 
 | Name | Default | Tuned or settled by |
 | --- | --- | --- |
-| `BOOT_SETTLE_MS` | 5000 (v1, **unchanged**, counted from the first contact) | PTH2, by V41's rule (4.3) |
+| `BOOT_SETTLE_MS` | 5000 (v1, **unchanged**, counted from the first contact); **1000 since V68** (measured 2026-12-03, 4.3) | PTH2, by V41's rule (4.3) |
 | `TVAPP_EVIDENCE` | **false** | PTH2, by V41's rule (4.3) |
 | `TVAPP_CONFIRMS` | 2 | stays 2: V41's E counts two answers (4.3) |
-| `INPUT_AFTER_READY_MS` | 1000 | stays 1000 (7.4) |
+| `INPUT_AFTER_READY_MS` | 1000; **0 since V68** (measured 2026-12-03, 7.4) | stays 1000 (7.4) |
 | `INPUT_TRIES_ON` | 12 | PTH2, by the rule of 7.4 |
 | `INPUT_WINDOW_ON_MS` | 60000 | PTH2, by the rule of 7.4 |
 | `INPUT_RETRY_GAP_MS` | 5000 | PTH2, by the rule of 7.4 (above the time a switch from the home screen takes, H15) |
@@ -976,7 +1030,8 @@ Power On Delay + INPUT_AFTER_READY_MS + Input Switch Delay + INPUT_WINDOW_ON_MS
 
 `INPUT_TRIES`, `INPUT_WINDOW_MS`, `INPUT_SETTLE_MS`, `WAKE_WINDOW_MS`,
 `BOOT_WINDOW_MS`, `POLL_*` and `FRESH_READ_MS` are unchanged. There is no
-`SIGNAL_*` constant (PT9).
+`SIGNAL_*` constant (PT9). **Since V68** (measured 2026-12-03): `WAKE_WINDOW_MS` and `BOOT_WINDOW_MS` are 120000
+each, and an `ON` intent's span is at most about 483 s (it was about 604 s).
 
 **§6.5**: proxy `ON` is "first answer or up after OFF, UNKNOWN or UNREACHABLE;
 **plus `Power On Delay (s)` when a Control4 `ON` woke the projector (PT3)**; at
@@ -1210,7 +1265,16 @@ actions of the one probe).
 
 ## 11. Open questions for the owner
 
-> **Status, 2026-12-03: PTQ1 to PTQ3 are OPEN. They were put to the owner in
+> **Settling pass, 2026-12-03 (`v1-design.md` V68, §13.1a).** At about 09:25 EST the owner answered Q14
+> (PTQ1 to PTQ3): **the delay is to hold the chain's next item until the projector is completely online**,
+> taken as PTQ1 yes (the held message is the proxy `ON`; on the measured unit the first PJLink answer, 41 to
+> 43 s after the wake, is already an online projector: the picture is up 10 s before it and the input reads
+> right); he did not answer PTQ2 or PTQ3 separately, so their recommendations stand. **PTQ4 is answered**: the
+> menu reads Default Source HDMI 2, CEC off, HDMI Auto Detect off, no sleep timer, no fast boot, and he wants
+> discrete inputs. **PTQ5 does not arise**: no revert was seen (R = 0). The banner below is the state before
+> this pass.
+
+> **Status, 2026-12-03 (before the settling pass): PTQ1 to PTQ3 are OPEN. They were put to the owner in
 > chat, in plain words, and none is answered: he has typed nothing since.** In
 > `v1-design.md` they are folded into one question, **§13 Q14** (delay scope: (a)
 > what the delay holds, (b) whether Powered On waits too, (c) which "HDMI switch"
@@ -1240,11 +1304,11 @@ manual):
 
 | # | Status | Built meanwhile |
 | --- | --- | --- |
-| PTQ1 | **OPEN. Put to him in chat on 2026-12-03 (v1 Q14 (a), at 09:29 and 10:08 UTC); no reply** | `Power On Delay (s)` holds only the proxy `ON`, default 0. What ships is decided by **PTK1's three outcomes, in the table after V67 of `v1-design.md` (V39)**, written before the session; a PTK1 that was not run counts as outcome 3. **Outcome 1** (safe, and the hold moves the chain): `Power On Delay (s)` as built (row 18). **Outcome 2** (safe, but it moves nothing): the native `<power_delay>` and `<power_command_delay>` elements and no `Power On Delay (s)` if PTK2 shows they work for this device type (a display-only property beside a working native lever only confuses), else `Power On Delay (s)` documented as display-only in its tooltip and the manual's Sequencing paragraph (10.5). **Outcome 3** (an `OFF` skipped, the late `ON` breaks the room, or PTK1 not run): `Power On Delay (s)` is withheld (its XML row goes in the settling pull request; the hold code stays built, tested and dormant) and the **fallback `Powered On Delay (s)`** ships in row 18's place, delaying only the Powered On event, never the proxy `ON`: the owner's lever is then that property, not only a Delay line in programming. V39 decides the native element for `Input Switch Delay (s)` as well (PTK2 showing that Director spaces later commands after `ON` drops our property); the table above decides it for `Power On Delay (s)`. Properties can be added later (`EC` F4), so withholding costs no frame risk |
+| PTQ1 | **Answered 2026-12-03, about 09:25 EST (v1 Q14 (a): the delay holds the chain's next item until the projector is completely online; V68). Before it: put to him in chat at 09:29 and 10:08 UTC, no reply** | `Power On Delay (s)` holds only the proxy `ON`, default 0. What ships is decided by **PTK1's three outcomes, in the table after V67 of `v1-design.md` (V39)**, written before the session; a PTK1 that was not run counts as outcome 3. **Outcome 1** (safe, and the hold moves the chain): `Power On Delay (s)` as built (row 18). **Outcome 2** (safe, but it moves nothing): the native `<power_delay>` and `<power_command_delay>` elements and no `Power On Delay (s)` if PTK2 shows they work for this device type (a display-only property beside a working native lever only confuses), else `Power On Delay (s)` documented as display-only in its tooltip and the manual's Sequencing paragraph (10.5). **Outcome 3** (an `OFF` skipped, the late `ON` breaks the room, or PTK1 not run): `Power On Delay (s)` is withheld (its XML row goes in the settling pull request; the hold code stays built, tested and dormant) and the **fallback `Powered On Delay (s)`** ships in row 18's place, delaying only the Powered On event, never the proxy `ON`: the owner's lever is then that property, not only a Delay line in programming. V39 decides the native element for `Input Switch Delay (s)` as well (PTK2 showing that Director spaces later commands after `ON` drops our property); the table above decides it for `Power On Delay (s)`. Properties can be added later (`EC` F4), so withholding costs no frame risk |
 | PTQ2 | **OPEN. Put to him in chat on 2026-12-03 (v1 Q14 (b), at 09:29 and 10:08 UTC); no reply** | Powered On, `IS_ON` and the Power State word never wait (PT1, V38). If he wants Powered On to wait too (Q14 (b)), V39's fallback `Powered On Delay (s)` ships in every outcome beside whatever PTK1 allows (and in outcome 3 it ships anyway); the first install does not foreclose it, and an update can add it later (`EC` F4) |
 | PTQ3 | **OPEN. Put to him in chat on 2026-12-03 (v1 Q14 (c), at 09:29 and 10:08 UTC); no reply** | the projector's own input select is sequenced (`Input Switch Delay (s)` and the read-back loop); the receiver's output coming up is Control4 programming's, and the `Power-On Timing` row shows when the projector was ready, not when a picture arrived. If he meant the second, the driver itself measures nothing for it in release 1; the hardware session does, from the VM (PTH3, step C13b, and the owner's marks) |
-| PTQ4 | **OPEN. What it is set to was put to him in chat on 2026-12-03 (v1 Q16 (a), at 09:29 and 10:08 UTC); no reply**; changing it needs his hands | the fresh read and the loop work with any Default Source (PE13, PE14) |
-| PTQ5 | **OPEN, not yet asked** (v1 Q17; only if PTH2 shows reverts) | no switch back: `input_reverted` is reported and nothing is re-sent (V43) |
+| PTQ4 | **Answered 2026-12-03, about 09:25 EST (v1 Q16 (a), V68): Default Source is HDMI 2** (the menu read: CEC off, HDMI Auto Detect off, no sleep timer, no fast boot); at the first answer of the timed wakes (C8 to C10) the unit already reads `INPT=32` | the fresh read and the loop work with any Default Source (PE13, PE14) |
+| PTQ5 | **Does not arise** (v1 Q17; PTH2 showed no revert, R = 0, V68) | no switch back: `input_reverted` is reported and nothing is re-sent (V43) |
 
 The one-read stability check after a landing (3 s, observation only) and the
 fresh read at the start of the input step are decided here without asking, as

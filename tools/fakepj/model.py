@@ -87,6 +87,20 @@ process, `%2LKUP=<mac>`), unless notify is false (the outage happens, nothing is
 is off (no connectivity change at all: no network-up, no notification, no restart of the service). The address is a
 label (the socket bridge routes by it): the model starts at `host` (default 10.0.2.160) and answers at `hosts`.
 
+Settled by the hardware session of 2026-12-03 (docs/fake-projector-design.md PW14, PW15, PW6, §8.5; issue #30), the
+same names and behaviour as the Lua fake. The power key (the remote's, 4660's Power_Off) first raises a
+confirmation dialog while power_off.dialog (foreground `dialog`, `INPT ?` reads ERR3, every port still serves, a
+countdown of timing.to_standby.dialog_s), then the ports close ports_close_s after its end and the unit is silent
+done_s after it; an OK during it (Android's `enter`, 4660's U004; also `dpad_center` with power_off.ok_keys =
+enter_center) ends the countdown, the ports closing ok_ports_close_s after the OK (actions power:dialog_ok and
+power:dialog_timeout; phase steps dialog_end and dialog_ok). The dialog is modal: other keys, a source set or pick
+and the foreground changes do nothing under it, while volume and mute keys act. POWR 0 raises no dialog. A boot has
+more offsets: network_s (the card answers), notify_s (the PJLink service's notifications, later), listen_s and
+accept_s (PJLink), k01_after_s (4660 starts that much later than PJLink) and picture_s; a resume sends `%2POWR=1`
+as well as `%2LKUP=` while notify.powr_at_resume; `INPT ?`'s first answer already reads the Default Source because
+the picture comes before PJLink answers. IRES with no signal reads `null` (pjlink.ires_unavailable), and a wake
+works from `POWR 0`'s off (wol.from_off).
+
 Clocks (§7.3): seconds. ManualClock moves only by advance() (the tests', the scenarios', the Lua fake's);
 ScaledClock is wall time times the scale plus whatever advance() added (the servers').
 """
@@ -148,6 +162,10 @@ FIRMWARE_CLASS_1 = ("AVMT", "NAME", "INF1", "INF2", "INFO", "CLSS")  # 08 R2.2
 FIRMWARE_CLASS_2 = ("SVER", "IRES", "RRES", "RCNC", "SVOL")
 JAVA_INT_RE = re.compile(rb"[+-]?[0-9]+")
 VOLUME_STEP_ACTIONS = ("key:vol_up", "key:vol_down")  # the 4660 rows k01.ack_volume covers
+# PW15: the keys an Android dialog does not take (the window manager acts on them whatever is in front), and the
+# keys that confirm the power-off dialog per power_off.ok_keys (enter UNIT, 4660 U004; dpad_center ASSUMED).
+GLOBAL_KEYS = ("power", "key202", "mute", "vol_up", "vol_down")
+DIALOG_OK_KEYS = {"enter": ("enter",), "enter_center": ("enter", "dpad_center")}
 KEY_ROW_PREFIXES = ("key:", "source:", "foreground:")  # 08 R3.2: rows whose ACK precedes their effect
 
 
@@ -484,13 +502,16 @@ class Projector:
             factor = slow["factor"]
             notes.append("slow_boot x%s" % factor)
         hang = self._use_fault("boot_hang") is not None
-        network = timing["network_s"] * factor
-        accept, picture = timing["accept_s"] * factor, timing["picture_s"] * factor
-        points = [(network, 0, "network"), (timing["listen_s"] * factor, 1, "listen"), (accept, 2, "accept")]
-        points += [(picture, 3, "picture"), (max(accept, picture), 4, "done")]
-        if hang:  # §5 boot_hang: network_s is reached, listen_s never
+        network, notify = timing["network_s"] * factor, timing["notify_s"] * factor
+        listen, accept = timing["listen_s"] * factor, timing["accept_s"] * factor
+        picture = timing["picture_s"] * factor
+        k01_after = timing["k01_after_s"] * factor if self.switches["k01.enabled"] else 0.0  # PW6: 4660 starts later
+        points = [(network, 0, "network"), (notify, 1, "notify"), (listen, 2, "listen"), (accept, 3, "accept")]
+        points += [(listen + k01_after, 4, "k01_listen"), (accept + k01_after, 5, "k01_accept")]
+        points += [(picture, 6, "picture"), (max(accept + k01_after, picture), 7, "done")]
+        if hang:  # §5 boot_hang: network_s and notify_s are reached, listen_s never
             notes.append("boot_hang")
-            points = [p for p in points if p[2] == "network" or (p[2] == "picture" and p[0] <= network)]
+            points = [p for p in points if p[2] in ("network", "notify") or (p[2] == "picture" and p[0] <= network)]
         points.sort()
         action = self._act("power:resume" if kind == "resume" else "power:cold_boot", channel)
         self.power = "booting"
@@ -505,13 +526,39 @@ class Projector:
         self._record("transition", "%s boot%s" % (kind, (" (" + ", ".join(notes) + ")") if notes else ""))
         return action
 
-    def _start_shutdown(self, kind, then=None):
-        """PW2, PW3 (and the shutdowns of PW9, PW10): to_standby or to_off, from now."""
+    def _start_shutdown(self, kind, then=None, dialog=False):
+        """PW2, PW3 (and the shutdowns of PW9, PW10): to_standby or to_off, from now. With `dialog` (PW14, the
+        power key with power_off.dialog on) the confirmation dialog comes first: its countdown lasts dialog_s and
+        the ports close ports_close_s after it ends (or ok_ports_close_s after an OK, PW15)."""
         timing = self._timing()[kind]
-        points = sorted([(timing["ports_close_s"], 0, "ports_close"), (timing["done_s"], 1, "done")])
+        lead = float(timing["dialog_s"]) if dialog else 0.0
+        points = [(lead + timing["ports_close_s"], 1, "ports_close"), (lead + timing["done_s"], 2, "done")]
+        if dialog:
+            points.append((lead, 0, "dialog_end"))
         self.power = "shutting_down"
-        self._start_transition(kind, [(offset, name) for offset, _order, name in points], then)
-        self._record("transition", kind)
+        self._start_transition(kind, [(offset, name) for offset, _order, name in sorted(points)], then)
+        if dialog:
+            self._tr["dialog"] = True
+            self.foreground = "dialog"
+        self._record("transition", kind + (" (power-off dialog)" if dialog else ""))
+
+    def _dialog_up(self):
+        """PW14: the power-off dialog is on screen (its countdown has not ended and no OK has come)."""
+        return self._tr is not None and self._tr["kind"] == "to_standby" and bool(self._tr.get("dialog"))
+
+    def _dialog_ok(self, channel):
+        """PW15: an OK during the dialog ends the countdown: the ports close ok_ports_close_s from now."""
+        timing = self._timing()["to_standby"]
+        tr = self._tr
+        tr["dialog"] = False
+        offset = self._t - tr["since"]
+        tr["points"] = tr["points"][: tr["i"]] + [
+            (offset + timing["ok_ports_close_s"], "ports_close"),
+            (offset + timing["ok_done_s"], "done"),
+        ]
+        tr["step"] = "dialog_ok"
+        self._record("step", "OK on the power-off dialog")
+        return [self._act("power:dialog_ok", channel)]
 
     def _fire_point(self):
         tr = self._tr
@@ -523,7 +570,10 @@ class Projector:
         if kind in ("resume", "cold"):
             if name == "network":
                 self._record("step", "network up")
-                self._network_up(kind)
+                self._network_up(kind, notify=False)
+            elif name == "notify":  # PW6: the PJLink service's network-up notifications, later than the network
+                self._record("step", "PJLink service notifies")
+                self._network_notify(kind)
             elif name == "picture":
                 self._picture(kind)
             elif name == "done":
@@ -533,6 +583,11 @@ class Projector:
             else:
                 self._record("step", name)
         elif kind in ("to_standby", "to_off"):
+            if name == "dialog_end":  # PW14: the countdown ran out
+                tr["dialog"] = False
+                self._record("step", "power-off dialog: the countdown ended")
+                self._act("power:dialog_timeout", "model")
+                return
             if name != "done":
                 self._record("step", name)
                 return
@@ -540,6 +595,8 @@ class Projector:
             then = tr["then"]
             if kind == "to_standby":
                 self.power = "standby"
+                if self.foreground == "dialog":
+                    self.foreground = "livetv"
                 self._record("transition", "standby")
             elif then is None:
                 self.power = "off"
@@ -557,22 +614,31 @@ class Projector:
             self.power = "off"
             self._start_boot("cold", "model", sver=args["sver"], reset=args["reset"])
 
-    def _network_up(self, kind, address=None):
+    def _network_up(self, kind, address=None, notify=True):
         """PW6, PW11, 08 R2.4 and R3.4: the 4660 app re-arms Wake-on-LAN (ST3); a dead PJLink service is
-        re-created; the PJLink server (while switched on) notifies (PU5). `address` is the address event's record
-        when the link drop came from it: its notifications follow notify and udp.lkup_on_address_change."""
+        re-created; the PJLink server (while switched on) notifies (PU5), at once unless `notify` is false (a boot
+        notifies at its own, later point: notify_s). `address` is the address event's record when the link drop
+        came from it: its notifications follow notify and udp.lkup_on_address_change."""
         if self._rearms() and not self.wol_armed:
             self.wol_armed = True
             self._record("step", "Wake-on-LAN re-armed (ST3)")
         if self._pjlink_dead:
             self._new_process()
             self._record("step", "PJLink service re-created")
+        if notify:
+            self._network_notify(kind, address)
+
+    def _network_notify(self, kind, address=None):
+        """PU5: the network-up notifications. `%2POWR=1` once per process, but at every resume while
+        notify.powr_at_resume (UNIT, C12: a wake from standby sends both), then `%2LKUP=<mac>`."""
         if not self.settings["pjlink"] or (kind == "resume" and not self.switches["notify.at_resume"]):
             return
         if address is not None and not address["notify"]:
             self._record("step", "new address: no notification (notify false)")
             return
-        send_powr = not (self.switches["notify.powr_once_per_process"] and self._powr_sent)
+        send_powr = not (self.switches["notify.powr_once_per_process"] and self._powr_sent) or (
+            kind == "resume" and self.switches["notify.powr_at_resume"]
+        )
         send_lkup = self.switches["notify.lkup_each_network_up"] or not self._lkup_sent
         self._powr_sent = self._lkup_sent = True
         if send_powr:
@@ -592,7 +658,7 @@ class Projector:
         if kind == "cold" or self.switches["av.laser_after_resume"] == "on":
             self.laser = True
         self._record("step", "picture: %s on %s, laser %s" % (self.foreground, self.source, self.laser))
-        if self.source != before and self._reached("network"):  # AV8: the power-on source is a change
+        if self.source != before and self._reached("notify"):  # AV8: the power-on source is a change
             self._notify_input(self.source, "model")
 
     def _link_up(self):
@@ -622,6 +688,15 @@ class Projector:
             "udp": "serve" if self._pjlink_up() else "silent",  # PU1
         }
 
+    def _boot_port(self, enabled, listen, accept):
+        """A TCP server's port during a boot, once the network is up: refused until it listens, backlog until it
+        serves (a server that is switched off refuses throughout)."""
+        if not enabled:
+            return "refused"
+        if self._reached(accept):
+            return "serve"
+        return "backlog" if self._reached(listen) else "refused"
+
     def _ports(self):
         if self._link_down():
             return dict(SILENT)
@@ -631,15 +706,11 @@ class Projector:
         if power == "booting":
             if not self._reached("network"):
                 return dict(SILENT)
-            if self._reached("accept"):
-                return self._up_ports()
-            if self._reached("listen"):
-                return {
-                    "pjlink": "backlog" if self._pjlink_up() else "refused",
-                    "k01": "backlog" if self.switches["k01.enabled"] else "refused",
-                    "udp": "silent",
-                }
-            return {"pjlink": "refused", "k01": "refused", "udp": "silent"}
+            return {  # PW6: each server on its own offsets, the 4660 app's later than PJLink's
+                "pjlink": self._boot_port(self._pjlink_up(), "listen", "accept"),
+                "k01": self._boot_port(self.switches["k01.enabled"], "k01_listen", "k01_accept"),
+                "udp": "serve" if self._reached("accept") and self._pjlink_up() else "silent",  # PU1
+            }
         if power == "shutting_down":
             if self._reached("ports_close"):
                 return {"pjlink": "refused", "k01": "refused", "udp": "silent"}
@@ -705,6 +776,9 @@ class Projector:
         return [self._act("mute:on" if muted else "mute:off", channel)]
 
     def _set_foreground(self, value, channel):
+        if self.foreground == "dialog":  # PW15: the power-off dialog is modal
+            self._record("ignored", "foreground %s with the power-off dialog up (PW15)" % value)
+            return []
         self.foreground = value
         return [self._act("foreground:" + value, channel)]
 
@@ -723,6 +797,9 @@ class Projector:
     def _select_source(self, source, channel, network):
         """AV1, AV2, AV3, AV8 and PU5: select one of the four sources."""
         before_source, before_front = self.source, self.foreground
+        if before_front == "dialog":  # PW15: a source set or pick meets the modal dialog, whichever the channel
+            self._record("ignored", "source %s with the power-off dialog up (PW15)" % source)
+            return []
         if before_front != "livetv" and network and self.switches["input.from_android"] == "ignored":
             self._record("ignored", "source %s with %s in front (input.from_android)" % (source, before_front))
             return []
@@ -757,10 +834,14 @@ class Projector:
         if len(self.keys) > HISTORY_MAX:
             del self.keys[: len(self.keys) - HISTORY_MAX]
         actions = [] if key == "power" else [self._act("key:" + key, channel)]
+        if self._dialog_up() and key not in GLOBAL_KEYS:  # PW15: the dialog takes the keys, OK confirms it
+            if key in DIALOG_OK_KEYS[self.switches["power_off.ok_keys"]]:
+                actions += self._dialog_ok(channel)
+            return actions
         if key == "power" or (key == "key202" and self.switches["k01.key202"] != "none"):
             if self.power == "on":  # PW2, 08 R1.4 (K8: key 202 as the power key when k01.key202 says so)
                 actions.append(self._act("power:standby_key", channel))
-                self._start_shutdown("to_standby")
+                self._start_shutdown("to_standby", dialog=self.switches["power_off.dialog"])  # PW14
         elif key == "back":
             if self.foreground in ("home", "settings", "app"):
                 actions += self._return_to_livetv(channel)
@@ -1161,7 +1242,7 @@ class Projector:
             raise ValueError("unknown key %r (one of %s)" % (name, ", ".join(list(REMOTE_KEYS) + list(PICKS))))
         self.sync()
         mark = self._seq
-        if self.power == "on":
+        if self.power == "on" or (self._dialog_up() and name not in ("power",)):
             if name in PICKS:
                 self._select_source(PICKS[name], "remote", network=False)
             else:
@@ -1441,7 +1522,7 @@ class Projector:
             self._link_cause = None
             self._outbox = []
         self.power = power
-        if self.foreground == "boot":
+        if self.foreground in ("boot", "dialog"):
             self.foreground = "livetv"
 
     def load_profile(self, profile, overrides=None):

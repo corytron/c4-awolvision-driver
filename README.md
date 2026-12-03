@@ -13,10 +13,11 @@
 > **Not ready for use: there is no release yet, so do not install anything
 > from this repository.** The project was set up on 2026-12-02. The research
 > on how the projector is controlled and the design contract for version 1
-> are done, and the driver is written and passes its tests against an
-> imitation of the projector; the hardware and Composer tests that settle
-> what the imitation could not are not run, and no build of this driver has
-> controlled a real projector. This page says what the driver is meant to
+> are done, the driver is written and passes its tests against an
+> imitation of the projector, and a hardware session on 2026-12-03 measured
+> the real projector (how long it takes to wake, how it turns off, what its
+> control ports answer); the Composer tests of the driver on a controller are
+> not run, and no build of this driver has controlled a real projector. This page says what the driver is meant to
 > do; [`docs/status.md`](docs/status.md) says where it stands.
 
 A Control4 DriverWorks driver for the AWOL Vision LTV-3500 Pro
@@ -41,11 +42,12 @@ It is meant to replace AWOL's own Control4 driver for the projector.
 The projector in the author's house runs on AWOL's own Control4 driver,
 and that driver rarely does what it is asked the first time: a command,
 power on and off included, often lands only on the second press, with no
-pattern to it. The research behind this project found a likely cause. The
-projector's PJLink server answers one command per connection and serves one
-client at a time, while AWOL's driver keeps a connection to it open; on the
-author's projector, a new connection waited 9 to 30 seconds for the
-projector's greeting. On the firmware studied, PJLink's own power-on command
+pattern to it. The cause was found in the research and confirmed on the
+author's projector on 2026-12-03. The projector's PJLink server answers one
+command per connection and serves one client at a time, while AWOL's driver
+keeps a connection to it open: with AWOL's driver armed, a new connection
+waited 13.0 and 27.5 seconds for the projector's greeting, and with its
+address cleared the greeting came in a hundredth of a second. On the firmware studied, PJLink's own power-on command
 does nothing and its power query always answers "on", so Wake-on-LAN is the
 only way to switch the projector on over the network. This project's goal is
 a driver whose every command lands the first time, every time, and which
@@ -55,18 +57,22 @@ knows whether it did.
 
 | Driver | Package | What it is in Control4 |
 | --- | --- | --- |
-| **AWOL Vision LTV-3500 Pro** | `awol_projector.c4z` | The projector as a Control4 display: built against a fake projector, not yet installed anywhere. It uses the `tv` proxy unless a Composer check shows the `projector` proxy is better; the choice is made once, before the first install, and can never change. |
+| **AWOL Vision LTV-3500 Pro** | `awol_projector.c4z` | The projector as a Control4 display: built against a fake projector and set to the timings measured on a real one, not yet installed anywhere. It uses the `tv` proxy unless a Composer check shows the `projector` proxy is better; the choice is made once, before the first install, and can never change. |
 
 ### What it is meant to do (v1)
 
 The details, and every name below, are in the v1 design contract
-([`docs/v1-design.md`](docs/v1-design.md)); some of it waits for hardware
+([`docs/v1-design.md`](docs/v1-design.md)); some of it waits for Composer
 checks, and until they have run this is what the driver is built to do, not
-what it has been seen to do.
+what it has been seen to do in a room.
 
-- **Power that lands.** On by Wake-on-LAN, then waiting until the
-  projector's control port answers, then the input; off by the projector's
-  standby, from which Wake-on-LAN can wake it again. While the projector
+- **Power that lands.** On by Wake-on-LAN, then waiting until a control
+  port of the projector answers (PJLink did, 41 to 43 seconds after the packet
+  on the test projector, so a power-on lands in about 45 to 50 seconds), then
+  the input; off by the projector's standby, confirmed with one press of OK
+  on its power-off dialog so that the projector is off about 6 seconds after
+  the command (Control4 is told after about 20 seconds, once it has stopped
+  answering), from which Wake-on-LAN can wake it again. While the projector
   starts or shuts down, Control4 shows it, and commands sent meanwhile wait
   or are refused with a reason.
 - **One command at a time, each confirmed.** Every command waits for the
@@ -101,7 +107,8 @@ Control4's to orchestrate, and nothing relies on HDMI CEC.
 
 ## Status and compatibility
 
-The driver does not run on a controller or a projector yet.
+The driver does not run on a controller or a projector yet (the hardware
+session of 2026-12-03 measured the projector from a script, not the driver).
 [`docs/status.md`](docs/status.md) is the one-page current state: what the house runs (today AWOL's own driver),
 what this repository has built, and what is open. Every open item is an
 [issue](https://github.com/corytron/c4-awolvision-driver/issues); what each
@@ -205,7 +212,7 @@ Not yet: there is no release. When there is, the driver's **Documentation**
 tab in Composer
 ([`src/awol_projector/www/documentation.html`](src/awol_projector/www/documentation.html))
 is the owner's manual. It is written and carries `PENDING` markers for what
-the hardware checks have not settled; it says that builds before 1.0 are
+the Composer checks have not settled; it says that builds before 1.0 are
 tests. A few rules already hold, as they do for the author's other drivers:
 
 - Install and update through **Driver > Add or Update Driver or Agent...**.
@@ -328,7 +335,8 @@ tools/               build.sh; check.sh (every check, as CI runs it) and setup-c
                      record, the brief) and serve_install.py; changelog.py; check_links.py and
                      check_doc_tabs.py; the dev loop (devserver.py, devctl.py); the fake
                      projector (fakepj.py), the hardware session's checks (hwcheck.py) and the
-                     Composer probe drivers (probes/); make_icons.py (the device icon); the GitHub
+                     Composer probe drivers (probes/); make_icons.py (the device icon's checker) and
+                     icons/render_device.py (its renderer, run by hand); the GitHub
                      tooling (labels_sync.py, code_scanning_issue.py, gh-discussion.py); the unit
                      tests of the Python tools in tests/; the Windows session's Composer
                      automation (composer/)

@@ -47,7 +47,7 @@ The section numbers are cited by the workflows and tools, so they stay.
 | `ruff.toml`, `.gitleaks.toml`, `.github/actionlint.yaml` | Python lint settings, the private-data scan, linter settings |
 
 Conventions: Python 3.12, standard library only (`tools/` has no
-dependencies; `deploy/house.yaml` is the flat `key: value` subset of section
+dependencies, but for the icon renderer under `tools/icons/`, run by hand and never by CI, which needs numpy; `deploy/house.yaml` is the flat `key: value` subset of section
 6, parsed with a few lines, no YAML library), `ruff` clean under `ruff.toml`
 (line length 120, rules E F W I B), unit tests with `unittest` under
 `tools/tests/`; shell scripts bash with `set -euo pipefail` and shellcheck

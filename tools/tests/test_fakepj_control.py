@@ -159,7 +159,7 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(self.fake.get("/state", path="power"), {"path": "power", "value": "on"})
         self.assertEqual(self.fake.get("/state", path="ports.pjlink")["value"], "serve")
         self.assertEqual(self.fake.get("/state", path="settings.pjlink")["value"], True)
-        self.assertEqual(self.fake.get("/state", path="switches.wol.from_off")["value"], False)
+        self.assertEqual(self.fake.get("/state", path="switches.wol.from_off")["value"], True)  # UNIT, 2026-12-03
         self.assertEqual(self.fake.get("/state", path="faults")["value"], [])
         self.assertIn("no such path", self.refuse("GET", "/state", query={"path": "nowhere.at.all"}))
         self.assertIn("no projector", self.refuse("GET", "/state", query={"pj": "pj9"}))

@@ -145,11 +145,11 @@ FRESH_S = 3.0  # FRESH_READ_MS: an answer this recent before a toggle
 INPUT_SETTLE_S = 2.0  # INPUT_SETTLE_MS
 INPUT_TRIES = 3  # INPUT_TRIES
 INPUT_WINDOW_S = 30.0  # INPUT_WINDOW_MS
-BOOT_SETTLE_S = 5.0  # BOOT_SETTLE_MS
+BOOT_SETTLE_S = 1.0  # BOOT_SETTLE_MS (measured 2026-12-03: a set sent at the first answer lands)
 WOL_BURST = 3  # WOL_BURST
 WOL_BURST_GAP_S = 0.5  # WOL_BURST_GAP_MS
 WOL_REPEAT_S = 2.0  # WOL_REPEAT_MS
-WAKE_WINDOW_S = 180.0  # WAKE_WINDOW_MS
+WAKE_WINDOW_S = 120.0  # WAKE_WINDOW_MS (measured 2026-12-03: PJLink at 41 to 43 s)
 POLL_TRANSITION_S = 2.0  # POLL_TRANSITION_MS
 CONFIRM_SILENCE_S = 5.0  # CONFIRM_SILENCE_MS
 OFF_MIN_HOLD_S = 5.0  # OFF_MIN_HOLD_MS
@@ -170,7 +170,7 @@ MAX_SCALE = 1000.0
 # compares them with config.lua; the analysis that sets the constants stays offline, so the four the tool does not
 # itself read are the ones power-timing §7.4's rules compare the figures with), and the hardware session's own
 # (names at P14's choice).
-INPUT_AFTER_READY_S = 1.0  # INPUT_AFTER_READY_MS
+INPUT_AFTER_READY_S = 0.0  # INPUT_AFTER_READY_MS (measured 2026-12-03)
 INPUT_RETRY_GAP_S = 5.0  # INPUT_RETRY_GAP_MS
 INPUT_TRIES_ON = 12  # INPUT_TRIES_ON
 INPUT_WINDOW_ON_S = 60.0  # INPUT_WINDOW_ON_MS, from the first set

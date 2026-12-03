@@ -347,10 +347,18 @@ check("one OFF sends the off once and lands on confirmed silence (AC2, AC4, AC7)
 		w:send("OFF")
 		local text = w:outcome(from, "Off", OFF_WINDOW)
 		w:run(function() return false end, SETTLE)
-		expect(text:find(HHMM .. "Off: landed in %d+ s$"), "Last Action ", text)
+		-- the standby is followed by the OK of the projector's own power-off dialog (the settling contract of
+		-- 2026-12-03, power_confirm.lua): one enter key on 4660, named in the record; the shutdown has no dialog
+		local confirmed = config.OFF_CONFIRM_OK and config.POWER_OFF_PATH ~= "shutdown"
+		local ok_word = confirmed and " %(OK pressed on the projector's power%-off screen%)" or ""
+		local want_text = HHMM .. "Off: landed in %d+ s" .. ok_word .. "$"
+		expect(text:find(want_text), "Last Action ", text)
 		local offs = w:count({ kind = "rx", server = "k01", frame = "power_off", since = seq })
 			+ w:count({ kind = "rx", server = "pjlink", cmd = "POWR 0", since = seq })
 		expect(offs == 1, offs, " off lines")
+		local oks = w:count({ kind = "rx", server = "k01", frame = "key_enter", since = seq })
+		expect(oks == (confirmed and 1 or 0), oks, " OK frames")
+		expect(w:count({ kind = "rx", server = "pjlink", cmd = "RCNC 4", since = seq }) == 0, "the OK on PJLink")
 		local want = config.POWER_OFF_PATH == "shutdown" and "off" or "standby"
 		expect(w:state("power") == want, "power ", tostring(w:state("power")))
 		expect(#w:notified(said, "OFF") == 1, "proxy OFF ", #w:notified(said, "OFF"))
@@ -414,7 +422,9 @@ check("a wake with a late TV app and lost sets lands by repeats, each after a di
 		w:settle("On")
 		w.T:control("key", { key = "power" })
 		w:settle("Off", 300000)
-		w.T:control("set", { path = "timing.resume.picture_s", value = 25 })   -- the TV app is late
+		-- the TV app is late: 25 s after the first port the driver sees, which is 4660's (the wake looks at 4660
+		-- alone), accept_s 42 + k01_after_s 16 into the fake's wake
+		w.T:control("set", { path = "timing.resume.picture_s", value = 58 + 25 })
 		w.T:control("set", { path = "switches.input.from_android", value = "ignored" })   -- a set meets only Android
 		local seq, from = w:mark("press"), #w.actions
 		w:send("ON")

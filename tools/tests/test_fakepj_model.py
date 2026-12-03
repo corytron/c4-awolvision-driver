@@ -28,6 +28,14 @@ PASSWORD = "TEST-PASSWORD-NOT-REAL"
 WRONG = PASSWORD + "-WRONG"
 NOTIFY = {"settings.notify_ip": CONTROLLER}
 MALFORMED = "pjlink.malformed_with_password"  # the switch, apart from its values (the secrets scan)
+# The first design's round timeline with no dialog, for the `fixed` profile (a profile `round_timing` is based on
+# ltv3500pro): the tests of rules that only need a short power change.
+ROUND = {
+    "switches.power_off.dialog": False, "timing.to_standby.ports_close_s": 0.5, "timing.to_standby.done_s": 2,
+    "timing.resume.network_s": 3, "timing.resume.notify_s": 3, "timing.resume.listen_s": 4,
+    "timing.resume.accept_s": 4, "timing.resume.k01_after_s": 0, "timing.resume.picture_s": 5,
+}  # fmt: skip
+POWR1 = b"%2POWR=1\r"
 SERVE = {"pjlink": "serve", "k01": "serve", "udp": "serve"}
 SILENT = {"pjlink": "silent", "k01": "silent", "udp": "silent"}
 REFUSED = {"pjlink": "refused", "k01": "refused", "udp": "silent"}
@@ -43,12 +51,12 @@ class Conn:
     """A stand-in for the server's per-connection object."""
 
 
-def make(profile="ltv3500pro", start=None, **overrides):
+def make(profile="round_timing", start=None, **overrides):
     clock = model.ManualClock()
     return model.Projector(profile, clock, start=start, overrides=overrides or None), clock
 
 
-def make_set(overrides, profile="ltv3500pro", start=None):
+def make_set(overrides, profile="round_timing", start=None):
     clock = model.ManualClock()
     return model.Projector(profile, clock, start=start, overrides=overrides), clock
 
@@ -125,7 +133,7 @@ class ClockTests(unittest.TestCase):
 
     def test_a_scaled_clock_drives_the_timeline(self):
         wall = [0.0]
-        p = model.Projector("ltv3500pro", model.ScaledClock(10, monotonic=lambda: wall[0]))
+        p = model.Projector("round_timing", model.ScaledClock(10, monotonic=lambda: wall[0]))
         p.key("power")
         wall[0] = 0.25
         self.assertEqual(p.state()["power"], "standby")
@@ -158,7 +166,7 @@ class StateTests(unittest.TestCase):
         self.assertEqual((state["muted_key"], state["muted_avmt"]), (False, False))
         self.assertEqual((state["host"], state["hosts"]), ("10.0.2.160", ["10.0.2.160"]))  # ID4
         self.assertEqual(state["signal"]["hdmi1"], "3840 2160")
-        self.assertEqual(state["profile"], "ltv3500pro")
+        self.assertEqual(state["profile"], "round_timing")
         self.assertEqual(state["switches"]["k01.wildcard"], "prefix")
         self.assertEqual(state["identity"]["mac"], MAC)
         self.assertEqual(state["keys"], [])
@@ -171,7 +179,7 @@ class StateTests(unittest.TestCase):
         p, _ = make()
         self.assertEqual(p.get("ports.k01"), "serve")
         self.assertIs(p.get("settings.pjlink"), True)
-        self.assertIs(p.get("switches.wol.from_off"), False)
+        self.assertIs(p.get("switches.wol.from_off"), True)  # UNIT, 2026-12-03
         p.key("up")
         self.assertEqual(p.get("keys.0"), {"key": "up", "channel": "remote"})
         self.assertEqual(p.get("keys.0.channel"), "remote")
@@ -311,7 +319,7 @@ class PowerTests(unittest.TestCase):
         self.assertEqual((p.power, p.foreground, p.ports()), ("booting", "boot", SILENT))
         advance(p, 3)
         self.assertEqual(p.ports(), REFUSED)
-        self.assertEqual(p.state()["phase"], {"kind": "resume", "step": "network", "since_s": 0.0, "next_s": 4.0})
+        self.assertEqual(p.state()["phase"], {"kind": "resume", "step": "notify", "since_s": 0.0, "next_s": 4.0})
         advance(p, 1)
         self.assertEqual(p.ports(), BACKLOG)
         advance(p, 0.5)
@@ -338,8 +346,10 @@ class PowerTests(unittest.TestCase):
         self.assertEqual((p.power, p.ports()), ("on", SERVE))
 
     def test_pw5_a_magic_packet_from_off(self):
-        p, _ = make(start="off")
+        p, _ = make_set({"switches.wol.from_off": False}, start="off")
         self.assertEqual(p.wol_in(magic()), ("ignored", "not from off"))
+        p, _ = make(start="off")  # the default since 2026-12-03 (UNIT, C10)
+        self.assertEqual(p.wol_in(magic()), ("woke", None))
         p, _ = make_set({"switches.wol.from_off": True}, start="off")
         self.assertEqual(p.wol_in(magic()), ("woke", None))
         self.assertEqual(p.actions[-1], "power:cold_boot")
@@ -738,11 +748,11 @@ class PjlinkTests(unittest.TestCase):
     def test_ires_without_a_signal_or_with_android_in_front(self):
         p, _ = make()
         line(p, "%1INPT 32")
-        self.assertEqual(reply(p, "%2IRES ?"), b"%2IRES=ERR3\r")
+        self.assertEqual(reply(p, "%2IRES ?"), b"%2IRES=null\r")  # UNIT, C4: null on a screen with no signal
         p.event("signal", source="hdmi2", timing="1920 1080")
         self.assertEqual(reply(p, "%2IRES ?"), b"%2IRES=1920 1080\r")
         p.set("foreground", "home")
-        self.assertEqual(reply(p, "%2IRES ?"), b"%2IRES=ERR3\r")
+        self.assertEqual(reply(p, "%2IRES ?"), b"%2IRES=null\r")
         p, _ = make_set({"switches.pjlink.ires_unavailable": "-"})
         p.set("signal.hdmi1", "")
         self.assertEqual(reply(p, "%2IRES ?"), b"%2IRES=-\r")
@@ -1039,7 +1049,7 @@ class FixedTests(unittest.TestCase):
         self.assertEqual(reply(p, "%1AVMT ?"), b"%1AVMT=30\r")
 
     def test_powr_query_follows_the_state(self):
-        p, clock = make(profile="fixed")
+        p, clock = make_set(ROUND, profile="fixed")
         self.assertEqual(reply(p, "%1POWR ?"), b"%1POWR=1\r")
         p.key("power")
         self.assertEqual(reply(p, "%1POWR ?"), b"%1POWR=2\r")  # shutting down, the port still serving
@@ -1313,11 +1323,17 @@ class NotifyTests(unittest.TestCase):
         self.assertEqual(p.take_outbox(), [])
 
     def test_resume_both_values_of_at_resume_and_the_process(self):
-        p, _ = make_set(NOTIFY)
+        once = {"switches.notify.powr_at_resume": False}
+        p, _ = make_set(dict(NOTIFY, **once))
         to_standby(p)
         p.wol_in(magic())
         advance(p, 5)
         self.assertEqual(payloads(p), [self.LKUP])  # 08 R2.4: POWR=1 once a process
+        p, _ = make_set(NOTIFY)  # the default: UNIT, C12, a wake from standby sends both
+        to_standby(p)
+        p.wol_in(magic())
+        advance(p, 5)
+        self.assertEqual(payloads(p), [POWR1, self.LKUP])
         p, _ = make_set(dict(NOTIFY, **{"switches.notify.powr_once_per_process": False}))
         to_standby(p)
         p.wol_in(magic())
@@ -1328,7 +1344,7 @@ class NotifyTests(unittest.TestCase):
         p.wol_in(magic())
         advance(p, 5)
         self.assertEqual(payloads(p), [])
-        p, _ = make_set(dict(NOTIFY, **{"switches.notify.lkup_each_network_up": False}))
+        p, _ = make_set(dict(NOTIFY, **once, **{"switches.notify.lkup_each_network_up": False}))
         to_standby(p)
         p.wol_in(magic())
         advance(p, 5)
@@ -1338,7 +1354,7 @@ class NotifyTests(unittest.TestCase):
         p, _ = make_set(dict(NOTIFY, **{"settings.default_source": "hdmi2"}), start="standby")
         p.key("power")
         advance(p, 6)
-        self.assertEqual(payloads(p), [self.LKUP, b"%2INPT=32\r"])
+        self.assertEqual(payloads(p), [POWR1, self.LKUP, b"%2INPT=32\r"])
         p, _ = make_set(dict(NOTIFY, **{"settings.default_source": "hdmi2"}), start="off")
         p.key("power")
         advance(p, 45)
@@ -1346,7 +1362,7 @@ class NotifyTests(unittest.TestCase):
         p, _ = make_set(dict(NOTIFY, **{"settings.default_source": "hdmi1"}), start="standby")
         p.key("power")
         advance(p, 6)
-        self.assertEqual(payloads(p), [self.LKUP])  # the same source: no change
+        self.assertEqual(payloads(p), [POWR1, self.LKUP])  # the same source: no change
 
     def test_the_mac_case(self):
         p, _ = make_set(dict(NOTIFY, **{"switches.udp.mac_case": "lower"}), start="off")
@@ -1509,7 +1525,7 @@ class AvTests(unittest.TestCase):
     def test_av7_signal(self):
         p, _ = make()
         p.event("signal", source="hdmi1", timing="")
-        self.assertEqual(reply(p, "%2IRES ?"), b"%2IRES=ERR3\r")
+        self.assertEqual(reply(p, "%2IRES ?"), b"%2IRES=null\r")
         p.event("signal", source="hdmi1", timing="1920 1080 60")
         self.assertEqual(reply(p, "%2IRES ?"), b"%2IRES=1920 1080 60\r")
         with self.assertRaises(ValueError):
@@ -1880,7 +1896,7 @@ class AddressEventTests(unittest.TestCase):
         self.assertEqual(p.host, self.NEW)
         p.wol_in(magic())
         advance(p, 5)
-        self.assertEqual(payloads(p), [self.LKUP])
+        self.assertEqual(payloads(p), [POWR1, self.LKUP])  # a wake from standby sends both (UNIT, C12)
 
     def test_a_dual_homed_unit_answers_at_two_addresses_and_the_move_replaces_one(self):
         clock = model.ManualClock()
@@ -1924,6 +1940,290 @@ class AddressEventTests(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 p.event("address", **args)
         self.assertEqual(p.host, "10.0.2.160")
+
+
+class SettledHardwareTests(unittest.TestCase):
+    """The settling PR of 2026-12-03 (#30, docs/fake-projector-design.md PW14, PW15, PW6, §8.5): the measured
+    timeline of `ltv3500pro` on a ManualClock, where the other tests use `round_timing`'s."""
+
+    LKUP = ("%2LKUP=" + MAC_UPPER + "\r").encode()
+    ENTER = "k01sU004\r"
+    POWER_OFF = "k01s`000\r"
+
+    def at(self, p, seconds):
+        """Move the clock to `seconds` since the run started (the clock starts at 0)."""
+        advance(p, seconds - p.state()["clock_s"])
+
+    def test_the_measured_numbers(self):
+        timing = profiles.resolve("ltv3500pro")["timing"]
+        for kind in ("resume", "cold"):  # nine wakes: ping 18 s, notifications 25.6 s, picture 31 s, PJLink 42 s
+            self.assertEqual(
+                timing[kind],
+                {"network_s": 18, "notify_s": 25.6, "listen_s": 42, "accept_s": 42, "k01_after_s": 16, "picture_s": 31},
+            )
+        self.assertEqual(
+            timing["to_standby"],
+            {"dialog_s": 20, "ports_close_s": 3, "done_s": 8, "ok_ports_close_s": 4, "ok_done_s": 9},
+        )
+        self.assertEqual(timing["to_off"], {"ports_close_s": 0.3, "done_s": 5.3})
+        switches = profiles.resolve("ltv3500pro")["switches"]
+        self.assertEqual(
+            (switches["power_off.dialog"], switches["power_off.ok_keys"], switches["notify.powr_at_resume"]),
+            (True, "enter_center", True),
+        )
+        self.assertIs(switches["wol.from_off"], True)
+        self.assertEqual(switches["pjlink.ires_unavailable"], "null")
+
+    def test_pw14_power_off_raises_the_dialog_and_the_countdown_ends_the_unit(self):
+        p, _ = make("ltv3500pro")
+        result = chunk(p, self.POWER_OFF)
+        self.assertEqual(
+            (result.reply, result.order, result.actions), (b"k01y\r", "reply_first", ["power:standby_key"])
+        )
+        state = p.state()
+        self.assertEqual((state["power"], state["foreground"], state["ports"]), ("shutting_down", "dialog", SERVE))
+        self.assertEqual(state["phase"], {"kind": "to_standby", "step": "start", "since_s": 0.0, "next_s": 20.0})
+        self.assertEqual(reply(p, "%1INPT ?"), b"%1INPT=ERR3\r")  # the dialog is an Android screen
+        self.assertEqual(reply(p, "%2IRES ?"), b"%2IRES=null\r")
+        self.at(p, 19.9)
+        self.assertEqual((p.state()["phase"]["step"], p.ports()), ("start", SERVE))
+        self.at(p, 20)
+        self.assertEqual(p.state()["phase"]["step"], "dialog_end")
+        self.assertEqual(p.actions[-1], "power:dialog_timeout")
+        self.assertEqual((p.foreground, p.ports()), ("dialog", SERVE))
+        self.at(p, 22.9)
+        self.assertEqual(p.ports(), SERVE)
+        self.at(p, 23)  # 23 s after the key (UNIT, C9)
+        self.assertEqual(p.ports(), REFUSED)
+        self.at(p, 27.9)
+        self.assertEqual((p.power, p.ports()), ("shutting_down", REFUSED))  # about 5 s of refusal
+        self.at(p, 28)
+        self.assertEqual((p.power, p.ports(), p.foreground), ("standby", SILENT, "livetv"))
+        self.assertEqual(p.actions.count("power:dialog_ok"), 0)
+
+    def test_pw15_an_ok_1_5_s_after_the_key_closes_the_ports_at_5_5_s(self):
+        p, _ = make("ltv3500pro")
+        chunk(p, self.POWER_OFF)
+        self.at(p, 1.5)
+        result = chunk(p, self.ENTER)
+        self.assertEqual((result.reply, result.actions), (b"k01y\r", ["key:enter", "power:dialog_ok"]))
+        self.assertEqual(p.state()["phase"], {"kind": "to_standby", "step": "dialog_ok", "since_s": 0.0, "next_s": 5.5})
+        self.at(p, 5.4)
+        self.assertEqual(p.ports(), SERVE)
+        self.at(p, 5.5)  # UNIT, C9: 5.6 s after the key
+        self.assertEqual(p.ports(), REFUSED)
+        self.at(p, 10.4)
+        self.assertEqual(p.power, "shutting_down")
+        self.at(p, 10.5)
+        self.assertEqual((p.power, p.ports()), ("standby", SILENT))
+        self.at(p, 40)
+        self.assertEqual(p.actions.count("power:dialog_timeout"), 0)  # the countdown never ended
+        self.assertEqual(p.actions.count("power:dialog_ok"), 1)
+
+    def test_pw15_the_ok_keys_switch(self):
+        for ok_keys, confirms in (("enter", ["enter"]), ("enter_center", ["enter", "dpad_center"])):
+            for key in ("enter", "dpad_center"):
+                with self.subTest(ok_keys=ok_keys, key=key):
+                    p, _ = make_set({"switches.power_off.ok_keys": ok_keys}, profile="ltv3500pro")
+                    p.key("power")
+                    self.assertEqual(p.state()["foreground"], "dialog")
+                    if key == "enter":
+                        chunk(p, self.ENTER)
+                    else:
+                        reply(p, "%2RCNC 4")  # PJLink's OK: Android's dpad_center
+                    self.assertEqual(p.state()["phase"]["step"], "dialog_ok" if key in confirms else "start")
+
+    def test_pw15_the_remote_ok_is_dpad_center(self):
+        p, _ = make("ltv3500pro")
+        p.key("power")
+        self.assertEqual(p.key("ok"), ["key:dpad_center", "power:dialog_ok"])
+        self.assertEqual(p.state()["phase"]["step"], "dialog_ok")
+
+    def test_pw15_the_dialog_is_modal(self):
+        p, _ = make("ltv3500pro")
+        p.key("power")
+        before = p.actions.count("power:standby_key")
+        self.assertEqual(p.key("home"), ["key:home"])
+        self.assertEqual(p.key("settings"), ["key:settings"])
+        self.assertEqual(p.key("back"), ["key:back"])
+        self.assertEqual(p.foreground, "dialog")
+        p.key("pick_hdmi2")
+        self.assertEqual((p.source, p.foreground), ("hdmi1", "dialog"))
+        self.assertEqual(reply(p, "%1INPT 32"), b"%1INPT=OK\r")  # the reply goes out, the set meets the dialog
+        self.assertEqual((p.source, p.foreground), ("hdmi1", "dialog"))
+        self.assertEqual(chunk(p, "k01sB024\r").reply, b"k01y\r")
+        self.assertEqual(chunk(p, "k01sB00A\r").reply, b"k01y\r")
+        self.assertEqual((p.source, p.foreground), ("hdmi1", "dialog"))
+        self.assertEqual(reply(p, "%2RCNC 8"), b"%2RCNC=OK\r\r")  # home
+        self.assertEqual(p.foreground, "dialog")
+        p.key("vol_up")  # the window manager takes the volume and mute keys
+        p.key("mute")
+        self.assertEqual((p.volume, p.muted), (21, True))
+        self.assertEqual(p.wol_in(magic()), ("ignored", "in a transition"))
+        self.assertEqual(reply(p, "%1POWR 0"), b"%1POWR=OK\r")
+        self.assertEqual(p.actions.count("power:shutdown"), 0)
+        p.key("power")
+        self.assertEqual(p.actions.count("power:standby_key"), before)
+        self.assertEqual(p.state()["phase"]["step"], "start")
+        self.assertEqual(p.state()["keys"][-1]["key"], "mute")  # PW7: a power key in a transition is dropped
+
+    def test_pw15_an_ok_outside_the_dialog_is_the_enter_key(self):
+        p, _ = make("ltv3500pro")
+        self.assertEqual(chunk(p, self.ENTER).actions, ["key:enter"])
+        self.assertEqual((p.power, p.state()["phase"]), ("on", None))
+        chunk(p, self.POWER_OFF)
+        self.at(p, 20.5)
+        self.assertEqual(p.state()["phase"]["step"], "dialog_end")
+        self.assertEqual(chunk(p, self.ENTER).actions, ["key:enter"])  # the countdown ended: nothing to confirm
+        self.assertEqual(p.state()["phase"]["step"], "dialog_end")
+        self.at(p, 23)
+        self.assertEqual(p.ports(), REFUSED)  # the countdown's own timing stands
+
+    def test_pw14_no_dialog_when_the_switch_is_off(self):
+        p, _ = make_set({"switches.power_off.dialog": False}, profile="ltv3500pro")
+        chunk(p, self.POWER_OFF)
+        self.assertEqual((p.foreground, p.state()["phase"]["step"]), ("livetv", "start"))
+        self.assertEqual(reply(p, "%1INPT ?"), b"%1INPT=31\r")
+        self.assertEqual(chunk(p, self.ENTER).actions, ["key:enter"])
+        self.at(p, 2.9)
+        self.assertEqual(p.ports(), SERVE)
+        self.at(p, 3)
+        self.assertEqual(p.ports(), REFUSED)
+        self.at(p, 8)
+        self.assertEqual((p.power, p.ports()), ("standby", SILENT))
+        self.assertEqual((p.actions.count("power:dialog_ok"), p.actions.count("power:dialog_timeout")), (0, 0))
+
+    def test_the_remote_power_key_raises_the_dialog_too_and_key_202_when_it_acts_as_power(self):
+        p, _ = make("ltv3500pro")
+        self.assertEqual(p.key("power"), ["power:standby_key"])
+        self.assertEqual(p.foreground, "dialog")
+        p, _ = make_set({"switches.k01.key202": "standby"}, profile="ltv3500pro")
+        chunk(p, "k01sA000\r")
+        self.assertEqual((p.foreground, p.state()["phase"]["kind"]), ("dialog", "to_standby"))
+
+    def test_pw3_power_off_by_powr_0_has_no_dialog_and_wakes_by_wol(self):
+        p, _ = make("ltv3500pro")
+        self.assertEqual(reply(p, "%1POWR 0"), b"%1POWR=OK\r")
+        self.assertEqual((p.foreground, p.state()["phase"]["kind"]), ("livetv", "to_off"))
+        self.assertEqual(reply(p, "%1INPT ?"), b"%1INPT=31\r")
+        self.at(p, 0.29)
+        self.assertEqual(p.ports(), SERVE)
+        self.at(p, 0.3)
+        self.assertEqual(p.ports(), REFUSED)
+        self.at(p, 5.2)
+        self.assertEqual(p.power, "shutting_down")
+        self.at(p, 5.3)
+        self.assertEqual((p.power, p.ports()), ("off", SILENT))
+        self.assertEqual(p.wol_in(magic()), ("woke", None))
+        self.assertEqual(p.state()["phase"]["kind"], "cold")
+
+    def test_pw6_the_boot_timeline_of_a_wake(self):
+        p, _ = make_set(dict(NOTIFY, **{"settings.default_source": "hdmi2"}), profile="ltv3500pro", start="standby")
+        p.set("signal.hdmi2", "3840 2160")
+        self.assertEqual(p.wol_in(magic()), ("woke", None))
+        self.at(p, 17.9)
+        self.assertEqual((p.ports(), p.foreground), (SILENT, "boot"))
+        self.at(p, 18)  # the card answers (ping and ARP)
+        self.assertEqual(p.ports(), REFUSED)
+        self.at(p, 25.5)
+        self.assertEqual(payloads(p), [])
+        self.at(p, 25.6)  # the PJLink service's notifications, 17 s before it accepts
+        self.assertEqual(payloads(p), [POWR1, self.LKUP])
+        self.at(p, 30.9)
+        self.assertEqual(p.foreground, "boot")
+        self.assertEqual(payloads(p), [])
+        self.at(p, 31)  # the picture, with the Default Source in front
+        self.assertEqual((p.foreground, p.source), ("livetv", "hdmi2"))
+        self.assertEqual(payloads(p), [b"%2INPT=32\r"])
+        self.at(p, 41.9)
+        self.assertEqual(p.ports(), REFUSED)
+        self.at(p, 42)  # PJLink's first answer already reads the Default Source and its signal
+        self.assertEqual(p.ports(), {"pjlink": "serve", "k01": "refused", "udp": "serve"})
+        self.assertEqual(reply(p, "%1INPT ?"), b"%1INPT=32\r")
+        self.assertEqual(reply(p, "%2IRES ?"), b"%2IRES=3840 2160\r")
+        self.assertEqual(p.power, "booting")
+        self.at(p, 57.9)
+        self.assertEqual(p.ports()["k01"], "refused")
+        self.at(p, 58)  # 4660 answers later
+        self.assertEqual((p.power, p.ports()), ("on", SERVE))
+
+    def test_pw6_the_cold_boot_has_the_same_times(self):
+        p, _ = make_set(NOTIFY, profile="ltv3500pro", start="off")
+        self.assertEqual(p.wol_in(magic()), ("woke", None))
+        self.at(p, 25.5)
+        self.assertEqual((p.ports(), payloads(p)), (REFUSED, []))
+        self.at(p, 25.6)
+        self.assertEqual(payloads(p), [POWR1, self.LKUP])  # a new process: both
+        self.at(p, 58)
+        self.assertEqual((p.power, p.ports()), ("on", SERVE))
+
+    def test_pw6_no_4660_app_does_not_hold_the_boot_open(self):
+        p, _ = make_set({"switches.k01.enabled": False}, profile="ltv3500pro", start="standby")
+        p.wol_in(magic())
+        self.at(p, 42)
+        self.assertEqual((p.power, p.ports()), ("on", {"pjlink": "serve", "k01": "refused", "udp": "serve"}))
+
+    def test_pw6_k01_after_s_zero_starts_both_together(self):
+        p, _ = make_set({"timing.resume.k01_after_s": 0}, profile="ltv3500pro", start="standby")
+        p.wol_in(magic())
+        self.at(p, 42)
+        self.assertEqual((p.power, p.ports()), ("on", SERVE))
+
+    def test_pw6_k01_late_serves_pjlink_alone_until_132_s(self):
+        p, _ = make("k01_late", start="standby")
+        p.wol_in(magic())
+        self.at(p, 42)
+        self.assertEqual((p.power, p.ports()), ("booting", {"pjlink": "serve", "k01": "refused", "udp": "serve"}))
+        self.at(p, 120)  # WAKE_WINDOW_MS and BOOT_WINDOW_MS of the driver end here
+        self.assertEqual((p.power, p.ports()["k01"]), ("booting", "refused"))
+        self.at(p, 132)
+        self.assertEqual((p.power, p.ports()), ("on", SERVE))
+        p, _ = make("k01_late", start="off")  # a cold boot, woken from POWR 0's off (wol.from_off is true)
+        p.wol_in(magic())
+        self.at(p, 131)
+        self.assertEqual(p.ports()["k01"], "refused")
+        self.at(p, 132)
+        self.assertEqual((p.power, p.ports()), ("on", SERVE))
+
+    def test_slow_boot_and_boot_hang_take_the_new_offsets(self):
+        p, _ = make_set(NOTIFY, profile="ltv3500pro", start="standby")
+        p.model_fault("slow_boot", factor=2)
+        p.wol_in(magic())
+        self.at(p, 51.1)  # 2 x 25.6 is 51.2
+        self.assertEqual(payloads(p), [])
+        self.at(p, 51.2)
+        self.assertEqual(payloads(p), [POWR1, self.LKUP])
+        self.at(p, 115)
+        self.assertEqual(p.ports()["k01"], "refused")  # 2 x 58 is 116
+        self.at(p, 116)
+        self.assertEqual((p.power, p.ports()), ("on", SERVE))
+        p, _ = make_set(NOTIFY, profile="ltv3500pro", start="standby")
+        p.model_fault("boot_hang")
+        p.wol_in(magic())
+        self.at(p, 26)
+        self.assertEqual(payloads(p), [POWR1, self.LKUP])  # the notifications leave, the ports never listen
+        self.at(p, 300)
+        self.assertEqual((p.power, p.ports()), ("booting", REFUSED))
+
+    def test_a_direct_jump_ends_the_dialog_screen(self):
+        p, _ = make("ltv3500pro")
+        p.key("power")
+        self.assertEqual(p.foreground, "dialog")
+        p.set("power", "on")
+        self.assertEqual((p.power, p.foreground, p.state()["phase"]), ("on", "livetv", None))
+        self.assertEqual(reply(p, "%1INPT ?"), b"%1INPT=31\r")
+
+    def test_the_new_timing_keys_are_required_and_ordered(self):
+        for path in ("timing.to_standby.dialog_s", "timing.resume.notify_s", "timing.resume.k01_after_s"):
+            with self.subTest(path=path):
+                profile = profiles.resolve("ltv3500pro")
+                section, kind, key = path.split(".")
+                del profile["timing"][kind][key]
+                with self.assertRaises(profiles.ProfileError):
+                    profiles.validate_profile(profile)
+        with self.assertRaises(profiles.ProfileError):
+            profiles.resolve(set={"timing.to_standby.ok_ports_close_s": 10})  # after ok_done_s (9)
+        profiles.resolve(set={"timing.to_standby.dialog_s": 0})  # a zero countdown is a number like any
 
 
 if __name__ == "__main__":

@@ -153,11 +153,34 @@ describe("projector.texts", function()
 				la({ cmd = "off", result = "failed", reason = "still_answering", ms = 60000, at = at(21, 6),
 					detail = { path = "shutdown" } }))
 			assert.equal("21:06 Off cancelled by On", la({ cmd = "off", result = "superseded", at = at(21, 6) }))
+			-- the confirming OK of the power-off screen (the settling contract, 2026-12-03): a pressed OK is named,
+			-- an OK that was not pressed (or that the off never reached) changes no word
+			assert.equal("21:06 Off: landed in 11 s (OK pressed on the projector's power-off screen)",
+				la({ cmd = "off", result = "landed", reason = "silence", ms = 11000, at = at(21, 6),
+					detail = { path = "standby", ok = true } }))
+			assert.equal("21:06 Off: landed in 28 s", la({ cmd = "off", result = "landed", reason = "silence", ms = 28000,
+				at = at(21, 6), detail = { path = "standby", ok = false, ok_why = "not_dialog" } }))
+			assert.equal("21:06 Off: landed in 7 s", la({ cmd = "off", result = "landed", reason = "silence", ms = 7000,
+				at = at(21, 6), detail = { path = "shutdown" } }))
+			assert.equal("21:06 Off: failed: still answering 60 s after the standby and OK; not repeated "
+				.. "(a second press could turn it back on)",
+				la({ cmd = "off", result = "failed", reason = "still_answering", ms = 60000, at = at(21, 6),
+					detail = { path = "standby", ok = true } }))
+			assert.equal("21:06 Off: failed: still answering 60 s after the standby; not repeated "
+				.. "(a second press could turn it back on)",
+				la({ cmd = "off", result = "failed", reason = "still_answering", ms = 60000, at = at(21, 6),
+					detail = { path = "standby", ok = false, ok_why = "no_read" } }))
 			assert.equal("21:06 Off: already off", la({ cmd = "off", result = "landed", reason = "already_off",
 				ms = 3000, at = at(21, 6) }))
 			assert.equal("21:06 Off: failed: the projector gave no answer to confirm it is on (PJLink held by another "
 				.. "system); the standby was not sent", la({ cmd = "off", result = "failed", reason = "no_fresh_answer",
 				at = at(21, 6), detail = { reads = 2, cause = "pjlink_held", path = "standby" } }))
+			assert.equal("21:06 Off: failed: nothing reached the projector (4660 did not open in 90 s)",
+				la({ cmd = "off", result = "failed", reason = "not_sent", ms = 91000, at = at(21, 6),
+					detail = { waited_ms = 90000, outcome = "refused" } }))
+			assert.equal("21:06 Off: failed: nothing reached the projector",
+				la({ cmd = "off", result = "failed", reason = "not_sent", ms = 1000, at = at(21, 6),
+					detail = { outcome = "refused" } }))
 			assert.equal("21:06 Off: failed: the projector gave no answer to confirm it is on; the shutdown was not sent",
 				la({ cmd = "off", result = "failed", reason = "no_fresh_answer", at = at(21, 6),
 					detail = { reads = 2, path = "shutdown" } }))

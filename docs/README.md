@@ -12,8 +12,8 @@ win.
 The owner's manual is not here but in the driver, as its Documentation tab
 in Composer:
 [`src/awol_projector/www/documentation.html`](../src/awol_projector/www/documentation.html)
-(the v1 manual, with PENDING markers until the hardware session; to be
-rewritten once for the 2026-12-03 amendments, v1 V66, agent P17, PR 2). What each
+(the v1 manual, rewritten for the 2026-12-03 amendments and set to what the hardware
+session of that day measured, with PENDING markers for the Composer checks that have not run). What each
 release changed is in [`CHANGELOG.md`](../CHANGELOG.md); the working rules
 of the AI sessions that build the driver are in [`CLAUDE.md`](../CLAUDE.md).
 
@@ -49,7 +49,9 @@ eARC naming) and the final look at the committed icon sheet have not been asked
 followed: three contracts that amend v1 (the power-on timing, the address, the
 icon) and one review (the AV compliance of the whole), listed below. None of
 the four is linked from the front page of `README.md`: contracts and reviews
-belong in this index. The amendments are designed and not yet built;
+belong in this index. The amendments have since been built and merged. At about 09:25 EST the owner also
+answered Q3, Q8, Q14 and Q16 (a), the hardware session of 09:31 to 11:20 EST ran, and at 13:05 EST he
+chose the icon (Q15); v1 decision V68 and section 13.1a record all of it, and
 [`status.md`](status.md) says where that stands.
 
 ## Start here
@@ -139,12 +141,10 @@ follow them, and each says where its numbers are cited.
   Four documents of 2026-12-03 sit beside it and amend it by reference (below);
   its "Precedence, numbering and the fold" block says which text wins where
   they differ, and it carries the owner's twenty numbered replies (section 13.1)
-  and the questions still open (section 13, Q14 to Q19 and the confirmation of
-  Q8, put to him in chat on 2026-12-03 and not answered, except Q16 (c), Q17
-  to Q19, the final Q15 look and the parts of Q16 (a) and (b) that were not
-  put (Default Source to HDMI 2, the receiver's ARC or eARC naming), which are
-  not yet asked; Q20, keep or drop the 30 s start-up guard, is answered by his
-  reply 4: keep).
+  and the questions (section 13; after his answers of 2026-12-03, section 13.1a, only Q16 (b), Q18 and
+  Q19 remain, none of them blocking a build; Q20, keep or drop the 30 s start-up guard, is
+  answered by his reply 4: keep); its decision V68 and the "Results" of section 11.5 record the
+  hardware session of 2026-12-03 and the settling of the pending rows it could settle.
 
 - [`power-timing-design.md`](power-timing-design.md) (contract, 2026-12-03):
   when Control4 is told the projector is on, and the dealer's delay on that
@@ -154,7 +154,7 @@ follow them, and each says where its numbers are cited.
   recorder); the input sequence of a power-on and `Input Switch Delay (s)`;
   the dealer's timing row; the lifecycle cases of the new timers (PE1 to
   PE28); and the hardware and Composer checks that set the numbers (PTH1 to
-  PTH3, PTK1, PTK2).
+  PTH3, run on 2026-12-03 and recorded in the sections that carry their results; PTK1, PTK2).
 - [`address-follow-design.md`](address-follow-design.md) (contract,
   2026-12-03): how a device added with no address finds its projector, and how
   the driver follows the projector when its address changes: the gates, the
@@ -163,15 +163,12 @@ follow them, and each says where its numbers are cited.
   shares UDP 4352 between devices, the lifecycle and failure cases (DS, FW,
   CT, MD, FM), the security of accepting an address from the network, and the
   checks K3, K8, K9, AFK1, AFH1 and AFC1.
-- [`icons-design.md`](icons-design.md) (contract, 2026-12-03): the device's
-  own icon, hand-authored pixel art in two sizes that closely resembles the
-  film's Voight-Kampff machine and still reads as a projector (the likeness
-  is the owner's decision and the copyright risk his; hand-authored pixels and
-  no title or logo in the images are the coordinator's two rules, told to him,
-  no objection): the files
-  and `driver.xml` lines, why the declaration must exist in the first build of
-  the real driver that creates any device, `tools/make_icons.py` and its
-  tests, the Navigator question and its check K17.
+- [`icons-design.md`](icons-design.md) (contract, 2026-12-03, amended the same afternoon): the device's own
+  icon, the projector itself rendered as a faceted low-poly figurine in its real grey (the owner's choice of the
+  second round of renders), in two sizes: the files and `driver.xml` lines, why the declaration must exist in
+  the first build of the real driver that creates any device, the renderer `tools/icons/render_device.py`
+  (numpy, by hand), the standard-library checker `tools/make_icons.py` and its tests, the Navigator question
+  and its check K17.
 
 The Composer probe packages for that session, throwaway drivers that answer
 questions about Director and are never part of the real driver, have their

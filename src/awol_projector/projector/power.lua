@@ -3,7 +3,8 @@
 -- docs/power-timing-design.md; docs/address-follow-design.md AF26, AF27). The state, the intents and the
 -- entry points are here; the wake, the off and the polling are in projector/power_seq.lua, the evidence
 -- (what a result says, readiness, the stage recorder) in power_evidence.lua, the hold of the proxy ON and
--- the hooks of the address module in power_hold.lua; all extend this object.
+-- the hooks of the address module in power_hold.lua, the OK that confirms the projector's power-off dialog
+-- in power_confirm.lua; all extend this object.
 --
 --   local pw = power.new(ctx)
 --   -- ctx: now, epoch, timer, log, config, queue, transport, wol, identity, inputs, picture, store,
@@ -35,7 +36,10 @@
 --
 -- The projector cannot say whether it is on (V10): PJLink's POWR ? always answers 1 and 4660 has
 -- no query (08 R1.1, R2.2). Power truth is reachability: a reply line is an "answer", an accepted
--- connection "up", a refused connect "refused", a timeout "silent" (§4.1). Two silent contacts at
+-- connection "up", a refused connect "refused", a timeout "silent" (§4.1). While nothing is known to answer
+-- (UNKNOWN, OFF, WAKING, UNREACHABLE) the poll reads PJLink's INPT ? and the 4660 probe in turn, because PJLink
+-- answers first in a boot (41 to 43 s after the wake, 4660 later or not at all in the reads of 2026-12-03) and
+-- its answer ends WAKING (power_seq.lua poll_job); probe_now keeps the probe alone there. Two silent contacts at
 -- least CONFIRM_SILENCE_MS apart with no answer or up between are "silence confirmed"
 -- (STANDBY_LOOKS = "refused" makes refused contacts count as silent). Datagrams only trigger a read.
 --
@@ -68,16 +72,22 @@
 --   off  landed: silence, already_off, stayed_off · failed: still_answering, refusing,
 --        path_unusable, no_fresh_answer, never_ready, not_sent, not_answering · refused:
 --        identity_held, no_address · superseded: superseded_by_on
+--        An off written on the standby path with OFF_CONFIRM_OK on says in its detail whether the confirming OK
+--        was sent: detail.ok (true or false) and, when false, detail.ok_why (power_confirm.lua).
+--        An off whose 4660 connect was refused (the standby wrote nothing: 4660 opens after PJLink in a boot) waits for
+--        the port, OFF_K01_WAIT_MS at most, and then fails not_sent with detail.waited_ms (power_seq.lua).
 --
 -- Never: sends Wake-on-LAN, an off or an input outside a sequence a Control4 command started;
 -- sends anything at start-up but reads (V20); sends POWR 1 (V8: no line for it exists); sends the
 -- 4660 standby without an answer from the projector in the last FRESH_READ_MS, or twice for one
--- request (a toggle, EP P16); repeats an off whose bytes were written; acts on a datagram other
--- than by reading; fights a change made outside Control4 (EP rule 11).
+-- request (a toggle, EP P16); repeats an off whose bytes were written; presses the OK of the power-off dialog
+-- more than once per off, on anything but 4660, or without an ERR3 read after the off's acknowledgement
+-- (power_confirm.lua); acts on a datagram other than by reading; fights a change made outside Control4 (EP rule 11).
 
 local seq = require("projector.power_seq")
 local evidence = require("projector.power_evidence")
 local hold = require("projector.power_hold")
+local confirm = require("projector.power_confirm")
 local transport = require("projector.transport")
 
 local M = {}
@@ -108,8 +118,9 @@ P.__index = P
 seq.install(P)        -- the wake, the off and the polling
 evidence.install(P)   -- what an exchange result says, the readiness facts and the stage recorder
 hold.install(P)       -- the report hold, takes_input, probe_now and the hooks of the address module
+confirm.install(P)    -- the OK that confirms the projector's power-off dialog
 
-local TIMERS = { "poll", "settle", "boot", "wake", "deadline", "offwin", "offhold", "report" }
+local TIMERS = { "poll", "settle", "boot", "wake", "deadline", "offwin", "offhold", "offok", "offretry", "report" }
 
 function M.new(ctx)
 	local self = setmetatable({ ctx = ctx, cfg = ctx.config, log = ctx.log }, P)
@@ -289,7 +300,8 @@ function P:end_intent(result, reason, detail, event)
 	if not it then return end
 	self.intent = nil
 	-- not "report": the hold belongs to the boot, not to the intent (power-timing §10.3)
-	for _, name in ipairs({ "deadline", "wake", "offwin", "offhold" }) do self:disarm(name) end
+	for _, name in ipairs({ "deadline", "wake", "offwin", "offhold", "offretry" }) do self:disarm(name) end
+	if it.kind == "off" then self:confirm_cancel(it) end   -- the OK's own timer and queued exchanges go with the off
 	if it.kind == "on" then self:obj("store", "delete", "awol.intent") end
 	self.log.info("power: %s %s (%s)", it.kind, result, tostring(reason))
 	self:record(it, result, reason, detail, event)

@@ -3,7 +3,7 @@
 # reads the versions from here and installs one package at a time with
 #   python3 -m pip install --require-hashes --no-deps --only-binary=:all: --user ...
 # so pip refuses any file whose hash is not listed, any dependency, and any source build.
-# They are lint tools, never imported by the code in tools/ (which is standard library only).
+# They are lint tools, never imported by the code in tools/ (which is standard library only, but for tools/icons/render_device.py, run by hand and never by CI, which needs numpy).
 #
 # To update a tool: change its version and replace its hashes with the sha256 of every file
 # of the new version (https://pypi.org/pypi/<name>/<version>/json, urls[].digests.sha256),

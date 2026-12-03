@@ -310,9 +310,10 @@ def shares_a_udp_port(pj):
 def fake(scale=SCALE, **options):
     """A fake projector on loopback, on UDP ports no other socket shares (a fake that shares one is replaced)."""
     options.setdefault("start", "on")
+    options.setdefault("profile", "ltv3500pro")  # the measured defaults; "round_timing" is the quick first design's
     for _attempt in range(40):
         stack = contextlib.ExitStack()
-        pj = stack.enter_context(server.start(profile="ltv3500pro", time_scale=scale, **options))
+        pj = stack.enter_context(server.start(time_scale=scale, **options))
         if not shares_a_udp_port(pj):
             break
         stack.close()
@@ -1808,7 +1809,7 @@ class Rule9IresGateTest(unittest.TestCase):
             self.assertEqual(c4.status, 0, explain(c4, 8))
             self.assertEqual(sorted(findings(c4)["h23_ires"]), ["32", "33", "34"])  # beside each no-signal screen
             self.assertEqual(pj.count(kind="rx", server="pjlink", cmd="IRES ?"), before + 3)
-            self.assertEqual(findings(c4)["h23_ires"]["32"]["form"], "error")  # the fake answers ERR3 with no signal
+            self.assertEqual(findings(c4)["h23_ires"]["32"]["form"], "text")  # no signal: `null`, as the unit answered
 
     def test_rule9_an_ires_line_carries_no_parameter_and_only_part_c_reads_it(self):
         for line in (b"%2IRES 1\r", b"%2IRES -\r", b"%2IRES *\r", b"%1IRES ?\r", b"%2IRES ?x\r"):
@@ -2319,19 +2320,32 @@ def _home_when_away(owner, text):
 
 def _scenario_table():
     late = {"timing.resume.picture_s": 20, "switches.input.from_android": "ignored"}
+    # The measured timeline (the default profile) has the picture at 31 s and PJLink's first answer at 42 s, so the
+    # owner's marks come after the picture and no set is lost; the scenarios that need PJLink to answer first (a
+    # late picture, marks stamped as the picture shows, a wake that fails) run on the first design's quick timeline.
+    quick = dict(scale=50.0, profile="round_timing")
     half = dict(scale=50.0)
     slow = dict(scale=25.0)  # PTH3's clocks are polled every half second of the projector's time: 12 ms of real time
     return {
         "c8": lambda: _fake_run("C8", half, half),
-        "c9": lambda: _fake_run("C9", half, half),
+        "c9": lambda: _fake_run("C9", quick, half),
         "c10_ires": lambda: _fake_run("C0", half, half, then=("C10", half)),
         "c13_late": lambda: _fake_run(
-            "C13", dict(scale=50.0, set=late), dict(options={"off": "standby"}, scale=50.0, rng=random.Random(5))
+            "C13",
+            dict(scale=50.0, profile="round_timing", set=late),
+            dict(options={"off": "standby"}, scale=50.0, rng=random.Random(5)),
+        ),
+        # the measured timeline itself (the default profile): the first answer already reads the Default Source, so
+        # the earliest set lands at once, as PTH2's four boots did on the unit (L 0 s, W 2.3 s, no revert)
+        "c13_measured": lambda: _fake_run(
+            "C13", dict(scale=50.0), dict(options={"off": "standby"}, scale=50.0, rng=random.Random(5))
         ),
         "c10b_cold": lambda: _fake_run(
             "C10b", dict(scale=50.0, set={"switches.wol.from_off": True}), dict(scale=50.0, rng=random.Random(3))
         ),
-        "c10b_remote": lambda: _fake_run("C10b", half, dict(scale=50.0, rng=random.Random(3))),
+        "c10b_remote": lambda: _fake_run(
+            "C10b", dict(scale=50.0, set={"switches.wol.from_off": False}), dict(scale=50.0, rng=random.Random(3))
+        ),
         "pth3_plain": lambda: _fake_run("C13b", slow, slow),
         "pth3_home": lambda: _fake_run("C13b", slow, slow, hook=_home_when_away),
         # the owner presses b 25 s (of the projector's time) after the prompt: the relay's lag
@@ -2589,6 +2603,26 @@ class C13Test(unittest.TestCase):
         following = [next(r for r in records[i + 1 :] if r.get("op") == "pjlink") for i in wakes]
         self.assertEqual([r["name"] for r in following[1:]], ["inpt_32"] * 3)
         self.assertNotEqual(following[0]["name"], "inpt_32")
+
+    def test_on_the_measured_timeline_every_earliest_set_lands_on_the_first_try(self):
+        result = scenario("c13_measured")
+        pj = result.pj
+        self.assertEqual(result.status, 0, explain(result, 12))
+        restored(self, pj)
+        cycles = findings(result)["h25"]
+        self.assertEqual([c["cycle"] for c in cycles], ["1", "2a", "2b", "2c"])
+        observation = findings_boot(result, "1")
+        self.assertEqual(observation["sets"], [])
+        self.assertLess(hwcheck.figures(observation)["E_s"], 3.0, "the first answer already reads 31 to 34")
+        for cycle in cycles[1:]:
+            figs = cycle["figures"]
+            with self.subTest(cycle["cycle"]):
+                self.assertTrue(figs["landed"])
+                self.assertEqual(figs["sets"], 1, "the first set landed: nothing was repeated")
+                self.assertEqual(figs["L_s"], 0.0)
+                self.assertTrue(2.0 <= figs["W_s"] <= 3.0, figs["W_s"])  # read back at 2.1 to 2.3 s
+                self.assertFalse(figs["R"], "no revert in the 15 s watched")
+        self.assertEqual(pj.count(kind="rx", server="pjlink", cmd="INPT 32"), 3)
 
     def test_a_boot_where_no_set_lands_stops_at_ten_sets_or_the_window(self):
         scale = 50.0

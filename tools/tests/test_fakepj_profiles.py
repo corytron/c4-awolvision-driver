@@ -33,7 +33,7 @@ LTV3500PRO_SWITCHES = {
     "standby.ports": "silent",
     "off.ports": "silent",
     "wol.from_standby": True,
-    "wol.from_off": False,
+    "wol.from_off": True,  # UNIT, 2026-12-03 (C10): the wake works from POWR 0's off
     "wol.rearm_at_network_up": True,
     "mains.after": "off",
     "pjlink.sessions": "one_line",
@@ -48,7 +48,7 @@ LTV3500PRO_SWITCHES = {
     "pjlink.close_on_eof": False,
     "pjlink.seed_case": "lower",
     "pjlink.auth_timeout_s": None,
-    "pjlink.ires_unavailable": "ERR3",
+    "pjlink.ires_unavailable": "null",  # UNIT, 2026-12-03 (C4)
     "pjlink.restart_on_connectivity": "noop",
     "pjlink.rcnc_terminator": "\r\r",
     "pjlink.svol_reply": "none",
@@ -63,6 +63,7 @@ LTV3500PRO_SWITCHES = {
     "udp.ackn_terminator": "",
     "udp.notify_from": "ephemeral",
     "notify.at_resume": True,
+    "notify.powr_at_resume": True,  # UNIT, 2026-12-03 (C12)
     "notify.lkup_each_network_up": True,
     "notify.powr_once_per_process": True,
     "notify.inpt_on_return": True,
@@ -77,6 +78,8 @@ LTV3500PRO_SWITCHES = {
     "k01.accept_pause_ms": 100,
     "k01.ack_before_effect": True,
     "k01.ack_volume": True,
+    "power_off.dialog": True,  # UNIT, 2026-12-03 (C9)
+    "power_off.ok_keys": "enter_center",
     "mute.shared": True,
     "avmt10.unmutes": False,
     "volume.reachable_while_muted": True,
@@ -153,7 +156,10 @@ def write_fixture(test, data):
 class FixtureTests(unittest.TestCase):
     def test_every_named_profile_resolves_and_validates(self):
         names = profiles.profile_names(FIXTURE)
-        self.assertEqual(names, ["ltv3500pro", "fixed", "other_model", "other_line", "other_brand", "imitator"])
+        self.assertEqual(
+            names,
+            ["ltv3500pro", "fixed", "round_timing", "k01_late", "other_model", "other_line", "other_brand", "imitator"],
+        )
         for name in names:
             with self.subTest(name=name):
                 profile = profiles.resolve(name, fixture=FIXTURE)
@@ -166,7 +172,7 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(FIXTURE["version"], 1)
         root = FIXTURE["profiles"]["ltv3500pro"]
         self.assertEqual(set(root), set(profiles.SECTIONS) | {"sources"})
-        for name in ("fixed", "other_model", "other_line", "other_brand", "imitator"):
+        for name in ("fixed", "round_timing", "k01_late", "other_model", "other_line", "other_brand", "imitator"):
             self.assertEqual(set(FIXTURE["profiles"][name]), {"base", "set"})
 
     def test_ltv3500pro_values(self):
@@ -191,8 +197,21 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(profile["factory"]["wol"], False)
         self.assertEqual(profile["start"]["power"], "on")
         self.assertEqual(profile["start"]["signal"], {"hdmi1": "3840 2160", "hdmi2": "", "hdmi3": "", "av": ""})
-        self.assertEqual(profile["timing"]["cold"], {"network_s": 40, "listen_s": 45, "accept_s": 45, "picture_s": 30})
-        self.assertEqual(profile["timing"]["resume"], {"network_s": 3, "listen_s": 4, "accept_s": 4, "picture_s": 5})
+        measured = {
+            "network_s": 18,
+            "notify_s": 25.6,
+            "listen_s": 42,
+            "accept_s": 42,
+            "k01_after_s": 16,
+            "picture_s": 31,
+        }
+        self.assertEqual(profile["timing"]["cold"], measured)  # UNIT, 2026-12-03: nine wakes, C8 to C13
+        self.assertEqual(profile["timing"]["resume"], measured)
+        self.assertEqual(
+            profile["timing"]["to_standby"],
+            {"dialog_s": 20, "ports_close_s": 3, "done_s": 8, "ok_ports_close_s": 4, "ok_done_s": 9},
+        )
+        self.assertEqual(profile["timing"]["to_off"], {"ports_close_s": 0.3, "done_s": 5.3})
 
     def test_no_4660_query_frame_exists(self):
         """08 R1.1: all seven frames null, marked R1; only power's reply text is known."""
@@ -220,7 +239,7 @@ class FixtureTests(unittest.TestCase):
         self.assertTrue(profile["sources"])
         for path, label in profile["sources"].items():
             self.assertIn(path, flat)
-            self.assertRegex(label, r"^R[1-3]$")
+            self.assertRegex(label, r"^(R[1-3]|[CGH][0-9]{1,2})$")  # a research round, or a hardware step
         self.assertEqual(profile["sources"]["switches.pjlink.reply_class"], "R2")
         self.assertEqual(profile["sources"]["switches.k01.wildcard"], "R3")
         self.assertEqual(profile["sources"]["switches.volume.max"], "R1")
@@ -503,6 +522,9 @@ class AddedSwitchTests(unittest.TestCase):
         "avmt10.unmutes": False,
         "volume.reachable_while_muted": True,
         "k01.ack_volume": True,
+        "power_off.dialog": True,  # the hardware session's, 2026-12-03 (PW14, PW15)
+        "power_off.ok_keys": "enter_center",
+        "notify.powr_at_resume": True,
     }
 
     def test_the_added_switches_are_in_the_fixture_at_their_defaults(self):
@@ -511,10 +533,15 @@ class AddedSwitchTests(unittest.TestCase):
         for name, default in self.ADDED.items():
             with self.subTest(switch=name):
                 self.assertIn(name, profiles.SWITCHES)
-                self.assertIs(switches[name], default)
-                for value in (True, False):
-                    self.assertIs(profiles.resolve(set={"switches." + name: value})["switches"][name], value)
-                self.assertIn("true or false", self.refusal({"switches." + name: "yes"}))
+                self.assertEqual(switches[name], default)
+                if isinstance(default, bool):
+                    for value in (True, False):
+                        self.assertIs(profiles.resolve(set={"switches." + name: value})["switches"][name], value)
+                    self.assertIn("true or false", self.refusal({"switches." + name: "yes"}))
+        for value in ("enter", "enter_center"):
+            profile = profiles.resolve(set={"switches.power_off.ok_keys": value})
+            self.assertEqual(profile["switches"]["power_off.ok_keys"], value)
+        self.assertIn("enter_center", self.refusal({"switches.power_off.ok_keys": "back"}))
 
     @staticmethod
     def refusal(overrides):
@@ -531,7 +558,7 @@ class AddedSwitchTests(unittest.TestCase):
             del root[name]
         resolved = profiles.resolve("ltv3500pro", fixture=fixture)
         for name, default in self.ADDED.items():
-            self.assertIs(resolved["switches"][name], default)
+            self.assertEqual(resolved["switches"][name], default)
         self.assertEqual(resolved["switches"], LTV3500PRO_SWITCHES)
 
     def test_an_unknown_switch_is_still_refused(self):
@@ -553,6 +580,40 @@ class AddedSwitchTests(unittest.TestCase):
         self.assertEqual(profiles.srch_delay_range(0), (0.0, 0.0))
         self.assertEqual(profiles.srch_delay_range(250), (250.0, 250.0))
         self.assertEqual(profiles.srch_delay_range([0, 10000]), (0.0, 10000.0))
+
+    def test_round_timing_is_ltv3500pro_with_the_first_designs_timeline(self):
+        base = profiles.flatten(profiles.resolve("ltv3500pro"))
+        round_timing = profiles.flatten(profiles.resolve("round_timing"))
+        changed = {path for path, value in round_timing.items() if base[path] != value}
+        self.assertEqual(set(round_timing), set(base))
+        self.assertEqual(
+            changed,
+            {path for path in changed if path.startswith(("timing.resume.", "timing.cold.", "timing.to_"))}
+            | {"switches.power_off.dialog"},
+        )
+        timing = profiles.resolve("round_timing")["timing"]
+        self.assertEqual(
+            timing["resume"],
+            {"network_s": 3, "notify_s": 3, "listen_s": 4, "accept_s": 4, "k01_after_s": 0, "picture_s": 5},
+        )
+        self.assertEqual(
+            timing["cold"],
+            {"network_s": 40, "notify_s": 40, "listen_s": 45, "accept_s": 45, "k01_after_s": 0, "picture_s": 30},
+        )
+        self.assertEqual((timing["to_standby"]["ports_close_s"], timing["to_standby"]["done_s"]), (0.5, 2))
+        self.assertEqual((timing["to_off"]["ports_close_s"], timing["to_off"]["done_s"]), (1, 10))
+        self.assertIs(profiles.resolve("round_timing")["switches"]["power_off.dialog"], False)
+        self.assertNotIn("timing.resume.network_s", profiles.resolve("round_timing")["sources"])  # a set drops the mark
+
+    def test_k01_late_is_ltv3500pro_with_4660_after_every_window_a_driver_waits_in(self):
+        base = profiles.flatten(profiles.resolve("ltv3500pro"))
+        late = profiles.flatten(profiles.resolve("k01_late"))
+        changed = {path: value for path, value in late.items() if base[path] != value}
+        self.assertEqual(changed, {"timing.resume.k01_after_s": 90, "timing.cold.k01_after_s": 90})
+        timing = profiles.resolve("k01_late")["timing"]["resume"]
+        self.assertEqual(timing["accept_s"] + timing["k01_after_s"], 132)  # 4660's first answer: past 120 s
+        self.assertGreater(timing["accept_s"] + timing["k01_after_s"], 120)  # WAKE_WINDOW_MS, BOOT_WINDOW_MS
+        self.assertLess(timing["accept_s"], 60)  # PJLink is up well inside them
 
     def test_other_brand_is_a_standard_class_2_projector_of_another_maker(self):
         fixed = profiles.flatten(profiles.resolve("fixed"))

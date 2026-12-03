@@ -13,9 +13,11 @@
 --
 --   local fake_projector = require("helpers.fake_projector")
 --   local pj = fake_projector.new(opts)
---     opts.profile     "ltv3500pro" (default), "fixed", "other_model", "other_line", "other_brand" (a
---                      standard Class 2 projector of another brand), "imitator" (a host that passes for an
---                      LTV, address-follow DS21)
+--     opts.profile     "ltv3500pro" (default), "fixed", "round_timing" (ltv3500pro on the first design's
+--                      round timeline, no dialog), "k01_late" (ltv3500pro whose 4660 comes up 132 s after
+--                      the wake, PJLink alone before: after every window a driver waits in), "other_model",
+--                      "other_line", "other_brand" (a standard Class 2 projector of another brand), "imitator"
+--                      (a host that passes for an LTV, address-follow DS21)
 --     opts.set         dotted overrides on top of the profile (§1.8), e.g.
 --                      { ["settings.notify_ip"] = "10.0.2.10", ["switches.wol.from_off"] = true };
 --                      fake_projector.NULL stands for JSON null
@@ -89,6 +91,16 @@
 --   * PJ5: bytes that arrived before the server read the first line are dropped with it (logged rx
 --     verdict=discarded, then a FIN); bytes that arrive after it are unread at the close: an RST.
 --   * The holder (§5) is a client inside the fake on the same FIFO as everyone else.
+-- The settling PR of 2026-12-03 (the hardware session, issue #30; PW14, PW15, PW6, §8.5), the same names and
+-- behaviour as the Python model's: the power key (the remote's, 4660's Power_Off) first raises a dialog
+-- (power_off.dialog: foreground `dialog`, INPT ? reads ERR3, every port still serves, a countdown of
+-- timing.to_standby.dialog_s) and an OK during it (Android's enter, 4660's U004; also dpad_center with
+-- power_off.ok_keys = enter_center) ends the countdown early; it is modal (other keys, source sets and the
+-- foreground changes do nothing under it, volume and mute keys act); POWR 0 raises none. A boot has the offsets
+-- network_s (the card answers: ARP), notify_s (the PJLink service's notifications), listen_s and accept_s
+-- (PJLink), k01_after_s (4660 later) and picture_s; a resume sends %2POWR=1 as well as %2LKUP= while
+-- notify.powr_at_resume; the unit answers ARP until its shutdown is done. The profile `round_timing` is the
+-- first design's round timeline with no dialog, for specs of rules that only need a short power change.
 -- Effects happen when a line or chunk is read, as the Python model applies them in pjlink_line and
 -- k01_chunk; the reply follows after its delay (or first, for "reply_first", then the delay).
 --
@@ -123,7 +135,7 @@ local SWITCHES = {
 	["standby.ports"] = { "silent", "refused" },
 	["off.ports"] = { "silent", "refused" },
 	["wol.from_standby"] = { true, false },
-	["wol.from_off"] = { false, true },
+	["wol.from_off"] = { true, false },
 	["wol.rearm_at_network_up"] = { true, false },
 	["mains.after"] = { "off", "boot" },
 	["pjlink.sessions"] = { "one_line", "kept" },
@@ -138,7 +150,7 @@ local SWITCHES = {
 	["pjlink.close_on_eof"] = { false, true },
 	["pjlink.seed_case"] = { "lower", "upper" },
 	["pjlink.auth_timeout_s"] = { 30, "number", NULL },
-	["pjlink.ires_unavailable"] = { "ERR3", "string" },
+	["pjlink.ires_unavailable"] = { "null", "string" },
 	["pjlink.restart_on_connectivity"] = { "noop", "restart" },
 	["pjlink.rcnc_terminator"] = { "\r", "\r\r" },
 	["pjlink.svol_reply"] = { "ok", "none" },
@@ -153,6 +165,7 @@ local SWITCHES = {
 	["udp.ackn_terminator"] = { "\r", "" },
 	["udp.notify_from"] = { "ephemeral", "4352" },
 	["notify.at_resume"] = { true, false },
+	["notify.powr_at_resume"] = { true, false },
 	["notify.inpt_on_return"] = { true, false },
 	["notify.inpt_same_source"] = { false, true },
 	["notify.lkup_each_network_up"] = { true, false },
@@ -167,6 +180,8 @@ local SWITCHES = {
 	["k01.accept_pause_ms"] = { 0, "number" },
 	["k01.ack_before_effect"] = { false, true },
 	["k01.ack_volume"] = { true, false },
+	["power_off.dialog"] = { true, false },
+	["power_off.ok_keys"] = { "enter_center", "enter" },
 	["mute.shared"] = { true, false },
 	["avmt10.unmutes"] = { false, true },
 	["volume.reachable_while_muted"] = { true, false },
@@ -191,6 +206,10 @@ local REMOTE_KEYS = {
 	vol_up = "vol_up", vol_down = "vol_down", mute = "mute",
 }
 local PICKS = { pick_hdmi1 = "hdmi1", pick_hdmi2 = "hdmi2", pick_hdmi3 = "hdmi3", pick_av = "av" }
+-- PW15: the keys an Android dialog does not take (the window manager acts on them whatever is in front), and
+-- the keys that confirm the power-off dialog per power_off.ok_keys (enter UNIT, 4660 U004; dpad_center ASSUMED).
+local GLOBAL_KEYS = { power = true, key202 = true, mute = true, vol_up = true, vol_down = true }
+local DIALOG_OK_KEYS = { enter = { enter = true }, enter_center = { enter = true, dpad_center = true } }
 local AVMT_CODES = { ["10"] = true, ["11"] = true, ["20"] = true, ["21"] = true, ["30"] = true, ["31"] = true }
 local FW_CLASS1 = { AVMT = true, NAME = true, INF1 = true, INF2 = true, INFO = true, CLSS = true }   -- 08 R2.2
 local FW_CLASS2 = { SVER = true, IRES = true, RRES = true, RCNC = true, SVOL = true }
@@ -917,16 +936,17 @@ end
 
 -- What the controller's ARP table learns for an address of this unit (the fake runtime asks a transport
 -- that has this method, tests/helpers/fake_c4.lua): the wired MAC, or the address's own arp_mac, in lower
--- case; nil when the unit does not answer ARP: switched off at the mains, in standby or off (unless
--- opts.arp_standby: ASSUMED, H7 shows what the network card does there), updating, the link down, or not
--- this unit's address.
+-- case; nil when the unit does not answer ARP: switched off at the mains, in standby or off (UNIT, C8 to
+-- C10: nothing answers there; opts.arp_standby makes the card answer anyway, for the specs of what ARP
+-- would show), updating, the link down, a boot before network_s, or not this unit's address. It answers
+-- through a shutdown until `done`, the ports refused for its last 5 s (UNIT).
 function P:arp(host)
 	local h = self.hosts[host]
 	if not h or self.link_down then return nil end
 	local st = self.st
 	local ph = st.phase
 	local up = st.power == "on" or (st.power == "booting" and ph ~= nil and ph.reached.network)
-		or (st.power == "shutting_down" and ph ~= nil and not ph.reached.ports_close)
+		or st.power == "shutting_down"   -- the card answers until `done`, the ports refused meanwhile (UNIT, C8)
 	if not up and not (self.arp_standby and (st.power == "standby" or st.power == "off")) then return nil end
 	return mac_text(h.arp_mac or st.identity.mac, "lower")
 end
@@ -967,10 +987,12 @@ function P:base_mode(server)
 	local st, sw = self.st, self.prof.switches
 	local p, ph = st.power, st.phase
 	if p == "standby" or p == "off" then return sw[p .. ".ports"] end
-	if p == "booting" then
+	if p == "booting" then   -- PW6: each server on its own offsets, the 4660 app's later than PJLink's
+		local listen, accept = "listen", "accept"
+		if server == "k01" then listen, accept = "k01_listen", "k01_accept" end
 		if not ph.reached.network then return "silent" end
-		if not ph.reached.listen then return "refused" end
-		if not ph.reached.accept then return self:enabled(server) and "backlog" or "refused" end
+		if not ph.reached[listen] then return "refused" end
+		if not ph.reached[accept] then return self:enabled(server) and "backlog" or "refused" end
 	elseif p == "shutting_down" then
 		if ph.reached.ports_close then return "refused" end
 	elseif p ~= "on" then
@@ -1326,6 +1348,11 @@ function P:toggle_mute(channel, conn)
 end
 
 function P:set_foreground(value, channel, conn)
+	if self.st.foreground == "dialog" then   -- PW15: the power-off dialog is modal
+		self:log_entry({ server = SERVER_OF[channel] or channel, kind = "control",
+			note = "ignored: foreground " .. value .. " with the power-off dialog up (PW15)" })
+		return
+	end
 	self.st.foreground = value
 	self:act("foreground:" .. value, channel, conn)
 end
@@ -1350,6 +1377,11 @@ end
 function P:select_source(source, channel, conn, network)
 	local st, sw = self.st, self.prof.switches
 	local before_source, before_front = st.source, st.foreground
+	if before_front == "dialog" then   -- PW15: a source set or pick meets the modal dialog, whichever the channel
+		self:log_entry({ server = SERVER_OF[channel], kind = "control",
+			note = "ignored: source " .. source .. " with the power-off dialog up (PW15)" })
+		return
+	end
 	if before_front ~= "livetv" and network and sw["input.from_android"] == "ignored" then
 		self:log_entry({ server = SERVER_OF[channel], kind = "control",
 			note = "ignored: source " .. source .. " with " .. before_front .. " in front (input.from_android)" })
@@ -1381,10 +1413,14 @@ function P:inject(key, channel, conn)
 	local st, sw = self.st, self.prof.switches
 	st.keys[#st.keys + 1] = { key = key, channel = channel }
 	if key ~= "power" then self:act("key:" .. key, channel, conn) end
+	if self:dialog_up() and not GLOBAL_KEYS[key] then   -- PW15: the dialog takes the keys, OK confirms it
+		if DIALOG_OK_KEYS[sw["power_off.ok_keys"]][key] then self:dialog_ok(channel, conn) end
+		return
+	end
 	if key == "power" or (key == "key202" and sw["k01.key202"] ~= "none") then
 		if st.power == "on" then   -- PW2 (K8: key 202 as the power key when k01.key202 says so)
 			self:act("power:standby_key", channel, conn)
-			self:start_shutdown("to_standby")
+			self:start_shutdown("to_standby", nil, sw["power_off.dialog"])   -- PW14
 		end
 	elseif key == "back" then
 		if st.foreground == "home" or st.foreground == "settings" or st.foreground == "app" then
@@ -1408,10 +1444,11 @@ end
 -- Schedule the steps of a phase; each marks its step reached, then runs.
 function P:phase_steps(ph, steps)
 	local gen = self.gen
-	ph.points = {}
+	ph.points = ph.points or {}
+	ph.pending = ph.pending or {}
 	for _, step in ipairs(steps) do
 		ph.points[#ph.points + 1] = { step[1], ph.since + step[2] }
-		self:after(step[2], function(s)
+		ph.pending[#ph.pending + 1] = self:after(step[2], function(s)
 			if s.gen ~= gen then return end
 			ph.reached[step[1]] = true
 			ph.step = step[1]
@@ -1430,24 +1467,78 @@ local function by_offset(steps)
 	return steps
 end
 
--- PW2, PW3, and the shutdowns of PW9 and PW10: `then_fn` runs at done instead of the plain end.
-function P:start_shutdown(kind, then_fn)
+-- The step of a shutdown that ends it: standby or off, or `then_fn`.
+local function shutdown_done(kind, then_fn)
+	return function(s)
+		s.st.phase = nil
+		if then_fn then return then_fn(s) end
+		s.st.power = kind == "to_standby" and "standby" or "off"
+		if kind == "to_standby" and s.st.foreground == "dialog" then s.st.foreground = "livetv" end
+		s:transition(s.st.power)
+	end
+end
+
+-- PW2, PW3, and the shutdowns of PW9 and PW10: `then_fn` runs at done instead of the plain end. With
+-- `dialog` (PW14: the power key with power_off.dialog on) the confirmation dialog comes first: its
+-- countdown lasts dialog_s, and the ports close ports_close_s after it ends (or ok_ports_close_s after an
+-- OK, PW15).
+function P:start_shutdown(kind, then_fn, dialog)
 	local tm = self.prof.timing[kind]
 	self.gen = self.gen + 1
 	local st = self.st
 	st.power = "shutting_down"
 	st.phase = { kind = kind, step = "start", since = self.cur, reached = {} }
-	self:transition(kind)
-	self:phase_steps(st.phase, by_offset({
-		{ "ports_close", tm.ports_close_s * 1000, function() end },
-		{ "done", tm.done_s * 1000, function(s)
-			s.st.phase = nil
-			if then_fn then return then_fn(s) end
-			s.st.power = kind == "to_standby" and "standby" or "off"
-			s:transition(s.st.power)
-		end },
-	}))
+	local lead = dialog and tm.dialog_s * 1000 or 0
+	local steps = {
+		{ "ports_close", lead + tm.ports_close_s * 1000, function() end },
+		{ "done", lead + tm.done_s * 1000, shutdown_done(kind, then_fn) },
+	}
+	if dialog then
+		st.phase.dialog = true
+		st.foreground = "dialog"
+		table.insert(steps, 1, { "dialog_end", lead, function(s)   -- PW14: the countdown ran out
+			s.st.phase.dialog = false
+			s:transition("power-off dialog: the countdown ended")
+			s:act("power:dialog_timeout", "model")
+		end })
+	end
+	self:transition(kind .. (dialog and " (power-off dialog)" or ""))
+	self:phase_steps(st.phase, by_offset(steps))
 	self:apply_modes()
+end
+
+-- PW14: the power-off dialog is on screen (its countdown has not ended and no OK has come).
+function P:dialog_up()
+	local ph = self.st.phase
+	return self.st.power == "shutting_down" and ph ~= nil and ph.kind == "to_standby" and ph.dialog == true
+end
+
+-- PW15: an OK during the dialog ends the countdown: the ports close ok_ports_close_s from now.
+function P:dialog_ok(channel, conn)
+	local ph, tm = self.st.phase, self.prof.timing.to_standby
+	ph.dialog = false
+	local kept = {}
+	for _, point in ipairs(ph.points) do
+		if ph.reached[point[1]] then kept[#kept + 1] = point end
+	end
+	for _, item in ipairs(ph.pending) do item.dead = true end   -- the steps the countdown still held
+	ph.points, ph.pending = kept, {}
+	ph.step = "dialog_ok"
+	self:transition("OK on the power-off dialog")
+	self:act("power:dialog_ok", channel, conn)
+	local gen = self.gen
+	local function step(name, offset, fn)
+		ph.points[#ph.points + 1] = { name, self.cur + offset }
+		ph.pending[#ph.pending + 1] = self:after(offset, function(s)
+			if s.gen ~= gen then return end
+			ph.reached[name] = true
+			ph.step = name
+			fn(s)
+			s:apply_modes()
+		end)
+	end
+	step("ports_close", tm.ok_ports_close_s * 1000, function() end)
+	step("done", tm.ok_done_s * 1000, shutdown_done("to_standby", nil))
 end
 
 -- PW4, PW5, PW6: a resume or a cold boot, from now.
@@ -1477,23 +1568,34 @@ function P:start_boot(kind, channel, conn, sver, reset)
 			self:fault_use(bs.rec)
 		end
 	end
-	local network, listen = tm.network_s * 1000 * factor, tm.listen_s * 1000 * factor
-	local accept, picture = tm.accept_s * 1000 * factor, tm.picture_s * 1000 * factor
+	local network, notify = tm.network_s * 1000 * factor, tm.notify_s * 1000 * factor
+	local listen, accept = tm.listen_s * 1000 * factor, tm.accept_s * 1000 * factor
+	local picture = tm.picture_s * 1000 * factor
+	-- PW6: the 4660 app starts k01_after_s after PJLink (no 4660 app, no wait for it)
+	local k01_after = self.prof.switches["k01.enabled"] and tm.k01_after_s * 1000 * factor or 0
 	local steps = {
-		{ "network", network, function(s) s:network_up(kind) end },
-		{ "listen", listen, function(s) s:boot_silent_start() end },
+		{ "network", network, function(s) s:network_up(kind, true) end },
+		{ "notify", notify, function(s)   -- the PJLink service's network-up notifications, later than the network
+			s:transition("PJLink service notifies")
+			s:network_notify(kind)
+		end },
+		{ "listen", listen, function(s) s:boot_silent_start("pjlink") end },
 		{ "accept", accept, function() end },
+		{ "k01_listen", listen + k01_after, function(s) s:boot_silent_start("k01") end },
+		{ "k01_accept", accept + k01_after, function() end },
 		{ "picture", picture, function(s) s:picture(kind) end },
-		{ "done", math.max(accept, picture), function(s)
+		{ "done", math.max(accept + k01_after, picture), function(s)
 			s.st.phase = nil
 			s.st.power = "on"
 			s:transition(kind .. " boot done")
 		end },
 	}
-	if hang then   -- §5 boot_hang: network_s is reached, listen_s never
+	if hang then   -- §5 boot_hang: network_s and notify_s are reached, listen_s never
 		local kept = {}
 		for _, step in ipairs(steps) do
-			if step[1] == "network" or (step[1] == "picture" and step[2] <= network) then kept[#kept + 1] = step end
+			if step[1] == "network" or step[1] == "notify" or (step[1] == "picture" and step[2] <= network) then
+				kept[#kept + 1] = step
+			end
 		end
 		steps = kept
 	end
@@ -1503,10 +1605,11 @@ function P:start_boot(kind, channel, conn, sver, reset)
 	self:apply_modes()
 end
 
--- §5 boot_silent: from listen_s the port waits `s` before it serves; then serve (or reset the waiting).
-function P:boot_silent_start()
+-- §5 boot_silent: from a server's listen_s its port waits `s` before it serves; then serve (or reset the
+-- waiting).
+function P:boot_silent_start(only)
 	for _, server in ipairs({ "pjlink", "k01" }) do
-		local bs = self.boot_silent[server]
+		local bs = server == only and self.boot_silent[server] or nil
 		if bs then
 			bs.active = true
 			local gen = self.gen
@@ -1531,8 +1634,9 @@ end
 -- PW6, PW11: network up. ST3: the 4660 app re-arms Wake-on-LAN. PU5 and 08 R2.4: the PJLink service
 -- sends %2POWR=1 (once per process, or every time) then %2LKUP= (at every network-up, or once per
 -- process); a resume counts when notify.at_resume.
-function P:network_up(kind)
-	local st, sw = self.st, self.prof.switches
+-- A boot's network-up notifies at its own, later point (`notify_s`): `later` says so.
+function P:network_up(kind, later)
+	local st = self.st
 	if self:rearms() and not st.wol_armed then
 		st.wol_armed = true
 		self:log_entry({ server = "model", kind = "transition", note = "Wake-on-LAN re-armed (ST3)" })
@@ -1541,10 +1645,18 @@ function P:network_up(kind)
 		self:new_process()   -- 08 R2.1, R3.4: the service is created again at a connectivity change
 		self:log_entry({ server = "model", kind = "transition", note = "PJLink service re-created" })
 	end
+	if not later then self:network_notify(kind) end
+end
+
+-- PU5: the network-up notifications. `%2POWR=1` once per process, but at every resume while
+-- notify.powr_at_resume (UNIT, C12: a wake from standby sends both), then `%2LKUP=<mac>`.
+function P:network_notify(kind)
+	local st, sw = self.st, self.prof.switches
 	if not st.settings.pjlink or (kind == "resume" and not sw["notify.at_resume"]) then return end
 	if kind == "address" and self.addr_quiet then return end   -- PW13: the event asked for no notification
 	local proc = self.proc
 	local send_powr = not (sw["notify.powr_once_per_process"] and proc.powr_sent)
+		or (kind == "resume" and sw["notify.powr_at_resume"])
 	local send_lkup = sw["notify.lkup_each_network_up"] or not proc.lkup_sent
 	proc.lkup_sent, proc.powr_sent = true, true
 	if send_powr then self:notify("%2POWR=1", "model") end
@@ -1564,7 +1676,7 @@ function P:picture(kind)
 	if kind == "cold" or self.prof.switches["av.laser_after_resume"] == "on" then st.laser = true end
 	self:log_entry({ server = "model", kind = "transition",
 		note = "picture: " .. st.foreground .. " on " .. tostring(st.source) .. ", laser " .. tostring(st.laser) })
-	if st.source ~= before and st.phase and st.phase.reached.network then   -- AV8
+	if st.source ~= before and st.phase and st.phase.reached.notify then   -- AV8
 		self:notify_input(st.source, "model")
 	end
 end
@@ -1617,7 +1729,7 @@ function P:key(name, rep)
 	for _ = 1, rep or 1 do
 		local st = self.st
 		self:log_entry({ server = "control", kind = "control", note = "key " .. name })
-		if st.power == "on" then
+		if st.power == "on" or (self:dialog_up() and name ~= "power") then
 			if PICKS[name] then
 				self:select_source(PICKS[name], "remote", nil, false)
 			else
@@ -1786,7 +1898,7 @@ function P:set(path, value)
 		self.gen = self.gen + 1
 		st.power, st.phase = value, nil
 		if value == "mains_off" then self.link_down = false end
-		if st.foreground == "boot" then st.foreground = "livetv" end
+		if st.foreground == "boot" or st.foreground == "dialog" then st.foreground = "livetv" end
 	elseif head == "settings" and #parts == 2 and self.prof.settings[key] ~= nil then
 		if type(value) ~= type(self.prof.settings[key]) then
 			error("fake_projector: " .. path .. " takes a " .. type(self.prof.settings[key]), 0)

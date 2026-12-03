@@ -1750,7 +1750,10 @@ describe("projector.transport", function()
 			assert.is_true(r.outcome == "no_reply" or r.outcome == "reply_closed", r.outcome)
 			assert.is_true(r.written)
 			assert.equal(1, h.pj:count({ server = "k01", kind = "rx", frame = "power_off" }))
-			assert.equal("standby", h.pj:get("power"))
+			-- the key ran once, whatever its lost reply: the unit shows its power-off dialog (the standby follows the
+			-- countdown or the OK), as the remote's own key does
+			assert.equal(1, h.pj:count({ kind = "exec", action = "power:standby_key" }))
+			assert.is_true(h.pj:get("power") == "shutting_down" or h.pj:get("power") == "standby", h.pj:get("power"))
 		end)
 
 		it("a PJLink line whose reply is lost ends no_reply, written once", function()

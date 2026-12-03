@@ -15,7 +15,13 @@
 
 local fake = require("helpers.fake_c4")
 local log = require("common.log")
-local config = require("projector.config")
+local shipped = require("projector.config")
+-- The mechanics of the power-on profile are pinned with a pre-set margin of 1 s, the contract's first value; the
+-- settling PR (2026-12-03) measured it at 0 (every earliest set landed on the first try) and config.lua ships that:
+-- the last case of the second block pins the shipped value on its own.
+local config = {}
+for k, v in pairs(shipped) do config[k] = v end
+config.INPUT_AFTER_READY_MS = 1000
 local pjlink = require("projector.pjlink")
 local texts = require("projector.texts")
 local inputs = require("projector.inputs")
@@ -718,6 +724,24 @@ end
 
 describe("projector.inputs, the power-on profile", function()
 	before_each(quiet)
+
+	it("ships no pre-set margin (INPUT_AFTER_READY_MS 0, measured 2026-12-03): the set follows a disagreeing fresh "
+		.. "read at once", function()
+		assert.equal(0, shipped.INPUT_AFTER_READY_MS)
+		assert.equal(0, inputs.profile(shipped, "power", 0).pre_set_ms)
+		local h = harness(shipped)
+		begin_power(h, 1001)
+		h.serve(shows("ERR3"))                         -- the step's fresh read: an Android screen
+		local set = next_op(h, "input_set")            -- no wait, no recheck: the fresh read is the check
+		assert.equal("%1INPT 32\r", set.pjlink)
+		assert.equal(1, #h.reads())
+		h.q:finish(ok(set))
+		h.settle()
+		h.serve(shows("32"))
+		h.c4.advance(shipped.INPUT_HOLD_MS)
+		h.serve(shows("32"))
+		assert.same({ "power", "landed", 1 }, { h.dones[1].name, h.dones[1].result, h.dones[1].detail.sets })
+	end)
 
 	it("builds the two profiles of power-timing §10.3 from the config", function()
 		local v11 = { tries = config.INPUT_TRIES, window = config.INPUT_WINDOW_MS, gap = 0, hold = 0, pre_set_ms = 0,

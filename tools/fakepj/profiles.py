@@ -17,10 +17,16 @@ its mark (the value no longer comes from that source). The 4660 queries carry th
 may a 4660 table row.
 
 The switches added on 2026-12-03 (v1-design.md §11.1; input.boot_stale_source, udp.lkup_on_address_change,
-udp.srch_filtered, mute.shared, avmt10.unmutes, volume.reachable_while_muted, k01.ack_volume) are listed in
-ADDED_SWITCHES with their defaults: a root profile that lacks one of them takes the default, so a fixture
-written before them still loads. udp.srch_delay_ms is one number of milliseconds or a range [low, high] (an
-`other_brand` projector answers a search after a seeded random delay inside it; `srch_delay_range` reads it).
+udp.srch_filtered, mute.shared, avmt10.unmutes, volume.reachable_while_muted, k01.ack_volume, and from the hardware
+session power_off.dialog, power_off.ok_keys, notify.powr_at_resume) are listed in ADDED_SWITCHES with their
+defaults: a root profile that lacks one of them takes the default, so a fixture written before them still
+loads. udp.srch_delay_ms is one number of milliseconds or a range [low, high] (an `other_brand` projector
+answers a search after a seeded random delay inside it; `srch_delay_range` reads it).
+
+The timing section (docs/fake-projector-design.md §1.8): `resume` and `cold` hold network_s, notify_s, listen_s,
+accept_s, k01_after_s (4660's start-up that much after PJLink's) and picture_s; `to_standby` holds dialog_s (the
+power-off dialog's countdown), ports_close_s and done_s (from its end), ok_ports_close_s and ok_done_s (from an
+OK that ends it); `to_off` holds ports_close_s and done_s. Every key is required.
 
 Refused (ProfileError, a ValueError): an unknown key, a value of the wrong type, a switch value outside its
 list, an unknown base, a cycle of bases, a fixture that is not version 1, and a non-null 4660 query frame in
@@ -117,12 +123,25 @@ START = {
     "hdr_mode": ("int", 0, 999),
     "signal": ("signal",),
 }
-BOOT_TIMING = {"network_s": SECONDS, "listen_s": SECONDS, "accept_s": SECONDS, "picture_s": SECONDS}
+# Offsets from the start of a boot: the network up (the card answers ping and ARP), the PJLink service's
+# network-up notifications (notify_s, measured 2026-12-03 well after the network: 25.6 s), PJLink listening and
+# serving, the 4660 app's start-up `k01_after_s` after PJLink's (measured: later), and the picture.
+BOOT_TIMING = {
+    "network_s": SECONDS,
+    "notify_s": SECONDS,
+    "listen_s": SECONDS,
+    "accept_s": SECONDS,
+    "k01_after_s": SECONDS,
+    "picture_s": SECONDS,
+}
 SHUTDOWN_TIMING = {"ports_close_s": SECONDS, "done_s": SECONDS}
+# A standby by the power key (the remote's, 4660 Power_Off) first raises a dialog with a countdown (dialog_s);
+# ports_close_s and done_s count from its end, ok_ports_close_s and ok_done_s from an OK that ends it early.
+STANDBY_TIMING = dict(SHUTDOWN_TIMING, dialog_s=SECONDS, ok_ports_close_s=SECONDS, ok_done_s=SECONDS)
 TIMING = {
     "resume": ("dict", BOOT_TIMING, ()),
     "cold": ("dict", BOOT_TIMING, ()),
-    "to_standby": ("dict", SHUTDOWN_TIMING, ()),
+    "to_standby": ("dict", STANDBY_TIMING, ()),
     "to_off": ("dict", SHUTDOWN_TIMING, ()),
     "update_s": SECONDS,
     "reply_ms": SECONDS,
@@ -163,6 +182,7 @@ SWITCHES = {
     "udp.ackn_terminator": ("choice", ("", "\r")),
     "udp.notify_from": ("choice", ("ephemeral", "4352")),
     "notify.at_resume": BOOL,
+    "notify.powr_at_resume": BOOL,  # a resume sends %2POWR=1 although the process already did (UNIT, C12)
     "notify.lkup_each_network_up": BOOL,
     "notify.powr_once_per_process": BOOL,
     "notify.inpt_on_return": BOOL,
@@ -184,6 +204,9 @@ SWITCHES = {
     "avmt10.unmutes": BOOL,  # writing AVMT 10 also clears the mute (H31)
     "volume.reachable_while_muted": BOOL,  # a volume step changes the volume while muted (H30)
     "k01.ack_volume": BOOL,  # the 4660 volume steps are acknowledged (k01y) (H30)
+    # Added 2026-12-03 from the hardware session (docs/fake-projector-design.md PW14, PW15):
+    "power_off.dialog": BOOL,  # the power key raises a confirmation dialog with a countdown first (UNIT)
+    "power_off.ok_keys": ("choice", ("enter", "enter_center")),  # which key confirms it (enter UNIT, center ASSUMED)
     "av.laser_after_source_change": ("choice", ("keep", "on")),
     "av.laser_after_resume": ("choice", ("on", "keep")),
     "volume.max": ("int", 1, None),
@@ -199,6 +222,9 @@ ADDED_SWITCHES = {
     "avmt10.unmutes": False,
     "volume.reachable_while_muted": True,
     "k01.ack_volume": True,
+    "power_off.dialog": True,
+    "power_off.ok_keys": "enter_center",
+    "notify.powr_at_resume": True,
 }
 # Switch values that are port numbers in text; a whole number from a command line is taken for its text.
 NUMERIC_TEXT_SWITCHES = ("udp.srch_reply_to", "udp.notify_from")
@@ -380,6 +406,7 @@ def validate_profile(profile, where="profile"):
         _check_order(timing[kind], "listen_s", "accept_s", "%s.timing.%s" % (where, kind))
     for kind in ("to_standby", "to_off"):
         _check_order(timing[kind], "ports_close_s", "done_s", "%s.timing.%s" % (where, kind))
+    _check_order(timing["to_standby"], "ok_ports_close_s", "ok_done_s", "%s.timing.to_standby" % where)
     top = switches["volume.max"]
     for section in ("start", "factory"):
         if profile[section]["volume"] > top:

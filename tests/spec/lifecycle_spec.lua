@@ -52,6 +52,13 @@ H.NET = 6001
 -- The controller's local time when a session starts (os.time and os.date follow the fake clock).
 H.EPOCH0 = os.time({ year = 2026, month = 12, day = 3, hour = 20, min = 0, sec = 0 })
 H.HHMM = "^%d%d:%d%d "
+-- A landed Off's Last Action: "hh:mm Off: landed in 20 s", with " (OK pressed on the projector's power-off screen)"
+-- after it when the standby was acknowledged and the dialog confirmed (the settling contract of 2026-12-03).
+H.OFF_LANDED = H.HHMM .. "Off: landed in %d+ s"
+H.OFF_LANDED_OK = H.OFF_LANDED .. " %(OK pressed on the projector's power%-off screen%)$"
+function H.off_landed(text)
+	return type(text) == "string" and (text:match(H.OFF_LANDED .. "$") ~= nil or text:match(H.OFF_LANDED_OK) ~= nil)
+end
 
 -- §3.4: binding -> PJLink code, Composer name, the fake's source and 4660 row.
 H.INPUT = {
@@ -690,9 +697,13 @@ function H.allow.unblank(ch)
 	return (ch.kind == "line" and ch.line == "%1AVMT 10")
 		or (ch.kind == "exec" and (ch.action == "laser:on" or ch.action == "avmt_store:10"))
 end
+-- The standby's confirming OK (power_confirm.lua, the settling contract of 2026-12-03): the one 4660 enter key, and
+-- whatever the projector executes for it (it confirms the power-off dialog).
 function H.allow.off(ch)
-	return (ch.kind == "chunk" and ch.frame == "power_off") or (ch.kind == "line" and ch.line == "%1POWR 0")
-		or (ch.kind == "exec" and (ch.action == "power:standby_key" or ch.action == "power:shutdown"))
+	return (ch.kind == "chunk" and (ch.frame == "power_off" or ch.frame == "key_enter"))
+		or (ch.kind == "line" and ch.line == "%1POWR 0")
+		or (ch.kind == "exec" and (ch.action == "power:standby_key" or ch.action == "power:shutdown"
+			or ch.action == "key:enter" or tostring(ch.action):find("^power:") ~= nil))
 end
 function H.allow.key(name)
 	local k = H.KEY[name]
@@ -948,8 +959,17 @@ function Session:expect_power_on(m, id, text, opts)
 	assert.equal("1", tostring(self:var("IS_ON")))
 end
 
-function Session:expect_power_off(m, text)
-	assert.matches(H.HHMM .. "Off: landed in %d+ s$", text)
+-- Whether the standby is followed by the OK of the projector's power-off dialog (the settling contract).
+local function confirms_off()
+	return config.OFF_CONFIRM_OK and config.POWER_OFF_PATH ~= "shutdown"
+end
+
+-- opts.no_ok: the standby was not acknowledged in time (a late or lost k01y), so no OK may follow it (the
+-- contract presses OK only after an acknowledged Power_Off) and the countdown turns the unit off by itself.
+function Session:expect_power_off(m, text, opts)
+	local confirmed = confirms_off() and not (opts and opts.no_ok)
+	local ok = confirmed and " %(OK pressed on the projector's power%-off screen%)" or ""
+	assert.matches(H.HHMM .. "Off: landed in %d+ s" .. ok .. "$", text)
 	assert.equal(1, #self:last_actions(m), "one outcome: " .. table.concat(self:last_actions(m), " | "))
 	assert.equal(1, self:off_lines(m), "the off was sent once")
 	assert.equal(1, self:off_runs(m), "the projector turned off once")
@@ -958,6 +978,9 @@ function Session:expect_power_off(m, text)
 	else
 		assert.equal(1, self:frames(m, "power_off"), "the 4660 standby")
 	end
+	-- the OK: one enter key after an ERR3 read, nothing else of PJLink's but reads (no RCNC), the standby never doubled
+	assert.equal(confirmed and 1 or 0, self:frames(m, "key_enter"), "the OK of the power-off dialog, once or not at all")
+	assert.equal(0, self:count(m, { kind = "rx", server = "pjlink", cmd = "RCNC 4" }), "never the OK on PJLink")
 	assert.equal(H.off_state(), self.pj:get("power"))
 	assert.equal(1, self:fired(m, H.EVENT.powered_off), "Powered Off")
 	assert.equal(0, self:fired(m, H.EVENT.off_failed), "Power Off Failed")
@@ -1298,7 +1321,7 @@ local AC1 = {
 			assert.same({}, s:stamped("SendWOL", m), "no Wake-on-LAN while on")
 			nothing_sent(s, m)
 		end },
-	{ "proxy OFF", "on", proxy("OFF"), "Off", H.HHMM .. "Off: landed in %d+ s$", "off",
+	{ "proxy OFF", "on", proxy("OFF"), "Off", H.OFF_LANDED .. ".-$", "off",
 		function(s, m)
 			assert.equal(1, s:off_lines(m), "the off was sent once")
 			assert.equal(H.off_state(), s.pj:get("power"))
