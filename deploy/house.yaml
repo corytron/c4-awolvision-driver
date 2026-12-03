@@ -9,7 +9,7 @@
 # v1.0-beta.1, build: the build number its package carries, which Composer shows
 # as Driver Version); drivers: names the release's packages without .c4z.
 environment: house
-release: none
-build: none
+release: v1.0-beta.1
+build: 36
 drivers: awol_projector
 debug_mode: Off
