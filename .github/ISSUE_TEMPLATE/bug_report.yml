@@ -1,0 +1,98 @@
+name: Bug report
+description: The AWOL Vision projector driver does something wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Before you paste anything, **replace your LAN addresses
+        (the projector's, the controller's, the receiver's), the projector's MAC address
+        and its serial number with placeholders**, for example `10.0.2.160` for the
+        projector, `10.0.2.10` for the controller, `10.0.2.170` for the receiver,
+        `00:00:5e:00:53:01` for the MAC and zeros for every digit of the serial number,
+        and **never paste a PJLink password**. If you think you have found a security
+        problem, do not open an issue: see `SECURITY.md`.
+
+        The versions and settings asked below are enough: the form needs no address,
+        MAC or serial number. The driver's manual (the Documentation tab of the
+        projector device) says what its properties show and what to do about them.
+        Testing a prerelease? Use the Beta feedback form instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did (a Navigator, a keypad button, programming, a Composer action, the projector's own remote, the receiver, ...) and what the driver and the projector did. Steps to reproduce if you have them, and whether the projector was on, off or warming up at the time.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: c4-os
+    attributes:
+      label: Control4 OS version
+      description: The controller's OS version as Composer Pro reports it.
+      placeholder: "3.4.3"
+    validations:
+      required: true
+  - type: input
+    id: composer
+    attributes:
+      label: Composer Pro version
+      placeholder: "3.4.2"
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Driver build number
+      description: The **Driver Version** property of the projector device (an integer; the Releases page says which release it belongs to).
+      placeholder: "57"
+    validations:
+      required: true
+  - type: input
+    id: projector-model
+    attributes:
+      label: Projector model
+      description: The projector's model as the driver's device shows it, or as the projector's Settings › About › Information names it (Product Model).
+      placeholder: "LTV-3500 Pro"
+    validations:
+      required: true
+  - type: input
+    id: projector-firmware
+    attributes:
+      label: Projector firmware
+      description: The firmware as the driver's device shows it, or the System Version in the projector's Settings › About › Information; "unknown" if you cannot see it.
+      placeholder: "20250506"
+    validations:
+      required: true
+  - type: textarea
+    id: wiring
+    attributes:
+      label: How the projector is connected
+      description: What feeds the projector's HDMI input (an AV receiver, a switch or a source directly) and which input it is; where the sound goes; whether HDMI CEC is on in the projector and in the receiver; whether the projector is on wired Ethernet or Wi-Fi. Model names are enough, no addresses.
+      placeholder: "AV receiver (model) → projector HDMI 1; sound on the receiver; CEC off on both; wired Ethernet"
+    validations:
+      required: true
+  - type: textarea
+    id: properties
+    attributes:
+      label: What the device shows
+      description: The texts of the projector device's status properties that concern the problem, copied as they are; replace an address, MAC or serial number among them with its placeholder.
+      render: text
+  - type: textarea
+    id: lua-output
+    attributes:
+      label: Lua output
+      description: Set **Debug Mode** to On on the device (Properties tab, then the row's Set button), reproduce the problem, paste the relevant lines of the device's Lua tab in Composer, and set Debug Mode back to Off. Addresses, the MAC and the serial number replaced; no PJLink password.
+      render: text
+  - type: checkboxes
+    id: private-data
+    attributes:
+      label: Private data
+      options:
+        - label: I replaced LAN addresses, the projector's MAC address and its serial number with placeholders and did not paste a PJLink password.
+          required: true

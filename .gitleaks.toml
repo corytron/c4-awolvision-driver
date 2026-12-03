@@ -1,0 +1,279 @@
+# Secret and private-data scan of this repository (gitleaks 8.30; run by
+# tools/check.sh over the tree with `gitleaks dir` and over the whole history
+# with `gitleaks git`, and by CI's "Secrets and private data" job on a
+# full-depth checkout). The default rules stay on; this project adds what they
+# cannot know: LAN addresses, MAC addresses (Wake-on-LAN needs the projector's,
+# so it is configuration, and private), e-mail addresses, the projector's PJLink
+# password and the digest that carries it, its serial number, and the dev key
+# (CONTRIBUTING.md, "What never goes into the repository"). Allowlists carry
+# only the documented placeholders (docs/scaffold-design.md: 10.0.2.160 to
+# 10.0.2.162 for projectors, 10.0.2.10 for the controller, 10.0.2.170 for the
+# receiver, 192.0.2.7 and 192.0.2.8 for the VMs, 00:00:5e:00:53:01 and
+# 00:00:5e:00:53:02 for MACs, TEST-PASSWORD-NOT-REAL for the password, an
+# all-zero serial number), documentation ranges, the PJLink specification's
+# published test vectors and textbook values that name no device. A finding
+# that is none of those is a finding: fix the file, or rewrite the history;
+# never add a real value here.
+title = "c4-awolvision-driver gitleaks config"
+
+[extend]
+useDefault = true
+
+# Global allowlists, one table each ([[allowlists]]; gitleaks 8.30 refuses the
+# older single [allowlist] table beside them).
+[[allowlists]]
+description = "Paths with no secrets by construction, or never tracked"
+paths = [
+    # Generated packages, staging directories and local diagnostics (gitignored).
+    '''^build/''',
+    # Worktrees other sessions keep under .claude/ (excluded from git, never pushed).
+    '''^\.claude/worktrees/''',
+    # Python bytecode caches (gitignored): they hold the unit tests' private-data
+    # vectors folded back into whole strings.
+    '''(^|/)__pycache__/''',
+    # The owner's private notes, probe output and vendor files (gitignored). They
+    # hold the house's addresses by design, and `gitleaks dir` does not read
+    # .gitignore. This entry also hides the folder from the history scan, so
+    # tools/check.sh's secrets check fails on its own whenever git tracks
+    # anything under local/: nothing there may ever be committed.
+    '''^local/''',
+]
+
+# The PJLink password placeholder (docs/scaffold-design.md), allowed whatever
+# rule matches it (the default rules included), as the whole of a finding's
+# secret: TEST-PASSWORD-NOT-REAL, also with a suffix (a spec's "-2" or
+# "-OTHER") and spelled with spaces.
+[[allowlists]]
+description = "The documented PJLink password placeholder"
+regexes = [
+    '''^TEST[ -]PASSWORD[ -]NOT[ -]REAL(?:-[0-9A-Z]+)?$''',
+]
+
+# Any IPv4 literal that is not a documented placeholder or a textbook example.
+# The placeholders may be written with zero-padded octets, as address
+# spelling tests do.
+[[rules]]
+id = "lan-address"
+description = "IPv4 address that is neither a documented placeholder nor a textbook example"
+regex = '''\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b'''
+[[rules.allowlists]]
+description = "Documented placeholders and textbook ranges, with optional zero padding where the tests use it"
+regexes = [
+    # 192.0.2.0/24 (RFC 5737 TEST-NET-1): the development VM 192.0.2.7, the
+    # Windows VM 192.0.2.8 and the test fixtures' addresses, in every padded
+    # spelling, and invalid octets such as 192.0.2.256 that a parser test feeds.
+    '''^192\.0{1,3}\.0{0,2}2\.[0-9]{1,3}$''',
+    # The placeholder network 10.0.2.x (not the house's), in every padded
+    # spelling, and only these hosts of it: the projectors 10.0.2.160 (a moved
+    # or second one 10.0.2.161 and 10.0.2.162), the receiver 10.0.2.170, the
+    # controller 10.0.2.10, and 10.0.2.255, the network's broadcast address,
+    # where a directed Wake-on-LAN packet goes.
+    '''^0{0,2}10\.0{1,3}\.0{0,2}2\.(?:16[0-2]|170|0?10|255)$''',
+    # RFC 5737 TEST-NET-2 and TEST-NET-3.
+    '''^198\.51\.100\.[0-9]{1,3}$''',
+    '''^203\.0\.113\.[0-9]{1,3}$''',
+    # 0.x.x.x is never a host on a network (RFC 1122 "this network"): the
+    # unspecified address 0.0.0.0, and four-part version numbers such as 0.10.0.1.
+    '''^0\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$''',
+    # 224.0.0.0 and above is never a host on a LAN: multicast (224/4, such as
+    # mDNS's 224.0.0.251 and SSDP's 239.255.255.250), reserved and broadcast
+    # (240/4; 255.255.255.255, where Wake-on-LAN and the PJLink search go) and
+    # the netmasks that start with 255.
+    '''^2(?:2[4-9]|[34][0-9]|5[0-5])\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$''',
+    # Textbook values: loopback, 1.2.3.4 and 10.10.10.10.
+    '''^127\.0\.0\.1$''',
+    '''^1\.2\.3\.4$''',
+    '''^10\.10\.10\.10$''',
+    # Not an address: the version number of AWOL's ELAN driver for the
+    # projector, which the research notes cite.
+    '''^23\.05\.15\.00$''',
+]
+
+# The house subnet, 10.0.1.x, in every spelling the Hue project's address
+# research used: dotted decimal with or without zero padding, hexadecimal
+# octets (0x0a.0x00.0x01.0x..), and the three-part short form 10.0.256 to
+# 10.0.511. The prefix itself is public (the Hue repository names it, and
+# tools/gh-discussion.py refuses it); an address in it is not. Nothing is
+# allowlisted.
+[[rules]]
+id = "house-subnet"
+description = "An address in the house subnet 10.0.1.x, in any spelling"
+regex = '''(?i)\b(?:0{0,2}10\.0{1,3}\.0{0,2}1\.(?:[0-9]{1,3}|0x[0-9a-f]{1,2})|0x0a\.0x0{1,2}\.0x0?1\.0x[0-9a-f]{1,2}|10\.0\.(?:2(?:5[6-9]|[6-9][0-9])|[34][0-9]{2}|5(?:0[0-9]|1[01])))\b'''
+keywords = ["10.", "0x0a"]
+
+# A MAC address, six hex octets joined by colons or by hyphens. The
+# projector's MAC names a real device, and the driver keeps it for
+# Wake-on-LAN; the PJLink search answers with it. Allowed: RFC 7042's
+# documentation range 00:00:5e:00:53:00 to 00:00:5e:00:53:ff (the placeholder
+# projector is 00:00:5e:00:53:01, a second one 00:00:5e:00:53:02), the
+# all-zero and broadcast addresses, which name no device either, and two
+# textbook values: 00:11:22:33:44:55, and 00:0a:95:9d:68:16, the example of
+# the DriverWorks documentation of C4:SendWOL.
+[[rules]]
+id = "mac-address"
+description = "MAC address outside the documentation range 00:00:5e:00:53:xx"
+regex = '''(?i)\b[0-9a-f]{2}(?:(?::[0-9a-f]{2}){5}|(?:-[0-9a-f]{2}){5})\b'''
+[[rules.allowlists]]
+description = "RFC 7042's documentation range, the all-zero and broadcast addresses, and two textbook examples"
+regexes = [
+    '''(?i)^00[:-]00[:-]5e[:-]00[:-]53[:-][0-9a-f]{2}$''',
+    '''^00(?:[:-]00){5}$''',
+    '''(?i)^ff(?:[:-]ff){5}$''',
+    '''^00[:-]11[:-]22[:-]33[:-]44[:-]55$''',
+    '''(?i)^00[:-]0a[:-]95[:-]9d[:-]68[:-]16$''',
+]
+
+# The same MAC written without separators (twelve hex digits, as C4:SendWOL
+# also takes it and as a Wake-on-LAN setting may be typed) or in dotted
+# groups of four, on a line that names a MAC address or Wake-on-LAN within 40
+# characters before it. Bare twelve-digit hex is too common to refuse
+# anywhere, so the naming word is required. Allowed as above: the
+# documentation range, all zeros, all ones and the two textbook values.
+[[rules]]
+id = "mac-address-bare"
+description = "MAC address without separators (or in dotted groups), beside a word that names a MAC or Wake-on-LAN"
+regex = '''(?i)(?:\bmac|\bwol\b|sendwol|wake[ _-]?on[ _-]?lan|hwaddr|\bether)[^\r\n]{0,40}?\b([0-9a-f]{12}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4})\b'''
+secretGroup = 1
+keywords = ["mac", "wol", "wake", "hwaddr", "ether"]
+[[rules.allowlists]]
+description = "RFC 7042's documentation range, the all-zero address and the broadcast address, without separators or dotted"
+regexes = [
+    '''(?i)^00005e0053[0-9a-f]{2}$''',
+    '''(?i)^0000\.5e00\.53[0-9a-f]{2}$''',
+    '''^0{12}$''',
+    '''^0000\.0000\.0000$''',
+    '''(?i)^f{12}$''',
+    '''(?i)^ffff\.ffff\.ffff$''',
+    '''^001122334455$''',
+    '''(?i)^000a959d6816$''',
+]
+
+# An e-mail address. A support ticket, a pasted log or a vendor document can
+# carry one. Allowed: the documentation domains example.com, example.net and
+# example.org (and their subdomains), the reserved names .example, .invalid,
+# .test and .localhost (RFC 2606, RFC 6761), GitHub's noreply addresses and the
+# git@github.com of an SSH remote. Not in .git/: the reflog and the commit
+# message being written name the committer, whose address every commit
+# carries anyway; every other rule still reads .git/.
+[[rules]]
+id = "account-email"
+description = "E-mail address outside the documentation domains"
+regex = '''\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b'''
+keywords = ["@"]
+[[rules.allowlists]]
+description = "Documentation domains, reserved names and GitHub's own addresses"
+regexes = [
+    '''(?i)@(?:[a-z0-9-]+\.)*example\.(?:com|net|org)$''',
+    '''(?i)@(?:[a-z0-9-]+\.)*[a-z0-9-]+\.(?:example|invalid|test|localhost)$''',
+    '''(?i)@users\.noreply\.github\.com$''',
+    '''(?i)^git@github\.com$''',
+]
+[[rules.allowlists]]
+description = "git's own files: the committer's address, which every commit carries"
+paths = [
+    '''^\.git/''',
+]
+
+# A password (the projector's PJLink password, or any other) written beside a
+# word that names it: a quoted or backticked value with no space in it after
+# the word, with or without a colon, an equals sign or a table bar between
+# them (code, JSON, Markdown); an unquoted value joined to the word by "="
+# with nothing around it (an ini line, a URL, a settings dump such as the
+# projector's own pjlink_pwd=...); or a line that holds nothing but the word,
+# a colon and a value (YAML, a pasted property list). Prose about the password
+# ("the password must be empty"), code that reads it from a property or a
+# variable, and a keyword argument inside a call match none of these, nor
+# does a quoted string that a "+" or ".." joins to more: the tests split
+# every refused value they need into pieces that way, as in the other two
+# projects, so that no whole value is a literal of the source.
+# Allowed: the placeholder (above), the example passwords of the PJLink
+# specification and of AWOL's control sheet, and values that are visibly not
+# a password: asterisks, <...>, {...}, %s, $VAR, a type name, and none,
+# empty, null, nil, unset or redacted.
+[[rules]]
+id = "pjlink-password"
+description = "A password written beside a word that names it (PJLink password, pjlink_pwd, password = \"...\")"
+regex = '''(?im)(?:(?:password|passwd|passphrase|pwd)["'`\]]{0,3}[ \t]*(?:[:=|]|=>)?[ \t]*(?:"([^"\s]{1,64})"[ \t]*(?:[,;)}\]|#]|--|$)|'([^'\s]{1,64})'[ \t]*(?:[,;)}\]|#]|--|$)|`([^`\s]{1,64})`)|(?:^|[\s?&;])[A-Za-z_.-]{0,24}(?:password|passwd|pwd)=([^\s"'`&;,()\[\]{}]{1,64})(?:[\s&;]|$)|^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?[A-Za-z _-]{0,16}(?:password|passwd|pwd)(?:\*\*)?[ \t]*:(?:\*\*)?[ \t]*([^\s"'`()\[\]{}]{1,64})[ \t]*$)'''
+keywords = ["password", "passwd", "passphrase", "pwd"]
+[[rules.allowlists]]
+description = "Published example passwords and values that name no password"
+regexes = [
+    # The PJLink specification's test vector and AWOL's control sheet's example.
+    '''^(?:JBMIAProjectorLink|AWOLLink)$''',
+    '''^\*+$''',
+    '''^<[^<>]*>$''',
+    '''^\{[^{}]*\}$''',
+    '''^%[sq]$''',
+    '''^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$''',
+    '''(?i)^(?:none|empty|null|nil|unset|redacted)$''',
+    '''(?i)^(?:str|string|bytes|text)$''',
+]
+
+# The digest that authenticates a PJLink session: 32 hex digits (MD5) or 96
+# (the SHA256 mode's own random number and digest) in front of the first
+# command of a connection, as a captured exchange or a recorded fixture shows
+# it. With the projector's random number, which the greeting sends in the
+# clear, a real digest is enough to find a real password offline. Allowed: the
+# PJLink specification's published test vectors, and the MD5 digest of the
+# placeholder TEST-PASSWORD-NOT-REAL with the specification's random number
+# 498e4a67, for specs that need a fixed line; any other test digest is
+# computed when the test runs.
+[[rules]]
+id = "pjlink-digest"
+description = "A PJLink authentication digest in front of a PJLink command (%1 or %2)"
+regex = '''(?i)\b([0-9a-f]{96}|[0-9a-f]{32})%[12][a-z0-9]{4}'''
+secretGroup = 1
+keywords = ["%1", "%2"]
+[[rules.allowlists]]
+description = "The PJLink specification's test vectors and the placeholder's digest"
+regexes = [
+    # MD5 of 498e4a67 and JBMIAProjectorLink (the specification's example).
+    '''(?i)^5d8409bc1c3fa39749434aa3a5c38682$''',
+    # The SHA256 mode's example: the controller's random number and the digest.
+    '''(?i)^c14b279e603d8a5f17e849ba360f2dc570ab129eac6924d4c129c9c4fcf45be42e1e776325a66db67e5b6eee50f2a692$''',
+    # MD5 of 498e4a67 and TEST-PASSWORD-NOT-REAL.
+    '''(?i)^79a6e9efb212a33d7e1300ccbcbccdca$''',
+]
+
+# The projector's serial number. PJLink gives it no fixed shape (up to 32
+# ASCII characters), so it is caught only where it is named: after "serial
+# number" (serial no, serial_number, S/N) with or without a colon, an equals
+# sign, a table bar or a quote between them, and in a PJLink answer to the
+# serial number query (%2SNUM=...). Allowed: an all-zero value (the
+# placeholder of docs/scaffold-design.md, any length) and a value with no
+# digit, which is a word of prose, not a serial number.
+[[rules]]
+id = "serial-number"
+description = "A serial number written after a word that names it, or in a PJLink SNUM answer"
+regex = '''(?i)(?:%[12]SNUM=|serial[ _-]?(?:number|no\b\.?|num\b)["'`\]]{0,3}[ \t]*(?:[:=|]|=>)?[ \t]*["'`]?|\bS/N\b[ \t]*[:=]?[ \t]*["'`]?)([A-Za-z0-9][A-Za-z0-9-]{4,31})'''
+secretGroup = 1
+keywords = ["serial", "snum", "s/n"]
+[[rules.allowlists]]
+description = "All-zero placeholders, and words with no digit"
+regexes = [
+    '''^[0-]+$''',
+    '''^[A-Za-z-]+$''',
+]
+
+# The dev loop's key (docs/dev-loop.md): 64 hex characters, which
+# tools/build.sh --dev writes into the stage of each dev package as
+# common/devkey.lua in the form `return "<key>"`. Its one home is outside the
+# repository (~/.config/c4-awolvision-driver/devkey); the dev packages under
+# build/ carry it too, and the allowlist above skips build/. A copy anywhere
+# else in the tree or the history is a finding, whatever the file is called.
+# The tests build their fake keys at run time, so no test vector is a literal
+# of this form.
+[[rules]]
+id = "dev-key"
+description = "The dev loop's key in the form tools/build.sh --dev writes it: return \"<64 hex characters>\""
+regex = '''return\s*\(?\s*["'][0-9a-fA-F]{64}["']'''
+keywords = ["return"]
+
+# A file named after the dev key (devkey, devkey.lua, devkey.lua.bak, any case)
+# outside build/: tools/build.sh refuses one under src/, and .gitignore keeps
+# every devkey.lua out of git; this catches the rest, a copy under tests/ or
+# docs/ say, by its name alone.
+[[rules]]
+id = "dev-key-file"
+description = "A file named devkey* (the dev key file, or a copy of a dev package's common/devkey.lua)"
+path = '''(?i)(?:^|/)devkey[^/]*$'''

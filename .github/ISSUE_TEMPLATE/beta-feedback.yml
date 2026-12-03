@@ -1,0 +1,97 @@
+name: Beta feedback
+description: What you saw while testing a prerelease of the driver (a version such as 1.0-beta.1)
+labels: [beta-feedback]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing a prerelease. Before you paste anything, **replace your LAN
+        addresses (the projector's, the controller's, the receiver's), the projector's
+        MAC address and its serial number with placeholders**, for example `10.0.2.160`
+        for the projector, `10.0.2.10` for the controller, `10.0.2.170` for the receiver,
+        `00:00:5e:00:53:01` for the MAC and zeros for every digit of the serial number,
+        and **never paste a PJLink password**. If you think you have found a security
+        problem, do not open an issue: see `SECURITY.md`.
+
+        To go back, to the stable release or, before 1.0, to AWOL's own Control4
+        driver, follow "Going back" on the prerelease's page.
+  - type: input
+    id: version
+    attributes:
+      label: Prerelease version
+      description: The version the prerelease's page names (its tag without the v), and the **Driver Version** of the projector device.
+      placeholder: "1.0-beta.1, Driver Version 57"
+    validations:
+      required: true
+  - type: input
+    id: c4-os
+    attributes:
+      label: Control4 OS version
+      description: The controller's OS version as Composer Pro reports it.
+      placeholder: "3.4.3"
+    validations:
+      required: true
+  - type: input
+    id: composer
+    attributes:
+      label: Composer Pro version
+      placeholder: "3.4.2"
+    validations:
+      required: true
+  - type: input
+    id: projector-model
+    attributes:
+      label: Projector model
+      description: The projector's model as the driver's device shows it, or as the projector's Settings › About › Information names it (Product Model).
+      placeholder: "LTV-3500 Pro"
+    validations:
+      required: true
+  - type: input
+    id: projector-firmware
+    attributes:
+      label: Projector firmware
+      description: The firmware as the driver's device shows it, or the System Version in the projector's Settings › About › Information; "unknown" if you cannot see it.
+      placeholder: "20250506"
+    validations:
+      required: true
+  - type: input
+    id: network-control
+    attributes:
+      label: The projector's network settings
+      description: Whether WOL (Settings › Network) and the PJLink switch (Settings › General › PJLINK) are on, whether a PJLink password is set (never the password itself), whether the projector is on wired Ethernet or Wi-Fi, and any standby or power setting its menu shows; "unknown" for what you cannot see.
+      placeholder: "WOL on, PJLink on, no password, wired"
+    validations:
+      required: true
+  - type: textarea
+    id: devices
+    attributes:
+      label: Devices involved
+      description: What this is about, for example the projector, the receiver or switch that feeds it and the input it uses, a Navigator, a keypad and the buttons programmed for the projector, the projector's own remote, AWOL's own driver if it is still in the project.
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What you did and what you saw
+      description: The steps (a Navigator, a keypad button, programming, a Composer action, the projector's remote, the receiver, ...), what the driver and the projector did, and what you expected instead. Say whether the projector was on, off or warming up, and add what the projector device's properties show when it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: lua-output
+    attributes:
+      label: Lua output
+      description: Set **Debug Mode** to On on the device (Properties tab, then the row's Set button), do it again, paste the relevant lines of the device's Lua tab in Composer, and set Debug Mode back to Off. Addresses, the MAC and the serial number replaced with placeholders; no PJLink password.
+      render: text
+  - type: input
+    id: reported-by
+    attributes:
+      label: Reported another way
+      description: For the maintainer, when pasting feedback that came by another channel (a message, a call). Leave it empty for your own report.
+      placeholder: "By email from a tester"
+  - type: checkboxes
+    id: private-data
+    attributes:
+      label: Private data
+      options:
+        - label: I replaced LAN addresses, the projector's MAC address and its serial number with placeholders and did not paste a PJLink password.
+          required: true

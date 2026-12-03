@@ -1,0 +1,14 @@
+c4-awolvision-driver: AWOL Vision LTV-3500 Pro driver for Control4
+Copyright 2026 Cory Fair
+
+Licensed under the Apache License, Version 2.0; see the LICENSE file.
+
+AWOL Vision is a trademark of Safe Space Scan Technology LLC, registered in
+the United States; LTV-3500 Pro and the other product names the driver shows
+are AWOL Vision's and are used only to say which projector is meant.
+PJLink is a registered trademark of the Japan Business Machine and
+Information System Industries Association (JBMIA); the driver speaks the
+PJLink protocol, and no PJLink logo or claim of conformance is used.
+Control4, Composer and DriverWorks are trademarks of Snap One, LLC. This
+project is not affiliated with, endorsed by or supported by AWOL Vision,
+Snap One or JBMIA.
