@@ -104,52 +104,78 @@ Deploy):
 
 ## The VM listener
 
-K1, K2, K14 and K16 talk to a listener on this VM, which does not exist yet:
-the coordinator provides it (suggested: `tools/probes/listener.py`, standard
-library, run with `python3 -I`, or a mode of `tools/hwcheck.py`). It must do
-exactly this.
+K1, K2, K14 and K16 talk to [`listener.py`](listener.py), on this VM
+(standard library; its tests are
+[`tools/tests/test_probe_listener.py`](../tests/test_probe_listener.py)).
+The coordinator runs it for part A2 only:
 
-**Ports** (all on this VM; TCP bound to the VM's LAN address, UDP to the
-wildcard address, since a broadcast reaches only a socket bound to it):
+```
+python3 -I tools/probes/listener.py serve --bind 192.0.2.7 --log-dir local/probes --controller 10.0.2.10
+#   ... part A2 ...  then Ctrl-C (or SIGTERM): every socket closed, a count per port logged
+python3 -I tools/probes/listener.py send-k9 --to 10.0.2.10        # K9, step 2 (from a second terminal)
+```
+
+with the VM's own LAN address for `--bind` and the controller's for
+`--controller` and `--to` (the placeholders stand for them here). Every port
+has an option (`--pjlink-port`, `--k01-port`, `--refused-port`,
+`--silent-port`, `--search-port`, `--wol-port`) for the tests, which use
+127.0.0.1 and ports the system picks; a real run keeps the defaults below.
+
+**Ports**:
 
 | Port | Protocol | Behaviour | For |
 | --- | --- | --- | --- |
-| 4352 | TCP | On accept, send `AWOL-PROBE-LISTENER` + CR at once. For every line received (ended by CR or LF; empty lines ignored), reply `AWOL-PROBE-REPLY <n>` + CR, `n` counting that connection's lines. Never close first: close after the peer's FIN or reset, or after 120 s idle (logged as such). Serve many connections at once. | K1, K2, K14 |
-| 4660 | TCP | Accept, read and log; send nothing; never close first (120 s idle). | K1 |
-| 4361 | TCP | Held bound and never listening, so a SYN gets a reset (a refused port). | K14 refused |
-| 4362 | TCP | Listening with backlog 0 and its queue kept full by one connection the listener makes to itself and never accepts, so the kernel drops new SYNs and a connect gets no answer, the technique of [`fake-projector-design.md` §0](../../docs/fake-projector-design.md#0-the-main-choices), item 3. Checked at start: a second connect from the VM must time out within 2 s. | K14 silent |
-| 4352 | UDP | Log each datagram; answer nothing. | K16 search |
-| 8096 | UDP | Log each datagram; recognise a magic packet (six `FF` bytes, then one MAC sixteen times: 102 bytes) and log the MAC it carries; answer nothing. | K16 Wake-on-LAN |
+| 4352 | TCP | On accept, sends `AWOL-PROBE-LISTENER` + CR at once. For every line received (ended by CR or LF; empty lines skipped), replies `AWOL-PROBE-REPLY <n>` + CR, `n` counting that connection's lines. Never closes first: closes after the peer's FIN or reset, or after 120 s idle (`--idle`, logged as such). Serves many connections at once. | K1, K2, K14 |
+| 4660 | TCP | Accepts, reads and logs; sends nothing; never closes first (120 s idle). | K1 |
+| 4361 | TCP | Nothing listens there, so a SYN gets a reset (a refused port). Checked once at start: a connect from the VM must be refused, or the listener does not start. | K14 refused |
+| 4362 | TCP | Listening with backlog 0 and its queue kept full by one connection the listener makes to itself and never accepts, so the kernel drops new SYNs and a connect gets no answer, the technique of [`fake-projector-design.md` §0](../../docs/fake-projector-design.md#0-the-main-choices), item 3. Nothing waits for that filler's handshake: the loop follows it, drops it when another connection took the queue's one place first, and starts another when its SYN was lost. Checked once at start: a connect from the VM must time out within 0.3 s. | K14 silent |
+| 4352 | UDP | Logs each datagram with its source and destination; answers nothing. | K16 search |
+| 8096 | UDP | The same, and recognises a magic packet (six `FF` bytes, then one MAC sixteen times: 102 bytes), whose MAC it prints with only its last two octets. | K16 Wake-on-LAN |
 
-**What it logs**, one line per event, to the terminal and to a file under
-`local/` (git-ignored: the lines carry LAN addresses), as
+**Addresses.** Every TCP socket binds the one address `--bind` gives; `''`
+and `0.0.0.0` are refused. The two UDP sockets alone bind the wildcard, and
+only when `--bind` is not loopback: a datagram sent to the limited broadcast
+address reaches only a socket bound to `INADDR_ANY`, and both checks of K16
+are broadcasts. They only receive. With a loopback `--bind` they bind
+127.0.0.1.
+
+**What it logs**, one line per event, to the terminal and to two new files
+under `--log-dir` (the owner's private `local/`, which git ignores), each
+created 0600: `probe-listener-<time>-<pid>.log` with the lines as they are,
+and `probe-listener-<time>-<pid>-redacted.log` with every address replaced by
+a placeholder (`--bind` by 192.0.2.7, `--controller` by 10.0.2.10, any other
+by 198.51.100.`<n>`), ready to paste into a public issue. MAC-like text is cut
+to its last two octets in both. The form is
 `<UTC time to the ms> <proto>/<port> <connection id> <event> <details>`:
 
 - TCP: `accept from <ip>:<port>`; `sent <n> bytes "<text>"` for the greeting
   and each reply; `recv <n> bytes "<text>"` **once per `recv()` call**, so two
-  segments show as two lines and a merged pair as one; `line "<text>"`;
-  `fin` or `reset` with `+<ms> after accept` and `+<ms> after the last send`
-  (the FIN delay K2 and K14 read); `closed after 120 s idle`.
-- UDP: `datagram from <ip>:<port> <n> bytes "<text>"` and, where it can
-  (`IP_PKTINFO` needs no privilege), `to <destination address>`; on 8096
-  `magic packet for <MAC>` or `not a magic packet`.
-- At start, every socket bound and the 4361 and 4362 self-checks; at the end
-  (Ctrl-C), a count per port.
+  writes a second apart show as two lines and a merged pair as one;
+  `line "<text>"`; `fin` or `reset` with the milliseconds since the accept,
+  since the listener's last send and since the last byte received (the FIN
+  delay K2 and K14 read); `closed`, or `closed by the listener after 120 s
+  idle`.
+- UDP: `datagram from <ip>:<port> <n> bytes "<text>" to <destination>` (the
+  destination tells a directed from a limited broadcast); on 8096
+  `magic packet for xx:xx:xx:xx:53:01` or `not a magic packet`.
+- `start` with every port bound; `stop` with a count per port; `refused` with
+  the reason when it does not start.
 - Text escaped: printable ASCII as it is, `\r`, `\n`, other bytes `\xNN`.
 
-**The K9 datagrams**: a second command (`send-k9 --to <controller address>`)
-sends to that address, UDP port 4352, from an ephemeral port as the
-projector's notifications come (research note 08, R2.4), exactly two
-datagrams two seconds apart: `%2LKUP=00:00:5E:00:53:01` + CR, then
-`%2ACKN=00:00:5E:00:53:01` with no terminator (the documentation MAC, upper
-case as the projector writes it). It logs both and refuses any other port
-and any address not named on its command line.
+**The K9 datagrams**: `send-k9 --to <controller>` sends to that address, UDP
+port 4352, from an ephemeral port as the projector's notifications come
+(research note 08, R2.4), exactly two datagrams two seconds apart:
+`%2LKUP=00:00:5E:00:53:01` + CR, then `%2ACKN=00:00:5E:00:53:01` with no
+terminator (the documentation MAC, upper case as the projector writes it).
+It prints both. It refuses a target that is not one private IPv4 address,
+and any port but 4352 (another only for a loopback target: the tests).
 
-**Guards**: it refuses to start when any of its ports is taken; the live
-fake (`tools/fakepj.py serve --live`) uses TCP 4352 and 4660 and UDP 4352 and
-8096, so the two never run at once. It sends nothing but its TCP greeting
-and replies to connected peers and the two K9 datagrams. It runs for part A
-only and stops on Ctrl-C.
+**Guards**: it refuses to start when anything holds one of its ports, and
+names the port; the live fake (`tools/fakepj.py serve --live`) holds TCP 4352
+and 4660 and UDP 4352 and 8096, so the two never run at once. It only
+listens: it answers on its own TCP 4352 and sends nothing else but
+`send-k9`'s two datagrams. It runs for part A2 only. Exit codes: 0 done or
+stopped, 1 refused, 2 usage.
 
 ## The log
 
@@ -219,7 +245,7 @@ probes: K6 (its first reading comes as they are added), K12, K4, K5, K6, K13.
 
 ## Part A2: AWOL Probe Network
 
-**Set-up.** The coordinator starts the VM listener, then serves the packages.
+**Set-up.** The coordinator starts the VM listener (`listener.py serve`, above), then serves the packages.
 The session installs them, creates the room **Example Probe Room**, adds
 **AWOL Probe Network** to it, opens its Lua tab and reads its properties:
 Probe says `awol_probe_net version <n>: checks K1 K2 K3 K8 K9 K14 K15 K16`,
@@ -372,7 +398,7 @@ device first (EC M2).
 1. **Clear Log**; **K9 Bind UDP 4352**. Read Last Result (`PortInUse(4352)`
    before, `CreateServer`'s answer, `PortInUse` after) and the UDP 4352
    Listener row.
-2. On the VM, the coordinator runs `send-k9 --to <controller>`.
+2. On the VM, the coordinator runs `python3 -I tools/probes/listener.py send-k9 --to <controller>`.
 3. **Print Log (in 5 s)**: two `OnServerDataIn` lines, from the VM's
    address and an ephemeral port, the first ending `\r`, the second with no
    terminator.
@@ -437,7 +463,7 @@ to the controller (C12 and H2 then read it on the unit).
 1. Connections ▸ Network: clear 6001's address. **Print Log (in 5 s)**: one
    `OnNetworkBindingChanged … bound=false`; the VM shows no connection.
 2. Delete **AWOL Probe Network** (hard to undo).
-3. The coordinator stops the listener.
+3. The coordinator stops the listener (Ctrl-C) and posts its redacted log to the issue.
 
 ## Part A3: AWOL Probe TV and AWOL Probe Projector
 
