@@ -1,24 +1,152 @@
 # v1 contract: the AWOL Vision LTV-3500 Pro driver
 
-> **Contract, 2026-12-02. Design only: no driver code exists yet.** Every
-> agent that builds v1 works against this text; a change goes through the
-> coordinator. It is written from the research in [`research/`](research/00-summary.md),
+> **Contract, 2026-12-02, amended 2026-12-03.** (Written as design only: the
+> code of version 1 has since been built against the fake projector and
+> merged; the amendments below are the next build.) Every agent that builds
+> v1 works against this text; a change goes through the coordinator.
+> It is written from the research in [`research/`](research/00-summary.md),
 > the two edge-case notes ([`edge-cases-projector.md`](edge-cases-projector.md),
 > [`edge-cases-control4.md`](edge-cases-control4.md)), the AV guidelines
 > checklist ([`c4-av-guidelines.md`](c4-av-guidelines.md)) and the fake
 > projector's contract ([`fake-projector-design.md`](fake-projector-design.md)).
-> The research issue is #2, the fake projector #8; the coordinator files the
-> v1 issue from this text.
+> The research issue is #2, the fake projector #8; the v1 issue is #10.
 >
 > **Corrected in place, 2026-12-02**, after the first build of the modules:
 > the record and its history (§1.2, §4.15), the closed list of reasons
 > (§4.7), the interfaces as built (§4.2, §4.6–§4.18), the missing rows of
 > §6.1, §6.2's mute retry, departure D3, the texts of §10, and the test
 > tooling's facts (§11.1). Section and decision numbers are unchanged.
+>
+> **Amended 2026-12-03**, from the owner's answers of that day (his words are
+> recorded in §13) and the four contracts written beside this one
+> ([`power-timing-design.md`](power-timing-design.md),
+> [`address-follow-design.md`](address-follow-design.md),
+> [`av-compliance-review.md`](av-compliance-review.md),
+> [`icons-design.md`](icons-design.md)), whose decisions are folded here once
+> (the precedence block below). What changed: new decisions **V33 to V67**
+> (§2) and an amendment line on the rows of V2, V4, V7, V8, V11, V15 to V21,
+> V23, V25 to V27, V29, V31 and V32; §1.2 and §1.3 (AC1, AC2, AC6 and AC7 amended; PTA1 to
+> PTA7, AFA1 to AFA6 and ARA1 to ARA4 added); §1.4 (the non-goals); the
+> frame of §3 (§3.1 to §3.6 and §3.11 changed, §3.12 to §3.14 added); §4 (the
+> layout and every interface the new work touches, §4.20 to §4.26 new); §5
+> (the audio frames, dormant); §6.1, §6.4 and §6.5; §7 (the rows the address
+> and the power timing decide); §8 (departures D4 and AF-D1, rows A57 to A59,
+> A77, A91 and A92); §9 (step C1); §10 (§10.6 holds the new texts); §11 (the
+> fakes, the specs, the checks and the session of §11.5); §12 (a second work
+> split, P1 to P18); §13 (the answers and the questions that remain). New
+> decisions take the numbers after V32; nothing is renumbered. Nothing has
+> met the real projector yet: the hardware session of §11.5 runs when the
+> owner says the room is free.
+>
+> **Second pass, 2026-12-03** (the completeness critic's gaps and the first
+> writers' open items; **superseded in part by the third pass below** where it
+> speaks of the replies, the guard and which questions were asked, and by the
+> fifth pass where it says what was put to him). Changed:
+> the icon wording follows the owner's later
+> decision that the icon closely resembles the film's prop (V35, V55 to V58, D4,
+> Q11, Q15, §13.1 answer 1); V38 and Q14 now say "recommended, built that way,
+> **open**", V39 gains PTK1's three outcomes with an in-driver fallback, and
+> §13.4 puts the delay, the 30 s guard (answered since: third pass) and the
+> volume reading to the owner in plain words; PTH2 has a sample and a decision
+> rule fixed before the session (V41, §11.5, §9.2 C4), with IRES reads, an owner
+> mark and PTH3 promoted to a required step; one rule says when the real driver is first installed and what
+> its dev-loop device is (V55, §11.4); one rule gives the frame commit and the
+> pull requests (V59, V67, §12.2); `rows.lua` has a writer (V61, V62, P11); the
+> test plumbing of the follow and adoption end-to-end has a writer (P13); §6.1
+> gains the two UNREACHABLE rows; `PASSTHROUGH` and the receiver's side of the
+> eARC output are marked ASSUMED, with checks (K4, K20); the departures are
+> explained one by one against "fully AV compliant" (§8); §13.1 traces all
+> twenty replies exactly and says which cannot be recovered (**superseded, third
+> pass: the list was recovered and every reply is matched by its number**); Q14
+> to Q20 are marked **not yet asked** (**superseded, third pass: Q20 is answered,
+> by his reply 4; Q14 to Q19 are not yet asked**; **superseded again, fifth pass:
+> Q14 to Q16 were put to him in chat, none answered; only Q16 (c), Q17 to Q19 and
+> the final Q15 approval are not yet asked**; **corrected, sixth pass: Q16 was put
+> in part, §13**).
+>
+> **Third pass, 2026-12-03** (the verifier's findings, and the numbered list the
+> owner was sent, which has been recovered). §13.1 is rebuilt on that list: each of
+> his twenty replies is matched **by its number**; nothing is "not recorded" and
+> nothing is matched by topic. The numbers settle three things. His reply 4
+> answered the 30 s start-up guard (**keep it**: Q20 is answered, and V45, D2, §7.3
+> and §8 cite reply 4); reply 12 answered refusing other AWOL lines, which is where
+> "not apparent to me why this is needed" belongs; and projector volume (Q8) and
+> picture presets (Q13) were never on his list. §13.4 is cut to what is truly open
+> (Q14, the Q8 confirmation, Q15, Q16). Also: V39 says that N = 0 is PTK1's
+> baseline; V38's source path is spelled out; V65's "nothing waits more than a
+> minute" is reworded; the receiver's return path is recorded with CEC off (V53,
+> K20, H30); §9.2 says its step ids are not §11.5's; §12.2 gives the Python fake's
+> other test files to P13, the probe listener's test to P15 and `README.md` to P17,
+> and says when PR 1 merges; the Use This Address row joins the superseded list.
+>
+> **Fourth pass, 2026-12-03** (the second verifiers' findings, read against the
+> owner's numbered list). Changed: his reply 9 is no longer "answered" and the
+> laser unblank no longer "approved": Q3 is a **reading**, built as recommended,
+> explained again in chat and waiting for his reply (V52, §6.4's
+> `UNBLANK_ON_POWER_ON` row, §7.3, Q3, Q19, §13.1 row 9, §13.2); "his rule keeps CEC
+> off" is now "his rule is that nothing relies on CEC", and Q16 (a) asks whether it
+> is off (V53, H30, K20); §13.3 says what has and has not been relayed; his reply 1
+> and PTQ3 are quoted exactly; the receiver's HDMI 2 is credited to his reply 5 and
+> his answer to the coordinator's first questions, not reply 6; the state-changing checks wait for him to say the room
+> is free; the entries about power-timing's second pass, icons-design (I11, the
+> art rules already rewritten), the edge-case marks, the pull requests (two, one
+> after the other, the icon's changelog line riding in PR 2), P12, P14 and P17 are
+> corrected; power-timing §7.4 is named as the rule for the input constants.
+>
+> **Fifth pass, 2026-12-03** (the verifiers' findings on the amended documents,
+> read against the chat and the owner's numbered list). Changed: **what was
+> asked.** The questions this file called "not yet asked" were put to him in chat
+> on 2026-12-03 and he has not replied to any: Q14 at 09:29 and 10:08 UTC, the
+> icon drafts with "is this the right direction" (Q15, the look) at 09:43, Q8 at
+> 10:08, Q3 again, in plain words, at 10:41, and Q16 in part (**the sixth pass
+> splits it: what was put and what was only told**). Only Q16 (c), the unasked
+> parts of Q16 (a) and (b), Q17, Q18, Q19 and the final approval of the committed
+> `--inspect` sheet are still not asked, and nothing moves to "answered" (V35,
+> V38, V55, V58, §3's icons row, §7.3, §13). §13.3 says that five things, not four, were relayed at
+> 06:22. **Whose words.** Of the icon, only the close likeness, neo-noir pixel art
+> and the accepted copyright risk are his; hand-authored pixels and no title or
+> logo are the coordinator's two rules, told to him at 06:33 UTC, no objection
+> (V35, V58, D4, Q11, §13.1). The guard (D2) and the icon's style (D4) are his
+> choices, which the contract records as departures; he was not asked to call
+> them exceptions (V45, V54, §8). "His first message" is his answer to the
+> coordinator's first questions (§13.1 row 6); "confirmed in §13.4" is "whose
+> confirmation is asked in §13.4"; reply 9 is a reading, not an answer (V33).
+> **Icons.** The reference sprites and V57's two art fixes are withdrawn with the
+> cone-and-eye maps: agent P16 hand-draws placeholder sprites (V55, V57, V67,
+> §4.26, §12.2). **Also:** the power-on unblank reads 11 or 31, a blank (V52,
+> §7.3, §13.2); `P<n>` is "EP P17" for a case and "agent P17" for a work part
+> (Numbering); EP's R7 joins the key; agent P17's README item lists every stale
+> statement; V67's remark on `docs/status.md` is brought up to date.
+>
+> **Sixth pass, 2026-12-03** (the verifiers' findings on the fifth pass, read
+> against the chat and the owner's numbered list). Changed: **what was put and
+> what was only told.** Q16 (a) and (b) are split (the Q16 row, the introduction of
+> §13, §13.1's closing paragraph, §13.4). What Default Source and CEC are set to
+> was put at 09:29 and 10:08 UTC; that Default Source be set to HDMI 2 after PTH2
+> was announced as a plan at 09:29, never asked and not repeated at 10:08, so it is
+> **not yet asked**. Q16 (b) was put at 10:08 as "a look at which Denon output
+> feeds the projector"; the question which HDMI output is set for ARC or eARC and
+> what the receiver names its connection (K20) was not put in those words and is
+> **not yet asked**. The 06:22 message was checked against the chat: discovery
+> was relayed in outline, so §13.3's "five things" stands. **Whose words.** His
+> 06:33 UTC message decided three things (a very close likeness, neo-noir pixel
+> art, the accepted copyright risk); "cyberpunk" and "still conveys a sense of a
+> projector" stand from reply 1, which it did not withdraw (V58, §13.1). Reply 9
+> is cited in V41 as "his words on delays", the laser question in it being a
+> reading; his remark that it was "not apparent" why other AWOL lines are refused
+> is no longer a question he "asked", and Q10 says the short version of the proxy
+> comparison is what he was told. **One rule for PTH3:** it stays required whatever
+> he answers to Q14 (§11.5, Q14). **Landing:** the documents round and the frame
+> commit travel in one pull request, the documents commit first, because the
+> amended §3 tables leave `ledger_spec.lua` red until the frame commit (V59, V67,
+> §12.2). **Also:** the v1 issue is #10; AC9 pastes the Power-On Timing, Last Action
+> and Power State rows; I2 and V35 say "of the real driver" (a probe does not
+> count, V55); §7.4 and agent P17's row describe the two edge-case notes as they
+> are now and §7.4 indexes EP P17, P18, R7 and AU1 to AU8.
 
-The hardware has been read, never switched. The state-changing checks run on
-2026-12-03, when the owner frees the room. So this contract separates three
-kinds of statement:
+The hardware has been read, never switched. The state-changing checks run when
+the owner says the room is free. So this contract separates three kinds of
+statement:
 
 - **Settled**: built tonight as written.
 - **Pending**: built tonight behind a **named switch or constant** in
@@ -30,6 +158,99 @@ kinds of statement:
   out, because connections, commands, events and LIST items can be added in
   a later release but never changed or removed (FUND
   `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md`).
+
+## Precedence, numbering and the fold (2026-12-03)
+
+Four documents of 2026-12-03 sit beside this contract. They **stay the
+contracts for their topics**; this file is amended **by reference**: it says
+what they decide, folds in place only the tables that machines read, and gives
+each document a pointer row in §2.
+
+| Document | Topic | What it adds | Pointer row |
+| --- | --- | --- | --- |
+| [`power-timing-design.md`](power-timing-design.md) (`PT`) | the report delay, readiness, the input step, the timing row | PT1 to PT13, TR1 to TR6, PE1 to PE28, PTA1 to PTA7, PTH1 to PTH3, PTK1, PTK2, PTQ1 to PTQ5 | V33 = PT1 to PT13 |
+| [`address-follow-design.md`](address-follow-design.md) (`AF`) | finding the address, adoption, following, the switch, the action, the record, the hub | AF1 to AF28, the cases DS, FW, CT, MD and FM, AFA1 to AFA6, AFK1, AFH1, AFC1, AQ1 to AQ8, departure AF-D1 | V34 = AF1 to AF28 |
+| [`icons-design.md`](icons-design.md) (`IC`) | the device icon | I1 to I11, O1 to O5, K17, departure D4 | V35 = I1 to I11 + K17 + D4 |
+| [`av-compliance-review.md`](av-compliance-review.md) (`AR`) | audio (volume and mute), the pass over the build, the verdicts on the A rows | its section 5, findings 1 to 14 of its section 9, A91, A92, H30, H31, K19, Q-A to Q-G | V36 = audio (review section 5, A91, A92, H30, H31, K19) |
+
+**Where texts differ, the order is:**
+
+1. the decision set of 2026-12-03 as recorded in §2 (V37 to V67), in §11.5 (the
+   hardware session, whose rules V41 and V65 fix) and in §13;
+2. for the report delay, readiness, the input sequence and the timing row,
+   `power-timing-design.md`; for the address, the switch, the record and the
+   hub, `address-follow-design.md`; for audio and for its A-row verdicts,
+   `av-compliance-review.md` section 5 and its verdicts; for the icon,
+   `icons-design.md`;
+3. this file's earlier text.
+
+**Numbering.** Every id a sibling document adds carries its prefix and is
+permanent: it is never renumbered, here or there. v1's own numbers (V, AC, H,
+K, C, Q and A) stay as they were. `P<n>` on its own is a work part of §12.2
+("agent P17"); a case of `edge-cases-projector.md` is always written "EP P17" and
+an art rule of `icons-design.md` §6 "IC P14", so the three never meet bare. This
+file adds V33 to V67 (§2), ARA1 to ARA4
+(§1.3), H30, H31, K17, K19 and K20 (§11.5) and Q14 to Q20 (§13; Q20 is answered, by his answer 4). The first drafts'
+collisions (V33 to V37, AC11 to AC14, H26 and K17, each claimed more than once)
+are gone, because the revised contracts prefix everything they add; the
+"ledger the coordinator must resolve" of `av-compliance-review.md` section 10
+is **stale**: K17 is the icon check alone, and H30, H31, K19, A91 and A92 are
+final as that review defined them (A91 and A92 as redefined there). Renumbering
+would rewrite four documents, the specs, the code comments and the issues for
+nothing.
+
+**What is edited in place.** Only the tables that machines read: §3.1 to §3.10
+(`tests/spec/ledger_spec.lua` parses them by heading, so the frame must live in
+this file), §6.4 and §11.5. Everywhere else this file keeps its earlier text and
+marks the change **Amended 2026-12-03**, with the V-number; the amendment wins
+by the order above. Nothing is deleted, so section numbers and the citations in
+code, specs and the manual stay valid.
+
+**Superseded in place** (the marks in the other documents are placed when they
+are committed; until then this paragraph is the record):
+
+- `av-compliance-review.md` §6.3, its `Power On Report Delay (s)`, which held
+  the proxy `ON`, `IS_ON`, Power State and Powered On (from a first draft of
+  `power-timing-design.md`), its check **K18**, and the delay meaning of **A91**;
+  **A91** is "send the documented notification for each command received" and
+  **A92** is "a source command alone while the display is not ready: keep the
+  wake". The property is `Power On Delay (s)`, the checks are PTK1 and PTK2.
+- `power-timing-design.md`'s remark that A91 is its PT2.
+- `address-follow-design.md` §12.2's property order, replaced by V60's.
+- `address-follow-design.md` §12.5's Last Action list, which puts the **Use This
+  Address** row among the `cmd = "address"` records that AC1 and AC10 do not count:
+  replaced by §1.2 and §10.6 (V37). The click is an **action's** record (`cmd =
+  "action"`), written by the action's own path, counted like every other action's
+  in AC1 and AC10 and kept in the 50-record history, not in the address ring; only
+  the first five rows of that list are address records. That document carries a
+  "superseded in part" mark at §12.5, and this paragraph is the record of it.
+- `av-compliance-review.md`'s rule that every probe declares the icon pair,
+  corrected by V55: only `awol_probe_icons` declares it.
+- `icons-design.md`'s "an original design, never a copy" (I7, the wording of O1 to
+  O5, §7.3; **already rewritten in `icons-design.md` itself, where I7 and the art
+  rules O1 to O5 now say what V58 says, so for that file this entry is the
+  record**) and every sentence of any document that says the icon only evokes the
+  film's prop (`av-compliance-review.md` §8 correction 2, "evoke, never copy"):
+  replaced by V58, the owner's later decision of 2026-12-03 (a close likeness,
+  neo-noir pixel art, the copyright risk accepted by him) with the coordinator's
+  two rules, hand-authored pixels and no title or logo.
+- `address-follow-design.md` AQ4's parenthesis, "the first install's capability
+  change needs one [reboot] anyway": withdrawn by V55 and V64. No build of the
+  real driver is installed before the frame is settled, so no first install
+  changes capabilities and nothing in the order needs a reboot.
+- Ownership and tables: the work-split tables of `icons-design.md` §11,
+  `power-timing-design.md` §10.11 and `address-follow-design.md` §14 (**§12.2
+  wins**); `power-timing-design.md` §10.9 and §10.10 (**PTH1 is C0 of part C**, not
+  B4; PTK1's N is 0, 15, 45 and 90; C13 runs four cycles; PTH3 is required; the
+  timelines carry IRES reads and the owner's marks; C10b exists; both sections
+  were brought into line with §11.5 in the second pass, and where they still
+  differ, §11.5 and V41 win) and its §11, which now carries an OPEN banner
+  (PTQ1 to PTQ3 are open: Q14 and V39 state them; they were put to him in chat on
+  2026-12-03, no reply, and none is answered); `edge-cases-control4.md` F28 and §11 item 6 and
+  `av-compliance-review.md` §3 (the icon pair is declared in the first build of
+  the real driver installed anywhere, and among the probes only
+  `awol_probe_icons` declares it). No brief of §12.2 points an agent at one of
+  these superseded tables without saying that this file wins.
 
 ## Marks, sources and check names
 
@@ -45,16 +266,26 @@ or Modern Forms project).
 | --- | --- |
 | `00` … `05` | [`research/00-summary.md`](research/00-summary.md), [`01-vendor-docs.md`](research/01-vendor-docs.md), [`02-existing-drivers-teardown.md`](research/02-existing-drivers-teardown.md), [`03-pjlink-wol.md`](research/03-pjlink-wol.md), [`04-platform-community.md`](research/04-platform-community.md), [`05-control4-side.md`](research/05-control4-side.md) |
 | `08` | [`research/08-firmware-reread.md`](research/08-firmware-reread.md), the firmware re-read of 2026-12-02 (`FP` R1–R3). **Where it differs from `00` or `04`, `08` wins**: port 4660 has no reachable query, its absolute volume and mute on/off rows are stubs, its picture-preset rows have no handler, and key 202 does nothing |
-| `EP` | [`edge-cases-projector.md`](edge-cases-projector.md): cases A1–A9, S1–S7, P1–P16, T1–T12, N1–N8, R1–R6; checks H1–H20; questions Q1–Q6 |
-| `EC` | [`edge-cases-control4.md`](edge-cases-control4.md): cases L1–L18, N1–N12, R1–R19, P1–P10, M1–M10, T1–T9, X1–X8; checks K1–K12; questions Q1–Q4 |
-| `AV` | [`c4-av-guidelines.md`](c4-av-guidelines.md): items A1–A90 |
+| `EP` | [`edge-cases-projector.md`](edge-cases-projector.md): cases A1–A9, S1–S7, P1–P18, T1–T12, N1–N8, R1–R7, AU1–AU8 (P17, P18, R7 and AU1–AU8 added 2026-12-03; cited as "EP P17", never bare, because agent P17 of §12.2 is a work part); checks H1–H20; questions Q1–Q6 |
+| `EC` | [`edge-cases-control4.md`](edge-cases-control4.md): cases L1–L18, N1–N12, R1–R19, P1–P10, M1–M10, T1–T9, X1–X8; checks K1–K12; questions Q1–Q4; its section 14 (added 2026-12-03) gives the decision for every case that changed and indexes the cases the sibling contracts added (CT, MD, PE) |
+| `AV` | [`c4-av-guidelines.md`](c4-av-guidelines.md): items A1–A92 (A91 and A92 added 2026-12-03) |
 | `FP` | [`fake-projector-design.md`](fake-projector-design.md): rules (PJ1, K3, PW2 …), switches (§1.7), faults (§5), read-only probes C1–C14, state-changing checks G1–G9, firmware research R1–R3 |
+| `PT` | [`power-timing-design.md`](power-timing-design.md): decisions PT1 to PT13, truth rules TR1 to TR6, cases PE1 to PE28, criteria PTA1 to PTA7, hardware checks PTH1 to PTH3, Composer checks PTK1 and PTK2, questions PTQ1 to PTQ5 |
+| `AF` | [`address-follow-design.md`](address-follow-design.md): decisions AF1 to AF28, the cases DS, FW, CT, MD and FM, criteria AFA1 to AFA6, checks AFK1, AFH1, AFC1 and K3a to K3g, questions AQ1 to AQ8, departure AF-D1 |
+| `AR` | [`av-compliance-review.md`](av-compliance-review.md): section 5 (audio), findings 1 to 14 (§9), the A-row verdicts (§11), checks H30, H31 and K19, questions Q-A to Q-G |
+| `IC` | [`icons-design.md`](icons-design.md): decisions I1 to I11, the art rules O1 to O5 (their old "original, never a copy" wording is superseded by V58 and already rewritten in that document), the Composer check K17, departure D4 |
 | `SC` | [`scaffold-design.md`](scaffold-design.md) |
 | `API x/y`, `FUND x/y`, `XML x/y`, `PP x/y` | `~/c4-tools/reference/docs-driverworks-{api,fundamentals,xml,proxyprotocol}/source/includes/x/y.md` |
 
 **Checks.** H1–H20 are `EP` §9's; K1–K12 are `EC` §12's; C1–C14, G1–G9 and
 R1–R3 are `FP` §8's. This contract adds **H21–H25** (projector) and
-**K13–K16** (Composer and controller), defined in §11.5. One numbering only:
+**K13–K16** (Composer and controller), defined in §11.5. The amendments of
+2026-12-03 add **H30** and **H31** (volume and mute on the unit), **K17** (the
+icon in Composer), **K19** (audio in Composer), **K20** (the receiver's side of the eARC output), **PTH1–PTH3** and **PTK1,
+PTK2** (power timing), **AFK1**, **AFH1**, **AFC1** and the lettered steps
+K3a–K3g and K3r (the address; K3, K8 and K9 are strengthened), also defined in
+§11.5. K18 is withdrawn, H26–H29 are not used, and `FP`'s G9 (`%2SVOL`) is
+retired: the volume path is the 4660 step. One numbering only:
 the guidelines' own probe table (`AV` §5) numbers R00's list H1–H5; those map
 to this numbering as AV-H1 = H1 + H7b, AV-H2 = H7, AV-H3 = G1 + H15 + G4 +
 H22, AV-H4 = H4, AV-H5 = K9.
@@ -111,23 +342,35 @@ second `OFF` while turning off joins the running one and writes nothing
 again. A held key (`START_x` … `STOP_x`) makes one `key` record when the hold
 ends, with the number of presses; a plain press makes one. **Informational**
 proxy commands make none: `GET_DEFAULT_INPUT`, `DISCONNECT_OUTPUT`, a `STOP_`
-of a key with nothing held, and `PASSTHROUGH` itself (the command it carries is
+of a key with nothing held, and `PASSTHROUGH` itself (ASSUMED, §4.16; the command it carries is
 counted). Changes seen outside Control4 make records with `from = "outside"`
 (§4.8); they are not command outcomes and AC1 does not count them.
+**Amended 2026-12-03 (V37):** a run of same-direction volume steps, each within
+`VOL_BURST_MS` of the last, shares one record, written when the run ends and
+carrying its step count ("Volume: 7 steps up accepted"); a bounded volume ramp
+(`START_VOL_*`) is one record the same way (ARA1). What an automatic address
+act does (an adoption, a follow, an undo, a dealer's edit that forgets an
+adopted MAC) is an **address record**: it goes to Last Action and to a ring of
+its own, is not a command outcome, fires no event and counts neither in AC1's
+tally nor in the 50-record history (§4.15). A click on the action **Use This
+Address** is an action and makes its one record like every action.
 
 **Windows** (the latest an outcome may come; specs use these):
 
 | Command | Window |
 | --- | --- |
-| `ON`, with or without an input | `WAKE_WINDOW_MS` + `BOOT_WINDOW_MS` + `INPUT_WINDOW_MS` from receipt |
+| `ON`, with or without an input | `WAKE_WINDOW_MS` + `BOOT_WINDOW_MS` + the Power On Delay + `INPUT_AFTER_READY_MS` + the Input Switch Delay + `INPUT_WINDOW_ON_MS` + `INPUT_HOLD_MS` from receipt, the two delays being the values read at receipt (at most about 604 s with the defaults and the maxima, under `store.MAX_INTENT_S`; V38, V42). **Amended 2026-12-03:** an `ON` that waited for the report ends at the release, a failed or an accepted one at once |
 | `OFF` | `OFF_WINDOW_MS` after the off is written; an `OFF` received while waking ends when the late boot is put back off, or `LATE_ADOPT_MS` after receipt (`stayed_off`) |
 | `SET_INPUT` while on | `INPUT_WINDOW_MS` |
 | Picture Blank | its exchanges (a read for Toggle, the set, its read-back, one re-send and its read-back), each at most `CONNECT_MS` + `GREETING_MS` + `REPLY_MS`, plus its wait in the queue |
 | a key | `CONNECT_MS` + `GREETING_MS` + `KEY_REPLY_MS`, plus its wait in the queue |
+| a volume step or run (audio frame only) | the step's exchange; a run ends `VOL_BURST_MS` after its last step; a ramp at `VOL_HOLD_MAX_MS`, `VOL_HOLD_MAX_STEPS`, a stop, an `OFF` or a failure |
+| mute (audio frame only) | as Picture Blank: its exchanges (the set, its read-back, one re-send and its read-back), plus its wait for the AVMT lane |
 | a held key | `KEY_HOLD_MAX_MS` after the hold began, plus one key's window |
 | a refusal | the next 1 ms timer |
 | Test Connection | its exchanges |
 | Find Projector | 5 s after the search |
+| Use This Address | its three reads, the write and its read-back (§4.22) |
 
 ### 1.3 Acceptance criteria
 
@@ -135,16 +378,41 @@ Each is a test (§11) or a hardware record (§11.5).
 
 | # | Criterion | How it is tested |
 | --- | --- | --- |
-| AC1 | One Control4 command, one outcome record, within its window (§1.2); never silence. | Specs over every command of §3.10, every action of §3.6 and every acting proxy command of §4.16, reading the surface's history (§4.15) before and after: exactly one new record each, sequence numbers without a gap. |
-| AC2 | **The owner's complaint, as cases.** From standby, after an idle gap of 0 s, 31 s, 5 min and 1 h (fake time), one `ON` with one `SET_INPUT` lands on the first press: the projector boots and the input is confirmed by read-back. The same for one `OFF` from on, one `SET_INPUT` while on, one key while on. | `complaint_spec.lua` against the Lua fake (`FP` §7.5), profile `ltv3500pro`; the fake's log counts exactly one wake sequence, one standby, one input line, one key. |
+| AC1 | One Control4 command, one outcome record, within its window (§1.2); never silence. | Specs over every command of §3.10, every action of §3.6 and every acting proxy command of §4.16, reading the surface's history (§4.15) before and after: exactly one new record each, sequence numbers without a gap. **Amended (V37):** one record per command, or per volume run (ARA1); address records are not commands and stay outside the tally and outside the 50-record history; the sequence numbers of command records still have no gap. |
+| AC2 | **The owner's complaint, as cases.** From standby, after an idle gap of 0 s, 31 s, 5 min and 1 h (fake time), one `ON` with one `SET_INPUT` lands on the first press: the projector boots and the input is confirmed by read-back. The same for one `OFF` from on, one `SET_INPUT` while on, one key while on. | `complaint_spec.lua` against the Lua fake (`FP` §7.5), profile `ltv3500pro`; the fake's log counts exactly one wake sequence, one standby, one input line, one key. **Amended (V37):** the case also runs with `Power On Delay (s)` at 15 s (PTA1). |
 | AC3 | **The held thread.** With `FP` fault `holder` (30 s holds, back to back, as the unit showed): once the driver's own PJLink exchange has waited `GREETING_SLOW_MS` for its greeting, the first queued input or key (but Home) starts on 4660 at once, beside it, never tries PJLink, and ends accepted (an input says it could not be confirmed: every read-back needs PJLink, `08` R1.1); a PJLink-only command (laser blank, Home) and the driver's reads wait and end with "PJLink held by another system" within their window. The driver abandons a PJLink connection only on a `busy` outcome, one per such outcome, never more than `PJLINK_BUSY_LIMIT` in a row before a rest; a try the holder happens to let through is served normally and counts as an answer. | Spec with the fault on; the fake log shows every driver connection on 4352 either carrying its line or ending in a `busy` outcome, never two of the driver's own connections to 4352 at once, and no third abandoned one without a rest between. |
 | AC4 | **Never twice.** A key and the 4660 standby are injected at most once per Control4 request, even when the reply is late (`reply_delay` 8 s) or lost (`lose_reply`). | Fake log counts. |
 | AC5 | **4660 never merges two commands.** | Fake log: no `unmatched` chunk from the driver in any spec. |
-| AC6 | **Nothing commands the projector unbidden**: zero state-changing lines from the driver at add, start-up, Director restart, update, address change, identity change and delete; at most the bounded resume of an `ON` interrupted by an update (V20). | Specs per lifecycle path, asserting the fake's executed actions are empty. |
-| AC7 | **Notify the truth only**: every `ON`, `OFF` and `INPUT_CHANGED` sent to the proxy follows a read that shows it; v1 sends no `MUTE_CHANGED` or `VOLUME_LEVEL_CHANGED` (no channel reads them back, `08` R1.5). | Spec helper that pairs each notification with the evidence record before it. |
+| AC6 | **Nothing commands the projector unbidden**: zero state-changing lines from the driver at add, start-up, Director restart, update, address change, identity change and delete; at most the bounded resume of an `ON` interrupted by an update (V20). | Specs per lifecycle path, asserting the fake's executed actions are empty. **Amended (V37):** an adoption or a follow writes the **Network page's address**, never a line to the projector; every read it sends is one the house rule allows (AFA4); adoption and follow write no projector line, and the dealer's `Use This Address` click writes none either. |
+| AC7 | **Notify the truth only**: every `ON`, `OFF` and `INPUT_CHANGED` sent to the proxy follows a read that shows it; v1 sends no `MUTE_CHANGED` or `VOLUME_LEVEL_CHANGED` (no channel reads them back, `08` R1.5). | Spec helper that pairs each notification with the evidence record before it. **Amended (V37):** a proxy `ON` that waited for the delay pairs with evidence at least the delay earlier **and** a contact within `FRESH_READ_MS` before it (PTA2); `MUTE_CHANGED` follows only a discrete mute that was written and read back equal (ARA2); `VOLUME_LEVEL_CHANGED` is never sent. |
 | AC8 | **Survives restart and update**: after `DIT_UPDATING` in the middle of a wake, the `ON` resumes until its deadline; after `DIT_STARTUP`, nothing is sent and the proxy is told what a read shows. | Specs. |
-| AC9 | **On the house**: in the cutover sitting (§9.2, step C4) three cycles of a source pick and Room Off, with random gaps, need no second press, and Last Action shows each landed. | Hardware record in the issue. |
+| AC9 | **On the house**: in the cutover sitting (§9.2, step C4) three cycles of a source pick and Room Off, with random gaps, need no second press, and Last Action shows each landed; after each cycle WS pastes the device's `Power-On Timing`, Last Action and Power State rows into the issue, which is free evidence from the real receiver chain for PTH2's rule (V41). | Hardware record in the issue, the three timing rows included. |
 | AC10 | **Afterwards**: the driver counts, in Last Action history and the log, every outcome other than landed or accepted. A long-horizon soak is not a release gate (`CLAUDE.md` "No long test waits"); `docs/status.md` reports the count after the first weeks. | Status note. |
+
+**Criteria added 2026-12-03** (V37). PTA1 to PTA7 are `power-timing-design.md`
+§10.6, AFA1 to AFA6 are `address-follow-design.md` §12.1, adopted as written;
+ARA1 to ARA4 are defined here. The audio criteria run with `AUDIO_FRAME` true;
+with it false the refusals of §4.16 still pass.
+
+| # | Criterion | How it is tested |
+| --- | --- | --- |
+| PTA1 | **The delay.** With `Power On Delay (s)` N and a Control4 `ON` that wakes the projector, the proxy `ON` follows the first contact by at least N s, and never when silence is confirmed, a Control4 `OFF`, a stop or a state change out of BOOTING and ON comes first. Power State, `POWER_STATE`, `IS_ON`, Powered On, Turned On Outside Control4, Current Input and Status's state words are identical to N = 0 at every step. With N = 0, no Control4 `ON`, a found projector, an outside boot or a late adoption the proxy `ON` is v1's. | Specs with the Lua fake, N in {0, 5, 120} and each cancelling cause; a refresh during a hold changes no row. |
+| PTA2 | **Truth only, as amended.** Every proxy `ON` sent after a hold pairs with evidence at least N s earlier, a contact within `FRESH_READ_MS` before it and no confirmed silence between; every other `ON` pairs with its own evidence, as AC7; the `ON` precedes any `INPUT_CHANGED` of the boot; a cancelled hold sends no `ON` and drops a held `INPUT_CHANGED`; Powered Off never fires for a boot whose Powered On did not. | The AC7 helper, extended; power cases for PJLink busy, off and password-protected, and a slow read. |
+| PTA3 | **Readiness.** With the defaults ready is v1's: a PJLink answer and 5 s since the first contact, found at once, and 4660's rule while PJLink is unusable (`ready_4660` included). With `TVAPP_EVIDENCE` on, `31` to `34` twice ends BOOTING at the second read, never before a PJLink answer, and `ERR3` or `0` resets the run. The recorder and the run are cleared wherever `first_up` is. | `readiness_spec.lua` (pure) and `power_spec.lua`. |
+| PTA4 | **The input after a boot.** With a late TV app and lost sets the `ON` lands within the window by repeats; no set precedes the step's start + margin + `Input Switch Delay (s)`; none is sent when the fresh read already shows the input; a set follows a disagreeing read (rechecked after the wait); a repeat follows a disagreeing read and at least the gap after the previous set; the hold read never sends; a reverted hold read ends the `ON` failed `input_reverted`; failed and accepted end at once. | `inputs_spec.lua`, `power_spec.lua`, `complaint_spec.lua` with the fake's `timing.<kind>.picture_s` late and `input.from_android` = `ignored`. |
+| PTA5 | **The PJLink thread.** In a boot never two of the driver's own exchanges at once; none before something answered; at most one `INPT ?` per `POLL_TRANSITION_MS` before ready (the four identity reads and the unblank pair aside); after ready only `POLL_ON_MS` polls; at most one refresh read at a release; no `IRES` line in the fake's log. | Fake log counts. |
+| PTA6 | **The row and the frame.** `Power-On Timing` names every stage reached with its time from the Wake-on-LAN (or the first contact) and reads the none text after every late init; the ledger holds the new writable properties with types, ranges and defaults. | `texts_spec.lua`, `surface_spec.lua`, `awol_projector_driver_spec.lua`, `ledger_spec.lua`. |
+| PTA7 | **One writer of the input.** While a Control4 `ON` runs and its input step has not finished a `SET_INPUT` folds into it (one record) and starts no sequence; afterwards it is a lone one with V11's profile. | `proxy_spec.lua`, `power_spec.lua`. |
+| AFA1 | A device with no address and one eligible projector on the segment, the only device of this driver in the project, ends addressed and identified with no click and no write while an address is present or pending. | `lifecycle_spec.lua`, `address_spec.lua` (fake runtime switches). |
+| AFA2 | After the fake's `address` event a device ends at the new address with no click: within `CONFIRM_MS` + `SETTLE_MAX_MS` (40 s of fake time) of the fake's `%2LKUP`, and within that plus `SEARCH_WINDOW_MS` without one; every command lands (the wake included). | `complaint_spec.lua`, `projector_e2e.lua`. |
+| AFA3 | An address changed by hand is never overwritten: in every case of FW4 to FW6 and CT10 to CT13 the address on the page after the sequence is the dealer's, **including an edit that raised no callback**. | `address_spec.lua`, `lifecycle_spec.lua`. |
+| AFA4 | No state-changing line of any kind and no PJLink digest goes to an address whose identity is not checked and confirmed; a read at a candidate is one of `CLSS ?`, `SVER ?`, `INF2 ?` with no digest. | The fake's log shows nothing else. |
+| AFA5 | A command that arrives between the move and the follow lands (FW29): no Power On Failed or Power Off Failed, no `identity_held` refusal, no state-changing line before the confirmation. | `complaint_spec.lua`, `power_spec.lua`. |
+| AFA6 | A follow raises no Attention item, no Needs Attention event and none of power events 1 to 4, and writes no `awol.seen` (AF27). | `power_spec.lua`, `complaint_spec.lua`. |
+| ARA1 | **One record per volume run or mute; ramps end by their bounds.** A run of same-direction steps within `VOL_BURST_MS` makes one record with its count; a `START_VOL_*` ramp ends at the first of `VOL_HOLD_MAX_MS`, `VOL_HOLD_MAX_STEPS`, a `STOP_VOL_*`, an `OFF` or a failure; a step is never repeated after a lost reply. | `volume_spec.lua`, `lifecycle_spec.lua`, with the fake's `lose_reply` and `reply_delay`. |
+| ARA2 | **`MUTE_CHANGED` only after a discrete mute written and read back equal**, never after the toggle key or a change made outside Control4; `VOLUME_LEVEL_CHANGED` never. | The AC7 helper; `proxy_spec.lua`, `volume_spec.lua`. |
+| ARA3 | **Mute and blank never interleave** (one AVMT sequence at a time, no queue-key coalescing between them), and a Toggle of the laser from an unknown stored state refuses `blank_unknown`. | `avmt_spec.lua`, `picture_spec.lua`: a mute inside a blank's set-to-read-back window and a blank inside a mute's, each ending with both records right. |
+| ARA4 | **The new 4660 frames' `no_reply` never marks the server mute** (`K01_AUDIO_COUNTS_TOWARD_MUTE` false until H30 and H31 record every acknowledgement). | `transport_spec.lua`. |
 
 ### 1.4 Non-goals (v1)
 
@@ -152,28 +420,38 @@ Each is a test (§11) or a hardware record (§11.5).
   lookup (`CLAUDE.md`).
 - No Android apps, mini-app inputs (`RF_MINI_APP`) or app launch (`AV` A43);
   the Android home is reachable only as the Home key.
-- No IR binding (`AV` A42: a connection can be added later).
+- No IR (owner, 2026-12-03: the goal is never to use IR; the only emitter near
+  the projector is on a satellite EA3 controller; if H7 shows network power-on
+  impossible it is decided then, `AV` A42; a connection can be added later
+  with no reboot).
 - No other AWOL line: an Aetherion or Valerion at the address is refused
   (`EP` A4, Q6); other LTV models that share the firmware (LTV-2500,
   LTV-3000 Pro) are driven the same way, not claimed as tested.
-- No automatic move of the address in v1 (V17; owner question Q2).
+- **Amended 2026-12-03 (V46):** the address is found and followed under
+  `address-follow-design.md`. Still out: no scan or unicast sweep, no adoption
+  among several candidates or several devices, no overlay address, no
+  automatic address write on controller software that was not measured (AF22,
+  AF24, AF1); no IRES read in the driver (PT9); no re-select on a missing
+  signal (PT10); no hold on the driver's own truth rows (PT1).
 - No room driving: the driver never selects sources or turns rooms off (`AV`
   A18; `EC` R11).
 - None of 4660's settings commands: locks, restore defaults, language, clock,
   setup wizard (`EP` §7). No `POWR 1` ever.
-- No volume or mute in v1: no channel reads either back, absolute volume
-  and discrete mute over 4660 are empty stubs, PJLink `SVOL` never replies,
-  and PJLink's audio mute shares one stored value with the laser blank
-  (`08` R1.2, R1.5, R2.2, R2.3). The room's receiver or soundbar owns
-  volume. A later release can add steps and a mute toggle (§13 Q8).
+- **Amended 2026-12-03 (V51, V52):** volume steps and mute are built dormant
+  and declared only if the audio gate passes. Never a volume level and never a
+  read-back of volume or mute: no channel reads either back, absolute volume
+  and discrete mute over 4660 are empty stubs, PJLink `SVOL` never replies, and
+  PJLink's audio mute shares one stored value with the laser blank (`08` R1.2,
+  R1.5, R2.2, R2.3).
 - No picture presets in v1: the 4660 preset rows have no handler, and the
   one working picture-mode command answers `k01n` even when it works (`08`
   R1.2). No laser-level control either (the 4660 "power light" row is
   unexplored, `08` "Still unknown").
 - No PJLink SHA-256 authentication: the firmware has MD5 only (`EP` S3, FW).
 - No lamp hours or error status: the projector reports neither (`00`).
-- No sharing of the UDP 4352 listener between two devices of this driver in
-  v1: the second device polls (V18).
+- **Amended 2026-12-03 (V49):** the hub that shares the UDP 4352 listener
+  between the devices of this driver is built dormant (`SHARE_UDP` false) and
+  ships on only after K8, K9a and AFK1 pass; until then the second device polls.
 - No PJLink compliance claim, no logo, no certification claim (`AV` A90).
 
 ---
@@ -182,42 +460,91 @@ Each is a test (§11) or a hardware record (§11.5).
 
 Numbered V1 … (V for v1). "Pending" rows name the check, the default the
 code is built with, and what changes if the check goes the other way. The
-switch and constant names are those of §6.4.
+switch and constant names are those of §6.4. **V33 to V67 were added on
+2026-12-03**: V33 to V36 point at the four sibling contracts (the precedence
+block above), V37 to V67 record the decision set of that day; an earlier row
+that one of them changes carries an **Amended 2026-12-03** line in its Status
+cell and is otherwise as it was.
 
 | # | Decision | Reason and source | Status |
 | --- | --- | --- | --- |
 | V1 | **One driver**, `src/awol_projector/` → `awol_projector.c4z`, Composer name and creator as `SC` §2.1. | `SC` §2.1; `EC` §11 item 1. | Settled. |
-| V2 | **Proxy `tv` on binding 5001**, `primary`, connection class `TV`. Nothing in the Lua depends on the proxy type: the proxy glue handles the union of both proxies' commands (§4.16). | `05` §1.2 (documented capabilities, maintained template); `AV` A1, A34; stock driver uses `tv` (`02`). | **Pending K12.** Default `tv`. If K12 shows `projector` gives Composer or Navigator something the owner values and costs nothing `tv` gives: `driver.xml`'s `<proxy>` text and 5001's class change to what K12 records; no Lua changes. Must be settled before the first device exists on the house. |
+| V2 | **Proxy `tv` on binding 5001**, `primary`, connection class `TV`. Nothing in the Lua depends on the proxy type: the proxy glue handles the union of both proxies' commands (§4.16). | `05` §1.2 (documented capabilities, maintained template); `AV` A1, A34; stock driver uses `tv` (`02`). | **Pending K12.** Default `tv`. If K12 shows `projector` gives Composer or Navigator something the owner values and costs nothing `tv` gives: `driver.xml`'s `<proxy>` text and 5001's class change to what K12 records; no Lua changes. Must be settled before the first device exists on the house. **Amended 2026-12-03 (V64, V65):** K12 and K4 are extended (§11.5). |
 | V3 | **Minimum OS 3.3.0**, and a run-time check of `C4:GetVersionInfo()` (API `5_director_command/_2-GetVersionInfo.md`): on an older controller Driver Version says so and the driver runs on. Nothing from 3.3.1 or 4.x is required: no `CreateServer` identifier, no `PortInUse`, no ping, no `PREV_DEV_LIST`, no 4.0 UDP extras. | Every call used is 2.10.0 or older except `sort_order` (3.3.0); `05` §6; `AV` A83. | Settled. OS 4.x: documented calls only, no 4.x test controller (owner question Q12). |
-| V4 | **The driver owns every connection** with `C4:CreateTCPClient()` (API `14_lua_tcp_client/`, "route C"). Static connection 6001 exists only so the dealer types the address on Connections ▸ Network and `C4:GetDeviceMAC(6001)` has a binding to look up; the driver never calls `C4:NetConnect` on it, and its port flags are all False. | `EC` §3.1, rule 1; `05` §3.1 (route A superseded on 4352); HOUSE: the Hue project's `bridge/sweep.lua` ran `CreateTCPClient` connects on this controller (OS 3.4.2): refused at once with error 111, `Close` cancels a pending connect and `OnError` follows. `Write` and the reads have not run on the house; `Write` has no page of its own and appears in the SDK's example in `14_lua_tcp_client/_1-Overview.md`. | **Pending K1, K2, K14.** Default route C. If K1 shows Director connects a static port whose flags are False: 6001 declares TCP 4660 only (a Director-held 4660 socket blocks no one, FW `04` §2.2), decided before release. If K14 shows the client unusable for a write and a read on 3.4.3: a second back end of `common/tcp_tx.lua` on `NetConnect`/`NetDisconnect` per exchange on 6001 (route A, `EC` §3.1), same interface. |
+| V4 | **The driver owns every connection** with `C4:CreateTCPClient()` (API `14_lua_tcp_client/`, "route C"). Static connection 6001 exists only so the dealer types the address on Connections ▸ Network and `C4:GetDeviceMAC(6001)` has a binding to look up; the driver never calls `C4:NetConnect` on it, and its port flags are all False. | `EC` §3.1, rule 1; `05` §3.1 (route A superseded on 4352); HOUSE: the Hue project's `bridge/sweep.lua` ran `CreateTCPClient` connects on this controller (OS 3.4.2): refused at once with error 111, `Close` cancels a pending connect and `OnError` follows. `Write` and the reads have not run on the house; `Write` has no page of its own and appears in the SDK's example in `14_lua_tcp_client/_1-Overview.md`. | **Pending K1, K2, K14.** Default route C. If K1 shows Director connects a static port whose flags are False: 6001 declares TCP 4660 only (a Director-held 4660 socket blocks no one, FW `04` §2.2), decided before release. If K14 shows the client unusable for a write and a read on 3.4.3: a second back end of `common/tcp_tx.lua` on `NetConnect`/`NetDisconnect` per exchange on 6001 (route A, `EC` §3.1), same interface. **Amended 2026-12-03 (V46, AF-D1):** the driver moves the address of 6001 with `C4:SetBindingAddress`, without `NetConnect` (departure AF-D1, measured by K3b and K3g); it still opens no Director connection. |
 | V5 | **TCP 4352: one line per connection.** Connect only with the line ready; read the greeting; write the line in the same callback that read the greeting; read one reply; close. Never a connection that might not carry a line. Never a second line on a connection. | UNIT (one command per connection, `00`); FW (one thread, no timeout without a password, `04` §2.1); `EP` T1, T2; `FP` PJ1–PJ5. | Settled. |
 | V6 | **TCP 4660: one kept connection**, opened on first use (or kept from the first probe the projector accepts), one frame per `Write` with `TCP_NODELAY` on, the next frame only after the previous one's reply or deadline, closed and reopened after any timeout, and closed when the projector goes off. | FW: each read of up to 100 bytes is matched whole, value rows by a pure 5-byte prefix; one thread per connection, no idle timeout, and a thread whose peer closes returns **without closing its socket**, so a connection per command would leave a socket behind on the projector each time (`08` R3.1, R3.3); `EP` T6, T11; `FP` K3. | **Pending H6, H21.** Switch `K01_KEEP` (default true). If H6 shows a kept connection dies while the projector stays on: one connection per command, and H21 measures what that leaves behind. |
-| V7 | **Reads come from PJLink only; actions follow a route table** (§4.5). Every read-back (`INPT ?`, `AVMT ?`, identity) and the liveness poll while on use PJLink, because 4660 has no reachable query (`08` R1.1). Input and keys go to PJLink first, with 4660 as fallback **only when nothing was written on PJLink**; laser blank and Home are PJLink only; the off path is V9's; while off, the probe is a 4660 connect. **A command with a second route never queues behind an occupied PJLink**: once one of the driver's own PJLink exchanges has waited `GREETING_SLOW_MS` for its greeting, PJLink is not usable (`pjlink_slow`) and the first queued user input or key (but Home) starts on 4660 beside it (§4.7). | `08` R1.1, R1.2; `00` "What each channel can do" as corrected by `08`; `EP` S1, T1, rule 9 ("a fallback across servers is automatic only where the meaning is the same"). | **Pending H4/K11, G1, G6, H21** (and H4 tunes `GREETING_SLOW_MS`). If PJLink is still held by another client after the stock device is disarmed, or G1 shows `RCNC` slow: `ROUTES` puts 4660 first for input and the eight shared keys (a table change in `config.lua`). Reads stay on PJLink whatever happens. |
-| V8 | **Power-on = Wake-on-LAN, then readiness, then the input.** Burst, probe, first answer, boot settle, input with read-back (§6.1). `POWR 1` is never sent. | FW: `POWR 1` does nothing (`04` §2.1); DOC: power-on only by Wake-on-LAN (`01` §1.2); `EP` P5, rule 7; `AV` A3. | Settled; the timings are pending H7 (§6.4). |
+| V7 | **Reads come from PJLink only; actions follow a route table** (§4.5). Every read-back (`INPT ?`, `AVMT ?`, identity) and the liveness poll while on use PJLink, because 4660 has no reachable query (`08` R1.1). Input and keys go to PJLink first, with 4660 as fallback **only when nothing was written on PJLink**; laser blank and Home are PJLink only; the off path is V9's; while off, the probe is a 4660 connect. **A command with a second route never queues behind an occupied PJLink**: once one of the driver's own PJLink exchanges has waited `GREETING_SLOW_MS` for its greeting, PJLink is not usable (`pjlink_slow`) and the first queued user input or key (but Home) starts on 4660 beside it (§4.7). | `08` R1.1, R1.2; `00` "What each channel can do" as corrected by `08`; `EP` S1, T1, rule 9 ("a fallback across servers is automatic only where the meaning is the same"). | **Pending H4/K11, G1, G6, H21** (and H4 tunes `GREETING_SLOW_MS`). If PJLink is still held by another client after the stock device is disarmed, or G1 shows `RCNC` slow: `ROUTES` puts 4660 first for input and the eight shared keys (a table change in `config.lua`). Reads stay on PJLink whatever happens. **Amended 2026-12-03 (V52):** the routes `mute_set`, `mute_read`, `mute_key` and `vol_step` are added, dormant until the audio gate (§4.5). |
+| V8 | **Power-on = Wake-on-LAN, then readiness, then the input.** Burst, probe, first answer, boot settle, input with read-back (§6.1). `POWR 1` is never sent. | FW: `POWR 1` does nothing (`04` §2.1); DOC: power-on only by Wake-on-LAN (`01` §1.2); `EP` P5, rule 7; `AV` A3. | Settled; the timings are pending H7 (§6.4). **Amended 2026-12-03 (V33, V41):** the boot settle keeps its default of 5 s, counted from the first contact; PT5 adds the stage recorder and an evidence rule that ships off. |
 | V9 | **Power-off: the central pending decision. Both paths are built**, behind switch `POWER_OFF_PATH`: **`standby`** (default) = 4660 `Power_Off` (``k01s`000``), Android's power key as a short press, configured to sleep; a toggle; acknowledged before it acts; sent only right after a fresh answer from the projector and **never repeated** once written. **`shutdown`** = PJLink `%1POWR 0`: reply, then a full Android shutdown; not a toggle; but whether Wake-on-LAN wakes the projector from it is unknown. Either way the off is confirmed by silence and never retried blindly. | FW: `Power_Off` ACK first, then key 26; short press = "go to sleep" (`08` R1.4); `POWR 0` replies first, then shuts down (`08` R2.2, `04` §2.1). DOC: AWOL's ELAN driver powers off with `POWR 0` and on with Wake-on-LAN (`02`), so AWOL's own integration relies on a wake from it. `EP` rule 5 (no full shutdown by default), P3, P16, §7; `AV` A3. | **Pending H7** (a, b, c: what each off looks like on the wire and whether Wake-on-LAN undoes it), **H7a/H8** (a dark-but-awake window). The table of §6.6 says which path H7's outcomes choose and whether the dealer gets the `Power Off Method` property (V24). Key 202 (`k01sA000`/`A001`) is not a path: it sends no reply and is ASSUMED to do nothing (`08` R1.3; G5 may confirm). |
 | V10 | **Power truth is reachability plus the projector's own datagrams.** Neither server can say whether the projector is on: `POWR ?` is always 1 while PJLink runs and 4660 has no query. A port that answers means awake; silence confirmed twice means off (or gone); `%2LKUP=` (every network-up) and `%2POWR=1` (once per process life) only trigger a read. | UNIT and FW: `POWR ?` hard-coded to 1 (`00`, `08` R2.2); no 4660 query (`08` R1.1); notifications (`08` R2.4); `EP` rule 1. | Settled. What "off" looks like on the wire (silent or refused) is **pending H7** and only tunes `CONFIRM_SILENCE_MS` and the refused-means-what rule of §6.1. |
-| V11 | **Input** by `%1INPT 3x`, confirmed by `%1INPT ?` after a settle; retried once per try only when the read-back disagrees, at most `INPUT_TRIES` within `INPUT_WINDOW_MS`. Only the four codes of §3.4 are ever built: the firmware answers `OK` to any well-formed unknown pair and switches to HDMI 1 (`08` R2.2). `ERR3` on the read means an Android screen is in front: not an error. | FW (`OK` before the switch, `ERR3` outside LiveTV, `04` §2.1, `08` R2.2); `EP` T4, T5, R2. | Settled. **Pending H23** (which physical port each code is; default 31 HDMI 1, 32 HDMI 2, 33 HDMI 3, 34 AV In, FW for the source indexes 5, 6, 7, 2) and **H15, G2** (`INPUT_SETTLE_MS`, whether repeating the current input flashes). |
+| V11 | **Input** by `%1INPT 3x`, confirmed by `%1INPT ?` after a settle; retried once per try only when the read-back disagrees, at most `INPUT_TRIES` within `INPUT_WINDOW_MS`. Only the four codes of §3.4 are ever built: the firmware answers `OK` to any well-formed unknown pair and switches to HDMI 1 (`08` R2.2). `ERR3` on the read means an Android screen is in front: not an error. | FW (`OK` before the switch, `ERR3` outside LiveTV, `04` §2.1, `08` R2.2); `EP` T4, T5, R2. | Settled. **Pending H23** (which physical port each code is; default 31 HDMI 1, 32 HDMI 2, 33 HDMI 3, 34 AV In, FW for the source indexes 5, 6, 7, 2) and **H15, G2** (`INPUT_SETTLE_MS`, whether repeating the current input flashes). **Amended 2026-12-03 (V42):** inside a Control4 `ON` the input step runs the power-on profile (a fresh read first, a margin plus the dealer's delay, up to 12 sets in 60 s with a 5 s gap, an observation-only hold read); a lone `SET_INPUT` keeps this row's profile. |
 | V12 | **Navigation keys**: one key in flight, extra presses dropped with a reason, never retried once written; held keys repeat one at a time after each reply. PJLink `RCNC` replies only after the key was injected (a firm receipt); 4660 acknowledges before the key runs (`08` R2.2, R3.2). | FW (`04` §2.1, `08` R2.2); `EP` T3, §7; `AV` A10, A11. | Settled. **Pending G1** (the keys on the unit, `KEY_REPLY_MS`). The `Send Key` LIST ships only with the keys G1 saw work. |
 | V13 | **Laser blank** by `%1AVMT 11` (laser off) and `%1AVMT 10` (laser on). The only read-back is the projector's stored value: the last code set over PJLink by anyone, kept across reboots, `11` on a never-used unit while the picture is on. So the Picture row says what was set and when, never "observed". | FW, pairing included (`08` R2.2, R2.3); `EP` R6. | Settled. **Pending G4, H16** (it blanks as expected; whether the laser stays off across a standby). |
 | V14 | **No picture presets in v1.** The 4660 preset frames (`k01sM@00`–`M@09`) have no handler; the SDR picture-mode command (`k01s\` + 3 digits) acts but always answers `k01n`, so a driver could never tell it worked; PJLink has none. | `08` R1.2, R3.2. | Settled. H22 (optional) checks the SDR command with the owner's eyes; a later release may add a `Set Picture Mode` command if it maps cleanly. |
-| V15 | **No volume or mute in v1.** No channel reads volume or mute back; 4660's absolute volume and mute on/off are stubs that never reply; PJLink `SVOL` never replies and `SVOL ?` would turn the volume **down**; PJLink's audio mute shares one stored value with the laser blank; only steps and a mute toggle key remain (`08` R1.2, R1.5, R2.2, R2.3). `has_audio` and every volume and mute capability are False; the proxy's volume and mute commands are refused with a trace. The room's receiver or soundbar owns audio, as in the house. | `AV` A12, A13, A23, A26–A29 (declare only what works, notify only from answers). | Settled for v1. A later release may declare `has_audio` and up/down volume over 4660's steps with a mute toggle (a capability change, so one controller reboot), owner question Q8. |
-| V16 | **Identity is the MAC.** Learned with `C4:GetDeviceMAC(6001)` (API `32_serial_network_device/_7-GetDeviceMAC.md`) after an exchange at the dealer's address; the projector's own report is its `%2ACKN=` answer to a search, which goes to UDP port 4352 with the wired MAC in upper case (`08` R2.4). A typed `MAC Address Override` wins. Checked after every silence before any state-changing command; a mismatch holds every such command until a click. | `EP` A1–A9, rules 2, 4; `EC` L11, N1, N11; UNIT: `%2ACKN` carries the MAC (`00`). 4660 has no MAC query (`08` R1.1). | Settled. The second source needs the listener: **pending K9** (the bind) and **C12, H2, H3** (the reply on the unit). Without a listener the second source is missing, and an ARP mismatch alone holds (§4.13). |
-| V17 | **One place for the address**: the Network page. A read-only `Projector Address` row mirrors it. **Find Projector** (an action) lists what answers a PJLink search, with MACs, for the dealer to copy into the Network page. The driver never moves the address in v1. | `EC` N2, rule 2; `AV` A59, A77. | Settled for v1; automatic, guarded following is owner question Q2 (recommended for a later release, after K3 and K9). |
-| V18 | **UDP 4352 listener**: `C4:CreateServer(4352, "", true)` at late init (API `33_server_sockets/_2-CreateServer.md`), **with no delimiter**, so each datagram arrives as it comes: the search reply has no terminator (`08` R2.4). Datagrams are hints that trigger a read; accepted only from the bound address or carrying the stored MAC; a failed bind is reported and retried hourly; never fought over. No forwarding to a second device in v1. | FW: `LKUP` at every network-up, `POWR=1` once per process, `INPT=` per source change, each from an ephemeral port to the remote IP's port 4352 (`08` R2.4); `EP` S4, rule 12; `EC` X3, X4. | **Pending K9** (the bind and a datagram arriving) and **G7** (the projector's datagrams reaching it). Switch `LISTEN_UDP` (default true). If K9 shows no driver can bind it: false, polling only, and Status says so. |
-| V19 | **Polling**: one PJLink `%1INPT ?` every 30 s while on (liveness and input in one line); one 4660 connect probe every 60 s while off; every 2 s inside a transition; backing off to 5 min while unreachable; an immediate read after a datagram. | `EP` §7 limits; `AV` A68, A69; `03` §11.4 (scaled down for one thread). | Settled; values pending H7 (§6.4). |
-| V20 | **Start-up is silent.** Add, Director start, controller boot and update read the projector and report; they send nothing that changes it. One exception: an `ON` (with the input that came with it) received less than its deadline before an **update** is resumed until that deadline, its window still counted from receipt. A lone `SET_INPUT` interrupted by an update is not resumed: nothing is sent for it, and the start record says what the projector shows ("Updated to build N; projector on, HDMI 2"). | `EC` L2, L12, T3, rule 6; `EP` N4, rule 10; `AV` A72. | Settled (owner question Q6 confirms the update resume). |
-| V21 | **Notify the truth only.** Proxy `ON` when a server first answers after silence (the projector is on, booting); proxy `OFF` when silence is confirmed; `INPUT_CHANGED` after a read-back; the **Powered On** event when the projector is ready, not at the first answer. | `EC` §4 "What is safe to tell Director"; `AV` A4, A5, A7. | Settled, with owner question Q1 on the `ON` moment. **Departure D1** (§8): standby cannot be told from unreachable, so `OFF` follows confirmed silence. |
+| V15 | **No volume or mute in v1.** No channel reads volume or mute back; 4660's absolute volume and mute on/off are stubs that never reply; PJLink `SVOL` never replies and `SVOL ?` would turn the volume **down**; PJLink's audio mute shares one stored value with the laser blank; only steps and a mute toggle key remain (`08` R1.2, R1.5, R2.2, R2.3). `has_audio` and every volume and mute capability are False; the proxy's volume and mute commands are refused with a trace. The room's receiver or soundbar owns audio, as in the house. | `AV` A12, A13, A23, A26–A29 (declare only what works, notify only from answers). | Settled for v1. A later release may declare `has_audio` and up/down volume over 4660's steps with a mute toggle (a capability change, so one controller reboot), owner question Q8. **Amended 2026-12-03 (V51 to V53):** volume steps and mute are built dormant and declared only if the audio gate passes (H30, H31, K19, K13); the fallback frame, all False, is the build default and keeps D3 whole. |
+| V16 | **Identity is the MAC.** Learned with `C4:GetDeviceMAC(6001)` (API `32_serial_network_device/_7-GetDeviceMAC.md`) after an exchange at the dealer's address; the projector's own report is its `%2ACKN=` answer to a search, which goes to UDP port 4352 with the wired MAC in upper case (`08` R2.4). A typed `MAC Address Override` wins. Checked after every silence before any state-changing command; a mismatch holds every such command until a click. | `EP` A1–A9, rules 2, 4; `EC` L11, N1, N11; UNIT: `%2ACKN` carries the MAC (`00`). 4660 has no MAC query (`08` R1.1). | Settled. The second source needs the listener: **pending K9** (the bind) and **C12, H2, H3** (the reply on the unit). Without a listener the second source is missing, and an ARP mismatch alone holds (§4.13). **Amended 2026-12-03 (V46, AF19):** at an adoption the MAC is learned from the projector's own report, held tentative and settled only when ARP shows the same MAC twice after the write. |
+| V17 | **One place for the address**: the Network page. A read-only `Projector Address` row mirrors it. **Find Projector** (an action) lists what answers a PJLink search, with MACs, for the dealer to copy into the Network page. The driver never moves the address in v1. | `EC` N2, rule 2; `AV` A59, A77. | Settled for v1; automatic, guarded following is owner question Q2 (recommended for a later release, after K3 and K9). **Amended 2026-12-03 (V46):** the driver finds the address of a device that has never held one (when it is the project's only device) and follows the projector when it moves, under AF1 to AF28; the dealer's typed address wins, clearing it is the stop switch, the property `Find And Follow Address` turns it all off, and the automatic writes run only on measured controller software. Pending K3, K8, K16. |
+| V18 | **UDP 4352 listener**: `C4:CreateServer(4352, "", true)` at late init (API `33_server_sockets/_2-CreateServer.md`), **with no delimiter**, so each datagram arrives as it comes: the search reply has no terminator (`08` R2.4). Datagrams are hints that trigger a read; accepted only from the bound address or carrying the stored MAC; a failed bind is reported and retried hourly; never fought over. No forwarding to a second device in v1. | FW: `LKUP` at every network-up, `POWR=1` once per process, `INPT=` per source change, each from an ephemeral port to the remote IP's port 4352 (`08` R2.4); `EP` S4, rule 12; `EC` X3, X4. | **Pending K9** (the bind and a datagram arriving) and **G7** (the projector's datagrams reaching it). Switch `LISTEN_UDP` (default true). If K9 shows no driver can bind it: false, polling only, and Status says so. **Amended 2026-12-03 (V49):** shared between the devices of this driver by a hub over `SendToDevice`, built dormant (`SHARE_UDP` false); datagrams that name an unknown address are also taken as candidates for an armed device. |
+| V19 | **Polling**: one PJLink `%1INPT ?` every 30 s while on (liveness and input in one line); one 4660 connect probe every 60 s while off; every 2 s inside a transition; backing off to 5 min while unreachable; an immediate read after a datagram. | `EP` §7 limits; `AV` A68, A69; `03` §11.4 (scaled down for one thread). | Settled; values pending H7 (§6.4). **Amended 2026-12-03 (V46):** adds the searches of address-follow §6.1 and §7.1, enforced in one place (`listener:search(owner)`). |
+| V20 | **Start-up is silent.** Add, Director start, controller boot and update read the projector and report; they send nothing that changes it. One exception: an `ON` (with the input that came with it) received less than its deadline before an **update** is resumed until that deadline, its window still counted from receipt. A lone `SET_INPUT` interrupted by an update is not resumed: nothing is sent for it, and the start record says what the projector shows ("Updated to build N; projector on, HDMI 2"). | `EC` L2, L12, T3, rule 6; `EP` N4, rule 10; `AV` A72. | Settled (owner question Q6 confirms the update resume). **Amended 2026-12-03 (V46):** a start may search and read, and an armed device may write its **address** after AF5's checks (flags off until measured); it still sends nothing that changes the projector. |
+| V21 | **Notify the truth only.** Proxy `ON` when a server first answers after silence (the projector is on, booting); proxy `OFF` when silence is confirmed; `INPUT_CHANGED` after a read-back; the **Powered On** event when the projector is ready, not at the first answer. | `EC` §4 "What is safe to tell Director"; `AV` A4, A5, A7. | Settled, with owner question Q1 on the `ON` moment. **Departure D1** (§8): standby cannot be told from unreachable, so `OFF` follows confirmed silence. **Amended 2026-12-03 (V38):** for a Control4 `ON` that woke the projector the proxy `ON` is the first contact **plus `Power On Delay (s)`**; Powered On stays at ready, never delayed. |
 | V22 | **PJLink password** in a password property; MD5 through `C4:Hash("MD5", …)` when `C4:GetSupportedDigests()` lists it (API `6_encryption/_9-Hash.md`, `_8-GetSupportedDigests.md`), else `common/md5.lua` (pure Lua, arithmetic only). One rejected attempt stops PJLink until the property changes. Never logged, nor any digest. | FW: MD5 only, wrong digest gets `ERRA` and a close (`04` §2.1); `03` §3.3.1 (the digest rule and test vector); `EP` S3. | Settled. **Pending K15** for which MD5 path runs on 3.4.3 (both are tested). |
-| V23 | **The never-send list**, which the codecs cannot build: `POWR 1` and any `POWR` line but `%1POWR ?` and V9's `%1POWR 0` (the firmware reads only the line's last character: `%1POWR 10` is an off, `08` R2.2); any `SVOL` (no reply; `SVOL ?` turns the volume down); an `INPT` pair outside §3.4; a PJLink line without `%` (with a password set it kills the server thread, `08` R2.1); 4660 key 202 (`A000`, `A001`); the 4660 stubs (`P` + value, `Q001`, `Q000`) and handler-less rows (`M@0n`, `M00n`, `H00n`, `C`–`G`); inputs the model lacks; `B00A`, `U005`, `U009`, `T###`, `[000`, `_###`, the SDR and HDR mode and sound-mode frames; every lock, restore-defaults, language, clock and setup-wizard frame. | `EP` §7; `08` R1.2, R2.1, R2.2; `FP` §1.9. | Settled. |
+| V23 | **The never-send list**, which the codecs cannot build: `POWR 1` and any `POWR` line but `%1POWR ?` and V9's `%1POWR 0` (the firmware reads only the line's last character: `%1POWR 10` is an off, `08` R2.2); any `SVOL` (no reply; `SVOL ?` turns the volume down); an `INPT` pair outside §3.4; a PJLink line without `%` (with a password set it kills the server thread, `08` R2.1); 4660 key 202 (`A000`, `A001`); the 4660 stubs (`P` + value, `Q001`, `Q000`) and handler-less rows (`M@0n`, `M00n`, `H00n`, `C`–`G`); inputs the model lacks; `B00A`, `U005`, `U009`, `T###`, `[000`, `_###`, the SDR and HDR mode and sound-mode frames; every lock, restore-defaults, language, clock and setup-wizard frame. | `EP` §7; `08` R1.2, R2.1, R2.2; `FP` §1.9. | Settled. **Amended 2026-12-03 (V52):** `%1AVMT 21` and `%1AVMT 20` are built (31, 30 and `SVOL` never); the 4660 frames `k01sP201`, `k01sP200` and `k01sU009` are built, dormant until the audio gate; the stubs and the rest stay refused. |
 | V24 | **`Power Off Method`** property (`Standby (like the remote)` / `Full shutdown (PJLink)`), shipped only if H7 shows Wake-on-LAN wakes the projector from **both** offs; then the dealer chooses, default per §6.6. | `EP` P3, Q5; properties may be added later (FUND `14/_2`). | **Pending H7.** Default: not shipped; `POWER_OFF_PATH` alone decides. |
-| V25 | **A small programming surface**: 10 events, 5 variables, 4 conditionals, 2 commands (§3.7–§3.10). | `EC` P10; `AV` A60–A65. | Settled, except the LIST items of V12. |
-| V26 | **Persistence**: schema 1, one key per concern, tolerant of unknown versions and fields; never a desired state to re-apply at start (§3.11). | `EC` T1–T9; `AV` A74. | Settled. |
-| V27 | **Migration** by hand, through the Windows session: the stock device disarmed first, then rebound, with a one-minute way back at every step; no `<replaces>` (§9). | `EC` §6; `AV` A86. | Settled; K6, K7, K11 decide details. |
+| V25 | **A small programming surface**: 10 events, 5 variables, 4 conditionals, 2 commands (§3.7–§3.10). | `EC` P10; `AV` A60–A65. | Settled, except the LIST items of V12. **Unchanged by the 2026-12-03 amendments (PT11, AF15).** |
+| V26 | **Persistence**: schema 1, one key per concern, tolerant of unknown versions and fields; never a desired state to re-apply at start (§3.11). | `EC` T1–T9; `AV` A74. | Settled. **Amended 2026-12-03 (V46):** adds the key `awol.address` (§3.11). |
+| V27 | **Migration** by hand, through the Windows session: the stock device disarmed first, then rebound, with a one-minute way back at every step; no `<replaces>` (§9). | `EC` §6; `AV` A86. | Settled; K6, K7, K11 decide details. **Amended 2026-12-03 (V46):** step C1 of §9.2 changes (with the stock device armed, or several devices, the dealer types the address). |
 | V28 | **Debug Mode** Off/On, Off by default, turning itself off after 8 hours (persisted deadline). | House convention (`AV` A50). | Settled. |
-| V29 | **Connections**: proxy 5001, network 6001, video inputs 1000–1003, room 7000 with all three room classes (they can never be added to 7000 later), audio inputs 3000–3003 and audio output 4000 (optical), so a source's audio can be routed through the projector to a soundbar or receiver even though v1 offers no projector volume. An eARC output 4001 only if K13 settles its class. | `AV` A34–A41; `EC` §11 item 3; a connection's classes cannot change after release (FUND `14/_2`). | Settled except the audio connections (**pending K13**: whether Composer routes a source's audio through them with `has_audio` False; default included) and 4001 (**pending K13**, default left out; it can be added later). |
+| V29 | **Connections**: proxy 5001, network 6001, video inputs 1000–1003, room 7000 with all three room classes (they can never be added to 7000 later), audio inputs 3000–3003 and audio output 4000 (optical), so a source's audio can be routed through the projector to a soundbar or receiver even though v1 offers no projector volume. An eARC output 4001 only if K13 settles its class. | `AV` A34–A41; `EC` §11 item 3; a connection's classes cannot change after release (FUND `14/_2`). | Settled except the audio connections (**pending K13**: whether Composer routes a source's audio through them with `has_audio` False; default included) and 4001 (**pending K13**, default left out; it can be added later). **Amended 2026-12-03 (V53):** 4001 is declared now (class `HDMI` assumed, `audio_provider_count` 2); the audio inputs 3000 to 3003 and 4000 stay only if K13 shows Composer accepts and routes them on both audio frames. |
 | V30 | **Navigator transports** (`DPAD`) are declared only if K12 shows a display proxy honours `<transports>` and G1 shows the keys work. | `AV` A33; PP `31.5_dynamic_transport_controls/_1-INTRO.md`. | **Pending K12, G1.** Default not declared. |
-| V31 | **An `ON` in the first `STARTUP_REPLAY_MS` after a Director start, while the projector is off, does not wake it** (a power cut at night must not switch the projector on); `OFF` and inputs are obeyed. Logged with its reason. | `EC` Q1 (recommended), L12, K10 (parked). | **Pending the owner (Q5) and K10.** Switch `GUARD_STARTUP_ON` default true. **Departure D2** (§8) while true. |
-| V32 | **The icon**: the `tv` proxy's own icon in v1 (no custom art); the tree icon is fixed when the first device is created. | `AV` A57, A58; `EC` §11 item 6. | Owner question Q11 before the first install. |
+| V31 | **An `ON` in the first `STARTUP_REPLAY_MS` after a Director start, while the projector is off, does not wake it** (a power cut at night must not switch the projector on); `OFF` and inputs are obeyed. Logged with its reason. | `EC` Q1 (recommended), L12, K10 (parked). | **Answered by the owner (his answer 4: yes, keep it, §13.1); pending K10.** Switch `GUARD_STARTUP_ON` default true. **Departure D2** (§8) while true. **Amended 2026-12-03 (V45):** kept as the owner's (D2); the manual says why in plain words and K10 may retire it. |
+| V32 | **The icon**: the `tv` proxy's own icon in v1 (no custom art); the tree icon is fixed when the first device is created. | `AV` A57, A58; `EC` §11 item 6. | Owner question Q11 before the first install. **Superseded 2026-12-03 (V55 to V58):** the device has its own pixel-art icon; the pair is declared in the first build of the real driver installed anywhere (V55). |
+| V33 | **Power-on timing is [`power-timing-design.md`](power-timing-design.md)**, adopted as written: PT1 truth and notification kept apart, only the proxy `ON` may lag; PT2 `Power On Delay (s)`; PT3 the delay applies only to a boot a Control4 `ON` started; PT4 release and cancel; PT5 readiness keeps v1's rule, adds a recorder and an evidence rule that ships off; PT6 the power-on input step; PT7 `Input Switch Delay (s)`; PT8 the `Power-On Timing` row; PT9 no IRES read; PT10 no re-select on a missing signal; PT11 nothing added to events, variables, conditionals, commands or actions; PT12 a `SET_INPUT` during a running `ON` folds into it; PT13 polling unchanged. With the cases PE1 to PE28, the truth rules TR1 to TR6, the criteria PTA1 to PTA7, the checks PTH1 to PTH3, PTK1 and PTK2, and the questions PTQ1 to PTQ5. | `power-timing-design.md`; the owner's replies 3 and 9 of 2026-12-03 (§13; reply 9 is a reading, §13.1). Supersedes `av-compliance-review.md` §6.3, K18 and the delay meaning of A91. | Settled as V38 to V44 amend it. **Pending PTH2** (the numbers), **PTK1** and **PTK2** (whether the properties ship). |
+| V34 | **Finding and following the address is [`address-follow-design.md`](address-follow-design.md)**, adopted as written: AF1 one place, the Network page; AF2 the dealer's typed address wins; AF3 never an address another device holds; AF4 adoption only into an empty binding of a device that never held an address, clearing is the stop switch; AF5 adoption needs one eligible candidate, the project's only device, the switch On and a measured build; AF6 following needs a stored MAC; AF7 verification before the write, the ARP confirmation after; AF8 the write (`write_binding`, no `NetConnect`); AF9 reconcile at every late init; AF10 if a write does not stick; AF11 rate limits; AF12 undo; AF13 the switch `Find And Follow Address`; AF14 the action `Use This Address`; AF15 nothing new in the programming surface; AF16 words; AF17 logs; AF18 the hub; AF19 identity at adoption; AF20 the /24 rule; AF21 reads at a candidate; AF22 never; AF23 guidelines, departure AF-D1; AF24 measured builds only; AF25 no ARP check before the write; AF26 hold, don't refuse (`address:when_settled`); AF27 a follow is the same projector; AF28 what the project keeps. With the cases DS, FW, CT, MD and FM, the criteria AFA1 to AFA6, the checks K3a to K3g, K3r, K8, K9a to K9c, AFK1, AFH1 and AFC1, and the questions AQ1 to AQ8. | `address-follow-design.md`; the owner's answer 11 of 2026-12-03 (§13). | Settled as V46 to V50 amend it. **Pending K3, K8, K16, AFK1**; every automatic write ships off until measured. |
+| V35 | **The icon is [`icons-design.md`](icons-design.md)**, adopted as written: I1 its own icon, hand-authored pixel art in two sizes that closely resembles the film's prop (the likeness is his decision, reply 1 and his later message of 06:33 UTC, §13.1; hand-authored is the coordinator's rule, I7); I2 the pair declared in the first build of the real driver that creates any device (a probe does not count, V55); I3 the Composer pair `awol_projector_16.png` and `awol_projector_32.png`; I4 the Navigator set designed and tested, not shipped until K17; I5 no OS 4 vector; I6 the pixel-art rules; I7 hand-authored art with no text, title or logo (the coordinator's two rules, told to him at 06:33 UTC, no objection); I8 `tools/make_icons.py`, standard library only, the PNGs committed; I9 the art does not depend on K12; I10 the style is a departure, D4; I11 an optional hand-drawn 64x64 master for the Navigator sizes, with the K17 gate unchanged (nothing Navigator ships before K17). With the art rules O1 to O5 (their old wording of "original, never a copy" is superseded by V58 and already rewritten in `icons-design.md`; this entry is the record) and the check K17. | `icons-design.md`; the owner's answer 1 of 2026-12-03 (§13). | Settled as V55 to V58 amend it. **Pending K17**; the owner's approval of the look (Q15: the drafts were sent to him at 09:43 UTC and he has not replied; the approval of the committed sheet is not yet asked) gates the release or a follow-up art commit, not the merge: the first merge carries placeholder art (V55). |
+| V36 | **Audio is `av-compliance-review.md` section 5**, adopted as written and gated: the compliant frame, the commands, the code cost and the gate; A91 (the documented notification for each command received) and A92 (a source command alone while the display is not ready keeps the wake); the checks H30, H31 and K19; the questions Q-A to Q-G. | `av-compliance-review.md` section 5, §9 findings 4 to 6, 9 to 14, §11 and §12; the owner's answer 17 of 2026-12-03 (§13). | Gated by V51. **Pending H30, H31, K19, K13.** |
+| V37 | **Acceptance criteria.** Adopt PTA1 to PTA7 and AFA1 to AFA6 as written; define four audio criteria, ARA1 to ARA4 (§1.3). Amend §1.2 (a run of same-direction steps within `VOL_BURST_MS` shares one record written at its end; the `ON` window adds both delays; an `ON` that waited for the report ends at the release), AC1 (one record per command or per run; address records outside the tally and the 50-record history), AC6 (adoption and follow write the Network address, never a projector line) and AC7 (a proxy `ON` pairs with evidence at least the delay earlier plus a contact within `FRESH_READ_MS`; the `MUTE_CHANGED` rule). | Audio has no criteria of its own in the review, so without them nothing tests the new frames. The amendments are the review's finding 13 and the power-timing and address criteria, stated once. Sources: power-timing §10.6; address-follow §12.1; av-compliance §5.4, §5.5, §9 finding 13. | Settled. |
+| V38 | **The report delay holds only the proxy `ON` that answers a Control4 `ON` that woke the projector**, counted from the first contact (the first answer or accepted connection) plus D, D read once at receipt and kept in the intent. Power State, `POWER_STATE`, `IS_ON` (its statement unchanged), Powered On, Turned On Outside Control4, Current Input, Control Ports, Status, `awol.seen` and the timing row stay observed and never wait. No hold for a found projector, an outside boot, a late adoption or a proxy already told `ON`. Powered On is never delayed (PTQ2: **recommended, built that way, open**; Q14 was put to him in chat on 2026-12-03 at 09:29 and 10:08 UTC, no reply): a dealer who sequences programming on it adds a Delay line, unless the owner's answer or PTK1 says otherwise (V39). The owner's "there needs to be a way to manually set a delay to show power on in the driver" is **read** as this, with two caveats his words leave open: they do not say whether "show power on" means the device's power display or the Powered On event, and nothing guarantees that the delay moves the room's chain (V39). Both are put in plain words (§13.4). | Control4's `ON` page says the notification only drives the power display in Composer and Navigator's Devices list and that anything built on the state must be handled by the driver; holding the driver's own rows made them lie and produced most of the 58 review findings. Counting from the first contact keeps the default 0 identical to what the owner accepted in his reply 3 (the recommendation, tell at the first answer, "is ok"). Sources: PP `28_tv_proxy_commands/_27-ON_.md` usage note; PP `116_proxy_and_protocol_best_practices/_1-AVPATHINGUNSOLICITEDNOTIFICATIONSANDCONTROL4UI.md`; power-timing PT1 to PT3, PTQ1, PTQ2; av-compliance §6.3. | **Recommended and built that way; open: Q14 (PTQ1 to PTQ3) was put to him in chat on 2026-12-03 (09:29 and 10:08 UTC), no reply.** The property itself: V39. |
+| V39 | **Which delay properties ship.** Both default 0, range 0 to 120 and 0 to 60 whole seconds, read at receipt, no property handler. `Power On Delay (s)` ships in the first install only if **PTK1** passes: a proxy `ON` arriving N s after its command is accepted, for N = 15, 45 and 90 (the review's 90 s case added; N = 0 runs too, as the baseline the others are compared with, and needs no Room Off, so PTK1's list is 0, 15, 45 and 90 in §11.5, V65 and `power-timing-design.md`), **and** a Room Off at N/2 delivers `OFF` to the probe and to the other devices. If PTK1 fails or has not run the property is withheld (properties can be added later, `EC` F4) and the hold code stays built and tested; the owner's lever is then the in-driver fallback of the table after V67 (a `Powered On Delay (s)` property), not only a Delay line in programming. `Input Switch Delay (s)` ships unless **PTK2** shows the native `<power_delay>` and `<power_command_delay>` elements space later commands after `ON` for this device type; then the native element is declared (decided before the first install, since adding `<config>` elements to an installed device is undocumented) and our property is dropped. Both XML rows are built now with PENDING markers. **PTK1's three outcomes, what ships in each and the pre-decided in-driver fallback are in the table after V67.** The ranges are frozen at the first install; PTK1 (its longest N is 90) and PTH2 (the measured boots) may still change them before it, and the settling PR re-confirms them (§6.4). | The risk of a held `ON` (Director skipping an `OFF` for a device it believes off) exists only for D above 0 and is unmeasured; PTK1 is a short scratch-room check in the same session. The native Control4 element, if it works, is the best-practice mechanism and a dealer sees it in Composer. Writable names, types and ranges are frozen at the first install, so the decision is made before it. Sources: power-timing PT2, PT7, PTK1, PTK2, PE5; av-compliance §6.3 hazards 1 to 4; C4-POWER. | **Pending PTK1, PTK2.** |
+| V40 | **Release, cancel, and what the proxy is told after a cancelled hold.** Release needs all of: the timer ended; a contact no older than `FRESH_READ_MS` (a PJLink reply, or a **new** 4660 connection when PJLink is unusable, never the kept-link probe); the observed state BOOTING or ON; the last Control4 command not an `OFF`. Cancel, never send late: the observed state leaves BOOTING and ON, a Control4 `OFF` at receipt, a stop. After a cancelled hold the proxy `OFF` follows v1's dedupe on `told` (sent unless `told` is already OFF; the first after a runtime start always goes). Compliance's stricter "sends no OFF" is superseded. | At a Director restart Director may still believe the device on, which is why v1 always sends the first `OFF`; a no-op `OFF` to a device believed off costs nothing, a missing one could leave a stale ON. Sources: power-timing PT4, TR2, PE4, §4.5; av-compliance §6.3 "What the build must keep true"; v1 §6.5. | Settled. |
+| V41 | **Readiness** keeps v1's rule and defaults: `BOOT_SETTLE_MS` 5000 counted from the first contact, a found, answering projector ready at once, the 4660-only rules unchanged. Build the pure `readiness.decide` and the stage recorder; `TVAPP_EVIDENCE` ships false. **PTH2 decides by a rule fixed here, before the session, over a stated sample (§11.5):** four earliest-set boots, S1, S2 and S3 resumes from standby after 31 s, 5 min and a random gap between the two, by the off path H7 chose, and S4 a cold boot (off by `%1POWR 0`, step C10b; skipped, with the reason written down, only if C10 shows Wake-on-LAN cannot wake the projector from that off). For each boot **L** is the time from the first contact to the first set whose read-back agrees, and **E** the time of the second consecutive `INPT ?` answer `31` to `34`. The driver's own first set goes at 6 s (`BOOT_SETTLE_MS` plus `INPUT_AFTER_READY_MS`). **(i)** L is at most 6 s in all four: keep the defaults. **(ii)** Otherwise `BOOT_SETTLE_MS` becomes the whole second above the worst L plus 4 s, so the first set goes at the worst L plus 5 s (the figure is the settle's 4 s margin plus `INPUT_AFTER_READY_MS`'s 1 s, and it equals the default `INPUT_RETRY_GAP_MS`; that gap is its own constant, which power-timing §7.4 may raise); and `TVAPP_EVIDENCE` turns on only if E is at least L in all four boots, so the typical boot ends early on two answers `31` to `34` and never before a set can land. **(iii)** If E comes before L in any boot: evidence stays off and the settle is raised as in (ii). Evidence can end the wait earlier than the settle only when the settle is above 5 s. One miss in four fails (i): four boots cannot show "every time", so the rule gives no benefit of the doubt. The cutover's cycles (§9.2 C4) add samples: a cycle whose `Power-On Timing` row shows a landing later than the settled constants re-runs the rule with that sample. The session may not change the rule after seeing the data; a boot that cannot be used is replaced, not dropped, and the reason goes into the issue before the settling PR. **The rules for the other input constants** (`INPUT_AFTER_READY_MS`, `INPUT_HOLD_MS` from the revert watch's R, `INPUT_RETRY_GAP_MS` from the slowest switch T, and `INPUT_WINDOW_ON_MS` with `INPUT_TRIES_ON` from the slowest landing W) are **power-timing §7.4's, over these same four boots and fixed there before the session; that section is the rule for them** (V41 wins where the two differ, and §11.5's PTH2 row names them). | This is the owner's "better yet poll until we know", made measurable. `INPT ?` answers in the first seconds of a boot are unmeasured, so evidence cannot be the default; the read-back loop makes an early ready harmless anyway. The first draft's rule ("sets at ready + 1 s land in every measured boot") had no sample and no threshold, and its only set was one cycle on one off path. Sources: power-timing PT5, §4.1 to §4.3, PTH2; owner reply 9 (his words on delays; the laser question in it is a reading, §13.1). | **Pending PTH2.** |
+| V42 | **The input step** adopts the power-on profile (a fresh `INPT ?` first; the first set after `INPUT_AFTER_READY_MS` plus the Input Switch Delay and a recheck; a 5 s gap; 12 sets; a window of 60 s from the first set; a 3 s hold read). Additions the contract lacks: (a) `Inputs:want()` with a different row retires the old sequence and begins a new one at once, and that replacement must inherit the power-on profile and its carried power dones, or the pre-set wait and the recheck are bypassed; (b) the job deadline, today `seq.started + INPUT_WINDOW_MS`, must follow the profile; (c) a `SET_INPUT` during a running Control4 `ON` folds into it through `power:takes_input()` (PT12); a lone `SET_INPUT` keeps V11's profile. | The review read `inputs.lua`'s apply path but not the `want()` replacement path in the code, which has its own `begin()`; building from the text alone would leave a hole. PT12 is needed because `proxy.lua` decides by `power:ready()`, true before the input step starts. Sources: power-timing PT6, PT12, §7.1 to §7.3, §10.3; `src/awol_projector/projector/inputs.lua` (want, submit, may_retry), `proxy.lua` (set_input). | **Pending PTH2** (the numbers, by power-timing §7.4's rules, V41). |
+| V43 | **A revert after a landing (PTQ5).** The hold read is observation only: a different input within `INPUT_HOLD_MS` ends the `ON` failed `input_reverted` with what was seen, Power On Failed fires, nothing is re-sent. Revisit only with PTH2 evidence. | Re-sending would mask a misconfigured Default Source or auto-detection and could fight a person's remote (`EP` R1, R3, R4); the failure text names the likely sources. Sources: power-timing PT6, PE18, PTQ5. | Settled; the owner is asked only if PTH2 shows reverts (Q17). |
+| V44 | **Signal and the timing row.** No IRES read in the driver and no re-select on a missing signal. The read-only `Power-On Timing` row ships, is reset at every late init by `first_rows()` and is not persisted. **PTH1 (IRES) moves out of read-only part B into the start of part C**, run with the room free and the owner watching the screen; it stays read-only on the wire. **Second pass:** its verdict gates every other IRES read of the session: if the read is harmless (nothing drawn, a reply within `REPLY_MS`), `%2IRES ?` joins PTH2's timelines every 5 s and is read on the no-signal screens the session already creates (C4, C13's cycles 2); the owner's marks (`picture visible`, `laser lit`) are time-stamped by `hwcheck` on the same clock as the reads; PTH3 is promoted to a required step (§11.5). | What a banner-building IRES read does to the picture is unmeasured; a read that may draw on the house projector's screen should not run before the owner has said the room is free. Dealers have no other evidence for choosing the two delays, and the row adds no traffic. Sources: power-timing PT8 to PT10, §4.6, PTH1, §10.9; `CLAUDE.md` (the projector serves the house). | Settled. |
+| V45 | **Start-up guard D2 and the lone `SET_INPUT` (A92).** `GUARD_STARTUP_ON` stays a true constant, no property. **The owner answered the guard question with his answer 4, "yes": keep it** (§13.1; this is Q5, and Q20, keep or drop, is answered by the same reply). The manual says the reason and the cost in plain words (an `ON` pressed in those 30 s while the projector is off is refused, with a Last Action), and K10 (parked to the next controller reboot) may show the guard unnecessary: if Director never replays an `ON` at start, the constant goes false in a later release, and he is **told before it goes**, since he approved it. A lone `SET_INPUT` keeps waking a projector that is not ready (A92 as redefined); K4 gains the scratch-room case that could justify a change. Build now in `proxy.lua`: the `SET_INPUT` key spelling (upper-case, strip spaces and underscores, match `INPUT` and `INPUTBINDINGID`, ignore `PREV DEV LIST` and `Output Binding ID`) and `CONNECT_OUTPUT` in `LOG_ONLY`. | The guard is not a projector limit, so it is the owner's and he approved it; its justification rests on an unmeasured Director behaviour. A 5 s no-wake hold would drop real presses when Director's belief is stale, and D2 already covers the restart case. The `SET_INPUT` page names the parameter "Input Binding ID" and no tv or projector page documents `CONNECT_OUTPUT`. Sources: owner answer 4; av-compliance §6.2, §9 findings 4 to 6; PP `28_tv_proxy_commands/_55 SETINPUT.md`; V31. | Kept as his choice (his answer 4), a departure the contract records (he was not asked to call it an exception); pending K10 (which may retire it, with him told) and K4. |
+| V46 | **Address, adoption and following.** Adopt `address-follow-design.md` as written, with the owner's AQ1 to AQ8 decided here without asking (all are safe-side policies): adopt only a unit reading exactly `LTV-3500Pro`, offer others; clearing the address is the permanent stop; AFH1 optional; AQ4 is a note, not a question; if K3 shows writes do not stick or ARP does not track, 1.0 ships the search, the list and the click with no automatic move; the hub ships built but off; automatic writes only on measured software; adoption only for the project's one device. `ADDRESS_ADOPT`, `ADDRESS_FOLLOW`, `MEASURED_OS` and `SHARE_UDP` ship false or empty until K3b, K3d, K3e, K16 and AFK1 set them; runtime "off" is module state, `config.lua` stays immutable; dev builds ship them off and the dev-loop check turns them on after `MAC Address Override` is set. | The owner said yes to discovery and following (his answer 11). None of the AQ items needs his taste; only AFH1 needs his hands. A feature the controller will not allow stays off, never half-built. Sources: address-follow AF1 to AF28, AQ1 to AQ8, §12.4, §13.7; owner answer 11. | Settled; **pending K3, K8, K16, AFK1** (flags off until then). |
+| V47 | **How follow and the hold meet (AF27, PE8).** One rule: `power:hint('address', 'follow')` keeps every state, the intent and its deadline, `resolve`, the wake, the report hold, the stage marks and the Wake-on-LAN time base, and sends none of power events 1 to 4 and no `awol.seen` write; a dealer edit, a clear and a click keep v1's UNKNOWN (which cancels a hold). The power agent builds the `'follow'` argument in the same change as the hold even though the address module is dormant, so PE8 is true the day the flags go on. The follow's power hint is sent only after the ARP confirmation or the undo. | As built, `address_changed` resets BOOTING and ON to UNKNOWN (`power.lua`), so power-timing's PE8 and §4.2 hold only if this rule exists; both contracts need the same lines of `power.lua`. Sources: address-follow AF27, FW16, §12.10; power-timing PE8, §4.2. | Settled. |
+| V48 | **K3 is measured on both probe shapes.** K3b and K3d (a driver's `SetBindingAddress` on an addressed and on an empty static binding, and `GetDeviceMAC` tracking) run on `awol_probe_net` **and** on `awol_probe_tv`'s binding 6001 (proxy 5001 plus static 6001, the real driver's shape); `MEASURED_OS` is set only if both agree. `awol_probe_tv` and `awol_probe_projector` therefore carry the K3 actions too. | `GetDeviceMAC` is documented for a device "already identified in the project", and the net probe is a combo driver with no proxy, so it does not prove behaviour for the shape that ships. The extra cost is one more action set in a probe that K8 and AFK1 need anyway. Sources: address-follow F4, §13.1, §13.2. | Settled; pending K3. |
+| V49 | **The hub and the 4352 listener (AF18).** Build `hub.lua` and the seven `AWOL_*` messages, but dormant (`SHARE_UDP` false) and last in the writer's commit order so it can slip to the next release without touching anything else; ship it on only after K8, K9a and AFK1 pass. The listener changes everything else needs (`search(owner)` as the one enforcement of the 60 s gap and the hourly cap, candidates, the status fields `bound`, `receiving`, `role`, `hub`, rebind) land regardless; with `SHARE_UDP` false, `receiving` equals `bound`. AF-D1 (no `NetConnect` after `SetBindingAddress`) is recorded as a departure; K3g measures its cost. | The owner has one projector but the driver targets every configuration; there is no house evidence for `SendToDevice` between two devices of one file. Splitting the plumbing from the switch keeps the single-device path complete. Sources: address-follow AF18, AF-D1, §8, AQ6, §13.2 to §13.4. | Settled; **pending K8, K9a, AFK1**. |
+| V50 | **Search dependency and ownership.** K16 (`SendBroadcast` reaches UDP 4352) is a hard dependency of every search; if it fails, the ladder and T2 to T5 are off and discovery rests on the passive `%2LKUP`. AFC1 (conformance: a broadcast `%2SRCH` on the real segment) lives in `tools/fakepj/conformance.py`, so the fakes-Python agent owns it, not the checks agent; AFH1 stays in `hwcheck.py`. | The SDK says the broadcast destination port is generally ignored, so reaching 4352 is unproven; address-follow's work split puts `conformance.py` under two writers. Sources: address-follow F6, §13.6, §14. | Settled; pending K16. |
+| V51 | **The audio gate and the frame.** The owner's answer 17 is **read** as yes to volume (Q8: a reading, whose confirmation was put to him in chat at 10:08 UTC, §13.4, no reply) and to closing every avoidable departure except the two he chose himself (D2 and D4, §8). Build audio now but dormant: a constant `AUDIO_FRAME` (default false) mirrors the XML `has_audio`; the XML ships the fallback frame (all volume and mute flags False) until the gate; `ledger_spec.lua` gains a check that `AUDIO_FRAME` equals the XML. The gate: H30, H31, K19 (receiver, soundbar or Speaker Point, amplifier rooms, the fallback probe beside it) and K13 on both frames. Pass: `has_audio`, up/down volume and toggle mute True, discrete mute True (False if K19 picks toggle only), discrete volume False, `throttled_vol_ms_rate` from H30 or undeclared. Fail: ship the fallback frame, keep D3 whole. If K19 shows the house's receiver room affected, or more than one dealer click, fall back automatically (the review's own rule); no owner question is needed unless that happens. | Capabilities are frozen and a property cannot gate them, so the gate is a decision before the first install; building dormant removes a serial tail after the hardware session and keeps both frames testable. Declaring unverified controls would break A23, so the default XML is the fallback until measured. Sources: av-compliance §5.3 to §5.6, §12; owner answer 17; V15. | **Pending H30, H31, K19, K13.** |
+| V52 | **Volume, mute and the shared AVMT value.** Mute: discrete `%1AVMT 21` and `20` plus the 4660 toggle key `k01sU009`; ends accepted with `stored` in the detail, never landed; `MUTE_CHANGED` only after a discrete write read back equal, never after the toggle or an outside change; `VOLUME_LEVEL_CHANGED` never; level and tone commands refused. Volume: 4660 steps `k01sP201` and `k01sP200`; a hold is a bounded run (`VOL_HOLD_MAX_MS` 2000, `VOL_HOLD_MAX_STEPS` 8, provisional until K19 shows whether a stop arrives), steps in a run share one record. One AVMT sequencer (`avmt.lua`) serialises mute and blank, not queue-key coalescing; the picture module keeps its last known blank across a 2x code and Toggle refuses `blank_unknown` from an unknown state; the power-on unblank stays conditional on `AVMT ?` reading 11 or 31, a blank (Q-G only after H31). Volume and mute are state-changing: refused while off or starting, held on an identity mismatch. | No stop command is documented for these proxies and a runaway ramp on speakers is worse than a short menu scroll; mute and blank share one stored value, so interleaving corrupts both read-backs; the unblank is conditional as recommended and built, not confirmed by him (his reply 9, §13.1, was a reading, not an answer). Sources: av-compliance §5.1, §5.4, §5.5; `08` R1.2, R2.2, R2.3. | Settled; dormant until V51's gate; the numbers pending H30, H31, K19. |
+| V53 | **Audio connections, eARC and transport health.** Declare the eARC output 4001 now (class `HDMI` assumed, `audio_provider_count` 2): the projector's HDMI 2 is its eARC port (DOC `01` §1.4, the projector's side), and adding 4001 later changes a capability count and costs a controller reboot; no owner question needed. **The receiver's side is ASSUMED**: that a Denon AVR-X2600H (the owner's model, answer 6) supports ARC or eARC at all, which of its HDMI outputs is the ARC-capable one, and that the output feeding the projector is that one all rest on his model number alone. Two more points are **ASSUMED from general knowledge, and not checked in the SDK or in any Denon document**: that standard ARC is negotiated over HDMI-CEC, and his rule is that nothing relies on CEC (it does not say CEC is switched off on the projector and the receiver; Q16 (a) asks), so the return may not come up with CEC off; and that the AVR-X2600H has eARC at all and is not ARC only. **K20 and H30 record both**: whether the sound returns to the receiver with CEC (the projector's and the receiver's HDMI control) off, and whether the receiver's menu or the Denon driver's connection names eARC or ARC. A return that works only with CEC on is a finding for the owner, whose rule is that nothing relies on CEC; it is not something the driver or the session turns on, and what it means for 4001 is decided on the finding before the settling PR. **K20 reads it before the settling PR** (WS reads the Denon driver's model string and connections in Composer; the owner reads the receiver's menu once for the output set for ARC or eARC, no change) and H30 gains a sound-return step, so a wrong guess is caught before the first install: a 4001 that cannot work is dropped then, because a connection can never be removed afterwards. The audio inputs 3000 to 3003 stay only if K13 shows Composer accepts and routes them on **both** frames; room 7000 keeps all three classes in both frames. The new 4660 frames' `no_reply` is counted apart from `K01_MUTE_LIMIT` (`K01_AUDIO_COUNTS_TOWARD_MUTE` false) until H30 and H31 record their acknowledgements. | A connection can never be removed and its classes never changed after release; the owner's receiver model (answer 6) makes the eARC path real; v1's mute rule assumed every frame answers. Sources: owner answer 6; av-compliance §3, §4.4 (A37, A38), §5.5, Q-F; v1 §6.2. | Settled; the 4001 class and the audio inputs pending K13, the receiver's side pending K20. |
+| V54 | **The Control4 guidelines (§8).** Departures after the fold: D1 kept; D2 kept (the owner's); D3 narrowed to the level half (no discrete volume, no level or state reported); **D4 new** = the icon's style, a close likeness of the film's prop in pixel art (his choice, which the contract records as a departure); **AF-D1 new** = no `NetConnect` after `SetBindingAddress`. D1, D3's level half and AF-D1 are forced by the projector and inside `CLAUDE.md`'s rule (a departure only where the projector cannot do what Control4 expects); D2 and D4 are not, and stand only as his choices (reply 4; reply 1 and his later message), which the contract records as departures from the rule, each with his words (§8, `c4-av-guidelines.md` §7); he was not asked to call them exceptions. Rows: A57 and A58 designed with D4; A59 and A77 "designed, pending K3, K8, AFK1, K16" with A77 marked as this project's reading; A91 = a notification for each command received, A92 = a lone source command while not ready keeps the wake; correct A28 and §4.2 item 17 of the checklist (discrete mute **is** on the tv capability pages; the missing tv pages are the up/down volume and toggle mute flags); amend A23's wording (it is the checklist's own, not Control4's); the A5 text no longer leans on the dealer-selectable clause of PP 116 for the delay. | Each feature contract needs a "Control4 guidelines" section; this is the single set of row changes, in the same pull request that settles pending rows. Sources: av-compliance §4, §9 findings 9, 10, §11; icons §9; address-follow §10; power-timing §9. | Settled. |
+| V55 | **The icon pair is declared in the first build of the real driver installed anywhere** (the dev-loop scratch device, a beta or the house), placeholder art allowed: in the header (`<small>`, `<large>`) and on proxy 5001 (`image_source`, `small_image`, `large_image`). **One rule for the frame and the dev-loop device (second pass; §11.4):** no build of the real driver is installed on the controller before the settling pull request. K12, K13, K19, PTK1, PTK2, K17 and K1, which decide the proxy, the connections, the capabilities, the `<config>` elements and the icon declaration, are all measured with probe drivers, which are separate drivers and need no reboot (V64); a proxy or a connection cannot be changed under an existing device (project corruption, FUND `14/_2`) and a capability change asks for the owner's System Manager reboot. So the first real device, §11.4's scratch device, is created under the settled frame, icon pair included, and the same frame goes into the first beta: no frame ever changes under a device. The dev-loop device is a **scratch device** in a scratch room with the VM's fake: it is **deleted at the end of every sitting and never becomes the house device** (unlike the Hue project's, whose dev device does), because it carries the fake's MAC override and persisted state; the house device is the first beta's, added at §9.2 C1. Of the probes only `awol_probe_icons` declares the pair; `awol_probe_tv` and `awol_probe_projector` must not, they are the K17 control. This corrects the review's "every probe declares". **The icon's first merge carries placeholder sprites hand-drawn by agent P16 under the final names and sizes** (to the art rules of `icons-design.md` §6 and the tests of its §8.4; that document holds no maps), so the icons work is never blocked on the owner's look, which gates the release or a follow-up art commit that replaces the maps, never a merge (Q15). | A proxy device's tree icon is decided at creation, so no device may be created by a build older than the final declaration; the frame items that freeze are measured by probe drivers, whose devices do not matter for the real one, so waiting for the settling PR before installing the real driver costs only that the dev loop meets the real driver one step later (until then wave 2 verifies through the specs, the fake runtime and `tools/e2e_projector.sh`). Declaring the pair in the control probes would destroy K17's comparison. Sources: icons I2, §10; av-compliance §3, §8; `~/projects/c4-hue-driver/docs/icons-research.md`; FUND `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md`; v1 §11.4. | Settled; the art's look waits for the owner (Q15: the drafts were sent to him at 09:43 UTC, no reply; the approval of the committed sheet is not yet asked). |
+| V56 | **The Navigator set** (70, 90, 300, 512, 1024 px) is designed and tested but not shipped, and `navigator_display_option` is not declared, until K17 shows a display proxy's Navigator uses the files (declaring it later costs a reboot, adding files is a plain update). No OS 4 vector. The Navigator sizes are "from the SDK README, unchecked locally". | Nothing documents the element for tv or projector; a reboot on a guess is not worth it. Sources: icons I4, I5, §5.4, §10; av-compliance §8 correction 3. | Settled; pending K17. |
+| V57 | **`tools/make_icons.py`** stays standard library only (`struct`, `zlib`), serial (0.45 s for the whole set, looked at and left), writes the committed PNGs and is not run by `build.sh`; `build.sh`'s `check_package` gains a guard that every `image_source="c4z"` icon path exists in the package; `test_make_icons.py` compares decoded pixels and structure. **The two art fixes an earlier draft listed here are withdrawn** (the 32 px row 15 and the 16 px gauge on row 11): they were defects of the cone-and-eye reference maps, which `icons-design.md` §7.5 has dropped. Agent P16 hand-draws placeholder sprites; the rules (colour counts, one 4-connected region, an all-O outer edge, the contrast table) and the tests of `icons-design.md` §8.4 apply to whatever maps are in the tool, now or after an art commit. The owner's look at the `--inspect` sheet gates the release or a follow-up art commit, not the merge (V55, Q15). | Whatever the maps, the same rules and tests apply to them, so no hand fix of a particular map is written into the contract. Sources: icons §6, §8, §7.5, O5. | Settled. |
+| V58 | **Likeness, hand-authoring and naming.** The owner's later decision of 2026-12-03 (relayed by the coordinator; his exact words are quoted in `icons-design.md` §7.1 and summarised in §13.1): the icon **closely resembles the film's Voight-Kampff prop**, in neo-noir pixel art, and **he accepted the copyright risk of that himself** (these three are what his 06:33 UTC message decided; that the art is cyberpunk and still conveys a sense of a projector stands from his reply 1, which the message did not withdraw, and that is why the icon still reads as a projector; the two rules that follow are the coordinator's, told to him in chat at 06:33 UTC, with no objection). This replaces the first reading, a design that only evokes the machine and is never a copy of it, which is **withdrawn**, and with it icons-design's I7 ("an original design, never a copy") and the wording of O1 to O5 where they say so (**already rewritten in `icons-design.md`; this entry is the record**). What stays, by the coordinator's two rules: the pixels are **hand-authored** (typed as character maps; nothing traced, sampled, converted or generated from a picture of the prop or of the film), and **no title, lettering or logo** of the film or of any maker appears in the images, in their file names, in `driver.xml` or in any string the driver shows. The film and the prop may be named in `NOTICE` (one sentence, beside the non-affiliation line), one sentence of the Documentation tab and the repository's documents; the codename blurb naming Rick Deckard is unaffected (answer 2 approved Deckard, already in `.github/codenames.json`). D4 is recorded as a departure that is his choice (§8). | The decision is explicit and his to make; the exposure is a rights holder's objection to a public repository, which he accepted. So the documents state the likeness and the acceptance plainly, the art stays hand-made, and nothing that names or marks the film ships inside the package. Sources: his answer 1 and its update (§13.1); icons §7.3, §9 (their "original, never a copy" wording superseded and already rewritten there); av-compliance §8 correction 2 ("evoke, never copy", superseded); `.github/codename-notes.json`. | Settled (the likeness and the accepted risk are the owner's decision; the two rules are the coordinator's, no objection); the art's look waits for him (Q15: the drafts went to him at 09:43 UTC, no reply; the approval of the committed sheet is not yet asked). |
+| V59 | **The frame lands in one coordinator commit, the first code commit of pull request 1, right after the documents commit that carries the amended tables (V67):** the §3.1 to §3.10 tables, `driver.xml`, `tests/fixtures/ledger.lua`, `ledger_spec.lua` and `awol_projector_driver_spec.lua`. It is one commit and not a slice per feature or per pull request, because the ledger reads this file's tables, the fixture and the XML together and the contract already carries the whole frame: a slice with only the icon rows would leave the ledger red against every other row. `ledger_spec.lua`'s type match `cells[3]:match('^(%u+)')` becomes `'^([%u_]+)'` (RANGED_INTEGER reads as RANGED today), and the fixture gains range and default columns compared with the XML's `<minimum>`, `<maximum>` and `<default>`. The pinned proxy row of `awol_projector_driver_spec.lua` gains the three image attributes and its PENDING list drops Q11. Defaults the build carries before the checks: the fallback audio frame with 4001 declared, both delay properties present marked PENDING PTK1 and PTK2, the icons declared, the flags false. | The ledger reads contract, fixture, Lua and XML together; any one of them changed alone turns it red. **Until this commit the amended §3 tables of this file are ahead of `driver.xml` and the fixture, and `ledger_spec.lua` fails four of its 28 cases (§3.2, §3.3, §3.5 and §3.6: 24 pass); so the documents commit is never merged alone (V67).** Sources: power-timing §10.7; icons §11; `tests/spec/ledger_spec.lua`. | Settled. |
+| V60 | **Property order** (§3.5): appended after Inputs (row 16) and before the DEV-ONLY Dev Server row: 17 `Find And Follow Address`, 18 `Power On Delay (s)`, 19 `Input Switch Delay (s)`, 20 `Power-On Timing`. None of v1's rows moves. Writable rows are frozen in name, type and range at the first install. | Both contracts append after Inputs; this fixes one order, as address-follow §12.10 proposed. Sources: address-follow §12.2, §12.10; power-timing §5.1. | Settled. |
+| V61 | **Architecture: files and seams.** Each file has exactly one writer across all contracts (the work split of §12.2), and each writer cuts its own seam as step 0 (a pure move, its existing spec unchanged and green) before adding features: `transport` to `health.lua` and `queue` to `queue_route.lua` (the transport and queue agent), `power_seq` to `power_evidence.lua` (the power agent), `actions` to `actions_address.lua` (the actions agent), `texts` to `texts_records.lua` (the texts agent), `driver.lua` to `rows.lua` (the coordinator, as wave 0's pure move; from wave 1 `rows.lua` belongs to the surface agent P11, V62). There is no global "piece 0" barrier. New logic goes in new files; `power.lua` (501 lines) and `power_seq.lua` (487) take only the few edited lines. | The seams are single-writer, so a barrier only serialises work; the 500-line aim is soft, but `power.lua` and `power_seq.lua` are the most-edited files of all four contracts. Sources: address-follow §14 piece 0; power-timing §10.3; v1 §4.1. | Settled. |
+| V62 | **`driver.lua` wiring (§4.18).** The coordinator wires with the O table (74 of 180 locals used today, `lua_limits` passes), build order store, tcp_tx, transport, queue, identity, wol, inputs, picture (with avmt), keys, volume, listener, finder, follower, hub, address, power, proxy, actions, with `address` reached through late-bound closures. `OnNetworkBindingChanged` calls `address:edited()` only; v1's body becomes `on_address_edit(kind)`. The `delays` closures read `Properties['Power On Delay (s)']` and `['Input Switch Delay (s)']` at receipt; `first_rows()` resets the timing row at every late init; `status_of` passes `report_at`; the five consumers of `listener:status().bound` that mean "can hear" read `receiving`; the `AWOL_*` commands register after late init; `OnDriverDestroyed` sends BYE first; the property handler for Find And Follow Address. **The coordinator wires but does not compute the rows:** `rows.lua` (the Status states, the Attention items `moved` (rewritten), `several_found`, `flapping`, `follow_failed`, `other_unit`, `wifi_offer` and `udp_taken` (changed), and Control Ports' role and hub, from `address:info()`, `listener:status()` and `hub:role()`) belongs to P11 from wave 1 (§12.2), and `driver.lua` only calls it. | Cycles in the build order and the 180-local limit make a table of objects and closures the only safe shape. Sources: address-follow §12.3; power-timing §10.3; v1 §4.18. | Settled. |
+| V63 | **The fakes.** Unknown behaviour is a profile switch with a default that a hardware check sets, in both twins: `input.boot_stale_source`, `udp.lkup_on_address_change` (true, ASSUMED until AFH1), `udp.srch_filtered`, `mute.shared`, `avmt10.unmutes`, `volume.reachable_while_muted`, `k01.ack_volume`, `other_brand`, `imitator`, dual-homed and multi-projector networks. `fake_c4.lua` goes **first** in its writer's order (the address specs cannot run without its `binding_write`, ARP-by-address, UDP-table and delivery switches); address-side agents write against the §12.7 API of address-follow and report which cases they could not run until it lands. The two twins agree through the shared scenarios; after both finish, the coordinator reruns the scenario specs and sends one fix brief. | The specs of three contracts depend on the same runtime additions; two twins with one scenario file cannot be edited by one agent each without a reconcile pass. Sources: address-follow §12.7; power-timing §10.8; av-compliance §5.5; `fake-projector-design.md`. | Settled. |
+| V64 | **The probes** are built as generated variants of one source with a declared delta each, replacing `build.sh`'s rule that display probes differ only in the proxy: `awol_probe_tv` and `awol_probe_projector` (the audio frame; K4, K5, K6, K12, K13, K19, the K3 actions, K8, AFK1, and PTK1 with a property `ON Answer Delay (s)`), `awol_probe_fallback` (`has_audio` False, the same connections), `awol_probe_icons` (the icon pair and the Navigator files, K17), `awol_probe_powerdelay` (`<power_delay>` and `<power_command_delay>`, PTK2), and `awol_probe_net`. Build every variant before installing any. Probes are new drivers, so installing them needs no controller reboot; a reboot is needed only if an installed package's capabilities change, and K3r, K3e's long saves and K10 ride with the owner's next reboot whenever it is. | The review wants a fallback probe, the icons contract wants a twin, power-timing wants a power-delay build; `build.sh` would refuse all three. The "one reboot for all probes" claim of the review conflicts with the probes README (a new driver loads at device creation). AQ4's remark that the first install's capability change needs a reboot is withdrawn too: under V55 no build of the real driver is installed before the frame is settled, so nothing in the order needs a reboot, and K3r, K3e's long saves and K10 stay parked until the owner reboots the controller for another reason (AQ4 asks leave to read them then). Sources: `tools/probes/README.md` and `build.sh`; icons §10; av-compliance §9 finding 11; power-timing PTK1, PTK2; address-follow AQ4. | Settled. |
+| V65 | **The session** (§11.5): A1 gains K20 (the receiver's side of 4001), A2 (the net probe: K1, K2, K14, K3a to K3g, K9a to K9c, K15, K16, AFK1 where it fits), A3 (K12, K4, then PTK1 and PTK2, K5, K6, K13 on both frames, K17, K19, K8 and AFK1 with two tv devices), B3 (conformance, AFC1 included), then part C with the room free: PTH1 first, C1 to C7 as v1, H30 (with its sound-return step) and H31 after C5, C8 to C10 with the PTH2 timeline, **C10b** (the cold earliest-set boot), C12 and the optional C12b (AFH1), **C13 with one observation and three earliest-set cycles, C13b (PTH3, promoted from optional)**, C14 for the rest. PTK1 cannot run before K4. H30 begins with the owner reading the on-screen volume and the projector's CEC setting (stop and ask if system audio is on); H31 always ends with explicit `AVMT 20` and `AVMT 10`. PTK1 uses N = 0, 15, 45 and 90 with a Room Off at N/2. **The PTH2 sample and its rule are fixed in V41 before the session.** Findings go to the issues as comments with placeholders; one pull request then sets constants, the PENDING XML rows and the manual's markers (the settling PR); §11.4's dev-loop check follows it, then the first beta. | Orders the new checks by dependency and by who must be present. No build or release waits on the session (`CLAUDE.md`, "No long test waits"): the waits inside it are the projector's own (PTH2's 5 minute standby gap, H21's 5 minute idle connection, the boots), each designed into one step of a session the owner attends, and the questions only time can answer (K3r, the long saves of K3e, K10) are parked to his next controller reboot. Sources: power-timing §10.9; address-follow §13; av-compliance §10; v1 §11.5; `CLAUDE.md` (no long test waits). | Settled. |
+| V66 | **Texts and the Documentation tab.** All new texts live in `texts_timing.lua`, `texts_address.lua` and `texts_audio.lua`, with `texts.lua` keeping `FIELDS` (new: `was`, `why`, `n`, `time`, `typed`) and a template placeholder without a field rendering `?` instead of raising; the reason keys `input_reverted`, `blank_unknown` and the address reasons are added to `texts_reasons.lua`. Status shows "Control4 told it is on at hh:mm:ss" while a hold is pending. `documentation.html` is rewritten **once** for all four: the five stale places (a fixed address, the "moved" Attention row, "address is not followed", ON at the first answer pending Q1, the icon pending Q11), the two properties and a Sequencing paragraph carrying a `PENDING PTK1, PTK2` comment, the Default Source setup step, the projector-with-soundbar step "set the room's Audio End Point back to the soundbar if Composer chose the projector" (only if audio ships), the address sections, the limits (one UDP listener shared, the controller's own /24 only, found only while on with PJLink on, automatic finding only on checked software), a line on houses with more than one projector, the reason for the 30 s guard in plain words, and "Off means not answering". | Every contract changes the manual; one writer avoids contradictory edits. Sources: power-timing §10.5; address-follow §12.5, §12.9; av-compliance §9 findings 1, 2. | Settled. |
+| V67 | **GitHub, pull requests, changelog and agents.** File four issues first (power timing, address, audio, icons; labels from `.github/labels.json`, board 4), then **two pull requests, one after the other** (second pass; there is no shared integration branch). **PR 1, "frame and icons"**, is V59's wave-0 commit (the §3 tables of this file, `driver.xml`, the ledger fixture and spec, the pinned driver spec, `config.lua` at its defaults) plus agent P16's icon files with the placeholder sprites it hand-draws (V55) and `build.sh`'s icon guard; its branch is cut from `main` and carries **the documents commit first and the frame commit second** (below), it `Closes` the icons issue and merges first (as soon as agent P16 reports, §12.2's Order), so that everything else is cut from a main whose ledger is green. **Landing the documents round.** The documents round (the four new documents and every amended one, the §3 tables of this file among them) is committed first on PR 1's branch, and V59's frame commit follows it. The §3 tables are amended ahead of `driver.xml` and `tests/fixtures/ledger.lua`: between the two commits `ledger_spec.lua` fails four cases (§3.2, §3.3, §3.5 and §3.6), and CI's `lua-test` would be red on a documents commit merged alone. So the two commits travel in one pull request, CI runs on its head, where the ledger is green, the documents are never merged alone and the §3 hunks are not held back; the red ledger exists only between two commits of one branch. **PR 2**'s branch is cut from the `main` that PR 1 leaves (the other agents' files wait uncommitted in the one checkout until then) and carries the three features (power timing, audio, address), with `Closes` for their three issues and each one's `CHANGELOG.md` Unreleased line (the delays and the timing row, address finding and following and Use This Address, audio if the gate passes). **The icon's Unreleased line** (the device now has its own icon) is written by agent P17 with the others, because `CHANGELOG.md` is agent P17's file, and rides in PR 2; PR 1's body says where it is, and no release is cut between the two merges, so the line is in place before any release. PR 2 is one pull request and not three because V61's single-writer files (`power.lua`, `power_seq.lua`, `power_evidence.lua`, `surface.lua`, `texts*.lua`, `store.lua`, `proxy.lua`, `rows.lua`, `tools/hwcheck.py`, `tools/probes/awol_probe_tv/`, the ledger) carry the code of more than one feature and no agent runs git, so no per-feature cut of the history exists; this is an exception to `CLAUDE.md`'s one pull request per feature, recorded in PR 2's body with a table of feature, agent and files, and its commits are one per agent in §12.2's order, so a reviewer can go agent by agent. The settling pull request follows the hardware session (V65). Docs: the new documents are indexed in `docs/README.md`, none linked from the front page; this decision set and every agent hand-back go to Discussions. `docs/status.md` was updated on 2026-12-03 and names 1.0 Deckard. Every agent: Opus 5.5 at effort xhigh, runs no git, sends no packet to any device (`hwcheck`, the probes and the fake tools are built and tested against loopback only), does not read `local/`, uses placeholders only, copies no Snap One, AWOL or JBMIA text, and cites the SDK file for every API claim; done = its specs pass, luacheck clean, `tools/lua_limits.py` passes; the coordinator runs `tools/check.sh` and `tools/build.sh`. | `CLAUDE.md` process rules; the file overlap makes four concurrent branches unworkable and a per-feature cut of one branch impossible without git by the agents, so the frame (which the ledger forces into one commit) goes first with the icons and the features follow together. Sources: `CLAUDE.md` (How I want you to work, Working with agents); icons §11. | Settled. |
+
+**PTK1's three outcomes (V39), decided here before the session.** "Safe" means a Room Off at N/2 delivers `OFF` to the probe and to every other device on the path for N = 15, 45 and 90 (N = 0 is only the baseline, V39), and the late `ON` breaks nothing in the room. "Moves the chain" means at least one of: another device on the path receives a command later by about N than at N = 0; room variable 1010 or Navigator's Watch state changes at about N rather than at the command; a throwaway programming line on a power-looking event fires at about N. A PTK1 that was not run counts as outcome 3.
+
+| PTK1 finds | The first install ships | The owner's lever, and what the manual says |
+| --- | --- | --- |
+| **1. Safe, and the hold moves the chain** | `Power On Delay (s)` as built (row 18) | the property; the manual says what it moves (what Director and the other drivers do with the notification) and what it does not (Power State, `IS_ON`, Powered On) |
+| **2. Safe, but it moves nothing** (only the Devices-list display lags, or nothing visible) | if PTK2 shows the native `<power_delay>` and `<power_command_delay>` work for this device type: **the native elements** (declared before the first install, V39) and no `Power On Delay (s)`, since a display-only property beside a working native lever only confuses; if PTK2 shows they do nothing: `Power On Delay (s)` **documented as display-only** (tooltip and manual say so in plain words) | the native element, or the display-only property plus a Delay line after Powered On |
+| **3. Unsafe** (an `OFF` is skipped for the probe or another device, or the late `ON` breaks the room), **or not run** | `Power On Delay (s)` is **withheld** (its XML row goes in the settling PR; the hold code stays built, tested and dormant) and the **fallback ships in row 18's place under its own name: `Powered On Delay (s)`**, RANGED_INTEGER 0 to 120 whole seconds, default 0, read when the projector becomes ready | the fallback delays **only the Powered On event** (event 1), N seconds after ready, for a Control4 `ON` that woke the projector, with V40's release and cancel rules applied to the event (a contact within `FRESH_READ_MS`, observed ON, the last command not an `OFF`; cancelled, never fired late, if the state leaves ON or a Control4 `OFF` arrives; Powered Off never fires for a boot whose Powered On did not, PTA2). The proxy `ON`, Power State, `IS_ON` and Status are never held, so Director's belief cannot go stale and nothing can skip an `OFF`. Programming lines that hang on Powered On get the delay, lines that read the `POWER_STATE` conditional do not, and the manual says so |
+
+The fallback is not built now: it is a few lines of `power_hold.lua` (the same timer and rules, firing event 1 instead of the proxy `ON`) and its spec, written by the settling PR if PTK1 lands in outcome 3 (a property can be added by an update, `EC` F4, so waiting costs no frame). If the owner answers Q14 (b) "yes, the Powered On event should wait too", the fallback ships in every outcome, beside whatever PTK1 allows. The hand-back that reports PTK1 and the first release notes say which outcome applied, in plain words, not only the manual.
 
 ---
 
@@ -226,6 +553,14 @@ switch and constant names are those of §6.4.
 What the first device on the house freezes (`EC` §11). **Final** = written
 as below; **pending** = its check must settle it before the first install,
 or it is left out (where adding later is possible) as the row says.
+
+**Amended 2026-12-03 (V59):** the tables of §3.1 to §3.10 are the release-1
+frame as the build carries it before the checks, edited in place; each changed
+row says which pending check decides it. The two audio frames are in §3.12,
+the messages between devices in §3.13, and the new reason keys, the pending
+markers and what is unchanged in §3.14. The frame lands in one commit with
+`driver.xml`, the ledger fixture and the two specs (V59), or the ledger stays
+red.
 
 ### 3.1 Header (`driver.xml`)
 
@@ -239,8 +574,10 @@ or it is left out (where adding later is possible) as the row says.
 | `<minimum_os_version>` | `3.3.0` | final |
 | `<script jit="1" file="driver.lua"/>` | jit stays 1 for good (FUND `7_driverworks_and_luajit/_1-OS3LUAJIT.md`) | final |
 | `<documentation file="www/documentation.html"/>` | | final |
-| `<proxies>` | `<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro">tv</proxy>` | pending K12 (V2); the name is short and differs from the stock driver's "AWOL Projector" (`AV` A46) |
-| icons | none (V32) | pending Q11 |
+| `<proxies>` | `<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro">tv</proxy>` | pending K12 (V2); the name is short and differs from the stock driver's "AWOL Projector" (`AV` A46) The proxy element also carries the icon attributes of the next row (V55). |
+| icons | `<small image_source="c4z">images/devices_sm/awol_projector_16.png</small>` and `<large image_source="c4z">images/devices_lg/awol_projector_32.png</large>` right after `<version>`; on proxy 5001 the three attributes `image_source="c4z"`, `small_image="images/devices_sm/awol_projector_16.png"` and `large_image="images/devices_lg/awol_projector_32.png"`, written after `name` (the `<proxies>` row above keeps the form the ledger parses). Replaces the comment "No icons in v1 … PENDING Q11" | final in what is declared (V55: in the first build of the real driver installed anywhere, placeholder art allowed for the first merge; no controller reboot); the art's final look waits for the owner (Q15: the drafts went to him at 09:43 UTC, no reply; the approval of the committed sheet is not yet asked) and gates the release, not the merge |
+| `navigator_display_option`, `display_icons` | not declared; added inside `<capabilities>` only if K17 shows Navigator uses the Navigator set (costs one reboot); the five `experience_<size>.png` files ship only then | pending K17 (V56) |
+| `<config>` | `<power_delay>` and `<power_command_delay>` not declared, unless PTK2 shows Director honours them for this device type; decided before the first install | pending PTK2 (V39) |
 
 ### 3.2 Capabilities
 
@@ -248,15 +585,15 @@ or it is left out (where adding later is possible) as the row says.
 | --- | --- | --- |
 | `has_discrete_input_select` | True | final (FW `INPT`) |
 | `has_toad_input_select` | False | final (`AV` A32) |
-| `has_audio` | False | final for v1 (V15; a later release may change it, with a reboot) |
-| `has_up_down_volume_control` | False | final for v1 (V15) |
-| `has_discrete_mute_control`, `has_toggle_mute_control` | False | final for v1 (V15) |
-| `has_discrete_volume_control` | False | final (no channel sets or reads a level, `08` R1.5) |
-| `throttled_vol_ms_rate` | not declared | final for v1 |
+| `has_audio` | False | pending H30, H31, K19, K13 (V51): False is the fallback frame the build carries; True in the audio frame of §3.12 if the gate passes |
+| `has_up_down_volume_control` | False | pending H30, K19 (V51): True in the audio frame |
+| `has_discrete_mute_control`, `has_toggle_mute_control` | False | pending H31, K19 (V51): True in the audio frame (discrete False if K19 picks toggle only) |
+| `has_discrete_volume_control` | False | final (no channel sets or reads a level, `08` R1.5; D3's level half, forced) |
+| `throttled_vol_ms_rate` | not declared | pending H30 (V51): the value H30 measures, never below 200, else undeclared |
 | `has_discrete_channel_select`, `has_channel_up_down`, `requires_channel_after_input`, every bass, treble, balance and loudness flag | False | final (`AV` A30) |
 | `video_consumer_count` | 4 | final |
-| `audio_consumer_count` | 4 | pending K13 (V29) |
-| `audio_provider_count` | 1 (2 with 4001) | pending K13 |
+| `audio_consumer_count` | 4 | pending K13 (V29, V53) |
+| `audio_provider_count` | 2 | pending K13 (V53): 4001 is declared now, so 2; K13 checks its class |
 | `video_provider_count` | 0 | final |
 | `has_feedback` | not declared | final (`AV` A32) |
 | `<transports>` | not declared | pending K12 + G1 (V30) |
@@ -271,11 +608,11 @@ or it is left out (where adding later is possible) as the row says.
 | 1001 | 5 video | HDMI 2 | `HDMI` | True | the eARC port (DOC `01` §1.4) | final |
 | 1002 | 5 video | HDMI 3 | `HDMI` | True | | final |
 | 1003 | 5 video | AV In | `COMPOSITE` | True | | final |
-| 3000–3002 | 6 audio | HDMI 1, HDMI 2, HDMI 3 | `HDMI` | True | paired by name with 1000–1002 (`AV` A37); routing only, no projector volume in v1 | pending K13, default included |
-| 3003 | 6 audio | AV In | `STEREO` | True | paired with 1003 | pending K13, default included |
-| 4000 | 6 audio | Optical Out | `DIGITAL_OPTICAL` | False | first audio output at 4000 (PP `30.5_tv_proxy_events/_0-HEADER.md`) | pending K13, default included |
-| 4001 | 6 audio | HDMI 2 eARC Out | `HDMI` [assumed] | False | | pending K13; left out unless settled |
-| 7000 | 7 room | Room Selection - Output | `VIDEO_SELECTION`, `AUDIO_SELECTION`, `AUDIO_VOLUME` | False | id 7000 for auto-binding (PP `116_proxy_and_protocol_best_practices/_2-AUTOBINDINGSANDTVDRIVERS.md`) | final |
+| 3000–3002 | 6 audio | HDMI 1, HDMI 2, HDMI 3 | `HDMI` | True | paired by name with 1000–1002 (`AV` A37); routing only, no projector volume in v1 | pending K13, default included on both audio frames (V53) |
+| 3003 | 6 audio | AV In | `STEREO` | True | paired with 1003 | pending K13, default included on both audio frames (V53) |
+| 4000 | 6 audio | Optical Out | `DIGITAL_OPTICAL` | False | first audio output at 4000 (PP `30.5_tv_proxy_events/_0-HEADER.md`) | pending K13, default included on both audio frames (V53) |
+| 4001 | 6 audio | HDMI 2 eARC Out | `HDMI` [assumed] | False | the projector's HDMI 2 is its eARC port (DOC); that the receiver's output feeding it can carry the return is ASSUMED (K20); declared now because adding it later changes a capability count and costs a reboot (V53); a 4001 that K20 shows cannot work is dropped before the first install | pending K13: the class; pending K20: the receiver's side |
+| 7000 | 7 room | Room Selection - Output | `VIDEO_SELECTION`, `AUDIO_SELECTION`, `AUDIO_VOLUME` | False | id 7000 for auto-binding (PP `116_proxy_and_protocol_best_practices/_2-AUTOBINDINGSANDTVDRIVERS.md`); keeps all three classes in both audio frames (V53) | final |
 
 The class names `HDMI`, `COMPOSITE`, `STEREO`, `DIGITAL_OPTICAL`, `TCP` and
 the room classes are those of the TV example in XML
@@ -288,7 +625,7 @@ Programming and pathing name inputs by binding id, so this table is frozen.
 | Video id | Audio id | Name | PJLink code | 4660 frame id | Status |
 | --- | --- | --- | --- | --- | --- |
 | 1000 | 3000 | HDMI 1 | `31` | `input_hdmi1` (`k01sB014`) | pending H23 (FW codes; the port labels ASSUMED, `04` Q11) |
-| 1001 | 3001 | HDMI 2 | `32` | `input_hdmi2` (`k01sB024`) | pending H23 |
+| 1001 | 3001 | HDMI 2 | `32` | `input_hdmi2` (`k01sB024`) | 32 is HDMI 2 on this unit (UNIT: `INPT ?` answered 32 every time while the receiver's input was showing); pending H23 for 31, 33 and 34 |
 | 1002 | 3002 | HDMI 3 | `33` | `input_hdmi3` (`k01sB034`) | pending H23 |
 | 1003 | 3003 | AV In | `34` | `input_av` (`k01sB001`) | pending H23 |
 
@@ -302,7 +639,10 @@ Last Action.
 ### 3.5 Properties, in this order
 
 Writable rows are frozen in name and type; read-only rows may change later
-(`EC` P5). Exact texts in §10.
+(`EC` P5). Exact texts in §10. **Amended 2026-12-03 (V60):** rows 17 to 20 are
+appended after Inputs and before the DEV-ONLY row, none of v1's rows moves,
+and the writable rows are frozen in name, type **and range** at the first
+install.
 
 | # | Name | Type | Values | Writable |
 | --- | --- | --- | --- | --- |
@@ -316,14 +656,39 @@ Writable rows are frozen in name and type; read-only rows may change later
 | 8 | Picture | STRING | `Shown`, `Blanked by Control4 at 21:02`, … (§10.4) | no |
 | 9 | Control Ports | STRING | per server: PJLink, 4660, UDP 4352 (§10.4) | no |
 | 10 | Projector | STRING | model, firmware, the projector's own name | no |
-| 11 | Projector Address | STRING | mirror of 6001's address | no |
+| 11 | Projector Address | STRING | mirror of 6001's address, which stays its first token; then `(not moved automatically)` for a pending address, or the whole text `none` (armed) or `none (stopped)` (AF28) | no |
 | 12 | MAC Address | STRING | the MAC in use, and how it was learned | no |
 | 13 | MAC Address Override | STRING | empty, or a typed wired MAC | yes |
 | 14 | PJLink Password | STRING with `<password>true</password>` (FUND `15_composerpro_interface_into_the_sdk/_1-PROPERTIES.md`) | empty by default | yes |
-| 15 | Found Projectors | STRING | Find Projector's result | no |
+| 15 | Found Projectors | STRING | Find Projector's result, each answer with its class (§10.4) | no |
 | 16 | Inputs | STRING | `HDMI 1: <bound source> · HDMI 2: nothing bound …` from `C4:GetBoundProviderDevice` (API `32_serial_network_device/_4-GetBoundProviderDevice.md`) | no |
+| 17 | Find And Follow Address | LIST | `On` (default; an empty value reads On), `Off` | yes |
+| 18 | Power On Delay (s) | RANGED_INTEGER | 0 to 120, default 0, whole seconds | yes; pending PTK1 (V39); the range too (§6.4) |
+| 19 | Input Switch Delay (s) | RANGED_INTEGER | 0 to 60, default 0, whole seconds | yes; pending PTK2 (V39); the range too, PTH2 (§6.4) |
+| 20 | Power-On Timing | STRING | default `No power-on seen since the driver started`; then the stage times of the last boot watched (§10.4) | no |
 | — | Power Off Method | LIST | `Standby (like the remote)`, `Full shutdown (PJLink)` | yes; only if H7 shows a wake from both offs (V24) |
 | — | Dev Server | STRING | the dev loop (DEV-ONLY block) | dev builds only |
+
+**Amended 2026-12-03 (V39, V46, V60).** The two delays are whole seconds, read
+**once**, when a Control4 `ON` is received, and kept in the intent; an empty or
+non-numeric value (a fresh device's table at its first init, `EC` F28) reads as
+0, a number outside the range clamps to it and a decimal floors
+(`delays.lua`, §4.20); neither delay has a property handler. The properties
+carry a `<tooltip>` (the XML reference has no `<description>` for a property or
+an action, address-follow F21). The delay tooltips are those of power-timing
+§5.1: for `Power On Delay (s)`, "Seconds after the projector first answers, in a
+power-on Control4 started, before Control4 is told it is on. 0 tells Control4
+at once. Raise it only if something in the room needs the projector to count as
+on later. The Power State row and the Powered On event do not wait."; for
+`Input Switch Delay (s)`, "Extra seconds to wait, after the projector takes
+commands, before the driver switches its input in a power-on. 0 switches as soon
+as a read shows the switch is needed." The tooltip of `Find And Follow Address`
+says what it switches (proposed wording: "On: the driver looks for the projector
+on the network when this device has no address, and follows it to a new address.
+Off: no search, no check and no change of the address. An address changed here
+under Connections is never overwritten."). **The ledger reads rows 1 to 20
+above; rows 18 and 19 are in the XML from the first build, marked PENDING PTK1
+and PTK2 there, so the ledger compares their type, range and default** (V59). **Their ranges stay open until the settling PR:** PTK1 (its longest N is 90) and PTH2 (the measured boots and landings) may still change the maxima, the settling PR re-confirms them, and only then are the rows frozen (§6.4). If PTK1 lands in outcome 3 (V39), row 18 becomes `Powered On Delay (s)` with the same type, range and default.
 
 ### 3.6 Actions (free to change later)
 
@@ -332,9 +697,10 @@ All with `sort_order`, each unique (`AV` A54).
 | Order | Name | Command | What it does |
 | --- | --- | --- | --- |
 | 0 | Test Connection | `TestConnection` | One read on each server, the identity check, and a summary in Last Action; reads only. |
-| 1 | Find Projector | `FindProjector` | One broadcast `%2SRCH`; for 5 s collects `%2ACKN` replies; writes Found Projectors (address and MAC each, this device's MAC marked). Never moves the address. |
-| 2 | Use This Projector | `UseThisProjector` | Accepts the projector answering at the address as this device's: learns its MAC, keeps the old one in history, clears the hold. |
-| 3 | Use Previous Projector | `UsePreviousProjector` | Restores the previous MAC from history (undoes the action above, or a first learning). |
+| 1 | Find Projector | `FindProjector` | One broadcast `%2SRCH`; for 5 s collects `%2ACKN` replies, reads each unclaimed one (`CLSS ?`, `SVER ?`, `INF2 ?`, never a digest), writes Found Projectors (address, MAC and class of each, this device's MAC marked) and sets the offer for Use This Address. Never writes the address. |
+| 2 | Use This Address | `UseThisAddress` | Writes the address of the offer (the projector that announced itself with the MAC in use and was held back by a gate, or the one eligible candidate of the last Find Projector, younger than 10 minutes) after reading it again; refuses another projector's MAC and another device's address. No ARP confirmation and no automatic undo: it is the dealer's decision. |
+| 3 | Use This Projector | `UseThisProjector` | Accepts the projector answering at the address as this device's: learns its MAC, keeps the old one in history, clears the hold. |
+| 4 | Use Previous Projector | `UsePreviousProjector` | Restores the previous MAC from history (undoes the action above, or a first learning). |
 
 ### 3.7 Events (ids final)
 
@@ -393,7 +759,10 @@ it acts on the projector directly.
 | 1 | Send Key | Key (LIST) | `Up`, `Down`, `Left`, `Right`, `OK`, `Back`, `Menu`, `Settings`, `Home` | pending G1: only the keys G1 saw work ship |
 
 No Select Input command: inputs come from Control4's pathing (`AV` A18,
-`EC` P8); one can be added later.
+`EC` P8); one can be added later. **Amended 2026-12-03:** §3.7 to §3.10 are
+unchanged (PT11, AF15): volume and mute are proxy commands and add no
+programming command, and `IS_ON`'s statement stays "Projector is on or
+starting".
 
 ### 3.11 Persisted keys (schema 1)
 
@@ -410,10 +779,71 @@ only when the value changed; read once at start (`EC` T6).
 | `awol.unsupported` | `{ sver = text, pjlink = { op = true }, k01 = { op = true } }` | features a firmware stopped answering (`EP` S6); cleared when `sver` changes |
 | `awol.debug_until` | epoch or nil | Debug Mode's automatic Off (`EC` T7) |
 | `awol.wake_seen` | `{ ok = n, failed = n, last_ok = epoch }` | whether a wake ever succeeded here (`EP` N3) |
+| `awol.address` | schema 1, every field optional: `{ ever = true, pending = { address, at }, wrote = { address, from, mac, at, how = "adopt" or "follow" or "click" or "reapply", confirmed }, adopted = { address, mac, at, proven }, last_seen = { address, at }, follows = { epoch, … } }` (address-follow §5.1) | what the driver did and what the dealer did with the address, never a desired state; written only on change, read once at start; unknown fields kept (`EC` T5) |
 
 The MAC is also mirrored in the read-only MAC Address row, which the project
 file keeps: a restore that loses the store reads it back from there (how
-`"project"`, `EC` L15).
+`"project"`, `EC` L15). **Amended 2026-12-03 (V46):** the Projector Address row
+carries `ever` and `pending` the same way (§3.5, AF28). Nothing is persisted
+for the delays, readiness, the hold, the timing row or audio; `awol.seen` is
+unchanged and still follows the observed state.
+
+### 3.12 The audio frames (V51 to V53)
+
+Declared in `driver.xml` before the first device exists (a capability change
+costs a controller reboot afterwards). The build carries the **fallback frame**
+until the gate passes; both frames are built and tested, and `AUDIO_FRAME`
+(§6.4) mirrors the XML's `has_audio`, a check the ledger spec makes.
+
+| | Fallback frame (the build default) | Audio frame (only if the gate passes) |
+| --- | --- | --- |
+| `has_audio` | False | True |
+| `has_up_down_volume_control` | False | True |
+| `has_toggle_mute_control` | False | True |
+| `has_discrete_mute_control` | False | True (False if K19 picks toggle only) |
+| `has_discrete_volume_control` | False | False (no level exists) |
+| `throttled_vol_ms_rate` | not declared | the value H30 measures, never below 200, else not declared |
+| `audio_provider_count`, `audio_consumer_count` | 2, 4 | 2, 4 |
+| connections of §3.3, room 7000's three classes | as §3.3 | as §3.3 |
+| `AUDIO_FRAME` | false | true |
+| proxy volume and mute commands | refused with a trace (§4.16) | routed to `volume.lua` and `avmt.lua` |
+| the `volume` reason | kept | goes (the level refusal "steps only" and `blank_unknown` come) |
+
+**The gate** (V51): H30, H31, K19 (a receiver room, a soundbar or Speaker Point
+room, an amplifier room, the fallback probe beside it) and K13 on both frames.
+**Pass:** the audio frame above. **Fail:** the fallback frame ships and D3 stays
+whole. If K19 shows the house's receiver room affected, or more than one dealer
+click, the build falls back automatically (the review's own rule) and no owner
+question is needed unless that happens. The audio frame costs nothing before the
+first install and a reboot after it.
+
+### 3.13 Messages between devices (V49)
+
+Seven commands, routed by `dispatch.commands` and **not declared in
+`driver.xml`**: `AWOL_HUB_ASK`, `AWOL_HUB`, `AWOL_SUB`, `AWOL_DGRAM`,
+`AWOL_WHO`, `AWOL_IAM`, `AWOL_BYE` (address-follow §8.3). Dormant while
+`SHARE_UDP` is false; registered after late init, and held until late init is
+done when one arrives earlier; whether `ExecuteCommand` receives a command
+whose name the XML does not declare is AFK1's question.
+
+### 3.14 New reason keys, the pending markers, and what is unchanged
+
+**New reason keys** (`texts.REASONS`, §4.15): `input_reverted`, `blank_unknown`,
+`nothing_to_use`, `offer_stale`, `other_mac`, `claimed`, `address_switched_off`,
+`build_not_measured`, `write_refused`, and the audio level refusal ("steps
+only"). The `volume` reason ("the receiver or soundbar controls volume") goes
+only when the audio frame ships. Power's `why.reason` values `report_released`
+and `report_cancelled` are internal to `on_state`, not texts.
+
+**Pending markers.** `driver.xml` carries a `PENDING` comment for PTK1, PTK2,
+K17, K19, K20 and K3, and the Q11 marker is removed; the manual's Sequencing
+paragraph carries `PENDING PTK1, PTK2`; the ledger spec pairs `AUDIO_FRAME`
+with `has_audio`. The pull request that settles the checks removes them.
+
+**Unchanged:** the file name, `<name>`, `<model>`, `<minimum_os_version>` 3.3.0,
+`jit="1"`, `lua_gen`, `IP`, `DriverWorks`, `Audio/Video`, the four video inputs
+1000 to 1003 and the input table, the ten events, the five variables, the four
+conditionals and the two programming commands.
 
 ---
 
@@ -430,22 +860,41 @@ src/awol_projector/projector/
   config.lua      constants, switches, routes (§6.4; coordinator)
   pjlink.lua      PJLink codec (pure)
   k01.lua         the 4660 codec and its frame table (pure)
-  transport.lua   PJLink exchanges, the 4660 link, per-server health
-  queue.lua       one command in flight, priorities, coalescing, routing, query retry
+  transport.lua   PJLink exchanges, the 4660 link
+  health.lua      per-server health: the table and its outcome rules (seam cut from transport, V61; 2026-12-03)
+  queue.lua       one command in flight, priorities, coalescing, query retry
+  queue_route.lua routing, the fallback and AC3's exception (seam cut from queue, V61; 2026-12-03)
   power.lua       the power state machine: state, intents, entry points
-  power_seq.lua   power's wake, off, evidence and polling (methods installed on power's object)
+  power_seq.lua   power's wake, off and polling (methods installed on power's object)
+  power_evidence.lua  power's evidence: note and the contact_* helpers (seam cut from power_seq, V61; 2026-12-03)
+  power_hold.lua  the report hold of the proxy ON (PT2 to PT4; new 2026-12-03, §4.21)
+  readiness.lua   the ready rule and the stage recorder (new 2026-12-03, §4.20)
+  delays.lua      the two delay properties as milliseconds (pure; new 2026-12-03, §4.20)
   wol.lua         Wake-on-LAN bursts
-  inputs.lua      the input table and the input sequence
+  inputs.lua      the input table and the input sequence, with the two profiles of V42
+  inputs_seq.lua  the sequence itself, if inputs.lua passes 500 lines (new 2026-12-03)
   keys.lua        navigation keys, held keys
   picture.lua     laser blank
+  avmt.lua        the one AVMT sequencer for mute and blank (new 2026-12-03, dormant until the audio gate, §4.25)
+  volume.lua      volume steps, ramps and mute (new 2026-12-03, dormant until the audio gate, §4.25)
   identity.lua    the MAC, the identity check, the hold, history
-  listener.lua    UDP 4352: datagrams, the search
+  identity_clicks.lua  identity's searches and clicks, if identity.lua passes 500 lines (new 2026-12-03)
+  listener.lua    UDP 4352: datagrams, the search, candidates, the hub's receiving side
+  address.lua     the address record, the dealer's edits, the reconcile, the gates, the caps, the offer (new 2026-12-03, §4.22)
+  address_follow.lua  the candidate pipeline: reads, write_binding, confirmation, undo (new 2026-12-03, §4.22)
+  finder.lua      searches, the heard list, the classes, the decision (new 2026-12-03, §4.23)
+  hub.lua         the UDP 4352 hub and the messages between devices (new 2026-12-03, dormant: SHARE_UDP, §4.24)
   store.lua       persistence with the schema version
-  texts.lua       every Composer text (pure)
+  texts.lua       every Composer text (pure): FIELDS and the rendering
+  texts_records.lua  the Last Action builders (seam cut from texts, V61; 2026-12-03)
   texts_reasons.lua  the phrase of every reason key (texts' data)
+  texts_timing.lua, texts_address.lua, texts_audio.lua  the new texts (pure; new 2026-12-03)
   surface.lua     properties, variables, events, conditionals
+  rows.lua        the Status, Attention, Control Ports and start-record computation (seam cut from driver.lua by the coordinator, V61; the address states, items and ports are P11's, V62)
   proxy.lua       the proxy's commands and notifications
   actions.lua     Composer actions and programming commands
+  actions_address.lua  Find Projector, Use This Address and the ACKN code (seam cut from actions, V61; 2026-12-03)
+tools/make_icons.py                   the icon PNGs, standard library only (V57, §4.26; 2026-12-03)
 ```
 
 Rules for every module:
@@ -462,8 +911,19 @@ Rules for every module:
   `texts_reasons.lua` already split out: the Last Action builders move to
   `projector/texts_records.lua`), `driver.lua` (820: the Status, Attention,
   Control Ports and start-record computation moves to `projector/rows.lua`).
-- **Pure modules** (`pjlink`, `k01`, `texts`, `config`, `common/md5`) call no
-  C4 function and keep no state between calls.
+- **Amended 2026-12-03 (V61):** each file has exactly one writer across all
+  contracts, and each writer cuts its own seam as step 0, a pure move with its
+  existing spec unchanged and green, before adding features: `transport` to
+  `health.lua` and `queue` to `queue_route.lua` (the transport and queue agent),
+  `power_seq` to `power_evidence.lua` (the power agent), `actions` to
+  `actions_address.lua` (the actions agent), `texts` to `texts_records.lua` (the
+  texts agent), `driver.lua` to `rows.lua` (the coordinator, wave 0's pure move; then
+  P11's, V62). There is no global "piece 0" barrier. New logic goes in new files; `power.lua` (501 lines)
+  and `power_seq.lua` (487) take only the few edited lines named in §4.8.
+- **Pure modules** (`pjlink`, `k01`, `texts`, `texts_reasons`, `texts_records`,
+  `texts_timing`, `texts_address`, `texts_audio`, `config`, `delays`,
+  `common/md5`, and `readiness.decide`) call no C4 function and keep no state
+  between calls (`readiness.stages()` is a small recorder object).
 - **Stateful modules** are `M.new(ctx)` objects. Every DriverWorks call they
   need comes through `ctx`, so specs inject fakes. Shared `ctx` fields:
 
@@ -595,6 +1055,13 @@ space; a datagram may have no terminator; a MAC is accepted in either case
 and normalised to lower case. A reply for another command is
 `nil, "other command"`. `line()` refuses everything V23 lists.
 
+**Amended 2026-12-03 (V52):** `line()` also builds `%1AVMT 21` and
+`%1AVMT 20`, the discrete mute and unmute (V23 amended: `31`, `30` and `SVOL`
+are still never built, `31` and `30` because they blank the picture too);
+`pjlink_spec.lua` pins the closed set of AVMT lines and its count. The lines
+are built whatever `AUDIO_FRAME` says; nothing sends them until the audio
+modules are wired and the frame is true.
+
 ### 4.4 `projector/k01.lua` (pure)
 
 ```lua
@@ -605,6 +1072,11 @@ k01.reply(raw) -> { ack = true } | { nak = true } | nil, why     -- "k01y" / "k0
 
 v1's rows only (§5.3): `power_off`, the four inputs and eight keys. There are
 no query rows: 4660 has no reachable query in build 20250506 (`08` R1.1).
+
+**Amended 2026-12-03 (V52):** `k01.ROWS` gains `vol_up` (`k01sP201`),
+`vol_down` (`k01sP200`) and `mute_key` (`k01sU009`, kind `toggle`), with their
+shapes in the shape rule; the `P` stub family with a value, and every other
+volume frame, stay in the never-send list (§5.3, V23). Built dormant.
 
 ### 4.5 `projector/config.lua` (the coordinator's)
 
@@ -622,6 +1094,15 @@ change goes to the coordinator. Routes, by op (first usable server first):
 | `key` | `pjlink`, `k01` (not Home) | key |
 | `identity_read` | `pjlink` (`NAME`, `INF2`, `SVER`, `CLSS`) | query |
 | `probe` | `k01` (a connect: opens the kept link) | probe |
+| `mute_set` | `pjlink` (`%1AVMT 21`, `%1AVMT 20`) | absolute (audio frame only, V52) |
+| `mute_read` | `pjlink` | query (audio frame only) |
+| `mute_key` | `k01` (`k01sU009`) | toggle (audio frame only) |
+| `vol_step` | `k01` (`k01sP201`, `k01sP200`), never PJLink: `SVOL` never replies | key (audio frame only) |
+
+**Amended 2026-12-03 (V46, V61):** `config.lua` also holds every constant of
+§6.4's new rows, each at its default. It stays immutable: a runtime "off" of
+`ADDRESS_ADOPT`, `ADDRESS_FOLLOW` or `SHARE_UDP` is module state, never a write
+to the table.
 
 ### 4.6 `projector/transport.lua`
 
@@ -677,6 +1158,24 @@ transport.REASONS        -- this module's part of queue.REASONS (§4.7)
 - **Never**: retries (the queue's job); opens 4352 without a line; opens a
   second connection to a server while one of its own is open; sends while
   `address()` is nil.
+
+**Amended 2026-12-03 (V49, V52, V61; address-follow §12.3, av-compliance
+§5.5).** The health table and its outcome rules move to `projector/health.lua`
+first (a pure move, `transport_spec.lua` unchanged). Then:
+
+- `tr:pjlink_at(host, line, opts, done)`: one exchange at a host that is not the
+  bound address. It **never authenticates** (a `PJLINK 1` greeting ends it
+  `auth_required` with nothing written), never touches `health`, never uses the
+  bound address's in-flight slot; at most one exchange per host at a time, and
+  §6.2's busy rest rules per host (a small table cleared after `VERIFY_MS`);
+  the same deadlines and evidence mapping as `tr:pjlink`.
+- `ctx.verified = fn() -> bool`: a `PJLINK 1` greeting at the bound address is
+  answered with a digest only when it returns true; otherwise the exchange ends
+  `unverified`, nothing written, no health note (AF21).
+- `_deliver` adds `host = req.host` to the result it hands on.
+- A **separate counter** for the `no_reply` of the new 4660 frames (volume steps
+  and the mute key): it never feeds `K01_MUTE_LIMIT` while
+  `K01_AUDIO_COUNTS_TOWARD_MUTE` is false (ARA4).
 
 ### 4.7 `projector/queue.lua`
 
@@ -746,6 +1245,21 @@ has a phrase for each); the `why` texts are only logged. `queue.REASONS`:
 The outcome records' own reasons (§4.8, §4.10–§4.12, §4.17) are further keys
 of `texts.REASONS`; a reason a record takes from an exchange is one of the
 list above.
+
+**Amended 2026-12-03 (V49, V52, V61).** Routing, the fallback and AC3's
+exception move to `projector/queue_route.lua` first (a pure move,
+`queue_spec.lua` unchanged). Then:
+
+- `q:quiet() -> bool`: no exchange of the driver's own in flight to the bound
+  address.
+- `ctx.settling`: a state-changing job that is submitted, or reaches the front,
+  while it returns true is **parked** under its own deadline (`SETTLE_MAX_MS`) and
+  released when it turns false or when that deadline ends, then follows the
+  normal path (a held identity still refuses). A parked job is never refused and
+  never ends `identity_held` for the wait.
+- `ctx.proven` is called when a state-changing exchange is written.
+- The new routes of §4.5 are served generically; mute and volume jobs are
+  state-changing (refused off or starting, held on an identity mismatch).
 
 ### 4.8 `projector/power.lua` and `projector/power_seq.lua`
 
@@ -820,6 +1334,65 @@ answer, so a factory reset is caught when PJLink answers again.
   one request; repeats an off whose bytes were written; acts on a datagram
   other than by reading; fights a change made outside Control4.
 
+**Amended 2026-12-03 (V33, V38 to V43, V47; power-timing §10.3 and §10.4,
+address-follow §12.3).** First, as step 0: `note`, the `contact_*` helpers and
+the other evidence helpers move from `power_seq.lua` to `power_evidence.lua` (a
+pure move, `power_spec.lua` unchanged and green). All new hold logic is in
+`power_hold.lua` (§4.21) and the pure rule in `readiness.lua` (§4.20);
+`power.lua` and `power_seq.lua` take only these lines:
+
+- `power.lua`: `TIMERS` gains `"report"` (so `stop()` disarms it); `new_intent`
+  reads `ctx.delays` once (`it.report_ms`, `it.input_ms`) and an `on` intent's
+  span becomes `WAKE_WINDOW_MS + BOOT_WINDOW_MS + report_ms + INPUT_AFTER_READY_MS
+  + input_ms + INPUT_WINDOW_ON_MS + INPUT_HOLD_MS` (at most about 604 s, under
+  `store.MAX_INTENT_S`); `set_state` decides the hold **before** it computes
+  `tell`: on entering BOOTING it asks `hold_wanted` and arms; `tell == "ON"` is
+  skipped while `self.hold` exists; on leaving BOOTING and ON it calls
+  `hold_cancel`; `request_off` calls `hold_cancel("off")` at receipt; `state()`
+  and `takes_input()` as §4.21. `on_state` itself is unchanged: the release is
+  `on_state(obs, obs, { reason = "report_released", proxy = "ON", events = {} })`
+  and a cancel from `request_off` is `{ reason = "report_cancelled", events = {}
+  }`.
+- `power:hint("address", "follow")` (the address module's call after a
+  confirmed follow or an undo) resets identity and the contact record
+  (`forget()`) and **keeps** `obs`, the intent and its deadline, `resolve`, the
+  wake, the report hold, the stage marks and the Wake-on-LAN time base, and sends
+  none of power events 1 to 4 and writes no `awol.seen` (V47, AF27); a dealer
+  edit, a clear and a click keep v1's UNKNOWN.
+- The calls to the address module, each nil-safe while the module is dormant:
+  `address:outage(kind)` at the first silent contact of a possible outage (no
+  Control4 `OFF` behind it); `silence_confirmed` and Off's failed fresh read run
+  through `address:when_settled(fn)`; `address:wake_started()` and
+  `wake_ended()` replace `identity:locate()` at the end of the wake window;
+  `power:probe_now()` (the read G11 needs); `address:proven()` when a
+  Wake-on-LAN burst starts. The four `identity_held` sites are unchanged
+  (`held()` is unchanged).
+- `power_seq.lua`: `came_up` marks `up` and resets the recorder (§4.20); `check_ready`
+  and `ready_now` call `readiness.decide`; `contact_up` marks `pjlink`; `note()`
+  feeds `tv_run` from `input_read` results (a code `31` to `34` extends the run,
+  anything else resets it), marks `tvapp` at `TVAPP_CONFIRMS`, and **drops a
+  result whose `host` is not the bound address and every result read at the
+  bound address while `address:verified()` is false**; `silence_confirmed` and
+  `forget()` reset `tv_run` and the recorder wherever they clear `first_up` (a
+  stale run would make rule (a) true at the next boot's first read);
+  `become_ready` marks `ready` (its `announced`, `evs` and `outside` logic is
+  unchanged: events are at ready); `apply_on` defers a **landed** record to the
+  release when `self.hold` exists (the intent keeps `landed_wait`; `hold_release`
+  ends it), while accepted and failed end at once; `apply_steps` passes the
+  power-on profile to `inputs:apply`; no call to `identity:locate`.
+- `power.REASONS` gains `input_reverted` (cmd `on`, failed, event 5); the landed
+  detail of an `ON` that waited names the delay.
+- A hold's timer and the release's refresh read are **not** disarmed by
+  `end_intent`: the hold belongs to the boot, not to the intent.
+
+**What cancels what** (power-timing §10.3): `report` (the hold) is armed entering
+BOOTING when PT3 holds and cancelled by the release, by the observed state
+leaving BOOTING and ON, by a Control4 `OFF` received and by `stop()`; the
+release's refresh read by its answer and the same causes (a token guards a late
+callback); the pre-set wait, the settle, gap and hold-read timers of the input
+sequence by `Inputs:cancel` (an `OFF`, an address change to UNKNOWN, silence, the
+`ON`'s deadline), a newer `want` and `stop()`; `settle`, `boot`, `poll` as v1.
+
 ### 4.9 `projector/wol.lua`
 
 ```lua
@@ -873,6 +1446,38 @@ R1.1).
   `unsupported` (a 4660 `k01n`), `superseded`, `identity_held`.
 - **Never** selects an input because a poll saw another one (`EP` R2); never
   builds a code outside §3.4.
+
+**Amended 2026-12-03 (V42; power-timing §7, §10.3).**
+
+```lua
+s:apply(from, done)   -- from "power" or "resume": the power-on profile; "proxy" or "programming": V11's
+-- profile = { tries, window, gap, hold, pre_set_ms, fresh_first }:
+--   V11's  { INPUT_TRIES, INPUT_WINDOW_MS, 0, 0, 0, false }
+--   power  { INPUT_TRIES_ON, INPUT_WINDOW_ON_MS, INPUT_RETRY_GAP_MS, INPUT_HOLD_MS,
+--            INPUT_AFTER_READY_MS + it.input_ms, true }
+-- done detail gains: sets = n, landed_ms, held = true or nil, reverted = "android" or "other" or <name> or nil
+```
+
+- The power-on step **begins with one fresh `%1INPT ?`**; a read that already shows
+  the wanted input ends it landed (nothing sent, no delay, no hold read).
+  Otherwise the first set waits until `pre_set_ms` after the step began, **one
+  more `INPT ?`** confirms the set is still needed, and only a disagreeing answer
+  is followed by the set. With PJLink unreadable the set goes after the wait and
+  the step ends accepted. `pre_set_ms` is counted from the step's start, the
+  window from the first set; the wait and the profile live inside `inputs.lua`,
+  so the verify path and the set path cannot bypass them.
+- Sets are spaced at least `gap` apart and a repeat only follows a read that
+  disagreed; **the window governs** (12 sets at a 5 s gap fill 60 s; the cap by
+  tries is a safety bound).
+- After a landing that followed a set, one more read at `hold` is **observation
+  only**: a different input ends the `ON` failed `input_reverted` (V43) and
+  nothing is sent again; `reverted` names what was seen.
+- (a) `Inputs:want()` with a different row retires the old sequence and begins a
+  new one at once; the replacement **inherits the power-on profile and its carried
+  power dones**. (b) The job deadline follows the profile. (c) A second `apply`
+  for the input in progress joins it and the **longer** profile wins. `cancel` and
+  `stop` kill every timer, the pre-set wait and the hold read included.
+- Split into `inputs_seq.lua` if `inputs.lua` (398 lines) passes 500.
 
 ### 4.11 `projector/keys.lua`
 
@@ -937,6 +1542,19 @@ p:stop()
   PJLink client) is shown as "stored by the projector" (`how = "stored"`),
   never as blanked by Control4.
 
+**Amended 2026-12-03 (V52; av-compliance §5.5).** After `%1AVMT 21` the
+projector answers `21` to `AVMT ?`, which says nothing of the laser, so:
+`Picture:note` keeps the last known blank state across a 2x code (the row shows
+it as "last known"); `Toggle` works from a known state (a stored `10`, `11`,
+`30` or `31`, or the in-memory one) and from an unknown one (a 2x code and no
+in-memory state, as after a Director restart: `awol.seen.blank` only seeds
+variables) **refuses** with `blank_unknown` ("the laser state is not known:
+choose Blank On or Off"); `after_power_on` stays conditional (one `AVMT 10` only
+when the stored value reads `11` or `31`; a 2x code writes nothing and is logged;
+whether a blank can hide behind a stored 2x is H31's question, and only then the
+owner's Q19). Picture and mute share **one AVMT sequence at a time** through
+`avmt.lua` (§4.25); they are not coalesced by queue key.
+
 ### 4.13 `projector/identity.lua`
 
 ```lua
@@ -980,6 +1598,20 @@ or does not come, or no listener is bound, or no search may be sent).
   first learning or a click; never learns from a report or another address;
   logs a MAC only as its last two octets.
 
+**Amended 2026-12-03 (V46, V47; address-follow §12.3).** `id:arp_now()` (a pure
+read of `GetDeviceMAC(6001)`, no verdict); `id:adopt(mac)` (a **tentative** MAC,
+in memory, `how = "ackn"`, never vouched for: `check` against it is strict);
+`id:settle_adopted()` (persists it, history as `learn`); `id:drop_adopted(mac)`
+(forgets an adopted MAC, history kept, so Use Previous Projector still works);
+`id:vouched(mac, arp) -> bool` (a pair recorded earlier at the bound address);
+`id:check` **parks while `ctx.settling()`** and runs when it ends, so a forged
+host's report cannot be vouched for meanwhile; `id:report(ip, mac)` also calls
+`ctx.on_candidate(ip, mac, "ackn")` for a report of the MAC in use from another
+address; **`id:locate()` is removed** (the address module owns the searches);
+`info.moved` stays as evidence but **no longer feeds Attention** (AF16). Seam if
+the file passes 500 lines: its Searches and Clicks sections to
+`identity_clicks.lua`.
+
 ### 4.14 `projector/listener.lua`
 
 ```lua
@@ -1011,6 +1643,21 @@ l:stop()             -- destroys only a server this object holds
   `LISTEN_RETRY_MS`; the port is never fought over. `LISTEN_UDP` false: nothing
   is bound.
 - Persists nothing. **Never** treats a datagram as a state.
+
+**Amended 2026-12-03 (V46, V49; address-follow §12.3).** The ctx gains
+`armed = fn() -> bool`, `on_candidate = fn(item)`, `forward = fn(item, ip, port)`,
+`subscribed = fn() -> bool` and `retry_ms = fn(attempt) -> ms` (the hub's
+schedule; default `LISTEN_RETRY_MS`). `l:forwarded(item, ip, port)` runs the same
+acceptance as a datagram heard directly. An `LKUP` or `ACKN` from an unknown
+address is a **candidate** when the device is armed or the MAC is the one in use
+(`LKUP_ANY_PER_MIN`). **`l:search(owner)` is the one place that enforces the 60 s
+gap and the hourly cap** for every non-click caller (identity, finder, address)
+and refuses with `gap` or `hour`; a click is exempt from the gap and counted.
+`l:rebind()` tries to bind now. **`l:status()` carries `bound` (this device holds
+the socket), `receiving` (bound, or subscribed with a refresh the hub confirmed),
+`role` and `hub`**; `search` works while `receiving`; with `SHARE_UDP` false
+`receiving` equals `bound`. The five consumers of `status().bound` that mean
+"this device can hear UDP 4352" read `receiving`.
 
 ### 4.15 `projector/store.lua`, `projector/texts.lua`, `projector/surface.lua`
 
@@ -1083,6 +1730,22 @@ says (`record.event` first). Rows and variables are written only on change;
 events fire only for real changes, at start-up only when the state differs
 from `awol.seen`.
 
+**Amended 2026-12-03 (V46, V61, V66).** `store.lua`: `awol.address` is a key
+(validated shape, tolerant reads, strict writes, unknown fields kept).
+`texts.lua` keeps `FIELDS`, which gains `was`, `why`, `n`, `time` and `typed`, and
+**a template placeholder with no field renders `?` instead of raising** (the
+Attention refresh must never fail); the Last Action builders move to
+`texts_records.lua` first (a pure move), and the new texts live in
+`texts_timing.lua`, `texts_address.lua` and `texts_audio.lua`; `texts_reasons.lua`
+gains the keys of §3.14. `surface.lua`: `sf:timing(text)` writes the
+`Power-On Timing` row; `surface:address_outcome(record)` writes Last Action and one
+log line and keeps its **own** ring of `ADDRESS_HISTORY_MAX` records: address
+records are not command outcomes, never count in AC1's tally or the 50-record
+history and fire no event; Found Projectors is written from the finder; the
+Attention items come from `address:info()`. `Surface:power` is **not changed**
+(a held `ON` with an observed ON only re-writes the observed word and `IS_ON`,
+no events).
+
 ### 4.16 `projector/proxy.lua`
 
 Registers `dispatch.binding(5001)` handlers (`common/dispatch.lua`) and sends
@@ -1103,19 +1766,53 @@ px:command(name, params)   px:stop()
 | --- | --- | --- |
 | `ON` | `power:request_on({ from = "proxy" })` | power's |
 | `OFF` | `power:request_off({ from = "proxy" })` | power's |
-| `SET_INPUT` (`INPUT`, case-tolerant) | `power:request_on({ input = id })` when off or turning off; `inputs:want` + `inputs:apply("proxy")` when on; an id outside §3.4 refused (`EC` R16) | power's or inputs'; a refusal: the proxy's (`no_input`, or `no_input_given`) |
+| `SET_INPUT` (the key `INPUT` or `Input Binding ID`: any spelling that, upper-cased with spaces and underscores removed, reads `INPUT` or `INPUTBINDINGID`; `PREV DEV LIST` and `Output Binding ID` ignored; V45) | `power:request_on({ input = id })` when off or turning off; `inputs:want` + `inputs:apply("proxy")` when on; an id outside §3.4 refused (`EC` R16) | power's or inputs'; a refusal: the proxy's (`no_input`, or `no_input_given`) |
 | `UP`, `DOWN`, `LEFT`, `RIGHT`, `ENTER` | `keys:press` | keys' |
 | `MENU`, `SETTINGS`, `HOME`; the `START_`/`STOP_` form of every key | `keys:press`; `keys:hold` / `keys:release` | keys' (one per press, one per hold) |
 | `BACK`, `CANCEL`, `EXIT` | key back | keys' |
-| volume and mute (`PULSE_VOL_*`, `START_VOL_*`, `STOP_VOL_*`, `SET_VOLUME_LEVEL`, `MUTE_*`) | refused (V15), each one | `unsupported`, reason `volume`: "Not supported by the projector: the room's receiver or soundbar controls volume" |
+| volume and mute (`PULSE_VOL_*`, `START_VOL_*`, `STOP_VOL_*`, `SET_VOLUME_LEVEL`, `MUTE_*`) | refused (V15), each one, while `AUDIO_FRAME` is false; routed to `volume.lua` and `avmt.lua` when it is true (V52) | `unsupported`, reason `volume`: "Not supported by the projector: the room's receiver or soundbar controls volume" |
 | `PULSE_INPUT`, `INPUT_TOGGLE`, `TV_VIDEO`, `SET_DEFAULT_INPUT` | refused (`AV` A14, A15) | `unsupported`, reason `choose_input`: "Not supported: choose an input" |
-| `PASSTHROUGH` (`PASSTHROUGH_COMMAND`) | the named command, through this table | the named command's |
-| `GET_DEFAULT_INPUT`, `DISCONNECT_OUTPUT` | logged, nothing sent (`AV` A15, A16) | none (informational) |
+| `PASSTHROUGH` (`PASSTHROUGH_COMMAND`), **ASSUMED**: neither display command list names it (below) | the named command, through this table | the named command's |
+| `GET_DEFAULT_INPUT`, `DISCONNECT_OUTPUT`, `CONNECT_OUTPUT` | logged, nothing sent (`AV` A15, A16; `CONNECT_OUTPUT` is in `LOG_ONLY` until K4 shows the real set, V45) | none (informational) |
 | anything else (channel, tone, number, transport, `INFO`, `GUIDE`, `RECALL`, `PAGE_*`, `PIP`, `CLOSED_CAPTION`, `PULSE_ASPECT_RATIO`, `EMIT_*`, unknown names) | logged at debug (`AV` A9, A10, A17) | `unsupported`, reason `unsupported`: "Not supported by the projector: <name>" |
 
 Command names come from PP `28_tv_proxy_commands/` and
 `18_projector_proxy_commands/`; the plain d-pad names that neither page lists
 are handled anyway (`AV` A10).
+
+**`PASSTHROUGH` is ASSUMED, not sourced (second pass).** It appears on no page of
+`28_tv_proxy_commands/` or `18_projector_proxy_commands/`; the only mention of
+the word under `~/c4-tools/reference/` is `PASSTHROUGH_PROXY` in the universal
+minidrivers overview (FUND `21_universal_minidrivers/_1-OVERVIEW.md`), which is
+another mechanism. v1 built it as an inert handler: it only re-enters this table
+and refuses a nested one, so it can send nothing the table does not already send.
+**K4 gains the observation "is `PASSTHROUGH` ever sent to a `tv` device"** (§11.5).
+The settling PR keeps the row, and records the observation as HOUSE, only if K4
+saw it sent; otherwise it removes the handler, its `NAMED` entry, this row and the
+cases in `proxy_spec.lua` and `lifecycle_spec.lua`'s AC1 table. Until then it stays
+as built, and no wave-1 agent touches it.
+
+**Amended 2026-12-03 (V38, V45, V52; power-timing §10.3, av-compliance §5.4).**
+
+- `SET_INPUT` asks `power:takes_input()` instead of `ready()`: while a Control4
+  `ON` runs and its input step has not finished it folds into the `ON` through
+  `request_on` (PT12, PTA7); afterwards it is a lone command with V11's profile.
+  A lone `SET_INPUT` while the projector is not ready still wakes it (A92).
+- `INPUT_CHANGED` is held while `power:state().report_at` is non-nil and sent right
+  after the `ON` that follows the hold (TR4); `Proxy:state` drops a held one when
+  `new` is neither BOOTING nor ON and on `why.reason == "report_cancelled"`.
+  `Proxy:state` acts on `why.reason == "report_released"` like any `why.proxy`.
+- With `AUDIO_FRAME` true: `PULSE_VOL_UP`, `PULSE_VOL_DOWN` and a run of them go
+  to `volume:step`; `START_VOL_*` and `SET_VOL_UP` start a bounded ramp, a
+  `STOP_VOL_*` ends one (accepted by name, informational when nothing runs);
+  `MUTE_ON` and `MUTE_OFF` go through `avmt` as `%1AVMT 21` and `20` (accepted
+  with `stored`, never landed; `MUTE_CHANGED { output, MUTE }` only after a write
+  read back equal, with the output id the command carried, else 4000);
+  `MUTE_TOGGLE` is the key `k01sU009` once, never retried; `SET_VOLUME_LEVEL`,
+  tone, balance and loudness are refused ("the projector sets volume in steps
+  only"); all of them are refused `projector_off` or `projector_starting` while
+  not ON. With it false the table above stands. **`MUTE_CHANGED` is the only
+  notification added**; `VOLUME_LEVEL_CHANGED` is never sent.
 
 ### 4.17 `projector/actions.lua`
 
@@ -1133,6 +1830,15 @@ only the driver's own identity. Picture Blank goes to `picture:blank`, Send
 Key to `keys:press`, which make their own record; a parameter outside the
 command's LIST is refused here (`bad_state` or `unknown_key`). Every action
 and command ends in exactly one record (cmd `"action"` for the actions).
+
+**Amended 2026-12-03 (V46, V61).** Step 0: `actions_address.lua` takes Find
+Projector and the `ACKN` code from `actions.lua` (a pure move). Then
+`ac:use_this_address()` with every outcome and reason of address-follow §12.5
+(`nothing_to_use`, `offer_stale`, `other_mac`, `claimed`, `address_switched_off`,
+`write_refused`; a click on it makes one action record); Find Projector classifies
+each answer, sets the offer through the finder and still never writes the address;
+Use This Projector calls `address:proven()`. Both new texts live in
+`texts_address.lua`.
 
 ### 4.18 `driver.lua` (the coordinator's)
 
@@ -1169,6 +1875,29 @@ goes to `surface:outcome`; power's `on_state` goes to `surface:power` (with
 of `.luacheckrc`. The coordinator also writes `config.lua`, `driver.xml` and
 the fake runtime's additions (§11.1).
 
+**Amended 2026-12-03 (V62; address-follow §12.3, power-timing §10.3).** The
+coordinator wires with the O table (74 of 180 locals used before this change;
+`tools/lua_limits.py` passes), in the build order store, tcp_tx, transport, queue,
+identity, wol, inputs, picture (with avmt), keys, volume, listener, finder,
+follower, hub, address, power, proxy, actions, `address` reached by the others
+through late-bound closures (`function() return O.address end`, the pattern
+`listening` already uses). `OnNetworkBindingChanged` calls `address:edited()` and
+**nothing else**: v1's body (clear the queue, UNKNOWN, `power:hint("address")`, the
+4660 close) becomes `on_address_edit(kind)`, which the address module calls after
+`EDIT_SETTLE_MS` for a dealer edit or a clear. The `delays` closures read
+`Properties["Power On Delay (s)"]` and `["Input Switch Delay (s)"]` (the exact keys
+carry spaces and parentheses) at receipt; `on_timing` is wired to
+`surface:timing`; **`first_rows()` writes the none text to `Power-On Timing` at
+every late init**; `status_of()` passes `report_at`. The property handler for
+`Find And Follow Address` is `dispatch.properties["Find_And_Follow_Address"]`; the
+two delays have none. The seven `AWOL_*` commands register in `dispatch.commands`
+after late init. `OnDriverDestroyed` and `OnDriverRemovedFromProject` call
+`hub:bye()` first; `STOP_ORDER` gains `address`, `follower`, `hub`, `finder`,
+`volume`, `avmt`. Dev builds ship `ADDRESS_ADOPT`, `ADDRESS_FOLLOW` and `SHARE_UDP`
+off. **`driver.lua` computes none of the rows** (the Status states, the Attention
+items, Control Ports): `rows.lua` does, owned by P11 (V62), and `driver.lua` calls
+it with `address:info()`, `listener:status()`, `hub:role()` and the power state.
+
 ### 4.19 Two flows
 
 **A source picked while the projector is in standby** (`EC` R1; possibly
@@ -1191,6 +1920,212 @@ than `FRESH_READ_MS`, or an `input_read` is queued first (two at most). Then the
 `%1POWR=OK`. SHUTTING_DOWN; probes every 2 s; two silent contacts at least
 `CONFIRM_SILENCE_MS` apart after `OFF_MIN_HOLD_MS`: OFF; proxy `OFF`; event
 Powered Off; Last Action "Off: landed in 7 s".
+
+### 4.20 `projector/delays.lua` and `projector/readiness.lua` (V33, V41)
+
+```lua
+-- projector/delays.lua (pure): the two delay properties as milliseconds
+delays.report_ms(raw, cfg) -> ms   -- raw = Properties["Power On Delay (s)"]: '' / a non-number / negative -> 0; a decimal, written with a point or a comma, floors ("7.9" and "7,9" both read 7); above REPORT_DELAY_MAX_S clamps
+delays.input_ms(raw, cfg) -> ms    -- the same for Properties["Input Switch Delay (s)"], clamped at INPUT_DELAY_MAX_S
+```
+
+```lua
+-- projector/readiness.lua (pure rule plus a small recorder)
+readiness.decide(f, cfg) -> "ready", reason | "wait", ms | nil
+-- f = { now, first_up, last_pj_answer, tv_run, pj_unusable, k01_up }; reason is "evidence", "settle" or "k01_settle";
+-- "wait" gives the time until the rule can change by itself, nil when only evidence can change it
+local st = readiness.stages()
+st:reset(kind, at)    -- kind "wake" or "first_answer"; t0
+st:mark(name, at)     -- "wake" "up" "pjlink" "tvapp" "ready" "told" "input_landed"; the first mark wins
+st:since(name) -> ms | nil    st:list() -> { { name, ms }, ... } in time order    st:clear()
+```
+
+BOOTING ends in **ready** at the first of (PT5, power-timing §4.3):
+
+- **(a) evidence**: `TVAPP_EVIDENCE` is true (default **false**) and the last
+  `TVAPP_CONFIRMS` `INPT ?` answers since the first contact are all `31` to `34`,
+  with a PJLink answer since the first contact;
+- **(b) settle** (v1): a PJLink answer since the first contact and
+  `BOOT_SETTLE_MS` since the first contact;
+- **(c) 4660 only** (v1): PJLink unusable for a reason of §6.2, the 4660 link up and
+  `BOOT_SETTLE_MS` since the first up; or `BOOT_WINDOW_MS` ending with 4660 up and
+  PJLink never answering (`ready_4660`).
+
+A projector found already answering on PJLink is ready at once. Evidence can end
+the wait earlier than the settle only when PTH2 has raised the settle above 5 s
+(V41). The recorder is reset wherever `first_up` is cleared (silence confirmed,
+`forget()`), at a new wake and on a change to UNKNOWN, **not** by an address
+follow that keeps WAKING or BOOTING (V47). `delays_spec.lua` pins `''`, `'abc'`,
+a negative, `'7.9'`, `'7,9'`, `nil`, an over-range value and exactly the maximum.
+
+### 4.21 `projector/power_hold.lua` (V33, V38, V40)
+
+Installs on power's object as `power_seq.lua` does; all new hold logic is here
+(power-timing §10.3).
+
+```lua
+-- ctx additions: delays = { report_ms = fn() -> ms, input_ms = fn() -> ms }, on_timing = fn(list, kind, at_epoch)
+H:hold_wanted(old, it) -> ms | nil  -- nil unless PT3: `old` is WAKING (or OFF/UNREACHABLE with a Control4 `on` intent `it`),
+                                    --   told ~= "ON", and it.report_ms > 0; never for UNKNOWN (found), an outside boot or a late adoption
+H:hold_arm(ms)                      -- arms timer "report"; self.hold = { due, due_epoch }
+H:hold_release()                    -- timer end: PT4's checks, the refresh read if needed, then tells
+H:contact_fresh() -> bool           -- the last PJLink reply, or a fresh NEW 4660 up, within FRESH_READ_MS; never the kept-link probe
+H:hold_cancel(why)                  -- disarms, self.hold = nil; from request_off it also calls on_state(obs, obs,
+                                    --   { reason = "report_cancelled", events = {} })
+pw:state() adds: report_at (epoch or nil: when the proxy ON will go), reported (told == "ON"), stages (readiness:list()), stage_kind
+pw:takes_input() -> bool            -- obs == "ON" and not (an `on` intent whose input step has not finished); proxy.lua uses it for SET_INPUT
+```
+
+`ready()` (obs == "ON") is unchanged for keys and the rest. The release's fresh
+contact: when a PJLink reply line is younger than `FRESH_READ_MS` the `ON` goes
+at once, otherwise one `INPT ?` goes first at `seq` priority and the release waits
+for its answer or for confirmed silence; when PJLink is unusable the refresh is a
+**new 4660 connection** (the driver closes the kept link and probes), since a
+probe on an open kept link answers "connected" without a connect and proves
+nothing.
+
+### 4.22 `projector/address.lua` and `projector/address_follow.lua` (V34, V46)
+
+The signatures of address-follow §12.3, which is the text for everything else.
+All flags default off (V46); new modules follow §4.1's rules.
+
+```lua
+-- projector/address.lua: the record, the dealer's edits, the reconcile, the gates, the caps, the offer
+local ad = address.new(ctx)
+-- ctx: log, now, epoch, timer, config, store,
+--      get = fn() -> host | nil          C4:GetBindingAddress(6001)
+--      identity, finder, follower, queue, power, hub, transport, listener   LATE-BOUND: fn() -> object
+--      switch = fn() -> bool             the property Find And Follow Address (an empty property reads On)
+--      measured = fn() -> bool           C4:GetVersionInfo().version is in MEASURED_OS (AF24)
+--      controller = fn() -> host | nil   C4:GetControllerNetworkAddress()
+--      devices = fn() -> table | nil     C4:GetDevices({ C4iNames = C4:GetDriverFileName() }); nil = unknown, never "none"
+--      row = fn(text)                    the Projector Address row (AF28)
+--      on_edit = fn(kind)                "edit" or "cleared": after EDIT_SETTLE_MS, the driver runs v1's handler body
+--      on_change = fn(info)              the surface: rows, Attention, Last Action
+ad:start(dit)   ad:edited()   ad:sync()   ad:switched()   ad:candidate(c)   -- c = { address, mac, source }
+ad:wake_started()   ad:wake_ended()   ad:outage(kind)   ad:mismatch()
+ad:settling() -> bool   ad:when_settled(fn)   ad:verified() -> bool   ad:proven()
+ad:use_this() -> true | false, reason          -- the action; reason is a key of texts.REASONS
+ad:info() -> { state, ever, pending, offer = { address, mac, why } or nil, wrote, adopted, last_seen, searching,
+               follows_left, flapping_until, confirming }
+ad:stop()
+-- Persists awol.address. Never: writes while pending, stopped, switched Off or on a hostname; writes to an address a
+-- sibling holds; uses an address the page does not show; sends anything to the projector.
+
+-- projector/address_follow.lua: the candidate pipeline
+local fl = follower.new(ctx)    -- ctx: log, now, timer, config, set = fn(host) (C4:SetBindingAddress(6001, host)),
+                                --      address, identity, transport, power, queue (late-bound)
+fl:run(candidate, how, done)    -- the gates have passed: the reads, write_binding, the ARP confirmation; done(ok, why)
+fl:write(value, why)            -- write_binding: the ONLY caller of C4:SetBindingAddress
+fl:confirming() -> bool    fl:stop()
+```
+
+The write (AF8): persist the record; read the binding and abandon unless it
+equals `known`; `C4:SetBindingAddress(6001, value)`; set `known = value`; close
+the kept 4660 link and abandon exchanges in flight to the old address (their late
+results are dropped); read the binding back within `WRITE_READBACK_MS`; at a quiet
+point, **no `NetConnect`** (departure AF-D1). The confirmation (AF7): ARP equal to
+the **stored MAC** twice at least a second apart, the first at least
+`ARP_LAG_MS` after the write; a report's vouch never confirms an automatic write.
+
+### 4.23 `projector/finder.lua` (V34)
+
+```lua
+local fd = finder.new(ctx)
+-- ctx: log, now, timer, config, listener, transport (pjlink_at), hub (lookups),
+--      anchor = fn() -> host | nil, mac = fn() -> mac | nil, override = fn() -> mac | nil
+fd:window(done)              -- one search window: the broadcast, 5 s of replies, then done(list)
+fd:heard(item)               -- a datagram item: { cmd, mac, ip, port, at }
+fd:classify(candidate, done) -- the reads (CLSS ?, SVER ?, INF2 ?, no digest); done(class, strings)
+fd:decide(list) -> "adopt", candidate | "offer", candidate | "offers", list | "none", why
+fd:list() -> { { address, mac, class, model, claimed_by }, ... }       -- Found Projectors' data
+fd:stop()
+```
+
+The classes (§10.4): this projector, used by device N, `LTV-3500Pro` not used,
+another unit, another LTV model, not an AWOL LTV, outside this network, PJLink
+busy, password set, not answering on TCP.
+
+### 4.24 `projector/hub.lua` (V34, V49)
+
+Dormant while `SHARE_UDP` is false; last in its writer's commit order so it can
+slip a release without touching anything else.
+
+```lua
+local hb = hub.new(ctx)
+-- ctx: log, timer, config, send = fn(id, command, params), siblings = fn() -> { id, ... } or nil, my_id = fn() -> id,
+--      listener, mine = fn() -> { address, mac, verdict, state }, on_dgram = fn(item, ip, port), on_bye = fn(id)
+hb:start()   hb:role() -> "hub" or "subscriber" or "none", hub_id
+hb:command(name, params)     -- the seven AWOL_* commands of §3.13, held until late init is done
+hb:forward(item, ip, port)   -- the hub: to every subscriber, capped (FORWARD_PER_MIN)
+hb:who(done)                 -- the sibling round: done({ iam, ... }, complete)
+hb:bye()   hb:stop()
+```
+
+Election, subscription, the forward cap, `WHO`/`IAM`, `BYE`, two hubs resolved by
+the higher id yielding, and the fallbacks are address-follow §8.
+
+### 4.25 `projector/avmt.lua` and `projector/volume.lua` (V36, V51, V52)
+
+Dormant until the audio gate (V51): built, wired and tested with `AUDIO_FRAME`
+both ways, used only when it is true. The shapes below are this contract's; the
+agent that builds them records any change in its hand-back.
+
+```lua
+-- projector/avmt.lua: one AVMT set-then-read sequence at a time, for mute and blank
+local av = avmt.new(ctx)       -- ctx: now, timer, log, config
+av:acquire(name, start)        -- name "blank" or "mute"; start(release) runs when the lane is free (arrival order, inside the
+                               --   caller's own window); the caller calls release() when its read-back ends
+av:busy() -> bool    av:stop() -- stop drops waiting callers silently
+```
+
+`picture.lua` and `volume.lua` both call it; `driver.lua` hands the same object to
+both; a mute never supersedes a queued blank or the reverse (no queue-key
+coalescing between them).
+
+```lua
+-- projector/volume.lua: volume steps, ramps and mute
+local vo = volume.new(ctx)     -- ctx: now, timer, log, config, queue, avmt, ready = fn() -> bool[, reason],
+                               --      on_outcome = fn(record), on_mute = fn(muted, output)
+vo:step(dir, from)             -- dir "up" or "down": one 4660 step (route vol_step), never repeated after a lost reply; steps of one
+                               --   direction each within VOL_BURST_MS of the last share one record, written when the run ends
+vo:hold(dir)   vo:release(dir) -- START_VOL_*, SET_VOL_UP and STOP_VOL_*: a bounded run paced at VOL_REPEAT_MS after each acknowledgement,
+                               --   ending at the first of VOL_HOLD_MAX_MS, VOL_HOLD_MAX_STEPS, a release, an OFF or a failure; one record
+vo:mute(state, from, output)   -- "On" or "Off": an avmt sequence (%1AVMT 21 or 20, read back, one re-send) ending accepted with
+                               --   `stored`; on_mute(muted, output) only after a read equal to the write
+                               -- "Toggle": the key mute_key once, never retried, accepted, no on_mute
+vo:busy() -> bool    vo:stop()
+```
+
+`keys.lua` stays untouched. Volume and mute are state-changing: refused
+`projector_off` or `projector_starting` while not ON, held on an identity
+mismatch. The `no_reply` of the new 4660 frames is counted apart (§4.6).
+
+### 4.26 `tools/make_icons.py` (V35, V57)
+
+Standard library only (`struct`, `zlib`), serial, deterministic, **not run by
+`tools/build.sh`** (the PNGs are committed). Sprites are character maps (placeholder
+sprites hand-drawn by agent P16 under icons-design §6's rules; an art commit may
+replace them, V55) held as tuples of strings; `sprite(size)` returns the rows of palette keys and `enlarge(rows, k,
+canvas)` the nearest-neighbour rows of the Navigator group; a key outside the
+palette, a ragged row, a wrong map size or an outer-edge cell that is not `O`
+stops the run before any file is written. The PNG writer writes RGBA, filter 0,
+one `IDAT`, `pHYs` 3780, transparent as (0, 0, 0, 0).
+
+```
+python3 tools/make_icons.py                  write the shipped icons under the repository
+python3 tools/make_icons.py --out DIR        the same files under DIR
+python3 tools/make_icons.py --navigator      include the Navigator group (not shipped until K17)
+python3 tools/make_icons.py --check          write nothing; exit 1 and name each file that differs
+python3 tools/make_icons.py --inspect DIR    also write the review sheet under DIR (never tracked)
+```
+
+`SHIPPED = ("composer",)`; flipping it to include `navigator` is the one line that
+ships the set after K17. `tools/tests/test_make_icons.py` compares decoded pixels
+and structure (palette and sprite rules, `driver.xml` naming exactly the shipped
+files, no film or machine name in any file name or in `driver.xml`); `build.sh`'s
+`check_package` requires every `image_source="c4z"` icon path to exist in the
+package.
 
 ---
 
@@ -1226,6 +2161,7 @@ is the firmware's, fixed per command (`08` R2.2); the codec accepts any.
 | `INPT_Q` | `%1INPT ?` | `%1INPT=31`–`34` (an input), `=0` (another source), `=ERR3` (an Android screen in front) | the input LiveTV shows | once |
 | `AVMT_SET` | `%1AVMT 11` (laser off), `%1AVMT 10` (laser on) | `%1AVMT=OK` (1), sent before the action | receipt | by `picture`, after a read-back |
 | `AVMT_Q` | `%1AVMT ?` | `%1AVMT=<stored>` (1): the last code set over PJLink; `11` on a never-used unit | the stored value, not the laser | once |
+| `AVMT_MUTE` | `%1AVMT 21` (mute), `%1AVMT 20` (unmute) | `%1AVMT=OK` (1), sent before the action | receipt; `AVMT ?` then answers the stored value, not the sound | by `volume` through `avmt`, once after a read-back that disagrees (audio frame only, V52); `31`, `30` and `SVOL` never |
 | `RCNC` | `%2RCNC 0` … `8` | `%2RCNC=OK` (2), **ending CR CR**, after the key was injected; `=ERR2` for `9` | receipt (firm) | **never** |
 | `NAME_Q`, `INF1_Q`, `INF2_Q`, `INFO_Q`, `CLSS_Q` | `%1NAME ?` … `%1CLSS ?` | text (1): the device name or `AWOL`, `AWOL VISION`, the stored product name (`LTV-3500Pro` on the unit, UNIT), `Tri-Chroma Laser`, `CLASS2` | identity strings | once |
 | `SVER_Q` | `%2SVER ?` | `%2SVER=V1.00.1A.20250506.<dlp>.<mcu>` (2) | the firmware | once |
@@ -1253,6 +2189,8 @@ v1's frames (each ends in CR; ids as `FP` §3.2):
 | `input_hdmi1`, `_hdmi2`, `_hdmi3`, `_av` | `k01sB014`, `k01sB024`, `k01sB034`, `k01sB001` | absolute | `k01y` after the source broadcast, before the switch | PJLink `INPT ?` |
 | `key_up`, `_down`, `_left`, `_right`, `_enter` | `k01sU000`–`U004` (Android keys 19–22, 66 ENTER) | key | `k01y` while the key is still in flight | receipt only |
 | `key_menu`, `key_back`, `key_settings` | `k01sU006`, `U007` (BACK), `U008` | key | as above | receipt only |
+| `vol_up`, `vol_down` | `k01sP201`, `k01sP200` | key (steps) | `k01y` (acknowledgements FW-only until H30) | receipt only; **never** repeated (audio frame only, V52) |
+| `mute_key` | `k01sU009` | toggle | `k01y` or `k01n` (FW-only until H31) | receipt only; at most once per request (audio frame only, V52) |
 
 Matching is exact for these rows (`08` R3.1): `k01sU004` followed by LF
 matches nothing, so the driver never adds an LF. 4660's ENTER (key 66) is
@@ -1265,6 +2203,8 @@ compare.
 | --- | --- | --- | --- |
 | 4660 query frames | none exist | expected seven | — (H1 may confirm a guess gets no reply) |
 | 4660 volume set, mute on/off | stubs, no reply: never sent | absolute volume, discrete mute | — |
+| 4660 volume steps and the mute key | built, dormant until the audio gate (V52); acknowledgements FW-only | never sent | H30, H31, K19 |
+| UDP search cadence and caps | the ladder and caps of address-follow §6.1 and §7.1, enforced in `listener:search(owner)` | the identity check's one search | K16 (a hard dependency of every search), AFC1 |
 | 4660 picture presets | no handler: never sent | ten presets | H22 for the SDR command (out of v1) |
 | 4660 key 202 | no reply; ASSUMED no effect: never sent | possible discrete standby | G5 (optional) |
 | 4660 matching | pure prefix for value rows; exact rows exact | strict | H5, G6 confirm |
@@ -1311,6 +2251,13 @@ and at most once per `SRCH_MIN_GAP_MS` (5 min) for the identity check
 OS 3.x's ephemeral source port (the argument is 4.0+, API `32/_18`) does not
 matter.
 
+**Amended 2026-12-03 (V46, V50).** The searches follow the ladder and the caps of
+address-follow §6.1 and §7.1, enforced in `listener:search(owner)`; an `LKUP` or
+`ACKN` from another address that carries the MAC in use, or that comes to an
+armed device, is a **candidate**; K16 is a hard dependency of every search (if it
+fails, the ladder and T2 to T5 are off and discovery rests on the passive
+`%2LKUP`).
+
 ### 5.7 Idempotency and what counts as confirmed
 
 | Command | Server | Kind | Confirmed by | After its bytes were written |
@@ -1318,6 +2265,9 @@ matter.
 | every query | PJLink | read | the reply | retried once, new connection (queue) |
 | `INPT 3x`, 4660 input | both | absolute | `INPT ?` equals it after `INPUT_SETTLE_MS` | re-sent only after a read-back disagrees, ≤ `INPUT_TRIES` in `INPUT_WINDOW_MS` (`inputs`) |
 | `AVMT 11`/`10` | PJLink | absolute | `AVMT ?` equals it (stored value) | re-sent once if the read-back disagrees (`picture`) |
+| volume step (4660 `P201`, `P200`) | 4660 | key | `k01y` (accepted) | **never** repeated; a run or ramp is bounded (audio frame only, V52) |
+| `AVMT 21`/`20` (mute) | PJLink | absolute | `AVMT ?` equals it: the stored value, accepted with `stored`, never landed | re-sent once if the read-back disagrees (`volume`, through `avmt`) |
+| 4660 mute key `U009` | 4660 | toggle | `k01y` (accepted) | **never** |
 | `RCNC n`; 4660 keys | both | key | `OK`/`k01y` (accepted) | **never** |
 | 4660 `power_off` | 4660 | toggle | two silent contacts | **never** (a second press may turn it back on, `EP` P16); a new attempt only for a new Control4 `OFF`, after a fresh answer |
 | `POWR 0` | PJLink | one-way | two silent contacts | never (the next Control4 `OFF` may send it again: harmless) |
@@ -1378,6 +2328,8 @@ with no answer or up between; if H7 shows that standby refuses instead,
 | SHUTTING_DOWN | refused contacts after a written off, with `STANDBY_LOOKS` = `silent` | — | UNREACHABLE | outcome failed `refusing` | Power Off Failed |
 | UNREACHABLE | answer or up | — | ON or BOOTING | `identity:check` | as from OFF |
 | UNREACHABLE | silence confirmed | — | OFF | — | proxy `OFF` |
+| UNREACHABLE | Control4 `ON` | address, MAC, identity not held, not V31's guard | WAKING | as from OFF: `wol:start`; probe every `POLL_TRANSITION_MS`; deadline `WAKE_WINDOW_MS` (Not Answering is a port that refuses or flaps, not proof that the projector is awake, so the wake is the right thing to try) | Status "Waking …"; a refusal as from OFF when there is no MAC, no address, the identity is held or the guard applies |
+| UNREACHABLE | Control4 `OFF` | — | UNREACHABLE | nothing is sent: outcome **failed** `not_answering` ("the projector is not answering") with the likely causes; **not** "already off", because a port that refuses is no evidence of off and telling Control4 the projector is off when it may be showing a picture would break "notify the truth only" (AC7, D1); polling continues and confirmed silence still ends in OFF with the proxy `OFF` | Power Off Failed; Last Action |
 | any | identity mismatch | — | (kept) | the queue refuses state-changing jobs | Attention; Needs Attention |
 | any | address cleared | — | UNKNOWN | queue cleared with its reason; binding offline | Status "No address" |
 
@@ -1398,6 +2350,32 @@ one `input_read` every `POLL_ON_MS`, and when PJLink is not usable a 4660
 probe instead (the link open and a connect accepted is all 4660 can tell);
 UNREACHABLE, from `POLL_BACKOFF_MS` doubling to `POLL_BACKOFF_MAX_MS`; a
 hint polls at once (rate-capped).
+
+**Amended 2026-12-03 (V33, V38 to V42, V47; power-timing §10.4).** The rows
+below replace "WAKING answer or up", "OFF answer or up, no intent", "UNREACHABLE
+answer or up", "BOOTING ready" and "BOOTING `BOOT_WINDOW_MS` ends…" **only where
+they name what Control4 is told**; the rest of the table stands. Ready is the
+rule of §4.20.
+
+| From | Event | Guard | To | Actions | Control4 is told |
+| --- | --- | --- | --- | --- | --- |
+| WAKING (or OFF, UNREACHABLE with a Control4 `on` intent) | answer or up | a Control4 `on` intent and `Power On Delay (s)` above 0 (PT3) | BOOTING | marks `up`; `wol:stop`; `identity:check`; the `report` timer armed for the delay | Status "Projector starting; Control4 told it is on at hh:mm:ss"; **no proxy `ON` yet**; Power State `Starting` and `IS_ON` 1 as v1 |
+| WAKING, OFF, UNREACHABLE | answer or up | delay 0, no intent, an outside boot, a late adoption, or `told` already `ON` | BOOTING | as v1 | proxy `ON` and `IS_ON` 1 now, as v1 |
+| UNKNOWN | answer or up | — | ON (found) when PJLink answered, else BOOTING | as v1; no report timer (PT3) | proxy `ON` at once; Powered On at ready for a BOOTING found |
+| BOOTING | the first PJLink reply | — | BOOTING | mark `pjlink` | — |
+| BOOTING | `INPT ?` `31` to `34`, `TVAPP_CONFIRMS` times in a row | — | BOOTING, or ON when `TVAPP_EVIDENCE` | mark `tvapp`; with evidence, ready (`evidence`) | as ready |
+| BOOTING | `BOOT_SETTLE_MS` since the first contact | a PJLink answer since then | ON (ready, `settle`) | mark `ready` | Powered On (and Turned On Outside Control4); **not** the proxy `ON` while a hold is pending |
+| BOOTING | PJLink unusable, 4660 up, `BOOT_SETTLE_MS` since the first up; or `BOOT_WINDOW_MS` ends with 4660 up and PJLink never answering | — | ON (ready, `k01_settle` or `ready_4660`) | mark `ready` | as above |
+| BOOTING or ON | the `report` timer ends | a contact within `FRESH_READ_MS` (else one refresh read first); observed BOOTING or ON; the last command not an `OFF` | (same) | mark `told`; `on_state(obs, obs, { reason = "report_released", proxy = "ON" })`; a landed `ON` record waiting for it ends | proxy `ON`, then `INPUT_CHANGED` if one waited |
+| BOOTING or ON | the observed state leaves BOOTING and ON; a Control4 `OFF` received; stop | a hold pending | as v1 | `report` and its refresh read cancelled (TR2) | nothing about on |
+| ON | ready, an `ON` with an input | — | ON | `picture:after_power_on`, then `inputs:apply("power")` with the profile of §4.10 | — |
+
+An `ON` ends **landed** at the last of ready, the input step and the release;
+**accepted** and **failed** (`input_reverted` included) at once. After a
+cancelled hold the proxy `OFF` follows v1's dedupe on `told` (V40). A follow
+that keeps WAKING or BOOTING keeps the hold, the stage marks and the
+Wake-on-LAN time base (V47); a dealer edit, a clear or a click sends the state to
+UNKNOWN and cancels a hold.
 
 ### 6.2 Server health
 
@@ -1422,6 +2400,12 @@ Outcomes that leave health as it is: on PJLink `greeting_closed`,
 its reason key: `not_contacted`, `answered`, `pjlink_held`, `pjlink_off`,
 `pjlink_password_required`, `pjlink_password_rejected`, `not_pjlink`,
 `refused`, `unreachable`, `k01_mute`.
+
+**Amended 2026-12-03 (V46, V53).** `tr:pjlink_at` keeps a small per-host table
+of busy rests (cleared after `VERIFY_MS`) that never touches the table above.
+The `no_reply` of the new 4660 frames (volume steps, the mute key) is counted
+apart and does not feed `K01_MUTE_LIMIT` while
+`K01_AUDIO_COUNTS_TOWARD_MUTE` is false (ARA4).
 
 **Busy and hung told apart**: PJLink `busy` while 4660 answers is another
 client (`EP` T1); PJLink `busy` and 4660 `mute` together, three times over
@@ -1459,32 +2443,78 @@ outcome record (§4.15).
 | `WOL_PORTS` | `{ 9, 7 }` | H7 (a dev build may use the live fake's port, `FP` §7.2) |
 | `WOL_BURST`, `WOL_BURST_GAP_MS`, `WOL_REPEAT_MS` | 3, 500, 2000 | `EP` §7 |
 | `WAKE_WINDOW_MS`, `BOOT_WINDOW_MS` | 180000, 180000 | H7 (DOC: about 90 s to controllable, `01` §3) |
-| `BOOT_SETTLE_MS` | 5000 | H7, H15 (SPEC: about 10 s unreliable after power-on, `03` §3.5; the read-back covers the rest) |
+| `BOOT_SETTLE_MS` | 5000 | H7, H15 (SPEC: about 10 s unreliable after power-on, `03` §3.5; the read-back covers the rest) and PTH2 by the rule of V41 (counted from the first contact; raised only under outcome (ii)) |
 | `LATE_ADOPT_MS` | 300000 | — |
 | `INPUT_SETTLE_MS`, `INPUT_TRIES`, `INPUT_WINDOW_MS` | 2000, 3, 30000 | H15, G2 |
 | `OFF_MIN_HOLD_MS`, `OFF_WINDOW_MS` | 5000, 60000 | H7 |
 | `KEY_REPEAT_MS`, `KEY_HOLD_MAX_MS` | 250, 10000 | G1 |
-| `HINTS_PER_MIN`, `LISTEN_RETRY_MS`, `SRCH_MIN_GAP_MS` | 10, 3600000, 300000 | K9, C12 |
+| `HINTS_PER_MIN`, `LISTEN_RETRY_MS`, `SRCH_MIN_GAP_MS` | 10, 3600000, 300000 | K9, C12 (`SRCH_MIN_GAP_MS` keeps v1's meaning: the identity check's own search, on top of `listener:search`'s gap, V46) |
 | `IDENTITY_REPORT_MS` | 3000 | C12, H2 (the reply has no delay, `08` R2.4) |
 | `STARTUP_REPLAY_MS` | 30000 | K10 (parked) |
 | `DEBUG_HOURS` | 8 | house convention |
-| `HISTORY_MAX` | 50 | — (the surface's record history, §4.15) |
+| `HISTORY_MAX` | 50 | — (the surface's record history, §4.15) (address records are outside it, V37) |
 | `POWER_OFF_PATH` | `standby` (or `shutdown`) | **H7**, §6.6 |
 | `K01_KEEP` | true | H6, H21 (V6) |
 | `CLOSE_FROM_TIMER` | false | K14 |
-| `LISTEN_UDP` | true | K9, G7 (V18) |
-| `UNBLANK_ON_POWER_ON` | true | H16, owner Q3 |
-| `GUARD_STARTUP_ON` | true | owner Q5, K10 (V31) |
-| `ROUTES` | §4.5 | V7's checks |
+| `LISTEN_UDP` | true | K9, G7 (V18) and `SHARE_UDP` below (V49) |
+| `UNBLANK_ON_POWER_ON` | true | H16, owner Q3 (true as recommended and built: a picture left blanked is shown again at a Control4 power-on; his reply 9 did not understand the question, so it is a reading and not his confirmation, §13.1) |
+| `GUARD_STARTUP_ON` | true | owner Q5 (his answer 4), K10 (V31) (the owner's, V45; K10 may retire it, with him told first) |
+| `ROUTES` | §4.5 | V7's checks plus the four audio routes of §4.5 |
+| `TVAPP_EVIDENCE`, `TVAPP_CONFIRMS` | false, 2 | PTH2 (V41) |
+| `INPUT_AFTER_READY_MS` | 1000 | PTH2 |
+| `INPUT_TRIES_ON`, `INPUT_WINDOW_ON_MS` | 12, 60000 from the first set | PTH2 |
+| `INPUT_RETRY_GAP_MS` | 5000, above the time a switch from the home screen takes | H15, PTH2 |
+| `INPUT_HOLD_MS` | 3000 (0 = off) | PTH2, Q17 |
+| `REPORT_DELAY_MAX_S`, `INPUT_DELAY_MAX_S` | 120, 60 | the XML ranges, frozen at the first install; **PTK1** (its longest N is 90, so a maximum above what passed would be unmeasured) and **PTH2** (the measured boot and landing times: is 60 s of input delay ever too little?) may still change them before it, and the settling PR re-confirms them (V39) |
+| `ADDRESS_ADOPT`, `ADDRESS_FOLLOW` | false, false | K3b, K3d, K3e, K16 (V46) |
+| `MEASURED_OS` | `{}`, then `{ "3.4.3" }` after K3b on both probe shapes | K3b (V48) |
+| `SHARE_UDP` | false | K8, K9a, AFK1 (V49) |
+| `REVERT_MS` | 0 (at most 30000 if K3e shows a revert) | K3e |
+| `WRITE_SURVIVES` | true | K3c, K3r |
+| `DISCOVER_LADDER_MS`, `DISCOVER_REPEAT_MS` | `{ 5000, 60000, 120000, 300000, 600000 }`, 900000 | address-follow §6.1 |
+| `SEARCH_WINDOW_MS` | 5000 | AFC1 |
+| `FOLLOW_WAKE_SEARCH_MS` | `{ 30000, 100000 }` | AFH1 |
+| `FOLLOW_SEARCH_GAP_MS`, `SEARCHES_PER_HOUR`, `LKUP_ANY_PER_MIN` | 60000, 12, 6 | AF11 |
+| `SUBNET_PREFIX`, `ADOPT_MODELS` | 24, `{ "LTV-3500Pro" }` | AF20, AQ1 |
+| `VERIFY_MS`, `VERIFY_RETRY_MS`, `VERIFY_PER_HOUR` | 120000, `{ 10000, 30000, 90000 }`, 6 windows | AF11 |
+| `CANDIDATES_MAX`, `LISTED_MAX` | 3, 8 | AF11 |
+| `ARP_LAG_MS` | 1000 (1.5 times the lag K3b measures; above 4000 means outcome (d): no automatic move) | K3b |
+| `CONFIRM_MS`, `CONFIRM_READS_MS`, `WRITE_READBACK_MS` | 10000, `{ 0, 1000, 3000, 6000 }`, 2000 | K3b |
+| `REJECT_MS`, `OFFER_MS`, `CANDIDATE_KEEP_MS` | 600000, 600000, 120000 | AF11, AF14 |
+| `SETTLE_MAX_MS`, `QUIET_MAX_MS`, `EDIT_SETTLE_MS`, `SYNC_MS` | 30000, 10000, 2000, 30000 | AF2, AF26 |
+| `ADDRESS_HISTORY_MAX` | 10 | — |
+| `FOLLOW_MAX_PER_HOUR`, `FOLLOW_MAX_PER_DAY` | 3, 6 | AF11 |
+| `FORWARD_PER_MIN`, `WHO_WAIT_MS`, `SUB_REFRESH_MS` | 60, 3000, 300000 | K8, AFK1 |
+| `HUB_RETRY_MS` | `{ 2000, 10000, 60000 }` | K9b |
+| `AUDIO_FRAME` | false (mirrors the XML's `has_audio`; the ledger spec pairs them) | the gate (V51) |
+| `AUDIO_DISCRETE_MUTE` | true (false if K19 picks toggle only) | K19 |
+| `VOL_REPEAT_MS` | 250 (proposed; H30 sets it, never below 200 with the slider) | H30 |
+| `VOL_BURST_MS` | 1000 (proposed; above the slider's default 750 ms) | K19 |
+| `VOL_HOLD_MAX_MS`, `VOL_HOLD_MAX_STEPS` | 2000, 8 (provisional) | K19 |
+| `K01_AUDIO_COUNTS_TOWARD_MUTE` | false | H30, H31 |
+
+**Amended 2026-12-03 (V38 to V46, V51).** Every new row above is a `-- pending`
+line of `config.lua` with its check, and `config.lua` stays immutable (a runtime
+"off" is module state). An `ON` intent's span is WAKE + BOOT + the report delay +
+`INPUT_AFTER_READY_MS` + the input delay + `INPUT_WINDOW_ON_MS` + `INPUT_HOLD_MS`,
+at most about 604 s, under `store.MAX_INTENT_S` (3600). There is no `SIGNAL_*`
+constant (PT9). `INPUT_TRIES`, `INPUT_WINDOW_MS`, `INPUT_SETTLE_MS`,
+`WAKE_WINDOW_MS`, `BOOT_WINDOW_MS`, `POLL_*` and `FRESH_READ_MS` are unchanged;
+`LISTEN_UDP`, `HINTS_PER_MIN`, `LISTEN_RETRY_MS`, `STARTUP_REPLAY_MS`,
+`POWER_OFF_PATH` (`standby`, H7), `K01_KEEP` and all the deadlines are unchanged
+and recorded. The values the hardware session sets, in one pull request:
+`ARP_LAG_MS` and `WRITE_READBACK_MS` (K3b), the audio throttle and ramp numbers
+(H30, K19), the input and settle constants (PTH2), `POWER_OFF_PATH` (H7) and the
+key list (G1).
 
 ### 6.5 What Control4 is told, and when
 
 | Message | Sent when | Never |
 | --- | --- | --- |
-| proxy `ON` | first answer or up after OFF, UNKNOWN or UNREACHABLE (V21; owner Q1); the first after each runtime start always goes | at the Wake-on-LAN; twice in a row within one runtime start |
+| proxy `ON` | first answer or up after OFF, UNKNOWN or UNREACHABLE (V21; owner Q1), **plus `Power On Delay (s)` when a Control4 `ON` woke the projector (V38)**; at once for a found projector, an outside boot and a late adoption; the first after each runtime start always goes | at the Wake-on-LAN; twice in a row within one runtime start |
 | proxy `OFF` | silence confirmed (departure D1); the first after each runtime start always goes | at the off's receipt; twice in a row within one runtime start |
-| `INPUT_CHANGED {INPUT = video id}` | a read-back shows an input of §3.4 different from the last sent; once at start | on `OK` alone; for Android or "other" |
-| `MUTE_CHANGED`, `VOLUME_LEVEL_CHANGED` | never in v1 (V15) | — |
+| `INPUT_CHANGED {INPUT = video id}` | a read-back shows an input of §3.4 different from the last sent; once at start; after the `ON` of the same boot (V38, TR4) | on `OK` alone; for Android or "other" |
+| `MUTE_CHANGED`, `VOLUME_LEVEL_CHANGED` | `MUTE_CHANGED { output, MUTE }` only after a discrete mute written and read back equal, with `AUDIO_FRAME` true (V52); `VOLUME_LEVEL_CHANGED` never | after the mute key or an outside change |
 | `SetBindingStatus(6001)` | `online` after an answer; `offline` when silence is confirmed or the address is cleared | — |
 | events | §3.7; 1 to 4 through `why.events`, 5 and 6 through `record.event`, 7 to 10 from the surface | at start unless `awol.seen` differs (`EC` L12); Turned On Outside Control4 at start only without an `awol.intent` found |
 
@@ -1501,7 +2531,7 @@ dark.
 | Wake-on-LAN undoes (b), no dark window | `standby` | shipped only if it undoes (c) too, default `Standby (like the remote)` | fast resume; the toggle guarded by `FRESH_READ_MS` |
 | Wake-on-LAN undoes (b), and a dark window exists | `shutdown` if it undoes (c); else `standby` only if H8 shows the key in the window does not light the picture | not shipped | the toggle hazard (`EP` P16) |
 | Wake-on-LAN undoes (c) only | `shutdown` | not shipped | AWOL's own pattern (`02`) |
-| Wake-on-LAN undoes neither | `standby` (the off works) | not shipped | network power-on is impossible: Power On Failed says so; owner question Q4 (IR later) |
+| Wake-on-LAN undoes neither | `standby` (the off works) | not shipped | network power-on is impossible: Power On Failed says so; owner question Q4 (his answer 8: never IR; decided then) |
 | (b) is not the same state as (a) | the path whose off Wake-on-LAN undoes; the remote's own off is reported as it is | — | `08` R1.4 assumed them equal |
 
 The choice is a `config.lua` value set before the first install; it is not a
@@ -1511,19 +2541,19 @@ release-1 frame item (it changes no XML) unless the property ships.
 
 ## 7. Failure and lifecycle behaviour
 
-Every case of the two edge-case notes, by id: A = automatic, O = offered (a
-click), F = forbidden without a click. "Where" names the section that
-implements it.
+Every case of the two edge-case notes, by id (§7.1 and §7.2; the cases of
+2026-12-03 are indexed in §7.4): A = automatic, O = offered (a click),
+F = forbidden without a click. "Where" names the section that implements it.
 
 ### 7.1 The projector and the network (`EP`)
 
 | Case | Decision | Where |
 | --- | --- | --- |
-| A1 new address | A: report; Wake-on-LAN still goes by MAC; after a wake that gets no answer, one search; an `ACKN` with the stored MAC from another address puts "the projector now answers at 10.0.2.161: type it in Connections ▸ Network" in Attention. F: moving the address (v1, V17, Q2) | §4.13, §4.14, §10.3 |
+| A1 new address | A: report; Wake-on-LAN still goes by MAC; after a wake that gets no answer, one search; an `ACKN` with the stored MAC from another address puts "the projector now answers at 10.0.2.161: type it in Connections ▸ Network" in Attention. **Amended 2026-12-03 (V46): A: follow it** under address-follow AF1 to AF14 (the stored projector announces itself or a search finds it; three reads and an ARP table equal to the stored MAC check it; nothing the dealer did stands in the way; measured controller software only); the `moved` Attention item is rewritten and means announced, not verified, held back (§10.6). F: moving it without those checks, or on software K3 has not measured (AF22, AF24) | §4.13, §4.14, §10.3 |
 | A2 another device at the address | A: hold every state-changing command, report; reads only | §4.13 (mismatch) |
 | A3 same model replaced | A: hold, report. O: Use This Projector | §3.6, §4.13 |
 | A4 another AWOL model or line | A: the LTV family (`CLSS ?` = `CLASS2`, `SVER` starting `V1.00.`) is offered Use This Projector; another line is refused with Status (Q9). F: LTV-only commands to it | §4.13, §10.1 |
-| A5 two projectors | A: each device keys on its own MAC; the first device binds UDP 4352, the second polls | V18 |
+| A5 two projectors | A: each device keys on its own MAC; the first device binds UDP 4352 and, when `SHARE_UDP` is on (V49), forwards to the others, otherwise the second polls | V18, V49 |
 | A6 Ethernet to Wi-Fi | A: ARP shows another MAC while `ACKN` still reports the wired one (the firmware always reports the wired MAC, `08` R2.4): verdict same, Attention "the projector seems to be on Wi-Fi: Wake-on-LAN is not confirmed there". F: replacing the wake MAC | §4.13, §10.3 |
 | A7 MAC mismatch | A: hold, each source shown in the MAC Address row. O: Use This Projector | §4.13 |
 | A8 first contact | A: learn at the dealer's address. O: MAC Address Override | §4.13 |
@@ -1572,7 +2602,7 @@ implements it.
 | N7 a path that drops the link in standby | as S2 | — |
 | N8 broadcast cost | A: bursts and searches capped | §5.5, §5.6 |
 | R1 the receiver switches outputs or goes off | A: a different input on a poll: Input Changed. F: power or input commands | §6.1 |
-| R2 boots to the Android home | A: inside a Control4 `ON` the input sequence fixes it (3 tries in 30 s). O: the manual's Default Source step. F: selecting an input outside a sequence | §4.10, §10.5 |
+| R2 boots to the Android home | A: inside a Control4 `ON` the input sequence fixes it (**amended 2026-12-03, V42:** up to 12 sets in 60 s from the first set, 5 s apart; a lone `SET_INPUT` keeps 3 tries in 30 s). O: the manual's Default Source step. F: selecting an input outside a sequence | §4.10, §10.5 |
 | R3 the remote pressed during a sequence | A: the sequence stops at its first confirmation or its window | §6.1 |
 | R4 the stick in the HDMI bay (CEC) | as P8, R1 | — |
 | R5 CEC from the projector | O: the manual says CEC off; nothing in the driver | §10.5 |
@@ -1582,7 +2612,7 @@ implements it.
 
 | Case | Decision | Where |
 | --- | --- | --- |
-| L1 first add | A: variables at init; rows at late init; no address, no contact. F: choosing a projector, any command | §4.18, §10.1 |
+| L1 first add | A: variables at init; rows at late init; with no address the device is **armed** and searches (**amended 2026-12-03, V46:** it adopts the one eligible LTV-3500 Pro when it is the project's only device, and offers otherwise). F: choosing a projector by any other means, any command | §4.18, §10.1 |
 | L2 update in place | A: `OnDriverDestroyed` closes every socket and the listener, `tcp_tx.invalidate()`; late init reads once, resumes an interrupted `ON` until its deadline. F: re-sending the last command | V20, §4.18 |
 | L3 update adding things | A | §3 |
 | L4 capability change | O: only with the reboot named in the deploy brief; avoided by freezing §3.2 | §3.2 |
@@ -1590,8 +2620,8 @@ implements it.
 | L6 PUC Lua and LuaJIT switch | F: `jit="1"` for good | §3.1 |
 | L7 device deleted | A: close and stop. F: any command, a standby above all | §4.18 |
 | L8 deleted and added again | O: address it, learn again; the manual says never delete to fix | §10.5 |
-| L9 a second projector | A: each device alone; the listener is the first device's | V18 |
-| L10 two devices for one projector | A: detection only if K8 shows other devices' addresses; otherwise the manual warns | §11.5 (K8) |
+| L9 a second projector | A: each device alone; the listener is the first device's, or the hub's with `SHARE_UDP` (V49) | V18 |
+| L10 two devices for one projector | A: detection only if K8 shows other devices' addresses; otherwise the manual warns | §11.5 (K8) (AF3's sibling lookups read `C4:GetDevices`; an empty or failed answer is unknown, never "none") |
 | L11 added while unreachable | A: slow polling; the MAC at the first answer. O: override. F: a guessed MAC | §4.13 |
 | L12 Director restart | A: variables from `awol.seen`; one read; proxy told once; events only for a difference. F: commands at start; an `ON` replay waking the projector (V31) | §6.1, V31 |
 | L13 controller reboot | as L12; the persisted MAC makes the first `ON` work | §3.11 |
@@ -1602,15 +2632,15 @@ implements it.
 | L18 dev build to release | A: dev-only rows leave; nothing else depends on them | `SC` §8 |
 | N1 address typed | A: one read, identity, MAC, binding status. F: commands before the identity read | §6.1 |
 | N2 an address property too | F: a second editable address; a read-only mirror instead | §3.5 |
-| N3, N4 address changed | A: `k01_close`, cancel the in-flight exchange, keep the desired state, identity check at the new address before anything. F: queued commands to an unverified address | §4.18 |
-| N5 address cleared | A: stop, clear the queue with its reason, keep the MAC, binding offline; no event. F: Wake-on-LAN without an address | §4.18 |
+| N3, N4 address changed | A: `k01_close`, cancel the in-flight exchange, keep the desired state, identity check at the new address before anything. F: queued commands to an unverified address; a follow's own confirmation comes first and state-changing jobs wait for it (AF26, AF27) | §4.18 |
+| N5 address cleared | A: stop, clear the queue with its reason, keep the MAC, binding offline; no event. F: Wake-on-LAN without an address; **amended 2026-12-03 (V46, AF4):** a cleared address is the permanent stop: nothing searches or writes until the dealer types an address, or clicks Find Projector and then Use This Address | §4.18 |
 | N6 a hostname | A: accepted; `Connect` resolves it (`_3-Connect.md`); `GetDeviceMAC` with a hostname is UNKNOWN (K3) | §4.2 |
 | N7 Director connects 6001 by itself | per K1: 6001 declares 4660 only | V4 |
 | N8 callback order | A: hints only; every step has its own deadline | §4.2 |
 | N9 the connection indicator | A: `SetBindingStatus` (K2) | §6.5 |
 | N10 connection events | A: suppressed in the XML | §3.3 |
 | N11 another device answers | A: nothing sent. O: Use This Projector | §4.13 |
-| N12 the driver moves the address | F in v1 (V17) | — |
+| N12 the driver moves the address | **A under AF1 to AF14 (V46)**: only after three reads and an ARP confirmation, on measured software. F: on an announcement alone | AF1 to AF14 |
 | R1 a source picked | A: §4.19's flow; duplicates fold | §4.19 |
 | R2 receiver and projector in either order | A: no dependency on the receiver | — |
 | R3 the driver does not answer in time | A: every command ends in an outcome; failures are reported | §1.2 |
@@ -1651,8 +2681,8 @@ implements it.
 | T9 variables after a restart | seeded from `awol.seen` | §3.8 |
 | X1 where the driver runs | the primary controller | — |
 | X2 notifications go to one address | as S4 and L16 | §10.3 |
-| X3 another driver holds UDP 4352 | A: polling; Status names it; one bind try an hour. F: taking the port | V18 |
-| X4 two devices of this driver | A: the second polls; forwarding later | V18 |
+| X3 another driver holds UDP 4352 | A: polling; Status names it; one bind try an hour; with the hub a second device receives through the first (V49). F: taking the port | V18 |
+| X4 two devices of this driver | A: the second polls, or receives through the hub when `SHARE_UDP` is on (V49) | V18 |
 | X5 Wake-on-LAN from the primary only | A: a failed wake names the likely causes | §10.2 |
 | X6 two Control4 systems on one LAN | per-exchange connections keep both working; the manual warns | §10.5 |
 | X7 remote access | nothing special | — |
@@ -1662,24 +2692,51 @@ implements it.
 
 | Question | Recommendation | Until the owner answers |
 | --- | --- | --- |
-| `EP` Q1 follow a new address automatically? | Offer it only in v1 (Find Projector, then the dealer types it); add the guarded automatic follow in a later release once K3 and K9 have shown a driver's address write sticks and the search reply arrives | offered only (V17) |
+| `EP` Q1 follow a new address automatically? | **Answered 2026-12-03 (owner, answer 11): yes, guarded** (V46, `address-follow-design.md`); the automatic writes run only on measured controller software, and until K3 has run the build searches, lists and offers | the flags are off until K3 (V46) |
 | `EP` Q2 turned on outside Control4 while the room is off | report only | report only |
-| `EP` Q3 IR power-on after a failed wake | no IR in v1; plan an IR binding as an added connection if H7 shows a standby Wake-on-LAN cannot undo | no IR |
-| `EP` Q4 laser on after a Control4 power-on | yes, once, inside the sequence (`AVMT ?` = `11` then `AVMT 10`) | `UNBLANK_ON_POWER_ON` true |
+| `EP` Q3 IR power-on after a failed wake | no IR in v1; plan an IR binding as an added connection if H7 shows a standby Wake-on-LAN cannot undo | no IR. **Answered 2026-12-03 (owner, answer 8): the goal is never to use IR**; the only emitter near the projector is on a satellite EA3 controller; decided only if H7 shows network power-on impossible. |
+| `EP` Q4 laser on after a Control4 power-on | yes, once, inside the sequence (`AVMT ?` = `11` or `31`, a blank, then `AVMT 10`) | `UNBLANK_ON_POWER_ON` true. **Not answered: his reply 9 (2026-12-03) said he did not understand the question; his words say the laser goes on when a video zone is invoked, and Control4's orchestration powers the chain. Read as keep `UNBLANK_ON_POWER_ON` true (the recommendation, built that way); explained again in chat at 06:22 and put again in plain words at 10:41 UTC, no further reply, and not confirmed by him (§13.2).** |
 | `EP` Q5 power-off by full shutdown | H7 decides (§6.6); a dealer setting only when both offs wake | `standby` |
-| `EP` Q6 another AWOL line at the address | refuse in v1 | refused |
-| `EC` Q1 Director restart replaying `ON` | never wake a sleeping projector from an `ON` in the first 30 s after a Director start; obey `OFF` and inputs | guard on (V31) |
-| `EC` Q2 resume a pending `ON` across an update | yes, until its deadline | resume |
+| `EP` Q6 another AWOL line at the address | refuse in v1 | refused. **Answered 2026-12-03 (owner, answer 12): yes**, "sure thats fine"; he remarked that it was not apparent why, and was told that another line is a different platform with a different command set. |
+| `EC` Q1 Director restart replaying `ON` | never wake a sleeping projector from an `ON` in the first 30 s after a Director start; obey `OFF` and inputs | guard on (V31). **Answered 2026-12-03 (owner, answer 4): yes, keep it** (V45; the same reply answers Q5 and Q20 of §13); the manual says why in plain words and K10 may retire the guard, with him told first. |
+| `EC` Q2 resume a pending `ON` across an update | yes, until its deadline | resume. **Answered 2026-12-03 (owner, answer 10): yes**, a very rare case; his answer 20 adds that only an `ON` resumes (V20). |
 | `EC` Q3 the cutover sitting and per-test disarming | §9; each needs the room free | as §9 |
 | `EC` Q4 a projector found on after a controller start | one event, Turned On Outside Control4, the cause in Last Action | that |
+
+### 7.4 The cases of 2026-12-03
+
+The three contracts that act over the life of the system enumerated their own
+lifecycle cases on both sides, each decided automatic (A), offered (O) or
+forbidden without a click (F), as `CLAUDE.md` asks before any automation. They
+are **not repeated here**; each is decided in its document, and the rows of
+§7.1 and §7.2 above name where one of them changes a row.
+
+| Document | Cases | What they cover |
+| --- | --- | --- |
+| `power-timing-design.md` §8 | PE1 to PE28 | an empty or non-numeric delay property, a delay changed during a boot, an update that adds the properties, silence or a Room Off during a hold, a Director start, an update or an address change during a hold, a delay longer or shorter than the boot, an outside boot, a late boot, PJLink off, held or password-protected, Default Source on the home screen, another input or `Last Time`, no picture, an input that flips after the landing, a lost set, firmware and factory resets, two devices, a restore, the two boot kinds |
+| `address-follow-design.md` §4.1 | DS1 to DS21 | a device with no address: discovery, the one eligible candidate, several, a password, another model, another brand, a forged answer, a projector in standby, a Wi-Fi projector |
+| `address-follow-design.md` §4.2 | FW1 to FW30 | a device with an address: a moved projector, a dealer's edit, the old address typed back, a wake across a move, a command in the gap, flapping, the caps |
+| `address-follow-design.md` §4.3 | CT1 to CT17 | Control4's side: add, update, restart, restore, delete and add again, the stale copy of a project, a write that does not stick, clearing |
+| `address-follow-design.md` §4.4, §9 | MD1 to MD10, FM1 to FM15 | several devices of this driver and the one UDP port; the failure modes |
+
+`edge-cases-projector.md` and `edge-cases-control4.md` carry a top block, amended
+class and question tables, and a full new section each (EP §12, EC §14), which
+decide or index every case the contracts changed or added (the top block of each
+lists the rows). Cases that came with the amendments and have no row in §7.1 or
+§7.2 are indexed there and carried here as follows: EP P17, P18, R7 and AU1 to
+AU8 (`edge-cases-projector.md` §12.3 and §12.4): P17 and P18 in the UNREACHABLE
+rows of §6.1, R7 in PT9 and PT10 (V44), AU1 to AU8 in `av-compliance-review.md`
+§5 (V51 to V53).
 
 ---
 
 ## 8. Control4 guidelines
 
-Each item of [`c4-av-guidelines.md`](c4-av-guidelines.md) A1–A90: how v1
-meets it, or why not. Three departures, to be added to that file's
-"Departures" section as D1, D2 and D3:
+Each item of [`c4-av-guidelines.md`](c4-av-guidelines.md) A1–A92: how v1
+meets it, or why not. **Amended 2026-12-03 (V54): five departures** after the
+fold, D1, D2, D3 (narrowed), D4 and AF-D1, for that file's "Departures"
+section; the rows below are corrected where the amendments change them, and A91
+and A92 are added:
 
 - **D1 (A4, A21): `OFF` follows confirmed silence.** The projector cannot say
   it is off: nothing answers in standby, and nothing tells standby from
@@ -1687,31 +2744,60 @@ meets it, or why not. Three departures, to be added to that file's
   likely truth; Status reads §10.1's `Off since <time>`.
 - **D2 (A3, A72): an `ON` right after a Director start does not wake a
   sleeping projector** (V31, owner question Q5), so a power cut at night
-  never switches it on. The owner's decision; written down with its reason.
-- **D3 (A12, A26, A27, A28): no volume or mute, though the projector has
-  speakers.** No channel reads volume or mute back; 4660's absolute volume
-  and mute on/off are stubs that never reply; PJLink's `SVOL` never replies;
-  PJLink's audio mute shares one stored value with the laser blank (`08`
-  R1.2, R1.5, R2.2, R2.3). A control whose effect the driver can never
-  confirm is not offered (A13, A23): `has_audio` and every volume and mute
-  capability are False, and the proxy's volume and mute commands are refused
-  with a trace (V15).
+  never switches it on. The owner's decision; written down with its reason. **Kept 2026-12-03 (V45):** the owner said yes (his answer 4, to "ignore an `ON` in the first 30 s after a controller restart while off?"); the manual says why in plain words, and K10 may retire it, with him told first. **Not a limit of the projector, so it stands only as his choice** (his answer 4: "yes"), which the contract records as a departure from `CLAUDE.md`'s rule; he was not asked to call it an exception; its reason rests on a Director behaviour nobody has measured (K10, parked). Keep or drop (Q20) is answered by the same reply: keep it.
+- **D3 (A27, and A12, A26, A28 only if the audio gate fails), narrowed
+  2026-12-03 (V51, V54): no discrete volume and no volume level or state
+  reported.** The level half is forced: no channel reads volume or mute back;
+  4660's absolute volume and mute on/off are stubs that never reply; PJLink's
+  `SVOL` never replies; PJLink's audio mute shares one stored value with the laser
+  blank (`08` R1.2, R1.5, R2.2, R2.3). The audio half (volume steps and mute, which
+  the projector's 36 W speakers allow) is **avoidable**: it is built dormant and
+  declared in the audio frame if H30, H31, K19 and K13 pass (§3.12); if the gate
+  fails the fallback frame ships and the whole of v1's D3 stands (`has_audio` and
+  every volume and mute capability False, the commands refused with a trace, V15).
+- **D4 (A57, A58): the icon's style is not Control4's.** The SDK asks for icons in
+  Control4's house look; this driver's icon is neo-noir pixel art that closely
+  resembles the film's Voight-Kampff prop, hand-authored, and still reads as a
+  projector (V35, V55 to V58). It meets the template's functional rules (a
+  recognisable shape, simplified, centred, no text or logo, no photo) and none of
+  its style. **Not a limit of the projector, so it stands only as his choice**
+  (his reply 1 and his later message of the same day, §13.1, in which he accepted
+  the copyright risk of the likeness himself), which the contract records as a
+  departure from `CLAUDE.md`'s rule; he was not asked to call it an exception.
+- **AF-D1 (A77): no `NetConnect` after `SetBindingAddress`.** The SDK page
+  recommends it without condition; the driver holds no Director connection on 6001
+  (V4), so it omits the call. Whether that costs anything is measured by K3b and
+  K3g; "it matters" withdraws the departure and amends V4 (V34, AF8).
+
+**How each departure meets "fully AV compliant"** (his answer 17, read as closing
+every avoidable departure; second pass). `CLAUDE.md` allows a departure only where
+the projector cannot do what Control4 expects, so each one either is forced by the
+projector or is his choice, recorded as a departure:
+
+| Departure | Forced by the projector? | Why it stands beside "fully AV compliant" | Status |
+| --- | --- | --- | --- |
+| D1, `OFF` follows confirmed silence | yes: nothing on the unit says it is off | inside the rule | kept |
+| D2, the 30 s start-up guard | **no** | his choice (answer 4, "yes"), recorded by the contract as a departure, and he was not asked to call it an exception; the reason is an unmeasured Director replay (K10, parked); `c4-av-guidelines.md` §7 records it, with his words, so the rule and the table agree | kept (his answer 4); K10 may retire it, with him told first |
+| D3, level half | yes: no channel reads or sets a level | inside the rule | kept |
+| D3, audio half | no, avoidable | not a departure unless the audio gate fails: built dormant and declared only if H30, H31, K19 and K13 pass (V51) | gated |
+| D4, the icon's style | **no** | his choice (reply 1 and his later message, §13.1), recorded as a departure in `c4-av-guidelines.md` §7 | kept |
+| AF-D1, no `NetConnect` after `SetBindingAddress` | yes: a socket Director holds on 4352 blocks every client of the one-thread server | inside the rule while K3g does not show the omission matters; withdrawn, with V4 amended, if it does | conditional on K3g |
 
 | Id | How v1 meets it |
 | --- | --- |
 | A1 | one proxy, `tv`, binding 5001, pending K12 (V2) |
 | A2 | proxy commands, programming commands and actions reach the same modules and one queue (§4.7, §4.17) |
 | A3 | `ON` = Wake-on-LAN, readiness, input; `OFF` = the off path of §6.6 (V8, V9) |
-| A4 | `ON` at the first answer, `OFF` at confirmed silence (D1), never at a receipt (§6.5) |
-| A5 | Waking, Starting and Turning Off on the Power State row, variable and conditional; Powered On at ready (§3.7–§3.9) |
+| A4 | `ON` at the first answer, `OFF` at confirmed silence (D1), never at a receipt (§6.5). **Amended (V38):** the proxy `ON` may lag by `Power On Delay (s)` for a Control4 `ON`, never lead, and is cancelled when the evidence goes. |
+| A5 | Waking, Starting and Turning Off on the Power State row, variable and conditional; Powered On at ready (§3.7–§3.9). **Amended (V38, V54):** the delay of the notification is the owner's request and the possible `<power_delay>` (PTK2), no longer a reading of the dealer-selectable clause of PP `116` (that clause concerns drivers that select other devices). |
 | A6 | fixed table §3.4; video and audio ids of one port are one input (§4.10) |
-| A7 | `INPUT_CHANGED` after a read-back only; none for Android or an unconfirmed input (§6.5) |
-| A8 | desired state with deadlines; `SET_INPUT` during boot applied at ready; `ON` during the off after OFF (§6.1) |
+| A7 | `INPUT_CHANGED` after a read-back only; none for Android or an unconfirmed input (§6.5). **Amended (V38):** and after the `ON` of the same boot (TR4). |
+| A8 | desired state with deadlines; `SET_INPUT` during boot applied at ready; `ON` during the off after OFF (§6.1). **Amended (V42):** the deadline now includes both delays and the longer input window. |
 | A9 | unsupported commands change nothing, log, and leave Last Action (§4.16) |
-| A10 | any name accepted; the plain d-pad names handled; unknown ones logged (§4.16) |
+| A10 | any name accepted; the plain d-pad names handled; unknown ones logged (§4.16); `PASSTHROUGH` is ASSUMED (no display page names it) and observed by K4 |
 | A11 | held keys: one press after each reply, until `STOP_` or `KEY_HOLD_MAX_MS` (§4.11) |
-| A12 | departure D3: no volume capability, so volume commands are refused with a trace (V15) |
-| A13 | no `MUTE_CHANGED` or `VOLUME_LEVEL_CHANGED`: no read-back exists (`08` R1.5) |
+| A12 | **Amended 2026-12-03 (V51, V52):** up/down volume over 4660 steps in the audio frame, bounded runs, one record per run; D3 stands only if the gate fails |
+| A13 | **Amended (V52):** `MUTE_CHANGED` only after a discrete mute written and read back equal; `VOLUME_LEVEL_CHANGED` never (no level exists, `08` R1.5) |
 | A14 | discrete inputs; `PULSE_INPUT` and `TV_VIDEO` refused with a trace |
 | A15 | `GET_DEFAULT_INPUT` logged; `SET_DEFAULT_INPUT` refused; the projector's Default Source never written |
 | A16 | `DISCONNECT_OUTPUT` logged, no power change |
@@ -1721,13 +2807,13 @@ meets it, or why not. Three departures, to be added to that file's
 | A20 | `C4:SendToProxy(5001, …)` with parameter tables, empty when none (§4.16) |
 | A21 | reachability on Status, Power State, `IS_ON`, Attention and the binding status (D1) |
 | A22 | the queue works in any order; specs cover `ON` before and after `SET_INPUT` and duplicates (§11.3) |
-| A23 | only what works: no volume, mute, transports or eARC until proven (§3.2) |
+| A23 | **Amended (V51, V53):** nothing is declared that was not shown to work, except where adding later costs a reboot: the audio frame ships only if the gate passes, else the fallback frame; the eARC output 4001 is declared now, its class pending K13. The wording "a control whose effect the driver can never confirm is not offered" is this checklist's own, not Control4's (av-compliance §5.3) |
 | A24 | capabilities frozen before the first device (§3.2) |
 | A25 | `has_discrete_input_select` True |
-| A26 | departure D3: `has_audio` False in v1 (V15) |
-| A27 | departure D3: `has_discrete_volume_control` False: nothing sets or reads a level |
-| A28 | departure D3: up/down volume and mute flags False in v1 |
-| A29 | no `throttled_vol_ms_rate` (no volume) |
+| A26 | **Amended (V51):** `has_audio` False in the fallback frame, True in the audio frame; D3 stands only if the gate fails |
+| A27 | departure D3, level half (forced): `has_discrete_volume_control` False, nothing sets or reads a level |
+| A28 | **Amended (V51, V54):** the up/down and toggle flags True in the audio frame, False in the fallback; discrete mute IS on the tv capability pages (PP `30_tv_capabilities/_7-HASDISCRETEMUTECONTROL.md`) and the missing tv pages are `has_up_down_volume_control` and `has_toggle_mute_control`, which corrects the checklist's A28 and its §4.2 item 17 |
+| A29 | **Amended (V51):** `throttled_vol_ms_rate` the value H30 measures (never below 200), else undeclared |
 | A30 | not applicable: all False |
 | A31 | counts equal §3.3's connections |
 | A32 | `has_toad_input_select` False, `has_feedback` not declared |
@@ -1735,29 +2821,29 @@ meets it, or why not. Three departures, to be added to that file's
 | A34 | 5001, type 2, class `TV` (K12 for `projector`) |
 | A35 | ids in their ranges; real inputs 1000–1003 and 3000–3003 |
 | A36 | HDMI 1–3 and AV In, classes `HDMI` and `COMPOSITE` |
-| A37 | audio inputs paired by name, pending K13 |
-| A38 | first audio output 4000 (optical); 4001 eARC pending K13 |
+| A37 | audio inputs paired by name, pending K13 on both frames |
+| A38 | **Amended (V53):** first audio output 4000 (optical); the eARC output 4001 declared now, class pending K13; the receiver's side of its return path is ASSUMED, K20 |
 | A39 | 7000 with `VIDEO_SELECTION`, `AUDIO_SELECTION`, `AUDIO_VOLUME` |
 | A40 | 6001 TCP, flags False, the driver opens and closes its own connections (V4, K1) |
 | A41 | `suppress_connection_events` True |
-| A42 | no IR in v1; an added connection later |
+| A42 | no IR (owner, 2026-12-03: never, unless H7 shows network power-on impossible and it is decided then; the satellite EA3 is the only candidate emitter); a connection can be added later |
 | A43 | no mini-app inputs in v1 |
 | A44 | not applicable |
 | A45 | header per `SC` §2.1; PJLink named as a protocol only |
 | A46 | proxy name "AWOL LTV-3500 Pro", short and unlike the stock "AWOL Projector" |
 | A47 | `lua_gen`, `IP`, `DriverWorks`, `Audio/Video`, frozen |
-| A48 | read-only rows read-only; editable rows with tooltips (§3.5) |
+| A48 | read-only rows read-only; editable rows with tooltips (§3.5) The three new writable rows carry tooltips (§3.5). |
 | A49 | Driver Version; the OS check writes there (V3) |
 | A50 | Debug Mode Off/On, 8 hours (V28) |
-| A51 | Status texts of §10.1; `SetBindingStatus(6001)` |
+| A51 | Status texts of §10.1; `SetBindingStatus(6001)`. **Amended (V38):** Status also says when Control4 will be told, as a clock time, while a hold is pending. |
 | A52 | the password property is visible to anyone who prints properties; the manual says so; never logged (V22) |
 | A53 | whole seconds and milliseconds as integers; the driver's own `UpdateProperty` never relied on to call `OnPropertyChanged` |
 | A54 | set-up actions only, all with `sort_order` (§3.6) |
-| A55 | the Documentation tab of §10.5 |
+| A55 | the Documentation tab of §10.5. **Amended (V66):** rewritten once for all four contracts. |
 | A56 | debug lines only with Debug Mode; errors always |
-| A57 | the `tv` proxy's icon in v1 (V32, Q11) |
-| A58 | as A57 |
-| A59 | the Network page; Find Projector lists addresses to copy |
+| A57 | **Designed (V55):** the pair declared in the header and on the proxy, in the first build of the real driver installed anywhere; D4 for the look |
+| A58 | **Designed (V55 to V58):** pixel art that closely resembles the film's prop and still reads as a projector, hand-authored, no title or logo; the Navigator set is specified and shipped only if K17 finds a use; no OS 4 vector; D4 |
+| A59 | **Designed, pending K3, K8, AFK1, K16 (V46):** the Network page stays the one place; the driver finds and follows under AF1 to AF28, and Find Projector lists and classifies what answers |
 | A60 | K12 lists the proxy's own events; the driver's (§3.7) do not repeat them |
 | A61 | events with fixed ids from 1, `NAME` in descriptions, `sort_order` |
 | A62 | §3.7: power and progress, input, attention, outside changes |
@@ -1775,10 +2861,10 @@ meets it, or why not. Three departures, to be added to that file's
 | A74 | settings and the MAC persisted; the last state only to seed variables and decide events, never re-applied |
 | A75 | kept commands expire with a reason; Status, events, the binding say so |
 | A76 | `C4:SendWOL` with the learned MAC; confirmed by an answer |
-| A77 | `OnNetworkBindingChanged` handled; `SetBindingAddress` not used in v1 |
-| A78 | every physical connection in release 1 except eARC, which can be added |
+| A77 | **Designed, pending K3, K8, AFK1, K16 (V46):** `OnNetworkBindingChanged` handled and `SetBindingAddress` used under AF8 (departure AF-D1). **This is this project's reading of the SDK, not Control4 text** (AF23): neither page says `SetBindingAddress` is "the way" to follow a move |
+| A78 | every physical connection in release 1, eARC included: 4001 is declared now because adding it later moves `audio_provider_count` and costs a reboot (V53, §3.3) |
 | A79 | ids fixed in §3; the ledger spec guards them |
-| A80 | writable properties frozen in name and type |
+| A80 | writable properties frozen in name and type and range. |
 | A81 | `jit="1"` for good |
 | A82 | `<version>` from the build; changelog in the manual |
 | A83 | 3.3.0 and the run-time check (V3) |
@@ -1786,9 +2872,11 @@ meets it, or why not. Three departures, to be added to that file's
 | A85 | the manual says update in place, same file name |
 | A86 | not applicable (no `<replaces>`) |
 | A87 | not applicable (not in the online database) |
-| A88 | not applicable (no SDDP); Find Projector instead |
+| A88 | not applicable (no SDDP); Find Projector instead The search is now automatic (V46). |
 | A89 | not applicable (certification) |
 | A90 | no certification or affiliation claim; NOTICE's lines kept |
+| A91 | **New (V36):** the documented notification for each command received: `MUTE_CHANGED` after a discrete mute written and read back equal (V52); never `VOLUME_LEVEL_CHANGED` |
+| A92 | **New (V45):** a source command alone (`SET_INPUT`) while the display is not ready keeps the wake; no hold; K4 gains the scratch-room case that could justify a change |
 
 ---
 
@@ -1813,12 +2901,18 @@ After a beta of v1 is installed (the device added, not yet in a room's path):
 | Step | Who | What | Way back |
 | --- | --- | --- | --- |
 | C0 | WS | Project backup; Copy All of every script naming the stock device; screenshots of its Connections (room 7000, the receiver's HDMI output, audio out 4000) and properties, kept on the Windows machine only | — |
-| C1 | WS, the VM | Our device added and addressed on the Network page; Test Connection; MAC learned (the projector on once); its inputs unbound; not an endpoint | delete our device |
+| C1 | WS, the VM | Our device added; **amended 2026-12-03 (V46):** the driver finds the address by itself when it is the project's only device and the stock device is not holding the PJLink port, and with the stock device armed, or several devices, the dealer types it on the Network page (faster); Test Connection; MAC learned (the projector on once); its inputs unbound; not an endpoint | delete our device |
 | C2 | WS, room free | Disarm the stock device: clear its 6001 address, its `IP Address` and `MAC Address` properties (values kept in WS's local record). **The gap starts** | restore the three values (Set) |
 | C3 | WS | Disconnect the receiver's output from the stock HDMI input; bind it to ours (the input H23 named); set Example Room's Video End Point to our device (K6 says whether Composer moved it already) | the reverse |
-| C4 | WS; the owner's eyes once | In Example Room: pick a source (picture on the receiver's input), Room Off (standby), pick again, three times with random gaps: AC9. **The gap ends** | C3's and C2's way back |
+| C4 | WS; the owner's eyes once | In Example Room: pick a source (picture on the receiver's input), Room Off (standby), pick again, three times with random gaps: AC9; **after each cycle WS reads the device's `Power-On Timing`, Last Action and Power State rows and pastes them into the issue** (they hold no address or MAC; PTH2's rule takes them as extra samples, V41). **The gap ends** | C3's and C2's way back |
 | C5 | WS | Old lines disabled, new lines added on our events where the owner had any; File ▸ Refresh Navigators | re-enable; names back |
 | C6 | a later sitting | Delete the old lines, then the stock device; backup | load C0's backup |
+
+**Step ids.** C0 to C6 here are the cutover's steps. §11.5's hardware session has
+its own C0 to C14 (there C0 is PTH1, C4 is H15, H23 and H24, C13 is the dress
+rehearsal), and other documents cite both lists. A reference to either says which:
+"cutover C4" is this table's, "session C4" is §11.5's, and where a sentence gives
+only a section ("§9.2 C4", "§11.5's C13") the section names the list.
 
 ### 9.3 The way back after a release
 
@@ -1840,14 +2934,18 @@ device loses its bindings and programming (`EC` L8).
 ## 10. Composer surface
 
 Times are the controller's local `hh:mm`. Texts are `texts.lua`'s; specs
-compare them exactly. Addresses and MACs below are placeholders.
+compare them exactly. Addresses and MACs below are placeholders. **Amended
+2026-12-03 (V66):** §10.6 holds the texts the amendments add or change; where a
+row there names a row here it replaces it. The new texts live in
+`texts_timing.lua`, `texts_address.lua` and `texts_audio.lua`; every placeholder
+has a field in `FIELDS` and the texts spec walks every template to prove it.
 
 ### 10.1 Status (one line; the first that applies)
 
 | When | Text |
 | --- | --- |
 | OS older than 3.3.0 | `Needs controller OS 3.3.0 or later` (also in Driver Version) |
-| no address | `No address: identify the projector under Connections ▸ Network` |
+| no address | `No address: identify the projector under Connections ▸ Network` (**replaced 2026-12-03 by the rows of §10.6**, which separate armed, stopped and the switch Off) |
 | identity held | `10.0.2.160 answers as another device: no command is sent (reads continue)` |
 | another AWOL line | `Another AWOL projector line answers at 10.0.2.160: this driver controls the LTV series` |
 | UNKNOWN | `Reading the projector at 10.0.2.160…` |
@@ -1922,14 +3020,14 @@ known phrase ends "(no detail)".
 | PJLink held | `The projector's PJLink port is held by another system (AWOL's driver, Home Assistant or a scanner?); commands use its second port meanwhile` | PJLink answers twice |
 | hung | `The projector's software is not responding; AWOL's manual says to unplug it for a minute` | an answer |
 | another device | `Another device answers at 10.0.2.160 (MAC …:53:02, not …:53:01): if the projector was replaced, Use This Projector; else correct the address` | a click, or the right device answers |
-| moved | `The projector now answers at 10.0.2.161: type that address in Connections ▸ Network (and reserve it in the router)` | the address changes |
+| moved | `The projector now answers at 10.0.2.161: type that address in Connections ▸ Network (and reserve it in the router)` | the address changes. **Rewritten 2026-12-03 (§10.6):** it now means announced, not verified, held back. |
 | settings reset | `The projector's settings look reset (firmware V1.00.1A.20250506 → <new>): switch PJLink on, set its PJLink remote IP to 10.0.2.10, check Wake-on-LAN, Default Source and CEC` | PJLink answers and a datagram arrives, or a click on Test Connection |
 | wake failed | `Wake-on-LAN got no answer: check Settings ▸ Network ▸ WOL, the projector's power and its cable` | a wake succeeds |
 | no MAC | `Switch the projector on once with its remote so the driver learns its MAC, or type its wired MAC in MAC Address Override` | a MAC |
 | other segment | `The projector is on another network segment: Wake-on-LAN cannot reach it unless the router relays it` | ARP has an entry |
 | Wi-Fi | `The projector seems to be on Wi-Fi: Wake-on-LAN is not confirmed there; use its wired network` | ARP shows the wired MAC |
 | notifications | `Instant updates off: set the projector's PJLink remote IP to 10.0.2.10` | a datagram arrives |
-| UDP port taken | `Instant updates off: another driver holds UDP 4352 on this controller` | the bind succeeds |
+| UDP port taken | `Instant updates off: another driver holds UDP 4352 on this controller` | the bind succeeds. **Changed 2026-12-03 (§10.6).** |
 | controller moved | `This controller is now 10.0.2.10: set the projector's PJLink remote IP to it` | a datagram arrives |
 | an item this driver does not describe | `Something needs attention that this driver does not describe: see the Lua log` | its cause clears |
 
@@ -1942,7 +3040,7 @@ known phrase ends "(no detail)".
 | Picture | `Shown (set 21:02)` · `Shown` · `Blanked by Control4 at 21:02` · `Stored by the projector as blanked; not set by this driver` · `Not read` |
 | Control Ports | `PJLink: answering · 4660: answering · UDP 4352: listening (last 21:02)` · PJLink or 4660 `not tried yet`, `busy (another system, 28 s)` (PJLink), `switched off`, `password needed`, `password refused`, `answers, but not as PJLink`, `refused`, `not answering`, `not responding` (4660) · UDP 4352 `held by another driver`, `switched off (polling only)`, `not listening`, `off` |
 | Projector | `LTV-3500Pro, firmware V1.00.1A.20250506, name AWOL` · `Not read yet` |
-| Projector Address | `10.0.2.160` |
+| Projector Address | `10.0.2.160` (**amended 2026-12-03, §10.6:** the flags of AF28 follow the address) |
 | MAC Address | `00:00:5e:00:53:01 (learned 2026-12-03 from the controller's ARP table)` · `… (learned 2026-12-03 from the projector's own report)` · `… (accepted 2026-12-03 with Use This Projector)` · `… (typed in MAC Address Override)` · `… (from the saved project)` · `Not known yet` · on a mismatch: `stored …:53:01 · ARP …:53:02 · projector reports …:53:02` (`none`, `nothing` when absent) |
 | Found Projectors | `10.0.2.160 00:00:5e:00:53:01 (this projector) · 10.0.2.162 00:00:5e:00:53:02` · `No answers in 5 s` |
 | Inputs | `HDMI 1: AV Receiver · HDMI 2: nothing bound · HDMI 3: nothing bound · AV In: nothing bound` |
@@ -1958,25 +3056,132 @@ turned itself off after 8 hours`.
 **The Documentation tab** (`src/awol_projector/www/documentation.html`,
 rendered with `CHANGELOG.md` at the bottom by `tools/build.sh`):
 
-1. What the driver does, and what it does not (volume, picture presets,
-   apps); an independent driver, not AWOL's; it speaks the PJLink protocol.
+1. What the driver does, and what it does not (picture presets, apps; volume
+   and mute only if the audio frame ships); an independent driver, not AWOL's; it
+   speaks the PJLink protocol.
 2. Setting up the projector: wired Ethernet; Settings ▸ Network ▸ WOL on;
    Settings ▸ General ▸ PJLink on, its remote IP set to the controller, no
-   password unless wanted; Default Source set to the input the room uses;
+   password unless wanted; **Default Source set to the input the room uses**, so
+   the projector comes up on it and the driver usually has no input to send;
    CEC off; sleep and auto-off timers off (Control4 owns power); a DHCP
-   reservation.
-3. Adding it in Composer: the Network page, Test Connection, learning the
-   MAC, Find Projector.
+   reservation, recommended and no longer required (the driver finds and follows
+   the projector).
+3. Adding it in Composer: the Network page, Test Connection, learning the MAC;
+   the driver looks for the projector by itself when it is the project's only
+   device, and typing the address is the other way (the faster one beside an
+   armed stock device or with several devices); Find Projector, Use This Address
+   and the switch Find And Follow Address; clearing the address stops the
+   search.
 4. Wiring examples: behind a receiver (the house), sources on the projector
-   with a soundbar on its outputs.
+   with a soundbar on its outputs (**only if audio ships:** the step "set the
+   room's Audio End Point back to the soundbar if Composer chose the projector").
 5. Replacing AWOL's driver (§9.4).
 6. What "landed" means, Last Action and Attention.
-7. Properties, actions, events, variables, conditionals, commands; a note
-   that a Loop on Power State can run for minutes.
+7. Properties (the two delays among them), actions, events, variables,
+   conditionals, commands; a **Sequencing** paragraph (what the two delays hold
+   and do not hold; Powered On and Input Changed as hooks; how to read
+   Power-On Timing; `PENDING PTK1, PTK2` until the checks have run); a note that a
+   Loop on Power State can run for minutes.
 8. Troubleshooting: each Attention item and what to do.
-9. Limits: power state from reachability only; laser blank shown as set;
-   keys accepted, not confirmed; one projector per UDP listener.
+9. Limits: power state from reachability only; laser blank shown as set; keys
+   accepted, not confirmed; one UDP listener per controller, shared between the
+   devices of this driver; discovery on the controller's own /24 only; a
+   projector is found only while it is on with PJLink switched on; automatic
+   finding and following only on controller software that has been checked; a
+   house with more than one projector (power on every one, or type the
+   address); why an `ON` right after a Director start does not wake the
+   projector, in plain words; "Off" means not answering.
 10. The changelog.
+
+**Amended 2026-12-03 (V66):** `documentation.html` is rewritten **once** for all
+four contracts: the five places that went stale (a fixed address, the "moved"
+Attention row, "the address is not followed", the `ON` at the first answer pending
+Q1, the icon pending Q11), the two properties, the Sequencing paragraph, the
+Default Source step, the address sections and the limits above. One sentence may
+name the film prop the icon resembles (V58); no image, file name or
+driver string does.
+
+### 10.6 Texts added or changed on 2026-12-03
+
+Sources: power-timing §6 and §10.5, address-follow §12.5, av-compliance §5.4 and
+§5.5. Each row replaces or extends the row of §10.1 to §10.4 it names. Every
+`{placeholder}` has a field in `FIELDS` (`was`, `why`, `n`, `time`, `typed` are
+new) and a placeholder without a field renders `?` instead of raising.
+
+**Status** (§10.1; the first row that applies; these replace the single `no
+address` row and add the others):
+
+| When | Text |
+| --- | --- |
+| no address, armed, nothing found yet | `No address yet: looking for the projector on the network` |
+| armed, the last search found none | `No address yet: no projector answered at 21:02 (it answers only while on, with PJLink switched on); searching again at 21:17` |
+| armed, a candidate could not be checked | `No address yet: a projector answered at 10.0.2.160 but could not be checked (PJLink busy); trying again at 21:05` |
+| armed, a candidate checked too often | `No address yet: a projector at 10.0.2.160 was checked too often this hour; next try at 22:05` |
+| armed, a candidate asks for a password | `No address yet: a projector at 10.0.2.162 asks for a PJLink password and was not checked: type the address of this device's projector` |
+| armed, several eligible | `No address: 2 projectors answered; type the address of this one (see Found Projectors)` |
+| armed, the only one found is claimed | `No address: the only projector found is controlled by device 1204 (Example Room)` |
+| armed, one eligible, not adopted by itself | `No address: a projector answered at 10.0.2.160 (LTV-3500Pro) but this driver does not pick it by itself ({why}); click Use This Address, or type the address`; `{why}` is `other devices of this driver exist`, `automatic address finding is off on this controller software (4.0.1) until it has been checked here`, or `another projector asked for a password` |
+| armed, the one found is not eligible | `No address: a projector answered at 10.0.2.162 but is not an LTV-3500 Pro (LTV-2500); type its address to use it` · `…is outside this controller's network; type its address under Connections ▸ Network` |
+| armed, nothing can be heard | `No address: type the projector's address under Connections ▸ Network (searching needs UDP 4352, which another driver holds)` |
+| stopped, or the switch Off, no address | `No address: identify the projector under Connections ▸ Network` |
+| a follow under way | `Moving to 10.0.2.161: checking that it is the same projector` |
+| not answering, address changed and pending | `Not answering as a projector at 10.0.2.160 since 14:02 (the address was changed at 21:02; not moved automatically)` |
+| BOOTING, a hold pending | `Projector starting (12 s); Control4 told it is on at 21:02:18` |
+| ON, a hold pending | `On, Android home or app; Control4 told it is on at 21:02:18` |
+
+**Last Action** (§10.2). The first five rows are **address records** (`cmd =
+"address"`, written by `surface:address_outcome`; not command outcomes, outside AC1
+and AC10, no event). The Use This Address row is an **action's** record (`cmd =
+"action"`, counted like every action):
+
+| Record | Text |
+| --- | --- |
+| adopted | `21:02 Found the projector at 10.0.2.160 (MAC …:53:01; it was the only one that answered) and set the address` |
+| followed | `21:02 Followed the projector from 10.0.2.160 to 10.0.2.161 (MAC …:53:01)` |
+| undone | `21:02 Not followed to 10.0.2.161: the controller's ARP table does not show the projector there; the address is 10.0.2.160 again` |
+| dealer's edit | `21:02 Address changed to 10.0.2.162 (not moved automatically until the projector answers there)` |
+| adopted MAC forgotten | `21:02 Address changed to 10.0.2.161: the projector found earlier (MAC …:53:01) had not been used yet, so it was forgotten` |
+| Use This Address (an action) | `21:02 Use This Address: now 10.0.2.161 (was 10.0.2.160)` · `21:02 Use This Address: not done (nothing to use: run Find Projector)` · `…(the projector found is another unit: type its address and use Use This Projector)` · `…(device 1204 uses that address)` · `…(that answer is older than 10 min: run Find Projector again)` · `…(the address could not be written on this controller)` |
+
+Power-on records:
+
+| Record | Text |
+| --- | --- |
+| on, landed, after a delay | `21:02 On: landed in 48 s (HDMI 2 confirmed; Control4 told after the 20 s Power On Delay)` |
+| on, input reverted | `21:02 On: the projector is on, HDMI 2 did not stay: it switched to Android home or app (not switched back; its Default Source, or someone's remote?)` |
+| on, input failed | as §10.2; the count reads the sets made (up to 12) |
+
+Audio records (only with `AUDIO_FRAME` true; the wording is `texts_audio.lua`'s,
+the content is the review's):
+
+| Record | Text |
+| --- | --- |
+| volume run | `21:07 Volume: 7 steps up accepted` · `21:07 Volume: 1 step down accepted` (a ramp the same, with its count) |
+| mute, discrete | `21:02 Mute on: accepted (the projector stored it; the sound is not read)` · `21:02 Mute off: accepted (the projector stored it; the sound is not read)` |
+| mute, toggle | `21:02 Mute toggle: accepted, not confirmed` |
+| level, tone | `21:09 Not supported: the projector sets volume in steps only` |
+| Toggle of the laser from an unknown state | `21:07 Picture blank Toggle: not sent (the laser state is not known: choose Blank On or Off)` |
+
+**Attention** (§10.3; `moved` is rewritten, six items are new or changed):
+
+| Item | Text | Clears when |
+| --- | --- | --- |
+| `moved` | `The projector announced itself at {address}, not at {was}: {why}. Click Use This Address, or type it in Connections ▸ Network (and reserve it in the router)`; `{why}` is `Find And Follow Address is Off`, `automatic following is off on this controller software`, `the address was changed to {typed} at {time}`, `it is outside this network's /24` or `it has moved {n} times in an hour` | the address changes, or the projector answers at the bound address again |
+| `several_found` | `{n} projectors answered the search: type the address of this device's under Connections ▸ Network, or its wired MAC in MAC Address Override` | an address is set, or one answer remains |
+| `flapping` | `The projector moved {n} times in an hour: not following until {time}. Reserve an address for it in the router, or click Use This Address` | the guard clears, or a click |
+| `follow_failed` | `{address} answered as a projector but the controller's ARP table does not show it there (MAC {seen}): not followed` | `REJECT_MS` passes, or the address changes |
+| `other_unit` | `Another LTV answers at {address} (MAC {seen}, not {stored}): if it replaces this projector, type its address and click Use This Projector` | it stops answering, or the MAC in use changes |
+| `wifi_offer` | `A projector answers at {address} from a different network interface (MAC {seen}); Wake-on-LAN is not confirmed there. If it is this projector, click Use This Address` | it stops answering, or the address changes |
+| `udp_taken` (changed) | `Instant updates and automatic address finding are off: another driver holds UDP 4352 on this controller` | the bind succeeds, or the device is receiving through the hub |
+
+**The other rows** (§10.4):
+
+| Row | Text |
+| --- | --- |
+| Projector Address | `10.0.2.160` · `10.0.2.160 (not moved automatically)` (a pending address) · `none` (armed) · `none (stopped)` |
+| Found Projectors | `10.0.2.160 00:00:5e:00:53:01 (this projector) · 10.0.2.162 00:00:5e:00:53:02 (LTV-3500Pro, not used) · 10.0.2.161 … (used by device 1204) · 10.0.2.170 … (not an AWOL LTV)`; the classes are this projector, used by device N, LTV-3500Pro not used, another unit, another LTV model, not an AWOL LTV, outside this network, PJLink busy, password set, not answering on TCP; `No answers in 5 s` as v1 |
+| Control Ports (the UDP part) | `UDP 4352: listening (hub for 2 devices; last 21:02)` · `UDP 4352: via device 1204 (last 21:02)` · `UDP 4352: held by another driver` |
+| Power-On Timing | `No power-on seen since the driver started` (the none text, written at every late init) · `21:02 from Wake-on-LAN: port answers 8 s · PJLink 9 s · ready 13 s · HDMI 2 landed 16 s · Control4 told 18 s · TV app 19 s` (only the stages reached; a stage that did not come says so: `TV app not seen`, `HDMI 2 not confirmed`, `HDMI 2 landed 16 s, then Android home or app (not switched back)`) · a boot the driver did not start: `19:02 from the first answer (turned on outside Control4): PJLink 1 s · ready 6 s · Control4 told 1 s`, with no input stage; rewritten as each stage is reached |
 
 ---
 
@@ -2018,6 +3223,21 @@ assumption until K14 records the controller's. The end-to-end specs' `holder`
 set-ups use holds of three poll intervals back to back and assert PJLink's
 resting state before the command under test.
 
+**Amended 2026-12-03 (V63; address-follow §12.7, power-timing §10.8,
+av-compliance §5.5).** `tests/helpers/fake_c4.lua` goes **first** in its
+writer's order, because the address specs cannot run without it; address-side
+agents write against the API below and report which cases they could not run
+until it lands.
+
+| Fake | Addition |
+| --- | --- |
+| Lua runtime (`fake_c4.lua`) | switches on the binding behaviour: `c4.binding_write` = `sticks`, `memory_only` (reverts at `fake.restart`), `ignored` or `late(ms)`; `c4.binding_write_callback` (own writes raise `OnNetworkBindingChanged` never, once, late or false-then-true); `c4.binding_edit_callback` (a dealer's edit: none, one, false-then-true); `c4.binding_write_unaddressed`; `c4.binding_clear_empty`; `c4.composer_revert` (a stale copy puts the old value back after a delay). **ARP by address, not by binding**: `fake.arp(address, mac)`, an entry created by a connect to that address and expiring, `GetDeviceMAC(binding)` answering the binding's current address (nil without an entry), with `c4.arp_mode` = `tracks`, `lags(ms)`, **`stale`** or `device_keyed`. **A controller-wide UDP-server table** that works with no transport attached, with a `reuse` switch for K9a. **`fake.run(ms)`** advancing time and pumping `SendToDevice` together; an asynchronous-delivery mode (`fake.delay(ms)`) for `SendToDevice` and `OnNetworkBindingChanged`; a message-loss mode; a mode that drops empty parameters as Director does. `GetDevices` and `GetDevicesByC4iName` with the protocol-keyed `proxies` shape for own and sibling devices, a nil/empty/failed switch, and `c4.os_version` for `GetVersionInfo` |
+| Lua fake projector (`fake_projector.lua`) | the `address` event sends the network-up notifications from the **new** address (`%2LKUP`, and `%2POWR=1` only the first time) after `down_s`, with switches `udp.lkup_on_address_change` (default true, ASSUMED until AFH1) and `udp.srch_filtered`; a **network of several projectors** keyed by host with one transport (`fake_projector.network({ pj1, pj2 })`); a **dual-homed** projector (one MAC, two hosts, a per-host ARP MAC); profile `other_brand` (a standard Class 2 projector: `CLSS ?` = `2`, an `ACKN` after a seeded random 0 to 10 s, `udp.srch_delay_ms` a range) and an `imitator`; `pj:inject_datagram(from_host, data)` for forged `LKUP` and `ACKN`; hosts not routed stay silent. Power timing: `input.boot_stale_source` (default off, ASSUMED; PTH2 decides); a late TV app is a `timing.<kind>.picture_s` override and lost sets are `input.from_android` = `ignored` (both exist). Audio: `mute.shared`, `avmt10.unmutes`, `volume.reachable_while_muted`, `k01.ack_volume`, each a profile switch whose default a hardware check sets |
+| Python fake (`tools/fakepj/`) | the same switches, events and profiles with exactly the same names; `POST /event address` takes `{ host, down_s, notify }`; a second projector in one session; dual-homed; `other_brand`; the search filter; forged datagrams through the control interface; AFC1 in `conformance.py` (a broadcast `%2SRCH`, 12 s of replies) |
+| Shared scenarios (`tests/fixtures/projector_scenarios.json`) | `address-change-lkup`, `address-change-silent-old`, `search-two-units`, `search-filtered`, `other-brand-search`, `forged-lkup`, `dual-homed`, `flapping`, `stale-arp`; a boot with a late `picture_s` and sets lost, then landed; `default_source` = home (ERR3 for good, settle); `default_source` = another input; `boot_stale_source` with evidence on (the loop recovers); a `foreground` event within 3 s of a landing (the hold read sees it); a hold read agreeing; the audio scenarios (a mute and a blank interleaved, the key and `AVMT` as one state or two). The Lua and Python twins must agree on each; after both finish the coordinator reruns the scenario specs and sends one fix brief |
+
+`fake-projector-design.md` is amended with them and retires G9.
+
 ### 11.2 The fake projector
 
 Specs use `tests/helpers/fake_projector.lua` (`FP` §7.5) attached to the fake
@@ -2032,6 +3252,8 @@ connection model; `other_model` and `other_line` for `EP` A4. Faults (`FP`
 `tests/e2e/projector_e2e.lua` runs the driver's own flows against the Python
 fake through `tests/helpers/real_net.lua` (`FP` §7.6). No other fake is
 written.
+
+**Amended 2026-12-03 (V63):** the profiles and switches of §11.1's table are added to the profile list above (`other_brand`, `imitator`, dual-homed and multi-projector networks; `input.boot_stale_source`, `udp.lkup_on_address_change`, `udp.srch_filtered`, `mute.shared`, `avmt10.unmutes`, `volume.reachable_while_muted`, `k01.ack_volume`), in both twins; an unknown behaviour is a switch with a default that a hardware check sets, never a hard-coded guess.
 
 ### 11.3 Specs, per module
 
@@ -2058,6 +3280,25 @@ written.
 | `lifecycle_spec.lua` | add, update in the middle of a wake, Director start, controller boot, delete, address change, address cleared, restore with an empty store (`EC` L1–L18) |
 | `tests/e2e/projector_e2e.lua` | a wake, an input, a key, a blank, an off and a `holder` round against the Python fake over real TCP |
 
+**Specs added or amended 2026-12-03** (V37, V63; power-timing §10.7,
+address-follow §12.6, av-compliance §5.5):
+
+| Spec | Cases that matter |
+| --- | --- |
+| `readiness_spec.lua` (new) | `decide` for every branch and boundary: evidence at the second `31` to `34`, a reset by `ERR3` or `0`, the settle from the first contact, 4660's rule with PJLink busy, resting, off and password, `BOOT_WINDOW_MS`, `TVAPP_EVIDENCE` false (default); the recorder's first-mark-wins, reset and clear |
+| `delays_spec.lua` (new) | `''`, `'abc'`, negative, `'7.9'`, `'7,9'`, `nil`, over-range, exactly the maximum; both functions |
+| `power_spec.lua` | the changed rows of §6.1, and the two UNREACHABLE rows (`ON` wakes as from OFF, which a spec already has; `OFF` fails `not_answering` with nothing sent, which is new); the hold: delay 0, shorter and longer than ready, silence, a Control4 `OFF` at receipt, a second `ON`, a `SET_INPUT` (PT12), an update and a Director start during it, an address follow in BOOTING (kept) and a clear (cancelled), the contact-age rule with PJLink usable, busy, off and password-protected (a new 4660 connection, never the kept-link probe), a 4660-only boot; no hold for a found projector, an outside boot, a late adoption or `told` already `ON`; Power State, `IS_ON` and Powered On identical to delay 0 at each step and under a refresh; Powered Off after a cancelled hold; the landed record waiting for the release while accepted and failed do not; the intent deadline from the delays read at receipt; a stale `tv_run` and recorder (boot, off, boot); `default_source` = home and a late TV app; `hint("address", "follow")` keeps WAKING, BOOTING, ON and SHUTTING_DOWN and sends none of events 1 to 4, a dealer edit still resets to UNKNOWN; `outage` only without a Control4 `OFF`; `silence_confirmed` and Off's failed fresh read waiting on `when_settled`; a late result from the old address dropped |
+| `inputs_spec.lua` | the two profiles; the fresh read first; the wait on the verify path and the set path; the recheck; the gap; the window governing; the tries cap; the hold read as observation (`reverted`, nothing sent); `lost` during boot then landed; failed after the window; accepted when PJLink cannot be read; the timers cancelled by `cancel`, `stop` and a newer `want`, and a `want` replacement inheriting the profile |
+| `proxy_spec.lua`, `surface_spec.lua` | `ON` held and released; `INPUT_CHANGED` held, sent after `ON`, dropped on cancel and on leaving BOOTING and ON; `takes_input`; `SET_INPUT` key spellings and none; `CONNECT_OUTPUT` logged only; `Surface:power` unchanged with observed ON and the proxy still held; the timing row written as stages arrive; address records outside the tally and the history; volume and mute routing under `AUDIO_FRAME` both ways |
+| `address_spec.lua`, `follower_spec.lua`, `finder_spec.lua`, `hub_spec.lua` (new) | address-follow §12.6: every row of §5.2 and §5.3 against the fake runtime's K3 switches, an edit that raises no callback, every driver write updating `known`, pending set, persisted, mirrored and read back from the row, the gates G1 to G11 each failing alone, the caps and `flapping`, undo of a follow and an adoption, the restart during an adoption, the confirmation with ARP modes `tracks`, `lags`, `stale`, `nil` and `device_keyed`, the ladder, every class, the decision, forged and flooded datagrams, election, forwarding, two hubs, a sibling enumeration that is nil, empty or lacks this device |
+| `identity_spec.lua`, `listener_spec.lua`, `transport_spec.lua`, `queue_spec.lua` | `adopt` tentative and strict, `settle_adopted`, `drop_adopted`, `check` parked while settling, `locate` gone; candidates for an armed device, `forwarded`, a subscriber (`receiving` true, `bound` false), `search(owner)` refusing `gap` and `hour`; `pjlink_at` (no digest, no health change, one at a time per host, `auth_required` for `PJLINK 1`), the digest gate, `result.host`, the separate counter of ARA4; `quiet`, a state-changing job parked while settling and released, never refused |
+| `volume_spec.lua`, `avmt_spec.lua` (new), `picture_spec.lua`, `pjlink_spec.lua`, `k01_spec.lua` | ARA1 to ARA4; a mute inside a blank's set-to-read-back window and a blank inside a mute's; last known blank across a 2x code, `blank_unknown`, the conditional unblank; `AVMT 21` and `20` byte for byte, `31`, `30` and `SVOL` refused; `vol_up`, `vol_down`, `mute_key` and their shapes, the `P` stubs refused |
+| `texts_spec.lua`, `actions_spec.lua`, `store_spec.lua` | every text of §10.6 exactly, every placeholder with a field, an unknown placeholder rendering `?`; `Use This Address` in every outcome; `awol.address` shapes |
+| `rows_spec.lua` (new) | the address Status states, every Attention item with its clear condition and Control Ports' role and hub, against doubles of `address:info()`, `listener:status()` and `hub:role()` (§10.6), with v1's rows unchanged |
+| `ledger_spec.lua`, `awol_projector_driver_spec.lua` | the new rows of §3.2, §3.3, §3.5 and §3.6 with types, ranges and defaults (the type match `^([%u_]+)`); `AUDIO_FRAME` equal to the XML's `has_audio`; the pinned proxy row with the three image attributes; the closures read `Properties` at receipt, empty and non-numeric tables, `first_rows()` resetting the timing row at every late init |
+| `complaint_spec.lua`, `lifecycle_spec.lua`, `tests/e2e/projector_e2e.lua` | AC2 once more with the delay at 15 s; PTA1 to PTA7, AFA1 to AFA6 and ARA1 to ARA4 end to end; CT1 to CT17; the AC1 table and the AC7 helper updated for `MUTE_CHANGED` under `AUDIO_FRAME` true while the refusals still pass under false; a wake with a late TV app and lost sets, a follow and an adoption over real TCP against the Python fake |
+| `tools/tests/test_make_icons.py` (new) | icons-design §8.4: decoded pixels, palette and sprite rules, `driver.xml` naming exactly the shipped files, no film name, reproduction |
+
 ### 11.4 Dev-loop checks
 
 On the house controller, a `--dev` build of the real driver in a scratch
@@ -2068,10 +3309,40 @@ room (never the stock device's room), addressed to the VM's live fake
 the fake's MAC, so the ARP mismatch path (ARP: the VM's MAC; `ACKN`: the
 fake's) is exercised. Runs: a source pick and Room Off on the scratch room;
 `holder` on and off; a factory reset event; a Director restart. The session
-ends with Use Previous Projector (or the override cleared) and the address
-cleared before the release build returns (`FP` §7.2). No packet goes to the
+ends with Use Previous Projector (or the override cleared), the address
+cleared and the scratch device deleted, before the release build returns
+(`FP` §7.2). No packet goes to the
 projector in this check, but the live fake answers searches, so it runs
 with the room free.
+
+**Amended 2026-12-03 (V46, V55; address-follow §13.7); one rule for when it
+runs and what the device is (second pass).** This check runs **after the settling
+pull request**: the hardware session first (the probes measure everything that
+freezes the frame, V64), then the settling PR, then this check with a `--dev`
+build of the settled frame, then the first beta. So the first device of the real
+driver is created under the frame the beta and the house will carry (the proxy,
+the connections, the capabilities, the `<config>` elements and the icon pair): no
+frame ever changes under a device (a proxy or a connection cannot, FUND
+`14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md`; a capability
+asks for the owner's System Manager reboot), and no first install asks for a
+reboot. The device is a **scratch device**: it lives in the scratch room against
+the VM's fake with `MAC Address Override` set to the fake's MAC, **is deleted at
+the end of every sitting** (after the closing steps below) and **never becomes the
+house device**, unlike the Hue project's; the house device is the first beta's,
+added at §9.2 C1. Until the settling PR the coordinator verifies through the
+specs, the fake runtime and `tools/e2e_projector.sh`, not through the dev loop. A
+build whose frame differs from the one a surviving device was created under is
+never installed over it: the device is deleted first. **Dev builds ship
+`ADDRESS_ADOPT`, `ADDRESS_FOLLOW` and `SHARE_UDP` off, so a new device never
+searches on its own**: a fresh device's property table is empty at its first init
+and a search would start within seconds, which no Windows session can beat. The
+check sets `MAC Address Override` to the fake's MAC first, then turns the flags
+on through the Lua command window; then, with the live fake and a second address
+on the VM (an alias): an armed device adopts the fake; the fake's `address` event
+moves it to the alias and the device follows; an address changed by hand is not
+overwritten when the fake moves again; a cleared address stays empty; two devices
+share the port. **The real projector answers a search too**; with the override
+set it is never adopted (DS5), the room is free, and the check ends as above.
 
 ### 11.5 The hardware session of 2026-12-03
 
@@ -2081,59 +3352,101 @@ Checks this contract adds:
 | --- | --- | --- | --- |
 | H21 | 4660 connections: five connect-and-close cycles a second apart, then `FP` C13 (a connection that stays open after an unmatched line); then one connection kept idle 5 minutes and C13's line on it (replaces H6, which needed a query) | V6 | no |
 | H22 | optional: the SDR picture-mode command `k01s\00n` for n = the current mode (read from the menu first), the owner reads the mode; restore | V14 (later release) | yes |
-| H23 | `%1INPT 32`, `33`, `34` in turn, about 5 s each, the owner reads the source name shown; back to the receiver's input | §3.4 | yes |
+| H23 | `%1INPT 32`, `33`, `34` in turn, about 5 s each, the owner reads the source name shown; back to the receiver's input | §3.4 | yes **(32 is HDMI 2 on this unit, seen; 31, 33 and 34 remain.)** |
 | H24 | 4660 `k01sB024`, `%1INPT ?`, then `k01sB014` (or the receiver's input) and `%1INPT ?` | V7 (4660 inputs and their read-back) | yes |
-| H25 | the dress rehearsal: from the VM, the driver's own sequence twice (off by the path H7 chose, Wake-on-LAN burst, readiness, input with read-back), timing each phase | §6.1 constants | yes |
-| K13 | a probe with audio inputs 3000–3003, optical 4000 and an `HDMI`-class 4001, `has_audio` False: can a source's audio reach a receiver bound to 4001 (and to 4000), and does Composer accept the binding | V29 | no (scratch room) |
+| H25 | the dress rehearsal: from the VM, the driver's own sequence in C13's four cycles (off by the path H7 chose, Wake-on-LAN burst, readiness, input with read-back), timing each phase | §6.1 constants | yes |
+| K13 | the probes of **both** audio frames (`awol_probe_tv`/`awol_probe_projector` and `awol_probe_fallback`): can a source's audio reach a receiver or soundbar bound to 4000 and to 4001 (class `HDMI` assumed); does Composer accept the HDMI-class audio inputs 3000–3002 and the room classes with `has_audio` True **and** False | V29, V53 | no (scratch room) |
 | K14 | probe `awol_probe_net` against a listener on the VM: `Write`, `ReadUntil` with a function, `Close` inside `OnRead` (the VM times the FIN), `OnError` codes for a refused port and for a silent address, `Option("nodelay")`, two writes a second apart arriving as two segments | V4, `CLOSE_FROM_TIMER`, `CONNECT_MS` | no |
 | K15 | in the probe: `C4:GetSupportedDigests()` lists MD5; `C4:Hash("MD5", "", {return_encoding = "HEX"})` gives RFC 1321's empty digest | V22 | no |
-| K16 | in the probe: `C4:SendWOL(<fake MAC>, 8096)` reaches the VM's listener with the 102-byte packet; `C4:SendBroadcast("%2SRCH\r", 4352)` reaches the VM | §5.5, §5.6 | no (a broadcast the projector also answers: a read) |
+| K16 | in the probe: `C4:SendWOL(<fake MAC>, 8096)` reaches the VM's listener with the 102-byte packet; `C4:SendBroadcast("%2SRCH\r", 4352)` reaches the VM | §5.5, §5.6 | no (a broadcast the projector also answers: a read) **A hard dependency of every search (V50):** if it fails the ladder and T2 to T5 are off and discovery rests on the passive `%2LKUP`. |
+| PTH1 | `%2IRES ?` read from the VM with the picture on HDMI 2, **at the start of part C** (room free, owner watching the screen): once first (does the call draw a banner or flash anything? if so the step stops), then twice more 30 s apart, each beside `%1INPT ?` (expect `32`). **Its verdict gates every other IRES read of the session:** if the read drew nothing and answered within `REPLY_MS`, `%2IRES ?` joins PTH2's timelines and the no-signal reads of C4 and C13; if it drew anything or failed, no further IRES read is made anywhere | what a read does to the picture; the positive form (V44) | no change expected; the side effect of the read is unmeasured, so the first read is watched |
+| PTH2 | after each wake of C8, C9 and C10, 60 s of `%1INPT ?` every 2 s, `%1AVMT ?` every 10 s and, if PTH1 found the IRES read harmless, `%2IRES ?` every 5 s, nothing else; **the sample**: C13 (one observation cycle, then three earliest-set cycles after 31 s, 5 min and a random gap between the two in standby, sets at least 5 s apart, a hold read for 15 s) and C10b (one earliest-set cycle on the cold path); **the owner's marks**: a keypress at `picture visible` and one at `laser lit`, stamped by `hwcheck` on the same clock as the reads; the decision rule is V41's, fixed before the session, and the cutover's `Power-On Timing` rows add samples (§9.2 C4) | `BOOT_SETTLE_MS`, `TVAPP_EVIDENCE`, `TVAPP_CONFIRMS` by V41's rule; `INPUT_AFTER_READY_MS`, `INPUT_TRIES_ON`, `INPUT_WINDOW_ON_MS`, `INPUT_RETRY_GAP_MS`, `INPUT_HOLD_MS` by the rules of power-timing §7.4 over the same four boots (the rule for these constants, V41 winning where they differ); the maximum of `Input Switch Delay (s)` (§6.4); whether a landing is ever reverted (V43) | yes |
+| PTH3 | **required, promoted from optional, step C13b:** the receiver's output away for a minute and back (WS or the owner switches it), `%2IRES ?` and `%1INPT ?` every 10 s, recovery reads every 2 s, one re-select only after 30 s without the input, the owner's mark at `picture visible` | the no-signal form and PT10; the answer to "is a picture actually up" when the receiver's output is the trouble; the gate of power-timing §4.6 for any later signal look, which cannot open without it. **It stays required whatever he answers to Q14** (V44 promoted it for more than his reading of "an HDMI switch": it is the only no-signal-form evidence and the gate for any later IRES look) | yes |
+| PTK1 | Composer, an extension of K4 and after it: in a scratch room with the probe as the Video End Point and at least two other devices on the path logging timestamps, the probe answers a Director-sent `ON` after N s (its property `ON Answer Delay (s)`; N = 0, 15, 45 and 90); then a Room Off at N/2: does the probe, and do the others, receive an `OFF`? Record Navigator Watch, the Devices row, room variables 1000 and 1010, a throwaway programming line, and whether any other device or the room's state or variables move with N | whether `Power On Delay (s)` ships and which of the three outcomes of V39's table applies; the maximum of 120 (§6.4); PE5; the manual's Sequencing wording | no (scratch room) |
+| PTK2 | Composer, `awol_probe_powerdelay`: `<power_delay>` and `<power_command_delay>` N = 10 in `<config>`: does Composer show a setting, does Director space `SET_INPUT` or later commands after `ON` by N s, does adding the elements to an installed probe ask for a restart | whether `Input Switch Delay (s)` stays, is replaced by the native element or is documented as an addition; **before the first install** (V39) | no (scratch room) |
+| AFK1 | Composer, two devices of `awol_probe_tv`: `SendToDevice` between two devices of one file (a: arrival, b: the reply, c: a send during late init and the receive side's deferral, d: a send from `OnDriverDestroyed`, e: twenty sends in a second; undeclared command names), sent to every id K8 returns | `SHARE_UDP`, `WHO_WAIT_MS`, `SETTLE_MAX_MS` (V49) | no |
+| K3 (strengthened) | a to g and r, on `awol_probe_net` **and** on the proxy-shaped `awol_probe_tv`: a what an edit sends and whether it always sends; b a write on an addressed binding and whether `GetDeviceMAC` tracks it at `ARP_LAG_MS` (and is nil for an address with no host); c survival of an update; d an unaddressed binding, clearing and the write-clear-write cycle; e Composer's stale copy (the long saves ride with K3r); f a dynamic binding for ARP-before-write (parked); g the cost of omitting `NetConnect`; r a Director restart or boot (parked with K10) | `ADDRESS_ADOPT`, `ADDRESS_FOLLOW`, `MEASURED_OS` (both shapes agree), `WRITE_SURVIVES`, `REVERT_MS`, `ARP_LAG_MS`, AF-D1 (V46, V48) | no |
+| K8 and K9 (strengthened) | K8: list this driver's devices by both file-name spellings and `GetDriverFileName`, `GetDevices` and `GetDevicesByC4iName` whole, `GetBindingsByDevice` and `GetNetworkBindingsByDevice` for each id; K9a a second bind on a taken port, K9b `DestroyServer` freeing a UDP port, K9c a datagram arriving whole | AF3's routes, `SHARE_UDP`, `HUB_RETRY_MS` | no |
+| AFH1 | hardware, optional, the owner at the projector's network menu, room free: a static address and back to DHCP with a 10 s cable pull (shared with H11); the VM records `%2LKUP` from the new address and `%2POWR=1`; plus a wake with a changed address and a search 30 s and 100 s in | FW1, FW2, FW23, FW30, `FOLLOW_WAKE_SEARCH_MS`, the fake's `udp.lkup_on_address_change` | yes (the projector's address and back) |
+| AFC1 | conformance, read-only, `tools/fakepj/conformance.py`, after C12: one broadcast `%2SRCH` on the real segment, 12 s of every `%2ACKN` with ports, delay and MAC case | the broadcast path and how many other devices answer (not the controller's `SendBroadcast`, that is K16) | no (a read every PJLink device on the segment answers) |
+| H30 | hardware, volume: the owner first reads the on-screen volume and the projector's CEC setting (stop and ask if system audio is on); `k01sP201` or `P200` once expecting `k01y`, the owner reads the screen, the opposite step; then five and five at `VOL_REPEAT_MS` timing each acknowledgement; the owner listens on the output in use; restore by steps until the owner's readout matches what he first read; **then, with the owner starting a sound on the projector's own home screen or an app, he says whether it plays from the receiver (the eARC return of 4001, V53) or from the projector's speakers, with CEC off on the projector and on the receiver for this step (his rule is that nothing relies on CEC; whether it is already off is Q16 (a)), and the answer is recorded either way (a return that works only with CEC on is not enabled by the session; it goes to the issue)** | `VOL_REPEAT_MS`, `throttled_vol_ms_rate`, ARA4's counter, A12, A26, A28, A29; V53's return path (with K20) | yes (volume) |
+| H31 | hardware, mute: `%1AVMT ?`; `21` then `?` (expect `21`), the owner confirms the sound is muted and the picture unchanged; 4660 `k01sU009` once (one mute or two?); `20` then `?`; with the laser blanked by `11` first, does `21` leave it blanked and does `10` also unmute; once, the owner mutes with the remote and `AVMT ?` is read; every frame's acknowledgement; **always ends with explicit `AVMT 20` and `AVMT 10`** | the picture rule, Q19, the mute-key counter, G4, H16 | yes (the sound, the laser once) |
+| K19 | Composer, the audio probe against `awol_probe_fallback` in four scratch rooms (projector alone, with a receiver (the house), with a soundbar or Speaker Point, with a Control4 amplifier): the default audio and video end points and the dealer clicks to change them; Navigator's commands for a tap, a hold (does a stop ever come, how many commands in 10 s), the slider and mute (names, parameters, timing); `MUTE_CHANGED` after each discrete command and whether the indicator blocks the opposite; whether the tv proxy honours the up/down and toggle flags | the audio gate, `AUDIO_DISCRETE_MUTE`, the ramp bounds, `VOL_BURST_MS` (V51) | no |
+| K17 | Composer, `awol_probe_icons` beside the two K12 probes: the tree icon, the List View tile type, the Items pane, the Navigator picture, an update in place with an inverted palette | whether the pair shows for a tv proxy, whether Navigator uses the `experience_*` files, the `navigator_display_option` reboot (V56) | no |
+| K20 | Composer, part A, and one look: WS reads the Denon driver's model string and connections (which receiver HDMI output is bound to the projector's input); the owner reads the receiver's menu once for the HDMI output set for ARC or eARC, no change; **it also records two things taken from general knowledge, not checked in the SDK or in any Denon document**: whether the receiver's menu or the Denon driver's connection names its HDMI as eARC or as ARC only, and (with H30) whether the sound returns with CEC off on the projector and on the receiver (his rule is that nothing relies on CEC); H30's sound-return step confirms it by ear | V53: whether a Denon AVR-X2600H supports ARC or eARC, which of its outputs is the ARC-capable one, and that the one feeding the projector is that one (all ASSUMED); that ARC needs CEC (ASSUMED: standard ARC is negotiated over CEC, and his rule is that nothing relies on CEC, which does not say it is switched off: Q16 (a)) and that this model has eARC at all (ASSUMED); whether 4001 stays | no (reads) |
+| K4 and K12 (extended) | K4 adds the `SET_INPUT` key spelling, whether `CONNECT_OUTPUT` is sent, whether `PASSTHROUGH` is ever sent to a `tv` device (§4.16), and the order of `ON` and `SET_INPUT` for a display path, including a scratch room whose probe projector is turned off outside Control4 while Director believes it on, then a source pick; K12 adds the room's default video end point for each proxy | A92, V45, A1, A34 | no |
 
-Moot after `08`: H1 and H5 (no 4660 query exists; G6 covers merged frames)
-and G9 (no volume in v1). Not in this session: H14 (Q7), H10, H11, H17,
-H19 (need hands or several devices; optional if time allows), H12 and H13
-(the owner's menu; optional at the end).
+Unchanged and still pending: K1, K2, K14, K15, K5, K6, K7, K11, K10 (parked to
+the owner's next controller reboot), H7 (the off path), H15, H23, G1 (the key
+list). The owner reads the projector's menu once for Default Source (H18). The first update after the first install checks that the new properties read as empty or at their defaults and notes whether "Restart Director?" appears (PE3, ASSUMED not).
+Moot after `08`: H1 and H5 (no 4660 query exists; G6 covers merged frames); `FP`'s
+G9 is retired (the volume path is the 4660 step, H30). Not in this session: H14 (Q7), H10, H11, H17,
+H12 and H13 (the owner's menu; optional at the end); H19 is C13b (PTH3, required).
 
 **Order.** Part A touches only the controller; part B only reads the
 projector; part C switches it, with the room free. Every probe package is a
 throwaway driver with its own file name, in a scratch room, deleted
-afterwards; WS backs the project up first and compares item counts after
-(`EC` §12). The VM's steps run with `tools/hwcheck.py` (§12, agent I),
+afterwards (**amended 2026-12-03, V64:** probes are new drivers, so installing
+them needs no controller reboot; build every variant before installing any;
+K3r, K3e's long saves and K10 ride with the owner's next reboot); WS backs the project up first and compares item counts after
+(`EC` §12). The VM's steps run with `tools/hwcheck.py` (§12, agent I; §12.2, P14),
 which refuses any line outside the step's allow-list, keeps the house rule on
 4352 (open, one line, read, close), and records transcripts with
 placeholders.
 
 | # | Step | The projector visibly does | Time | Restored by |
 | --- | --- | --- | --- | --- |
-| A1 | K7: read the stock device (Connections, Network Tools, properties, scripts) | nothing | 5 min | read-only |
-| A2 | K1, K2, K14, K3, K8, K9, K15, K16 with `awol_probe_net` | nothing | 30 min | probe deleted |
-| A3 | K12, K4, K5, K6, K13 with `awol_probe_tv` and `awol_probe_projector` in scratch rooms; Navigator looked at | nothing | 40 min | probes and scratch rooms deleted |
+| A1 | K7: read the stock device (Connections, Network Tools, properties, scripts); **K20**: WS reads the Denon driver's model string and connections | nothing | 8 min | read-only |
+| A2 | `awol_probe_net`: K1, K2, K14, K3a to K3g, K9a to K9c, K15, K16, AFK1 where it fits | nothing | 40 min (estimate) | probe deleted |
+| A3 | `awol_probe_tv`, `awol_probe_projector`, `awol_probe_fallback`, `awol_probe_icons` and `awol_probe_powerdelay` in scratch rooms: K12, K4, then PTK1 and PTK2 (PTK1 cannot run before K4), K5, K6, K13 on both frames, K17, K19, K8 and AFK1 with two tv devices, K3 also on `awol_probe_tv`'s binding 6001; Navigator looked at | nothing | about 90 min (estimate) | probes and scratch rooms deleted |
 | B1 | H4 first half: ten `%1POWR ?` 30 s apart, greeting times, the stock device armed | nothing | 5 min | read-only |
 | B2 | K11: WS clears the stock device's address, IP and MAC properties; three greetings a minute apart | nothing (the room loses the stock driver until C-end) | 4 min | re-armed at C-end |
-| B3 | `FP` C1–C14 (`tools/fakepj.py conform --target real`), H2, H3 (C12), H20, H21; the owner reads H18's menu items | nothing | 15 min | read-only |
+| B3 | `FP` C1–C14 (`tools/fakepj.py conform --target real`) with **AFC1** after C12, H2, H3 (C12), H20, H21; the owner reads H18's menu items (Default Source, CEC) and, on the receiver, the HDMI output set for ARC or eARC (K20; nothing changed) | nothing | 20 min | read-only |
+| C0 | **PTH1**: `%2IRES ?` with the room free and the owner watching the screen; the first read is announced, and the step stops if it draws anything; **the verdict is recorded first (harmless or not), because it gates every later IRES read** | nothing expected | 2 min | read-only |
 | C1 | `FP` G1: `%2RCNC 7` (settings opens), `%1RCNC 5` (back), `%2RCNC 9` | the settings screen opens and closes | 10 s | the back key |
 | C2 | `FP` G6: `k01sU008` (settings), then `U008` + `U007` in one write (nothing), `U008` split over two writes (nothing), then `k01sU007` | settings opens and closes | 15 s | `k01sU007` |
 | C3 | `FP` G2 and G3: `%2RCNC 8` (home), `%1INPT ?` (`ERR3`), `%1INPT 3x` back; the same input again in both classes | the home screen for a few seconds, then the receiver's picture | 15 s | `INPT` to the input found first |
-| C4 | H15, H23, H24 | the home screen, then each input for about 5 s (no-signal screens), then the receiver's picture | 1 min | `INPT` back |
+| C4 | H15, H23, H24; **if PTH1 found IRES harmless, one `%2IRES ?` beside the `%1INPT ?` on each no-signal screen** | the home screen, then each input for about 5 s (no-signal screens), then the receiver's picture | 1 min | `INPT` back |
 | C5 | `FP` G4: `%1AVMT 11`, `%1AVMT ?`, `%1AVMT 10`, `%1AVMT ?`; a source change while blanked | the picture goes dark for 5 s, twice | 30 s | `%1AVMT 10` |
+| C5a | **H30** (volume), after C5; the owner reads the volume and the CEC setting first; **ends with the sound-return step** (V53) | the on-screen volume moves by steps | 8 min | steps until the owner's readout matches |
+| C5b | **H31** (mute), after H30; always ends with explicit `AVMT 20` and `AVMT 10` | the sound mutes, the picture does not | 3 min | `%1AVMT 20`, `%1AVMT 10` |
 | C6 | `FP` G5 (optional): `k01sA000` once | nothing expected (`08` R1.3) | 10 s | per what it did |
 | C7 | H9: a wake burst while on | nothing | 10 s | — |
-| C8 | H7 (a): the owner's remote power key; 3 minutes of ping, 4352 and 4660 every 5 s; then a wake burst until the ports answer; H7a noted | standby, then the boot | about 6 min | the wake (or the remote) |
-| C9 | H7 (b): 4660 `Power_Off`, as C8; H8 only if C8 or C9 found a dark window | as C8 | about 6 min | as C8 |
-| C10 | H7 (c): `%1POWR 0`, as C8; if no wake in 3 minutes, the owner's remote | a full shutdown, then a cold boot | about 8 min | the wake or the remote |
+| C8 | H7 (a): the owner's remote power key; 3 minutes of ping, 4352 and 4660 every 5 s; then a wake burst until the ports answer; H7a noted; **then PTH2's 60 s timeline** (`INPT ?` every 2 s, `AVMT ?` every 10 s, `IRES ?` every 5 s if PTH1 allowed it; the owner's marks `picture visible` and `laser lit`) | standby, then the boot | about 8 min | the wake (or the remote) |
+| C9 | H7 (b): 4660 `Power_Off`, as C8, with the timeline; H8 only if C8 or C9 found a dark window | as C8 | about 7 min | as C8 |
+| C10 | H7 (c): `%1POWR 0`, as C8, with the timeline; if no wake in 3 minutes, the owner's remote | a full shutdown, then a cold boot | about 9 min | the wake or the remote |
+| C10b | **PTH2's cold earliest-set boot** (S4): `%1POWR 0` as in C10, a wake burst (or the owner's remote if C10 showed no wake from this off), and at the first PJLink answer the earliest set of C13's cycle 2; skipped, with the reason written down, only if C10 showed that no wake from this off exists and the owner's remote is the only way back | a full shutdown, a cold boot, a no-signal screen, the receiver's picture | about 9 min | ends on, the input found first |
 | C11 | H16: `%1AVMT 11`, the off chosen from C8–C10, a wake, then `%1AVMT ?` and a look | dark, standby, boot; lit or not | about 4 min | `%1AVMT 10` |
 | C12 | `FP` G7: the owner points the PJLink remote IP at the VM; a standby and wake and one input change, UDP captured on the VM | standby, boot, an input change | about 5 min | the owner sets the remote IP back to the controller |
-| C13 | H25: the dress rehearsal, twice, random gaps | off, boot, the receiver's picture | about 8 min | ends on |
-| C14 | optional: H13 (PJLink off and on in the menu), H12 (Wake-on-LAN off, a standby and a wake, on again), H22, H19 | as each says | as time allows | as each says |
+| C12b | optional: **AFH1** (the owner at the projector's network menu: a static address and back, the cable out for 10 s, shared with H11) | the network drops for 10 s | about 5 min | DHCP set back, the remote IP checked |
+| C13 | H25 with **PTH2**: the dress rehearsal, **four cycles**: 1 observation (nothing sent), then 2a, 2b and 2c, the earliest switch after **31 s, 5 min and a random gap** in standby (S1 to S3 of V41); the owner's marks in every cycle; if PTH1 allowed it, one `%2IRES ?` on the other input's no-signal screen of each cycle 2 | off, boot, the receiver's picture (cycle 1); off, boot, a no-signal screen of the other input for a few seconds, then the receiver's picture (each cycle 2) | about 30 min | ends on, the input found first |
+| C13b | **PTH3** (promoted from optional): the receiver's output away for a minute and back, with H19's reads as PTH3 says | the picture leaves for a minute and returns | about 4 min | the receiver's output back; `INPT` to the input found first |
+| C14 | optional: H13 (PJLink off and on in the menu), H12 (Wake-on-LAN off, a standby and a wake, on again), H22; H19 is no longer here, it is C13b | as each says | as time allows | as each says |
 | C-end | WS re-arms the stock device (the three values Set back); one greeting from the VM to see the hold return | nothing | 3 min | — |
 
-Findings go to the v1 issue as comments (placeholders only); `FP` §8.5 then
-updates the fixture's defaults; the coordinator sets `config.lua` and the
-pending rows of §2 and §3 in one pull request.
+Findings go to the issues as comments (placeholders only); `FP` §8.5 then
+updates the fixture's defaults; the coordinator sets `config.lua`, the PENDING
+rows of §2 and §3 and the manual's markers in **one** pull request (the settling PR); §11.4's
+dev-loop check on the settled frame follows it, then the first beta (V55).
+
+**Two readings of the owner's "HDMI switch", and what the session measures for
+each** (Q14 (c); §13.4 asks which he meant). *The projector's own input select*:
+PTH2's sample (V41) and the cutover's timing rows measure when a set sticks, and
+the read-back loop already covers the rest. *The receiver's output coming up into
+the projector*: the driver cannot observe it. What the session can measure is the
+projector's side: `%2IRES ?` on the no-signal screens (C4, C13) if PTH1 allows it,
+the owner's time-stamped marks `picture visible` and `laser lit` set against the
+same clock, and PTH3 (C13b) with the receiver's output away and back. The
+`Power-On Timing` row shows when the projector was ready and when its input
+landed, never when a picture arrived from the receiver; if the owner means the
+second reading, the manual says so, and the dealer's tool for it is Control4
+programming on the receiver's side (power-timing §3.2).
 
 ---
 
 ## 12. Work split
+
+### 12.1 Version 1 (2026-12-02; built and merged)
 
 Tonight, ten agents at once, one writer per file; everyone else edits the
 rest of the checkout at the same time; no agent runs `git`. Every brief: Lua
@@ -2171,22 +3484,315 @@ nothing is installed on the house. **After them**: `config.lua`'s values
 (proxy K12, 6001 K1, audio and eARC K13, `Send Key` items G1, transports
 K12 + G1), and the first beta, which waits for all of §3's pending rows.
 
+### 12.2 The amendments of 2026-12-03 (V61, V67)
+
+Seventeen agents in one wave plus one after the integration, one writer per file;
+the coordinator does wave 0 before any agent starts and wave 2 after. The files
+that several contracts edit (`power.lua`, `power_seq.lua`, `power_evidence.lua`,
+`surface.lua`, `texts*.lua`, `store.lua`, the ledger fixture and spec,
+`tools/hwcheck.py`, `tools/probes/awol_probe_tv/`) each have **exactly one
+writer** (V61), and each writer cuts its own seam as step 0. In this section `P<n>`
+always names a work part ("agent P17"); the power cases of
+`edge-cases-projector.md` are "EP P17".
+
+**Rules for every agent.** Lua 5.1, tabs, `.luacheckrc`, busted style, the fake
+runtime and the fake projector; Opus 5.5 at effort xhigh; **no `git`**; **no packet
+to any device on the local network** (the projector and the controller serve the
+house; `hwcheck`, the probes and the fake tools are built and tested against
+loopback only); **no reading of `local/`**; placeholders only (10.0.2.160
+projector, 10.0.2.161 a second unit, 10.0.2.10 controller, 10.0.2.170 receiver,
+192.0.2.7 VM, MAC `00:00:5e:00:53:01`); no passages copied from Snap One's,
+AWOL's or JBMIA's documents (names of APIs, commands and XML elements are
+fine); every DriverWorks API, XML element, proxy command or notification an agent
+names carries the SDK file under `~/c4-tools/reference/` where it read it, and
+where the docs are silent the agent says so and names the Composer check that
+would settle it; every claim about the projector carries its mark (UNIT, FW,
+DOC, SPEC, REPORTED or ASSUMED); other agents edit the checkout at the same time,
+so an agent writes only the files its brief names; Python in `tools/` is standard
+library only, `ruff check` and `ruff format --check` clean. Every brief names the
+Control4 AV sources to read (`docs/c4-av-guidelines.md` and the proxy folders it
+cites). **Done** = its specs pass, `luacheck` is clean and `python3
+tools/lua_limits.py` passes; the coordinator runs `tools/check.sh` and
+`tools/build.sh`.
+
+| Part | Files | Task | Reads first |
+| --- | --- | --- | --- |
+| **P1** readiness (wave 1, pure) | `projector/readiness.lua`, `delays.lua`; `tests/spec/readiness_spec.lua`, `delays_spec.lua` | `readiness.decide(f, cfg)` returning ready and a reason (`evidence`, `settle`, `k01_settle`) or wait and ms; the stage recorder (reset, mark with first-mark-wins, since, list, clear); `delays.report_ms` and `input_ms` (empty, `'abc'`, negative, `'7.9'` floors, `'7,9'`, nil, over-range clamp); exhaustive specs at every boundary | power-timing §4, §5.1, §10.3, §10.7; v1 §6.1, §6.4 |
+| **P2** power (wave 1) | `projector/power.lua`, `power_seq.lua`, `power_evidence.lua`, `power_hold.lua`; `tests/spec/power_spec.lua` | step 0: `note`, `contact_*` and the evidence helpers into `power_evidence.lua`; then the hold (`hold_wanted`, arm, release with `contact_fresh`, cancel; PT1 to PT4, TR1 to TR6, PE1 to PE28), the delays read once at receipt in `new_intent` with the longer span, `set_state` deciding the hold before `tell`, the OFF-after-cancel dedupe on `told`, `TIMERS` gaining `report`, `takes_input()`, the `state()` additions, `readiness.decide` and the stage marks with their reset points (not on a follow), `apply_on` deferring a landed record to the release, `hint('address', 'follow')` (V47), nil-safe calls to the address object's `outage`, `when_settled`, `wake_started`, `wake_ended`, `proven` and `verified`; **`power:probe_now()` is P2's own method** (the address object calls it through its late-bound `power`); `S:note` dropping results whose host is not the bound address or read while unverified, no `identity:locate`; every row of §6.1, the two UNREACHABLE rows included; against spec doubles for P1 and the address objects. **Work order, so that a late address interface slips only the last part: the seam, then the hold, then readiness and the input hooks, then the address hooks; each stage's specs green before the next, and the hand-back says which stage it reached. The coordinator runs P2's specs against the real P1 as soon as P1 lands and against the real P5 when it lands, not only at wave 2.** | power-timing §3 to §5, §8, §10.3, §10.4, §10.7; address-follow AF26, AF27, §7.5, §12.3; v1 §4.8, §6.1; EP and EC |
+| **P3** inputs (wave 1) | `projector/inputs.lua`, `inputs_seq.lua`; `tests/spec/inputs_spec.lua` | the two profiles (V11's and the power-on profile with tries, window, gap, hold, `pre_set_ms`, `fresh_first`): a fresh `INPT ?` first, the pre-set wait, the recheck, the window from the first set, the 5 s gap, the 12-set cap, the observation-only hold read ending `reverted`; the done detail `sets`, `landed_ms`, `held`, `reverted`; a `want()` replacement inherits the profile and its carried dones; job deadlines follow the profile; a second apply keeps the longer profile; `cancel` and `stop` kill every timer; split into `inputs_seq.lua` past 500 lines | power-timing PT6, PT12, §7, §10.3; v1 §4.10 |
+| **P4** transport and queue (wave 1) | `projector/transport.lua`, `health.lua`, `queue.lua`, `queue_route.lua`; `tests/spec/transport_spec.lua`, `queue_spec.lua` | step 0: `health.lua` from `transport.lua` and `queue_route.lua` from `queue.lua`; then `tr:pjlink_at`, the `ctx.verified` digest gate, `result.host`, the separate counter for the new 4660 frames' `no_reply`, `q:quiet()`, parking of state-changing jobs while `ctx.settling()`, `ctx.proven`, generic service of the new routes | address-follow §7.5, §12.3; av-compliance §5.5; v1 §4.6, §4.7, §6.2 |
+| **P5** address (wave 1, dormant behind flags) | `projector/address.lua`, `address_follow.lua`, `finder.lua`; `tests/spec/address_spec.lua`, `follower_spec.lua`, `finder_spec.lua` | the record and the compare-with-known rules, `write_binding` as the only caller of `SetBindingAddress`, gates G1 to G11, caps, the offer, Use This Address, the discovery ladder, the finder windows, classes and decision, the ARP confirmation twice and the undo, the settle primitives, late-bound ctx, runtime-off flags as module state; persists `awol.address` through the store interface of P11; every flag defaults off; cases that need `fake_c4` additions are written against that API and reported if they could not run | address-follow in full; `identity.lua`, `listener.lua` |
+| **P6** identity, listener, hub (wave 1) | `projector/identity.lua`, `identity_clicks.lua`, `listener.lua`, `hub.lua`; `tests/spec/identity_spec.lua`, `listener_spec.lua`, `hub_spec.lua` | commit order: identity and listener first, `hub.lua` last (it may slip a release): `arp_now`, `adopt` (tentative, never vouched), `settle_adopted`, `drop_adopted`, `vouched`, `check` parking while settling, `report` calling `on_candidate`, `locate` removed; the listener's `armed`, `on_candidate`, `forward`, `subscribed`, `retry_ms`, `forwarded`, `search(owner)` as the one enforcement of the 60 s gap and the hourly cap, `rebind`, the status fields; the hub's election, subscribe, forward cap, WHO and IAM, BYE, two hubs resolved by the higher id yielding, messages held until late init; dormant (`SHARE_UDP` false, `receiving` equals `bound`) | address-follow §8, §12.3; v1 §4.13, §4.14 |
+| **P7** audio (wave 1, dormant behind `AUDIO_FRAME`) | `projector/pjlink.lua`, `k01.lua`, `picture.lua`, `volume.lua`, `avmt.lua`; `tests/fixtures/pjlink_lines.lua`; `tests/spec/pjlink_spec.lua`, `k01_spec.lua`, `picture_spec.lua`, `volume_spec.lua`, `avmt_spec.lua` | `pjlink.lua` builds `AVMT 21` and `20` only (V23 amended); `k01.lua` adds `vol_up`, `vol_down` and `mute_key` (kind toggle) to the frame table and shape rule, the `P` stubs with a value stay refused; `volume.lua`: steps, bounded ramps, one record per run, mute with accepted and `stored`, the `MUTE_CHANGED` hook after a discrete read-back equal; `avmt.lua`: one set-then-read sequence at a time; `picture.lua`: last known blank across a 2x code, Toggle refusing `blank_unknown`, the unblank conditional; `keys.lua` untouched | av-compliance §5; ARA1 to ARA4; research `08` |
+| **P8** proxy (wave 1) | `projector/proxy.lua`; `tests/spec/proxy_spec.lua` | the `SET_INPUT` key spelling, `CONNECT_OUTPUT` in `LOG_ONLY`, `INPUT_CHANGED` held until after the `ON` and dropped on `report_cancelled` or on leaving BOOTING and ON (TR4), `Proxy:state` acting on `report_released`, `takes_input()` for `SET_INPUT` (PT12), volume and mute routing to `volume.lua` and `avmt.lua` when `AUDIO_FRAME` else today's refusals, `MUTE_CHANGED` as the only added notification; `PASSTHROUGH` stays as built (inert; the settling PR keeps or removes it after K4, §4.16) | power-timing §10.3, PT12; av-compliance §5.4, §9 findings 5, 6; v1 §4.16 |
+| **P9** actions (wave 1) | `projector/actions.lua`, `actions_address.lua`; `tests/spec/actions_spec.lua` | step 0: `actions_address.lua` takes Find Projector and the `ACKN` code; then `ac:use_this_address` with every outcome and reason of address-follow §12.5, Find Projector classifying each answer and setting the offer through the finder, Use This Projector calling `address:proven()`, consumers of `listener:status().bound` that mean "can hear" reading `receiving` | address-follow AF14, §12.3, §12.5; v1 §4.17 |
+| **P10** texts (wave 1) | `projector/texts.lua`, `texts_records.lua`, `texts_reasons.lua`, `texts_timing.lua`, `texts_address.lua`, `texts_audio.lua`; `tests/spec/texts_spec.lua` | step 0: `texts_records.lua` takes the Last Action builders; then every text of §10.6 exactly; `FIELDS` gains `was`, `why`, `n`, `time`, `typed` and an unknown placeholder renders `?`; the reason keys of §3.14; the `volume` reason stays until the audio frame ships; the spec walks every template to prove it has a field | power-timing §10.5, §6; address-follow §12.5; av-compliance §5.4; v1 §10 |
+| **P11** surface, store and rows (wave 1) | `projector/surface.lua`, `store.lua`, `rows.lua` (after the coordinator's wave-0 pure move); `tests/spec/surface_spec.lua`, `store_spec.lua`, `rows_spec.lua` (new) | `sf:timing(text)`; `surface:address_outcome(record)` with its own ring of `ADDRESS_HISTORY_MAX`, never in the AC10 tally or the 50-record history, firing no event; Found Projectors writes; **`rows.lua`: the address Status states of §10.6, the Attention items (`moved` rewritten, `several_found`, `flapping`, `follow_failed`, `other_unit`, `wifi_offer`, `udp_taken` changed) and Control Ports' UDP part (role and hub), as pure functions of `address:info()`, `listener:status()`, `hub:role()` and the power state, with exactly the texts of §10.6, so that `driver.lua` only calls them (V62)**; `awol.address` as a store key (validated shape, tolerant reads, unknown fields kept); `Surface:power` unchanged for a held `ON` | address-follow §5.1, §12.3; power-timing §10.3; v1 §4.15, §10.1 to §10.4, §10.6 |
+| **P12** fakes, Lua (wave 1, `fake_c4` first) | `tests/helpers/fake_c4.lua`, `fake_projector.lua`; `tests/fixtures/fake_projector.json`, `projector_scenarios.json`; `docs/fake-projector-design.md`; `tests/spec/fake_projector_spec.lua`, `fake_harness_spec.lua`, `projector_scenarios_spec.lua` | the order and switches of §11.1; amend `fake-projector-design.md` (retire G9; and its settling-checks table, which says `pjlink.ires_unavailable` is settled by "H19 (optional, C14)": H19 is now **PTH3, step C13b, required**, V44) | address-follow §12.7; power-timing §10.8; av-compliance §5.5 |
+| **P13** fakes, Python (wave 1) | `tools/fakepj/model.py`, `profiles.py`, `control.py`, `server.py`, `pjlink.py`, `k01.py`, `net.py`, `bridge.py`, `conformance.py`; `tools/fakepj.py`; **`tests/helpers/real_net.lua`, `tests/e2e/bridge_selftest.lua`, `tools/e2e_projector.sh`**; every `tools/tests/test_fakepj_*.py`: `test_fakepj_model.py`, `test_fakepj_conformance.py`, `test_fakepj_scenarios.py`, `test_fakepj_udp.py`, `test_fakepj_k01.py`, **and the eight the first draft of this table left without a writer: `test_fakepj_bridge.py`, `test_fakepj_control.py`, `test_fakepj_profiles.py`, `test_fakepj_pjlink.py`, `test_fakepj_net.py`, `test_fakepj_cli.py` (the specs of files P13 changes) and `test_fakepj_faults.py`, `test_fakepj_wol.py` (they run `server.py` and `net.py`, which P13 changes, and are edited only if those changes break them)** | the same switches, events and profiles with exactly the names of P12; `POST /event address`; a second projector in one session; AFC1 in `conformance.py`; the twins agree through the shared scenarios; **the socket bridge moves with `bridge.py`, because its Lua side must change in step (these three files had a writer in v1's F3 and have none in the first draft of this table):** a second address for one fake (a second loopback address; no address literal in the files), the `address` event, and UDP search and notify routing to the new address through the bridge, with `e2e_projector.sh` taking its fake's arguments and host routing from each script's own settings instead of hard-coding them. **Done also means** `tools/e2e_projector.sh` runs, in `bridge_selftest.lua`, a follow (the `address` event moves the fake and the driver's Lua follows) and an adoption over real TCP and UDP against the Python fake, so that P18's `projector_e2e.lua` only reuses them | as P12 |
+| **P14** hardware tool (wave 1) | `tools/hwcheck.py`; `tools/tests/test_hwcheck.py` | PTH1 as C0, the first step of part C (the first read announced, stops if it draws anything), its verdict kept for the session (an IRES read anywhere else refuses to run unless it was harmless); the C8 to C10 timeline helper (`INPT ?` every 2 s, `AVMT ?` every 10 s, `IRES ?` every 5 s when allowed) and C10b; C13's four cycles (one observation, three earliest-set after 31 s, 5 min and a random gap) with the eager-set limits and the per-boot figures V41's rule reads (L, the sets sent, E); C13b, the recovery reads and one re-select after 30 s (PTH3, required); C12b (AFH1); H30 (with its sound-return prompt, which records whether the sound returned with CEC off, V53) and H31 with allow-lists, owner prompts, the CEC precondition and the restore rules (always end with `AVMT 20` and `10`); **the owner mark**: `s.owner_mark(label)` reads a keypress from the terminal while a timeline runs (labels `picture visible` and `laser lit`) and stamps it with the clock the reads use; the IRES reads on the no-signal screens of C4 and C13; `parse_ires`; new constants mirroring `config.lua`; every step refuses a line outside its allow-list before a socket opens, keeps the one-line rule on 4352 and needs `--room-is-free` for anything that changes the projector; tested only against the Python fake on loopback | **v1 §11.5 and V41 first (they win over power-timing §10.9 and §10.10, which were brought into line with §11.5 in the second pass; where they still differ, §11.5 and V41 win)**; power-timing §10.10 for the constants and §7.4 for the input constants' rules; address-follow §13.5; av-compliance §10 |
+| **P15** Composer probes (wave 1) | `tools/probes/build.sh`, `README.md`, `listener.py`, `tools/tests/test_probe_listener.py` (it runs `listener.py`; no row of the first draft named it), `awol_probe_net`, `awol_probe_tv`, `awol_probe_projector`, `awol_probe_fallback`, `awol_probe_icons`, `awol_probe_powerdelay` | the builder restructured around variants with a declared delta (V64); `tv` and `projector` in the audio frame carrying K4 (also: is `PASSTHROUGH` ever received), K5, K6, K12, K13, K19 logging, the K3 actions, K8's "List Devices Of This Driver", the AFK1 actions and PTK1's `ON Answer Delay (s)`; `fallback`; `icons` (the pair from `src/awol_projector/www` and the Navigator group from `make_icons.py --navigator --out`, no `navigator_display_option`; **`build.sh` checks that every `image_source="c4z"` icon path of a probe exists in that probe's package, icons-design §8.5, and done means the build refuses `awol_probe_icons` with one PNG removed from a scratch copy**); `powerdelay`; `net` gets K3 Clear Address, K3 Set Address + Connect and K9 Release UDP 4352; README runbook sections for every check, written to paste into a Windows-session brief; **`listener.py`'s changes carry their cases in `tools/tests/test_probe_listener.py`**; probes never contact the projector | **v1 §11.5 first (it wins over the three contracts' check sections)**; the three contracts' check sections; `tools/probes/README.md` |
+| **P16** icons (wave 1, priority: PR 1 with the frame; PR 1 merges when P16 reports) | `tools/make_icons.py`; `tools/tests/test_make_icons.py`; `src/awol_projector/www/images/devices_sm/awol_projector_16.png`, `devices_lg/awol_projector_32.png` | icons-design §6 (the art rules) and §8; flags `--out`, `--navigator`, `--check`, `--inspect`; `SHIPPED` = composer only; standard library only, serial, deterministic; tests per icons-design §8.4; produce the `--inspect` sheet in a scratch directory for the owner; **hand-authored pixels (nothing traced or generated from a picture), no title or logo, a close likeness of the film's prop as V58 says; placeholder sprites hand-drawn by P16 are enough for the first merge (V55), and the owner's look gates the release or a follow-up art commit, never the merge** | icons-design §6 (the art rules), §7 (the brief; its §7.5 holds no maps), §8 |
+| **P17** documents (wave 1) | `src/awol_projector/www/documentation.html`, `CHANGELOG.md`, `SECURITY.md`, `NOTICE`, `README.md`, `docs/c4-av-guidelines.md`, `docs/composer-checklist.md`, `docs/release-checklist.md`, `docs/edge-cases-projector.md`, `docs/edge-cases-control4.md` | the manual rewrite with its PENDING comments (V66); **`README.md` (the front page, which no row owned): its statements are stale against V34, V46 and §10.5 and against the state since the contract merged. Two are about the address. "What you need" asks for the projector "at a fixed IPv4 address (a DHCP reservation in your router)", which becomes: a DHCP reservation is recommended and no longer required, because the driver finds the projector and follows it (on controller software that has been checked; the dealer's typed address always wins). The Lifecycle bullet says a new address is only "detected", which becomes: found and followed, with a click where the driver cannot be sure. The rest still read as the scaffold's and are reworded to match `docs/status.md`: version 1 is built against a fake projector and has not met the real one, the manual is in the Documentation tab with `PENDING` markers (rewritten once for the 2026-12-03 amendments, V66), and nothing is installable. They are the banner ("the design that follows it, and the hardware tests it needs, are not" done; its "do not install anything" stays true), the driver table ("Today a skeleton"), "settled by the v1 design contract; until then this is the plan", the Documentation-tab paragraph ("which today says that the driver is not ready") and the layout line ("a skeleton until the v1 contract"). Check the same page against V14 (its "picture mode" is out of v1) and V51 (volume only if the audio frame ships). It links no new design document (V67); `tools/check_links.py` must pass**; `Unreleased` lines written for owners and dealers with issue numbers; `SECURITY.md`'s finding-and-following section (address-follow §11); the `NOTICE` sentence naming the film prop the icon resembles, beside the non-affiliation line (V58; icons-design O4 as rewritten); new Composer-checklist steps (the PE3 update check, adoption, a follow, two devices); "five actions" in the release checklist; the Unreleased line of the icon (V67). **Already in the files on 2026-12-03 (the documents round), so P17 verifies and does not redo:** the checklist rows and departures in `docs/c4-av-guidelines.md` (92 rows; D3 narrowed, D4, AF-D1, A91, A92, the corrections of §8), the top blocks, the amended tables and the new sections (EP §12, EC §14) of the two edge-case notes (§7.4), and the one-line fix of `edge-cases-control4.md` F28 and §11 item 6 (V55: the icon pair is declared in the first build of the real driver installed anywhere; among the probes only `awol_probe_icons` declares it); the files stay in P17's list for any correction a check finds. Every link working (`tools/check_links.py`, `tools/check_doc_tabs.py`) | v1 §8, §10; address-follow §12.9; power-timing §10.5; icons §11; av-compliance §9, §12 |
+| **P18** end-to-end specs (wave 2, after the coordinator integrates `driver.lua`) | `tests/spec/complaint_spec.lua`, `lifecycle_spec.lua`; `tests/e2e/projector_e2e.lua` | AC2 once more with the delay at 15 s; PTA1 to PTA7, AFA1 to AFA6 and ARA1 to ARA4 end to end; CT1 to CT17; the AC1 table and the AC7 helper updated for `MUTE_CHANGED` under `AUDIO_FRAME` true while the refusals pass under false; a wake with a late TV app and lost sets, a follow and an adoption over real TCP against the Python fake | v1 §1.3, §6, §7, §11.3 |
+| **Coordinator** (inline; wave 0 before spawning, wave 2 after) | `src/awol_projector/driver.lua`, `driver.xml`, `projector/config.lua`, and `projector/rows.lua` only as wave 0's pure move (then it is P11's); `tests/fixtures/ledger.lua`, `tests/spec/ledger_spec.lua`, `awol_projector_driver_spec.lua`, `drivers_spec.lua`; `tools/build.sh`, `tools/tests/test_build.py`; `docs/v1-design.md`, `power-timing-design.md`, `address-follow-design.md`, `av-compliance-review.md`, `icons-design.md`, `docs/status.md`, `docs/README.md`, `CLAUDE.md` | **Wave 0:** file the four issues and open the pull request; commit the documents round first on PR 1's branch (V67); fold §3.1 to §3.10, §6.4 and §11.5 into this file (done by this amendment); write `config.lua` with every new constant at its default; edit `driver.xml`, `ledger.lua`, `ledger_spec.lua` and the pinned driver spec in **one commit**; mark the supersessions in the other documents (the precedence block lists them); do the pure move of the row computations from `driver.lua` into `rows.lua` (V61); write the self-contained briefs. **Wave 2:** wire `driver.lua` through the O table (it calls `rows.lua`), run `tools/check.sh` and `tools/build.sh`, reconcile the two fake twins, merge PR 2 (the three features, V67; PR 1, frame and icons, merged in wave 1 when P16 reported), then the hardware session when the owner says the room is free, the one pull request that sets the pending rows, §11.4's dev-loop check on the settled frame and the first beta. `CLAUDE.md` changes only where audio ships (the Scope and Environment lines that say the receiver owns audio) | — |
+
+**Order.** Wave 0 is the documents commit and then the frame commit, which open PR 1 (V67: the documents are never merged without the frame). The icon files are P16's
+and so belong to wave 1: P16 has priority, and **PR 1 (the frame commit and the
+icon files) merges as soon as P16 reports**, while the rest of wave 1 is still
+working in the checkout; the other agents' files are committed afterwards, on PR
+2's branch, cut from the main that PR 1 leaves (V67). Wave 1 runs in one go (P12
+writes `fake_c4.lua` first; P6 commits `hub.lua` last; P2 works in the order seam,
+hold, readiness, address hooks; each writer's step 0 is its seam), then wave 2 (PR
+2, the three features, one commit per agent). Before the hardware checks everything
+above is built, reviewed and merged with every pending value a switch or constant at
+its default, and the real driver is installed nowhere (V55). After the hardware
+session the one settling pull request sets the constants, the PENDING XML rows and
+the manual's markers; then §11.4's dev-loop check runs on the settled frame; then
+the first beta.
+
+**Specs no part owns.** The specs `common_md5`, `common_tcp_tx`, `devloop`,
+`dispatch`, `log`, `num`, `keys` and `wol` test modules that no row above changes
+and have no writer. Three load `helpers.fake_c4` (P12's: `common_tcp_tx`, `devloop`
+and `keys`), `keys_spec.lua` also loads `pjlink.lua` and `config.lua`, and
+`wol_spec.lua` loads `config.lua`. P12 runs those three before it reports, the
+coordinator runs the whole `tests/spec` directory after each hand-back, and an agent
+whose change turns one of the eight red is sent the failure and does not edit the
+spec.
+
+**No research round is scheduled.** power-timing §8 once let the coordinator run
+one round on the rows its table marks UNKNOWN; there is none, and the three
+adversarial reviews that contract went through stood in for it. Its one UNKNOWN
+row, PE5 (what Director does with a Room Off while the `ON` is held), is settled by
+PTK1, which no reading of the documents can replace, and PE3's ASSUMED by the first
+update after the first install.
+
 ---
 
 ## 13. Open questions for the owner
 
+Q1 to Q13 are the questions of the first drafts. The owner was sent a numbered
+list of twenty questions on 2026-12-03 and answered by number: §13.1 has the list
+and each of his replies against it. It answers Q1, Q2, Q4 to Q7 and Q9 to Q12, and
+**Q20, the 30 s guard, is answered too** (his reply 4: keep it). **Q3 (the laser at
+a power-on) got a reply that answers nothing**: he did not understand the question
+(his reply 9); it was explained again in chat at 06:22 and put again in plain words
+at 10:41 UTC, and he has not replied, so the contract builds the recommendation as
+a reading (§13.2). **Q8 (volume) and Q13 (picture presets) were never on the list**:
+Q8 is a reading of his reply 17, whose confirmation is asked in §13.4 (put to him
+in chat at 10:08 UTC, no reply); Q13 is decided without asking (V14, §13.2).
+**Q14 to Q16 were put to him in chat later on 2026-12-03, Q16 in part, and what was
+put is open**: Q14 at 09:29 and 10:08 UTC; of Q16, (a)'s question what Default Source
+and CEC are set to at 09:29 and 10:08, and (b) at 10:08 as "a look at which Denon
+output feeds the projector"; and the icon drafts of Q15, with "is this the right
+direction", at 09:43; he has not replied to any. **What was only told, not asked:**
+that Default Source be set to HDMI 2 after PTH2 was announced as a plan at 09:29 and
+not repeated at 10:08. **Not yet asked: Q16 (c); Q16 (a)'s question whether Default
+Source may be set to HDMI 2 after PTH2 has measured the unit; Q16 (b)'s question
+which HDMI output is set for ARC or eARC and whether the receiver names its
+connection eARC or ARC (K20), which was not put in those words; Q17, Q18, Q19 and the
+final approval of Q15** (the committed `--inspect` sheet; the drafts of 09:43 are
+not that sheet). None of these is answered, and none moves to "answered" here. The contract builds what each
+Recommendation says until he answers, and none of them blocks a build. §13.4
+states the ones that need his word in plain words; Q17 to Q19 wait on evidence and
+are asked only then.
+
 | # | Question | Recommendation |
 | --- | --- | --- |
-| Q1 | When does Control4 show the projector on: at its first answer (booting), or only when it is ready? | At the first answer; the Powered On event waits for ready |
-| Q2 | Follow a new address by itself? | Not in v1: Find Projector shows it and you type it; a guarded automatic follow later |
-| Q3 | Turn the laser on as part of every Control4 power-on, if it was left blanked? | Yes, once, inside the power-on |
-| Q4 | If H7 shows Wake-on-LAN undoes neither off, what then? | Keep the standby off, report power-on as impossible over the network, and plan an IR emitter for a later release |
-| Q5 | Ignore an `ON` that arrives in the first 30 s after a Director start while the projector is off? | Yes (a power cut at night must not switch it on) |
-| Q6 | Finish a power-on interrupted by a driver update? | Yes, until its deadline |
-| Q7 | Skip H14 (a PJLink password test) on the house unit? | Yes: a malformed line with a password set kills the projector's PJLink server, and AWOL says clearing a password may need a factory reset; the fake covers MD5 |
-| Q8 | Projector volume in a later release (steps and a mute toggle, nothing read back)? | Only if a room without a receiver needs it; not for the house |
-| Q9 | Refuse other AWOL lines (Aetherion, Valerion) at the address? | Yes; they would get their own driver |
-| Q10 | `tv` or `projector` proxy, after K12? | `tv`, unless K12 shows `projector` gives you something |
-| Q11 | The device icon: Control4's TV icon, or a drawn projector icon, before the first install (it cannot change on that device afterwards)? | Control4's TV icon in v1 |
-| Q12 | Is "documented APIs only" enough for OS 4.x, with no 4.x controller to test on? | Yes |
-| Q13 | Picture presets: leave them out of v1? | Yes; H22 may find a path for later |
+| Q1 | When does Control4 show the projector on: at its first answer (booting), or only when it is ready? | At the first answer; the Powered On event waits for ready. **Answered 2026-12-03 (his answer 3): at its first answer, as recommended, with a way to set a delay by hand** (V38, V39). What "show power on" means is **Q14, put to him in chat on 2026-12-03, no reply**. |
+| Q2 | Follow a new address by itself? | Not in v1: Find Projector shows it and you type it; a guarded automatic follow later. **Answered 2026-12-03 (his answer 11): yes** (V34, V46). |
+| Q3 | Turn the laser on as part of every Control4 power-on, if it was left blanked? | Yes, once, inside the power-on. **Not answered: reply 9, he did not understand the question; his words say the laser goes on when a video zone is invoked. Read as keep `UNBLANK_ON_POWER_ON` true (the recommendation built); explained again in chat 06:22 and put again in plain words at 10:41 UTC, no further reply, not confirmed by him** (§13.2). |
+| Q4 | If H7 shows Wake-on-LAN undoes neither off, what then? | Keep the standby off, report power-on as impossible over the network, and plan an IR emitter for a later release. **Answered 2026-12-03 (his answer 8): never IR**; if H7 shows network power-on impossible it is decided then, the satellite EA3 being the only candidate emitter. |
+| Q5 | Ignore an `ON` that arrives in the first 30 s after a Director start while the projector is off? | Yes (a power cut at night must not switch it on). **Answered 2026-12-03 (his answer 4): yes, keep it** (V45; the same reply answers Q20). |
+| Q6 | Finish a power-on interrupted by a driver update? | Yes, until its deadline. **Answered 2026-12-03 (his answer 10): yes** (a very rare case); his answer 20 adds that only an `ON` resumes, nothing else does (V20). |
+| Q7 | Skip H14 (a PJLink password test) on the house unit? | Yes: a malformed line with a password set kills the projector's PJLink server, and AWOL says clearing a password may need a factory reset; the fake covers MD5. **Answered 2026-12-03 (his answer 7): yes, skip it** (a password may need a reset; none was found by the read-only probe). |
+| Q8 | Projector volume in a later release (steps and a mute toggle, nothing read back)? | Only if a room without a receiver needs it; not for the house. **Never on his list: his answer 17 ("fully AV compliant") is read as yes**, a reading, whose confirmation was put to him in chat at 10:08 UTC (§13.4), no reply; built dormant, declared only if the audio gate passes (V51). |
+| Q9 | Refuse other AWOL lines (Aetherion, Valerion) at the address? | Yes; they would get their own driver. **Answered 2026-12-03 (his answer 12): yes**, "sure thats fine"; he remarked that it was not apparent why it is needed, and was told that another AWOL line is a different platform with a different command set. |
+| Q10 | `tv` or `projector` proxy, after K12? | `tv`, unless K12 shows `projector` gives you something. **Answered 2026-12-03 (his answer 13): `tv` unless K12 shows otherwise.** The owner asked how the proxies differ (the short version was told to him at 06:22, §13.3; this is the full comparison): for `tv` Control4 documents the capability switches, the room's automatic connection of the device and the default video end point; for `projector` a shorter command list and nothing else; what Composer and Navigator draw differently is not documented, and K12 checks it (av-compliance §4.6). |
+| Q11 | The device icon: Control4's TV icon, or a drawn projector icon, before the first install (it cannot change on that device afterwards)? | Control4's TV icon in v1. **Answered 2026-12-03 (his answer 1): its own icon**, cyberpunk pixel art of the film's Voight-Kampff device that still conveys a projector; **updated the same day: it should closely resemble the prop (neo-noir pixel art), and he accepted the copyright risk himself; hand-authored pixels and no title or logo are the coordinator's two rules, told to him at 06:33 UTC, no objection** (V35, V55 to V58, §13.1). His look at the sheet is Q15. |
+| Q12 | Is "documented APIs only" enough for OS 4.x, with no 4.x controller to test on? | Yes. **Answered 2026-12-03 (his answer 14): ok.** |
+| Q13 | Picture presets: leave them out of v1? | Yes; H22 may find a path for later. **Never on his list: decided without asking** (V14: the 4660 preset rows have no handler and the one working command cannot be confirmed), out of v1 (§13.2). |
+| Q14 | **Put to him in chat on 2026-12-03 (09:29 and 10:08 UTC); no reply.** Delay scope (PTQ1, PTQ2, PTQ3), in plain words in §13.4: is "a delay to show power on in the driver" the message that tells Control4's room the projector is on (what Composer and Navigator show), with the driver's own Power State, `IS_ON` and Powered On event staying true at once? Should the Powered On event wait too? Did "until an HDMI switch will reliably switch" mean the projector's own input select, or the receiver's output coming up into the projector? | Yes to the first; no to the second (a small separate setting if he wants it: V39's fallback); the projector's own input select for the third. The driver is built that way, the delay property ships only if PTK1 passes (V39), and PTH3 stays required and measures the receiver's side whatever he answers (V44, §11.5). Nothing else needs his answer unless he meant the Powered On event to wait. |
+| Q15 | **The drafts were sent to him on 2026-12-03 at 09:43 UTC, with "is this the right direction" and whether he wants another round on the 16 px; no reply. The approval of the committed `--inspect` sheet is not yet asked.** Icon look. Approve the pixel-art sheet (the `--inspect` output: 16 and 32 px at 1x, 4x and 8x on white, #f0f0f0 and the dark wallpaper) when it exists. | Approve after one look. It gates the release (or a follow-up art commit), **not the merge**: the first merge carries placeholder art under the final names and sizes (V55), and the art can change later by an update, because a device created under a declaring build follows the files. |
+| Q16 | **Put in part, no reply. (a) What Default Source and CEC are set to: put to him in chat on 2026-12-03 at 09:29 and 10:08 UTC. That Default Source be set to HDMI 2 after PTH2 has measured the unit was told to him as a plan at 09:29, never asked as a question and not repeated at 10:08: not yet asked. (b) put at 10:08 as "a look at which Denon output feeds the projector"; the question which HDMI output is set for ARC or eARC and what the receiver names its connection (K20) was not put in those words: not yet asked. (c) not yet asked.** Your hands and eyes, in three places. (a) The projector's menu: what is Default Source set to, and is CEC off (your rule is that nothing relies on CEC; H30's sound-return step runs with it off)? After PTH2 has measured the unit, may Default Source be set to HDMI 2? (b) The receiver's menu, read once and changed in no way: which HDMI output is set for ARC or eARC, and whether the receiver names its connection eARC or ARC (K20). (c) In the hardware session, one keypress when the picture appears and one when the laser lights, in each boot, time-stamped for PTH2. | Read both menus first; then set Default Source to HDMI 2, so the projector comes up on the receiver's input and the driver usually has no input to send. The keypresses are your eyes and one key, in a session you attend anyway. |
+| Q17 | **Not yet asked.** Revert policy (only if PTH2 shows the projector changing input by itself within seconds of a landing). Should the driver switch back? | No: report `input_reverted` and fix it in the projector's menu (Default Source, auto-detection, CEC); decide again only with the evidence (V43). |
+| Q18 | **Not yet asked.** AFH1, optional and out of the release path: when the room is free, may the projector's network menu be set to a static address and back, with the cable out for 10 s (shared with H11)? | Yes if time allows; the driver is correct without it. |
+| Q19 | **Not yet asked.** Q-G, only after H31 and only if a blank can hide behind a stored mute code: may a Control4 power-on write `AVMT 10` unconditionally? | Ask then; until then the unblank stays conditional, as recommended and built (he has not confirmed it: Q3's reply 9 was a reading). |
+| Q20 | The 30 s start-up guard (D2): keep it or drop it? | Keep it until K10 shows whether Director replays an `ON` at start; dropping it is one constant and needs no hardware. **Answered 2026-12-03 (his answer 4, the reply that also answers Q5): yes, keep it.** If K10 later shows it unnecessary, he is told before it goes (V45). |
+
+### 13.1 The owner's answers of 2026-12-03
+
+He was sent a **numbered list of twenty questions on 2026-12-03 (06:02 UTC) and
+answered by number**. The list was not in the repository when the first two passes
+of this section were written, so they matched his bare replies to questions by
+topic and gave four up; it has since been recovered and is the source of truth, and
+**every reply below is matched by its number**. The second column is the list's own
+wording of each question (some entries are abbreviated, as the list is), with this
+contract's Q-number where the question is one of §13's. The numbers in the first
+column are the list's, his; the Q-numbers are this contract's. The numbers show
+three things the earlier passes had wrong or open: his reply 4 answered the 30 s
+start-up guard (so Q20 is answered); reply 12, "not apparent to me why this is
+needed", is about refusing other AWOL lines and not about the guard; and the list
+never asked about projector volume (Q8) or picture presets (Q13).
+
+| # | The question on the list | His words | Taken as | Lands in |
+| --- | --- | --- | --- | --- |
+| 1 | The device icon: Control4's TV icon (recommended) or a drawn projector icon? (**Q11**) | "I want the icon to look like cyberpunk pizel art of the voight kampf device from blade runner but it still conveys a sense of a projector" (his spelling, verbatim) | its own icon, cyberpunk pixel art of the film's Voight-Kampff device that still conveys a projector; **first read as "an original design evoking that machine, never a copy of the prop", which his update below withdraws: a close likeness, neo-noir pixel art, the copyright risk accepted by him; hand-authored pixels and no title or logo are the coordinator's two rules, told to him at 06:33 UTC, no objection** | V35, V55 to V58, Q11, Q15, D4 |
+| 2 | Is the codename of 1.0 Deckard? | "Yes deckard" | the codename of 1.0 is Deckard (already in `.github/codenames.json`) | V58 (the blurb naming Rick Deckard is unaffected) |
+| 3 | When does Control4 show the projector as on: at its first answer, while it boots (recommended), or when it is ready? (**Q1**) | the recommendation is ok, "but there needs to be a way to manually set a delay to show power on in the driver in case there are sequencing issues when powering up other devices in the chain" | told at the first answer, plus a property the dealer sets; **what "show power on" means is Q14 (put to him in chat, no reply)** | V38, V39, Q14 |
+| 4 | Ignore an `ON` in the first 30 s after a controller restart while the projector is off? (**Q5**) | "yes" | **keep the guard**: an `ON` in the first 30 s after a Director start, while the projector is off, does not wake it (D2); **this also answers Q20, keep or drop: keep** | V31, V45, D2 (§8), Q5, Q20 |
+| 5 | Was the projector on HDMI 2 during the read-only probe? | "it was on and on hdmi 2 at that time" | the projector was on, showing HDMI 2, during the probe; `INPT ?` answered 32 every time, so 32 is HDMI 2 on this unit | §3.4 (UNIT) |
+| 6 | Which Denon receiver model? | "avr-x2600H" | the receiver is a Denon AVR-X2600H and feeds the projector's HDMI 2 (the model is from this reply; that it feeds HDMI 2 is from reply 5 and his answer to the coordinator's first questions (2026-12-02 evening, item 4), where the projector sits on the receiver's primary output); that the projector's own audio can return to it over eARC, that this model has eARC and that the return works with CEC off are **ASSUMED**, K20 | V53, K20, H30 |
+| 7 | Skip the PJLink password test (H14) on his unit? (**Q7**) | "yes skip the password on my unit, although we may have to reset it. I'm not sure if it was set before now" | H14 is skipped; the read-only probe found no password (the greeting was `PJLINK 0`, which he was told, §13.3) | Q7 |
+| 8 | If Wake-on-LAN undoes neither off, use IR, and is there an emitter? (**Q4**) | "The only IR emitter near the projector would be a satellite EA3 controller I have. But the goal is to never use IR, if that proves impossible we'll handle it when that becomes apparent" | never IR; decided only if H7 shows network power-on impossible | §1.4, V54 |
+| 9 | Turn the laser on at every Control4 power-on, if it was left blanked? (**Q3**) | "I don't understand this question. Laser goes on when a video zone is invoked in the navigator and the chain of equipment power on is handled by normal control4 orchestration. we need to get the delays perfect or better yet poll until we know power is, know how long to wait after that until an HDMI switch will reliably switch etc etc." | **Reply 9: he did not understand the question; his words say the laser goes on when a video zone is invoked. Read as keep `UNBLANK_ON_POWER_ON` true (the recommendation built); explained again in chat 06:22 and put again in plain words at 10:41 UTC, no further reply, so this is a reading and not his confirmation (§13.2).** The rest of his reply is about delays: the driver polls until it knows, and measures how long after power-on a switch to the wanted input lands (built for the first of the two readings of his "HDMI switch"). **Which "HDMI switch" he meant is Q14 (c), put to him at 09:29 and 10:08 UTC, no reply** | V41, V42, Q14, §13.2 |
+| 10 | Finish a power-on that an update interrupted? (**Q6**) | "this is a very rare edge case, but yes" | finish an `ON` interrupted by a driver update | V20 |
+| 11 | No automatic following of a changed address in v1 (recommended)? (**Q2**) | "I assume then that the plan is to discover the IP address of the projector automatically? which is awesome, if so then yes, lets go ahead and make it follow IP address if it changes." | discovery and following, guarded | V34, V46 |
+| 12 | Refuse AWOL's other lines (Aetherion, Valerion)? (**Q9**) | "sure thats fine, not apparent to me why this is needed though" | the driver refuses another AWOL line at the address (the LTV family only); he remarked that it was not apparent why, and was told that another line is a different platform with a different command set (§13.3). **His "not apparent" is about this refusal; the earlier passes had read it as about the 30 s guard** | §4.13, §7.1 A4, §10.1 |
+| 13 | Use the `tv` proxy unless the K12 comparison shows `projector` gives something? (**Q10**) | "thats fine, what's difference in the proxies?" | `tv` unless K12 shows otherwise; the short version of the difference was explained in chat (§13.3) and the full comparison is in Q10's row | Q10, K12 |
+| 14 | Documented APIs only for OS 4.x, with no 4.x controller to test on? (**Q12**) | "ok" | documented calls only | V3 |
+| 15 | Opus 5.5 xhigh agents | "yes" | agents run as Opus 5.5 at effort xhigh unless he names another model | `CLAUDE.md`, V67, §12.2 |
+| 16 | Apache-2.0 | "yes" | the repository is under the Apache License 2.0 (public since 2026-12-02) | `LICENSE`, `NOTICE` |
+| 17 | The Control4 AV guidelines rule | "yes, should be fully AV compliant to C4 best practices" | the rule of `CLAUDE.md` and `c4-av-guidelines.md`; **and a reading for Q8, which was never on the list**: yes to projector volume and to closing every avoidable departure, except the two he chose himself (D2, D4); **a reading, not his reply to Q8: the question is in §13.4 (put to him in chat at 10:08 UTC, no reply)** | V36, V51, §8 |
+| 18 | The firmware note, published with its security details cut | "yep, good" | the firmware analysis is published without its debugging and security configuration, which the driver does not need; the firmware's debugging service is not a control channel and appears nowhere in the driver | `research/04-platform-community.md`, the marks block above |
+| 19 | The codename rule, carried over from the owner's other projects | "great" | one codename per X.Y, the rule kept private, each release's notes opening with the name's meaning | `CLAUDE.md`, `.github/codenames.json` |
+| 20 | Only a power-on resumes after an update | "ok" | an `ON` interrupted by an update resumes; nothing else does (a lone `SET_INPUT` is not resumed) | V20, Q6 |
+
+**What the numbers settle.** All twenty replies are matched, none by topic and none
+"not recorded", and no row of §2 to §8 rests on a reply read by topic. Replies 15,
+16, 18 and 19 confirm what `CLAUDE.md` already holds and change no decision of this
+contract. Two questions of §13 were not on his list: **Q8**, volume (a reading of
+his reply 17, whose confirmation is asked in §13.4 and was put to him in chat at
+10:08 UTC), and **Q13**, picture presets (decided without asking, §13.2). Q14 to
+Q16 were put to him in chat later on 2026-12-03, Q16 in part (the introduction of §13);
+Q16 (c), the unasked parts of Q16 (a) and (b) (§13 intro), Q17 to Q19 and the final
+approval of Q15 are **not yet asked**: none of
+the twenty replies is one of them (reply 4 turned out to be Q20's answer, which is
+why Q20 is not on that list). One reply is a reading and no answer: **reply 9** (Q3,
+the laser), where he said he did not understand the question (§13.2). What is still
+open is §13.4's four items (put in chat, none answered) and, outside them, that
+one question, which was explained again in chat, put again at 10:41 UTC and waits
+for his reply; the contract builds its recommendation.
+
+**Update of 2026-12-03 to reply 1** (the owner's later message the same day, 06:33 UTC,
+relayed by the coordinator; it is not one of the twenty numbered replies, and his
+words are quoted in `icons-design.md` §7.1): the message decided **three things**:
+the icon should resemble the film's Voight-Kampff prop **very closely, not only in
+spirit** ("I want it to much more resemble the movie prop. Very closely."), in
+**neo-noir pixel art** ("and be neo noir and pixel arty"), and **he accepted the
+copyright risk of that himself**. "Cyberpunk" and "still conveys a sense of a
+projector" are not from it: they stand from reply 1, which the message did not
+withdraw. That is all the message decided. Hand-authored pixels and no title or
+logo are not from it either: they are the coordinator's two rules, told to him in
+chat at 06:33 UTC, and he has not objected. The message withdraws the first reading of reply 1 and is what
+V35, V55 to V58, D4, Q11 and `c4-av-guidelines.md` §7 now say.
+
+### 13.2 Decided without asking
+
+Safe-side policies that no answer of his contradicts, and reads the research rules
+allow. **Q3, the laser at a Control4 power-on:** his reply 9 said he did not
+understand the question; it was explained again in chat at 06:22, put again in plain
+words at 10:41 UTC, and he has not replied. `UNBLANK_ON_POWER_ON` stays true as the recommendation built (a picture
+left blanked is shown again, once, inside the power-on, and only if `AVMT ?` reads
+11 or 31, a blank, V52); it is **not** his confirmation, and one word from him either way changes
+one constant. Also: AQ1 to AQ8 of address-follow (V46: adopt only `LTV-3500Pro`; clearing the
+address is the permanent stop; AFH1 optional, hence Q18; AQ4 a note, not a
+question (its premise that the first install needs a reboot is withdrawn, V64); if K3 shows writes do not stick or ARP does not track, 1.0 ships the
+search, the list and the click with no automatic move; the hub built but off;
+automatic writes only on measured software; adoption only for the project's one
+device); the fresh read at the start of the input step and the one-read stability
+check after a landing, both reads (`INPUT_HOLD_MS` 0 switches the second off, V42);
+the eARC output 4001 declared now (V53, Q-F); audio gated and built dormant (V51,
+Q-A); D2 a constant (V45); picture presets out of v1 (Q13, never on his list: the
+4660 preset rows have no handler and the one working command cannot be confirmed,
+V14).
+
+### 13.3 To tell the owner in the hand-back, no answer needed
+
+**Five things were relayed to him in chat at 06:22 on 2026-12-03**: the four of the
+last bullet below and, in outline, his answer 11's point, that discovery and
+following will now be built (the projector broadcasts its MAC; a typed address
+still wins). The same message also told him the delay point (a delay the dealer
+sets before "on" is reported) and the codename note. The first four bullets are
+for the hand-back: the first was told only in outline, so its detail is still to
+tell, and the other three were not in that message. (Projector volume, the reading
+of his reply 17, is not here: it needs his confirmation, §13.4 item 2.)
+
+- His assumption in answer 11 is now true (**relayed in outline at 06:22; the
+  detail is still to tell**): a device added with no address finds its projector
+  by itself when it is the project's only device, with a click only where the
+  driver cannot be sure.
+- The eARC output 4001 is declared now, because the receiver is an AVR-X2600H (his
+  reply 6) that feeds the projector's HDMI 2; the receiver's side of the eARC path
+  is assumed and K20 checks it.
+- The 30 s start-up guard stays, as his answer 4 said; K10 may show it unnecessary, and he is told before it goes (V45).
+- Probe installs need no controller reboot, and neither does the first install of
+  the real driver (V55).
+- **Already relayed to him in chat, 2026-12-03 (06:22), so not to be put again:**
+  why other AWOL lines are refused (a different platform and command set; his
+  answer 12); how the `tv` and `projector` proxies differ (his answer 13), **relayed
+  in short**: both are current display proxies with largely the same commands, `tv`
+  is fully documented, `projector` has no capability pages and an incomplete
+  published command list, and the visible difference is mostly how Composer and
+  Navigator present the device, which K12 checks (the full comparison is in Q10's
+  row and `av-compliance-review.md` §4.6, and was not told to him); the password
+  finding (the greeting was `PJLINK 0`, so none is set; his answer 7); and the laser
+  question, explained again after his reply 9 (he had said he did not understand
+  it; he has not replied since, and it was put again in plain words at 10:41 UTC,
+  Q3, §13.2).
+
+### 13.4 To put to the owner in plain words (put in chat, none answered)
+
+For the hand-back the coordinator relays. Each is a real choice or needs his hands;
+the contract builds the recommendation until he answers, and none blocks a build.
+**Put to him in chat on 2026-12-03, in plain words (times UTC), with no reply to any:**
+item 1 and the first question of item 4 (a) (what Default Source and CEC are set
+to) at 09:29 and 10:08, item 2 and item 4 (b) as "a look at which Denon output
+feeds the projector" at 10:08, and the drafts of item 3 at 09:43. **Only told, not
+asked:** that Default Source be set to HDMI 2 after PTH2 was announced as a plan at
+09:29, and was not repeated at 10:08. **Not yet asked:** item 4 (c); item 4 (a)'s
+question whether Default Source may be set to HDMI 2 once the timing has been
+measured; item 4 (b)'s question which HDMI output is set for ARC or eARC and what
+the receiver calls its connection, which was not put in those words; and the final
+approval of item 3. The 30 s guard is no longer here: his answer 4 answered it (Q20). The laser
+question (Q3) is not a fifth item: it was explained again in chat at 06:22, put
+again in plain words at 10:41, and waits for his reply (§13.2).
+
+1. **The power-on delay (Q14; PTQ1 to PTQ3).** You said there needs to be a way in
+   the driver to set a delay to show power on, in case the other devices in the
+   chain have sequencing problems. The delay I built holds back one thing only: the
+   message that tells Control4's room "this projector is now on", which is what
+   Composer's and Navigator's device list show, and only after Control4 itself
+   started the power-on. The driver's own status (the Power State row, and the
+   Powered On event your programming lines can hang on) is always true at once and
+   does not wait. Three questions. (a) Is that the delay you meant? (b) Or should
+   the Powered On event wait too? That is a small separate setting I would add.
+   (c) By "know how long to wait after that until an HDMI switch will reliably switch", did you
+   mean the projector's own input select (the driver waits until the projector can
+   take the switch and checks that it landed), or the receiver's output coming up
+   into the projector (the driver cannot hold the receiver back; Control4
+   programming can)? One caution: holding that message back might make Control4 skip
+   a Room Off for the projector. A short check in Composer (PTK1) measures that
+   first, and the delay setting ships only if it is safe; if it is not, the Powered
+   On event's delay of (b) ships in its place (V39).
+2. **Volume (Q8).** The list never asked about it. "Fully AV compliant" (your reply
+   17) I read as yes to the projector's volume up and down and mute, for rooms that
+   need them: built but switched off, and declared only if every check passes and
+   your receiver room is unaffected. Is that what you meant?
+3. **The icon (Q15).** The drafts went to him at 09:43 UTC, with the question whether
+   this is the right direction and whether he wants another round on the 16 px; no
+   reply. Still to ask: one look at the committed `--inspect` sheet when it exists.
+   It gates the release, not any merge.
+4. **Your hands and eyes (Q16).** Three things only you can do. (a) The projector's
+   menu: what Default Source is set to and whether CEC is off (your rule is that
+   nothing relies on CEC; the sound-return check of H30 runs with it off; put at
+   09:29 and 10:08); and, once the timing has been measured, may Default Source be
+   set to HDMI 2, so the projector comes up on the receiver's input? (told as a plan
+   at 09:29, **not yet asked**). (b) The receiver's menu, read once and changed in no
+   way: which HDMI output is set for ARC or eARC, and whether the receiver calls its
+   connection eARC or ARC (K20); the Windows session reads what Composer shows of the
+   receiver's driver, but not the receiver's own menu (put at 10:08 only as "a look
+   at which Denon output feeds the projector"; this question as worded is **not yet
+   asked**). (c) In the hardware session, one keypress when the picture appears and
+   one when the laser lights, in each boot, so the timings carry your eyes (PTH2)
+   (**not yet asked**).
