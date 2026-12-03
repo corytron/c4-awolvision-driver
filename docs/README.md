@@ -98,9 +98,14 @@ follow them, and each says where its numbers are cited.
 
 ## Feature contracts
 
-None yet. The v1 contract comes first, written from the research before any
-driver code, with the move from AWOL's own driver as its own part and a
-"Control4 guidelines" section (`CLAUDE.md`).
+- [`fake-projector-design.md`](fake-projector-design.md) (contract): a fake
+  LTV-3500 Pro on the VM for the driver's tests: the model, both control
+  servers with their quirks, Wake-on-LAN, the fault switches, the control
+  interface, and how it is checked against the real projector.
+
+The v1 contract comes next, written from the research before any driver
+code, with the move from AWOL's own driver as its own part and a "Control4
+guidelines" section (`CLAUDE.md`).
 
 ## Research
 
