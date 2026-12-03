@@ -48,29 +48,29 @@ no build of this driver has run on a controller.
 - The environment `house` exists, with no deployment. The tag ruleset
   "Protect release tags" is active.
 - The project board is user project 4, "AWOL projector driver" (public).
-- Labels: GitHub's defaults when read; the labels of
-  [`.github/labels.json`](../.github/labels.json), `projector-api` and
-  `hardware` among them, are synced before the first issue.
-- `main` holds the initial commit (the licence and a README stub). Still to
-  switch on once the scaffold's CI has run, since they need its checks or
-  its code: branch protection of `main` with the four required checks, and
-  CodeQL's default setup for Python and Actions. Scorecard's first score
-  follows the first run of its workflow on `main`.
+- Labels: exactly those of [`.github/labels.json`](../.github/labels.json),
+  `projector-api` and `hardware` among them.
+- `main` holds the scaffold (build 3) and is protected: pull requests only,
+  the four CI checks required, the branch current, administrators included.
+  CodeQL's default setup for Python and Actions is on; the first triage of
+  its alerts and of Scorecard's follows the first scans.
 
 ## Open
 
 Every open item is an issue (`gh issue list --state open`); this list says
 where each stands on 2026-12-02.
 
-- **#1** The scaffold: this pull request. After its merge: branch
-  protection, CodeQL's default setup, the first triage of the code scanning
-  alerts, and the first Discussion (the scaffold's report).
-- **#2** The v1 research: seven notes on the projector's network control,
-  AWOL's own driver, PJLink and Wake-on-LAN, the firmware, and the Control4
-  side, in the folder `docs/research/` (`00-summary.md` first). They join
-  the repository in their own pull request after this one, once the
-  `secrets` and `links` checks pass on them; [`design.md`](design.md) then
-  records the decisions under its open headings.
+- **#1** The scaffold: closed, merged in #3. Left from it: the first triage
+  of the code scanning alerts and the first Discussion.
+- **#2** The v1 research: the notes on the projector's network control,
+  AWOL's own driver, PJLink and Wake-on-LAN, the firmware and the Control4
+  side are in [`research/`](research/00-summary.md), and the edge cases in
+  [`edge-cases-projector.md`](edge-cases-projector.md) and
+  [`edge-cases-control4.md`](edge-cases-control4.md). Still to come under
+  this issue: the Control4 AV guidelines checklist, the design of a fake
+  projector for tests, the hardware and Composer checks, and the v1
+  contract; [`design.md`](design.md) then records the decisions under its
+  open headings.
 - **The hardware tests the research left open** (`CLAUDE.md`, "Things to
   settle before designing"): which control server is primary, the standby
   matrix, the `tv` or `projector` proxy by two skeletons, the networking
