@@ -17,6 +17,16 @@
 -- release but never changed or removed (FUND
 -- 14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md); the
 -- variables keep their order (API 36_variable/_1-AddVariable.md).
+--
+-- Amended 2026-12-03 (v1 V59, the frame commit): the contract's tables now
+-- carry the icon pair (3.1), the fallback audio frame with the eARC output
+-- 4001 (3.2, 3.3, 3.12), properties 17 to 20 with their range, default and
+-- tooltip (3.5) and Use This Address (3.6). The property type is read with
+-- '^([%u_]+)' so RANGED_INTEGER is not RANGED; a ledger row's min, max,
+-- default and tooltip are held to the contract's text and to driver.xml;
+-- AUDIO_FRAME and the delay maxima of projector/config.lua are held to the
+-- XML once config.lua has them. An action whose handler is not in
+-- actions.lua yet is the ledger's `actions_dormant`, reported as pending.
 
 local LEDGER = require("fixtures.ledger")
 local surface = require("projector.surface")
@@ -135,6 +145,31 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 		assert.same({ LEDGER.proxy.binding, LEDGER.proxy.primary, LEDGER.proxy.name, LEDGER.proxy.proxy },
 			{ tonumber(binding), primary, name, kind })
 		assert.truthy(p.status:find("pending K12", 1, true))
+		-- The icon pair (V55): the paths of the header's two elements and the proxy's
+		-- two attributes are the contract's, and the proxy row says it also carries them.
+		local icons = rows["icons"]
+		assert.truthy(icons, "the icons row")
+		for _, path in ipairs({ h.small, h.large }) do
+			assert.truthy(icons.value:find(path, 1, true), path)
+		end
+		for _, attr in ipairs({ 'image_source="' .. h.image_source .. '"', 'small_image="' .. h.small .. '"',
+			'large_image="' .. h.large .. '"' }) do
+			assert.truthy(icons.value:find(attr, 1, true), attr)
+		end
+		assert.same({ LEDGER.proxy.image_source, LEDGER.proxy.small_image, LEDGER.proxy.large_image },
+			{ h.image_source, h.small, h.large })
+		assert.truthy(p.status:find("icon attributes", 1, true), "the proxies row points at the icon attributes")
+		-- Not declared, pending PTK2 (the native power delay) and K17 (Navigator's set).
+		local config = rows["`<config>`"]
+		assert.truthy(config and config.status:find("pending PTK2", 1, true))
+		for _, element in ipairs(LEDGER.config_absent) do
+			assert.truthy(config.value:find("`<" .. element .. ">`", 1, true), element)
+		end
+		local nav = rows["`navigator_display_option`, `display_icons`"]
+		assert.truthy(nav and nav.value:find("not declared", 1, true) and nav.status:find("pending K17", 1, true))
+		for _, capability in ipairs(LEDGER.navigator_absent) do
+			assert.truthy(nav.element:find("`" .. capability .. "`", 1, true), capability)
+		end
 	end)
 
 	it("3.2: every capability with its value, and what is never declared", function()
@@ -172,7 +207,22 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 		end
 	end)
 
-	it("3.3: every connection: id, type, name, classes, consumer; 4001 left out", function()
+	-- The contract's wording of a port's flags, built from the ledger's: the four that are False in
+	-- one phrase, the one that is True after it ("each with `auto_connect`, `monitor_connection`,
+	-- `keep_connection` and `keep_alive` False and `suppress_connection_events` True").
+	local function port_flags_phrase(flags)
+		local off, on = {}, {}
+		for _, flag in ipairs({ "auto_connect", "monitor_connection", "keep_connection", "keep_alive",
+			"suppress_connection_events" }) do
+			local list = flags[flag] and on or off
+			list[#list + 1] = "`" .. flag .. "`"
+		end
+		local last = table.remove(off)
+		return "each with " .. table.concat(off, ", ") .. " and " .. last .. " False and "
+			.. table.concat(on, " and ") .. " True"
+	end
+
+	it("3.3: every connection: id, type, name, classes, consumer, binding, ports; 4001 declared", function()
 		local want = by(LEDGER.connections, "id")
 		local count = 0
 		for _, cells in ipairs(contract_table("### 3.3 ")) do
@@ -198,6 +248,26 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 					assert.equal(row_names[i] or row_names[1], c.name, "name of " .. id)
 					assert.same(classes, c.classes, "classes of " .. id)
 					assert.equal(cells[5] == "True", c.consumer, "consumer of " .. id)
+					-- The Notes cell: where it names the proxy binding, the ledger has it.
+					local stated = cells[6]:match('proxybindingid="(%d+)"')
+					if stated then
+						assert.equal(tonumber(stated), c.binding, "proxybindingid of " .. id)
+					end
+					-- The Class cell of a network connection: its ports, in order, each with the
+					-- same five flags (v1 section 3.3: "each with `auto_connect`, ... False and
+					-- `suppress_connection_events` True"; "no delimiter").
+					if c.ports then
+						local ports = {}
+						for n in (cells[4]:match("ports (.-), each with") or ""):gmatch("%d+") do
+							ports[#ports + 1] = tonumber(n)
+						end
+						assert.same(c.ports, ports, "ports of " .. id)
+						assert.truthy(cells[4]:find(port_flags_phrase(c.port_flags), 1, true),
+							"the port flags of " .. id .. " are not the contract's")
+						assert.truthy(cells[4]:find("no delimiter", 1, true), "the contract says 6001 has no delimiter")
+					else
+						assert.is_nil(c.port_flags, "port_flags on " .. id)
+					end
 					assert.equal(cells[7]:match("^final") and "final" or "pending", c.status:match("^(%a+)"), "status of " .. id)
 				end
 			end
@@ -214,14 +284,27 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 		assert.same(LEDGER.inputs, rows)
 	end)
 
-	it("3.5: the properties in order, with types and which are writable", function()
+	-- What the Values cell of a property row says is its default: "`Off` (default)",
+	-- "`On` (default; ...)" or "default `text`; then ..." (a LIST's, then a STRING's).
+	local function contract_default(values)
+		return values:match("`([^`]+)` %(default") or values:match("^default `([^`]+)`")
+	end
+
+	it("3.5: the properties in order, with types, ranges, defaults and which are writable", function()
 		local rows, optional = {}, {}
 		for _, cells in ipairs(contract_table("### 3.5 ")) do
-			local row = { name = cells[2], type = cells[3]:match("^(%u+)"), writable = cells[5]:match("^yes") ~= nil }
+			local row = { name = cells[2], type = cells[3]:match("^([%u_]+)"), writable = cells[5]:match("^yes") ~= nil }
 			if tonumber(cells[1]) then
 				row.n = tonumber(cells[1])
 				if cells[3]:find("<password>true</password>", 1, true) then row.password = true end
 				if row.type == "LIST" then row.items = ticked(cells[4]) end
+				if row.type == "RANGED_INTEGER" then
+					local lo, hi, default = cells[4]:match("^(%d+) to (%d+), default (%d+)")
+					row.min, row.max, row.default = tonumber(lo), tonumber(hi), tonumber(default)
+				else
+					row.default = contract_default(cells[4])
+				end
+				row.pending = cells[5]:match("pending (%u+%d)")
 				rows[#rows + 1] = row
 			else
 				optional[#optional + 1] = row
@@ -230,13 +313,26 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 		local want = {}
 		for _, p in ipairs(LEDGER.properties) do
 			want[#want + 1] = { n = p.n, name = p.name, type = p.type, writable = p.writable, password = p.password,
-				items = p.items and { p.items[1], p.items[2] } or nil }
+				items = p.items and { p.items[1], p.items[2] } or nil, min = p.min, max = p.max, default = p.default,
+				pending = p.status and p.status:match("^pending (%u+%d)") or nil }
 		end
 		for _, row in ipairs(rows) do
 			if row.items then row.items = { row.items[1], row.items[2] } end
 		end
 		assert.same(want, rows)
 		assert.same(names(LEDGER.properties_optional), names(optional))
+	end)
+
+	it("3.5: each tooltip of the ledger is the contract's text", function()
+		local flat = CONTRACT:gsub("%s+", " ")
+		local checked = 0
+		for _, p in ipairs(LEDGER.properties) do
+			if p.tooltip then
+				checked = checked + 1
+				assert.truthy(flat:find(p.tooltip, 1, true), p.name .. ": the tooltip is not in docs/v1-design.md")
+			end
+		end
+		assert.equal(3, checked, "rows 17 to 19 carry a tooltip")
 	end)
 
 	it("3.6: the actions, their commands and sort order", function()
@@ -378,13 +474,64 @@ describe("the ledger against the Lua that answers for it", function()
 	end)
 
 	it("actions registers the actions and programming commands of sections 3.6 and 3.10", function()
-		assert.same(LEDGER.actions, actions.ACTIONS)
+		local dormant, live = {}, {}
+		for _, a in ipairs(LEDGER.actions) do
+			if LEDGER.actions_dormant[a.command] then
+				dormant[#dormant + 1] = a.command
+			else
+				live[#live + 1] = a
+			end
+		end
+		local got = {}
+		for _, a in ipairs(actions.ACTIONS) do got[#got + 1] = a.command end
+		if #got == #LEDGER.actions then
+			-- actions.lua carries the whole frame: the lists, orders included, are one.
+			assert.same(LEDGER.actions, actions.ACTIONS)
+			dormant = {}
+		else
+			-- Until then every row but the dormant ones is there, in the ledger's order; the
+			-- orders are the ledger's once actions.lua renumbers (the dormant row shifted them).
+			local want = {}
+			for _, a in ipairs(live) do want[#want + 1] = a.command end
+			assert.same(want, got)
+			for i, a in ipairs(live) do assert.equal(a.name, actions.ACTIONS[i].name) end
+		end
 		for i, c in ipairs(LEDGER.commands) do
 			local mine = actions.COMMANDS[i]
 			assert.same({ c.order, c.name, c.param, c.items }, { mine.order, mine.name, mine.param, mine.items })
 		end
 		for _, item in ipairs(LEDGER.commands[2].items) do
 			assert.is_string(actions.KEY_IDS[item], item)
+		end
+		if #dormant > 0 then
+			local why = {}
+			for _, command in ipairs(dormant) do why[#why + 1] = command .. ": " .. LEDGER.actions_dormant[command] end
+			pending("declared in the frame, not in actions.lua yet: " .. table.concat(why, "; "))
+		end
+	end)
+
+	it("every action actions.lua lists is registered with a handler to run (no row without its RUN entry)", function()
+		-- Actions:register builds one closure per row of M.ACTIONS over `run`, the handler its RUN table
+		-- names for the command; a row whose RUN entry is missing registers anyway and a click then
+		-- raises inside dispatch's pcall, which logs an error and leaves no outcome record (AC1). The
+		-- closure's upvalue `run` is the handler, so the row and its entry have to land together:
+		-- the pull request that gives UseThisAddress its M.ACTIONS row must give it RUN.UseThisAddress.
+		-- (A test-only use of Lua 5.1's debug library; no driver code calls it.)
+		local dispatch = { actions = {}, commands = {} }
+		actions.new({}):register(dispatch)
+		for _, a in ipairs(actions.ACTIONS) do
+			local closure = dispatch.actions[a.command]
+			assert.is_function(closure, a.command .. " is registered with dispatch")
+			local run
+			for i = 1, 16 do
+				local name, value = debug.getupvalue(closure, i)
+				if name == nil then break end
+				if name == "run" then run = value end
+			end
+			assert.is_function(run, a.command .. " is in M.ACTIONS but has no entry in RUN")
+		end
+		for _, c in ipairs(actions.COMMANDS) do
+			assert.is_function(dispatch.commands[c.name:gsub("%s+", "_")], c.name .. " is registered with dispatch")
 		end
 	end)
 
@@ -466,27 +613,101 @@ describe("the ledger against driver.xml", function()
 		assert.equal(tostring(LEDGER.proxy.binding), attrs:match('proxybindingid="(%d+)"'))
 		assert.equal(LEDGER.proxy.primary, attrs:match('primary="(%a+)"'))
 		assert.equal(LEDGER.proxy.name, attrs:match('name="([^"]+)"'))
+		assert.same({ LEDGER.proxy.image_source, LEDGER.proxy.small_image, LEDGER.proxy.large_image },
+			{ attrs:match('image_source="([^"]*)"'), attrs:match('small_image="([^"]*)"'),
+				attrs:match('large_image="([^"]*)"') })
 		assert.is_nil(XML:find("<combo>", 1, true), "the scaffold's combo element is removed")
 		assert.equal(LEDGER.header.minimum_os_version, field(XML, "minimum_os_version"))
 		assert.equal(LEDGER.header.control, field(XML, "control"))
 		assert.equal(LEDGER.header.composer_categories, field(section(XML, "composer_categories") or "", "category"))
 	end)
 
+	xml_it("icon pair (V55)", function()
+		return XML:find("<small", 1, true) ~= nil
+	end, function()
+		-- The header's two elements and the proxy's two attributes name the same two files,
+		-- written as FUND 19 writes them for a c4z; no Navigator capability is declared (K17);
+		-- and the Q11 marker of the old "no icons" comment is gone.
+		local h = LEDGER.header
+		assert.equal(h.small, trim(each(XML, "small")[1]))
+		assert.equal(h.large, trim(each(XML, "large")[1]))
+		assert.equal(1, #each(XML, "small"), "one small")
+		assert.equal(1, #each(XML, "large"), "one large")
+		assert.equal(h.image_source, XML:match('<small%s+image_source="([^"]*)"'))
+		assert.equal(h.image_source, XML:match('<large%s+image_source="([^"]*)"'))
+		local attrs = XML:match("<proxy%s([^>]*)>")
+		assert.equal(h.small, attrs:match('small_image="([^"]*)"'))
+		assert.equal(h.large, attrs:match('large_image="([^"]*)"'))
+		local caps = section(XML, "capabilities") or ""
+		for _, name in ipairs(LEDGER.navigator_absent) do
+			assert.is_nil(caps:find("<" .. name, 1, true), name .. " is not declared (pending K17)")
+		end
+		assert.is_nil(read("src/awol_projector/driver.xml"):find("PENDING Q11", 1, true), "the Q11 marker is removed")
+		-- Both files exist below the package's www folder (FUND 19_driver_icon_management/
+		-- _1-DRIVERICONMANAGEMENT.md: the path is relative to it) and are PNG files. A driver.xml that
+		-- names an icon the package lacks leaves every device created from it on Composer's default
+		-- icon for good (icons-design I2), so a missing file fails here as well as in tools/build.sh.
+		-- That the files are tracked by git, which build.sh packs, is the coordinator's `git add`.
+		for _, path in ipairs({ h.small, h.large }) do
+			local file = io.open("src/awol_projector/www/" .. path, "rb")
+			assert.truthy(file, "driver.xml names " .. path .. " but src/awol_projector/www/ has no such file")
+			assert.equal("\137PNG\r\n\026\n", file:read(8), path .. " is a PNG file")
+			file:close()
+		end
+	end)
+
+	xml_it("config without the native power delay (pending PTK2)", function()
+		return section(XML, "config") ~= nil
+	end, function()
+		local config = section(XML, "config")
+		for _, name in ipairs(LEDGER.config_absent) do
+			assert.is_nil(config:find("<" .. name .. ">", 1, true), name .. " is not declared")
+		end
+	end)
+
 	xml_it("connections", function()
 		return section(XML, "connections") ~= nil
 	end, function()
-		local got = {}
-		for _, body in ipairs(each(section(XML, "connections"), "connection")) do
-			local classes = {}
+		-- Everything a connection freezes (v1 section 3.3 and the ledger's columns): id, type, name,
+		-- classes, consumer, the proxybindingid attribute, the three audio/video/line flags, and for
+		-- the network connection its ports in order with their five flags and no delimiter.
+		local function flag(body, name)
+			local value = field(body, name)
+			assert.truthy(value == "True" or value == "False", name .. " is True or False, not " .. tostring(value))
+			return value == "True"
+		end
+		local PORT_FLAGS = { "auto_connect", "monitor_connection", "keep_connection", "keep_alive",
+			"suppress_connection_events" }
+		local got, port_flags = {}, {}
+		for attrs, body in section(XML, "connections"):gmatch("<connection([^>]*)>(.-)</connection>") do
+			local entry = { id = tonumber(field(body, "id")), type = tonumber(field(body, "type")),
+				name = field(body, "connectionname"), classes = {}, consumer = flag(body, "consumer"),
+				binding = tonumber(attrs:match('proxybindingid="(%d+)"')), audiosource = flag(body, "audiosource"),
+				videosource = flag(body, "videosource"), linelevel = flag(body, "linelevel") }
 			for _, class in ipairs(each(section(body, "classes"), "class")) do
-				classes[#classes + 1] = field(class, "classname")
+				entry.classes[#entry.classes + 1] = field(class, "classname")
+				for port in class:gmatch("<port>(.-)</port>") do
+					entry.ports = entry.ports or {}
+					entry.ports[#entry.ports + 1] = tonumber(field(port, "number"))
+					local flags = {}
+					for _, name in ipairs(PORT_FLAGS) do flags[name] = flag(port, name) end
+					port_flags[entry.id] = port_flags[entry.id] or {}
+					table.insert(port_flags[entry.id], flags)
+				end
 			end
-			got[#got + 1] = { id = tonumber(field(body, "id")), type = tonumber(field(body, "type")),
-				name = field(body, "connectionname"), classes = classes, consumer = field(body, "consumer") == "True" }
+			assert.is_nil(body:find("<delimiter", 1, true), "connection " .. entry.id .. " declares no delimiter")
+			got[#got + 1] = entry
 		end
 		local want = {}
 		for _, c in ipairs(LEDGER.connections) do
-			want[#want + 1] = { id = c.id, type = c.type, name = c.name, classes = c.classes, consumer = c.consumer }
+			want[#want + 1] = { id = c.id, type = c.type, name = c.name, classes = c.classes, consumer = c.consumer,
+				binding = c.binding, audiosource = c.audiosource, videosource = c.videosource,
+				linelevel = c.linelevel, ports = c.ports }
+			-- Each port of the connection carries the ledger's five flags.
+			for i, flags in ipairs(port_flags[c.id] or {}) do
+				assert.same(c.port_flags, flags, "port " .. tostring(c.ports[i]) .. " of " .. c.id .. ": flags")
+			end
+			assert.equal(c.ports and #c.ports or 0, #(port_flags[c.id] or {}), "ports of " .. c.id)
 		end
 		local function sorted(list)
 			table.sort(list, function(a, b) return a.id < b.id end)
@@ -507,6 +728,49 @@ describe("the ledger against driver.xml", function()
 		end
 	end)
 
+	xml_it("one audio frame, never a mix (section 3.12)", function()
+		return section(XML, "capabilities") ~= nil
+	end, function()
+		-- The fallback frame is all False, the audio frame has_audio, the volume steps and the mute
+		-- toggle True (the discrete mute False if K19 picks the toggle only); no level exists in
+		-- either, and both declare the same audio counts, 4001 included.
+		local caps = section(XML, "capabilities")
+		local audio = field(caps, "has_audio") == "True"
+		assert.equal("False", field(caps, "has_discrete_volume_control"))
+		local expect = audio and "True" or "False"
+		assert.equal(expect, field(caps, "has_up_down_volume_control"))
+		assert.equal(expect, field(caps, "has_toggle_mute_control"))
+		if not audio then assert.equal("False", field(caps, "has_discrete_mute_control")) end
+		assert.equal("4", field(caps, "audio_consumer_count"))
+		assert.equal("2", field(caps, "audio_provider_count"))
+	end)
+
+	it("config.lua mirrors what the XML freezes: AUDIO_FRAME and the delay maxima (sections 3.12, 6.4)", function()
+		local config = require("projector.config")
+		local caps = section(XML, "capabilities")
+		local bodies = {}
+		for _, body in ipairs(each(section(RELEASE_XML, "properties"), "property")) do bodies[field(body, "name")] = body end
+		local absent = {}
+		if config.AUDIO_FRAME == nil then
+			absent[#absent + 1] = "AUDIO_FRAME"
+		else
+			assert.equal(field(caps, "has_audio") == "True", config.AUDIO_FRAME, "AUDIO_FRAME mirrors has_audio")
+		end
+		for constant, property in pairs({ REPORT_DELAY_MAX_S = "Power On Delay (s)",
+			INPUT_DELAY_MAX_S = "Input Switch Delay (s)" }) do
+			if config[constant] == nil then
+				absent[#absent + 1] = constant
+			else
+				assert.equal(tonumber(field(bodies[property], "maximum")), config[constant], constant)
+			end
+		end
+		table.sort(absent)
+		if #absent > 0 then
+			pending("config.lua has no " .. table.concat(absent, ", ") .. " yet: the coordinator's wave-0 config.lua "
+				.. "adds them at their defaults (section 6.4), and this case then holds them to the XML")
+		end
+	end)
+
 	xml_it("release properties (Status and the rest of section 3.5)", function()
 		return RELEASE_XML:find("<name>Status</name>", 1, true) ~= nil
 	end, function()
@@ -524,9 +788,35 @@ describe("the ledger against driver.xml", function()
 			table.remove(got)
 		end
 		assert.same(want, got)
-		local debug = each(section(RELEASE_XML, "properties"), "property")[2]
-		assert.same(LEDGER.properties[2].items, items(debug))
-		assert.equal(LEDGER.properties[2].default, field(debug, "default"))
+		-- The columns a ledger row carries: the XML says the same (V59: range and default).
+		local bodies = {}
+		for _, body in ipairs(each(section(RELEASE_XML, "properties"), "property")) do bodies[field(body, "name")] = body end
+		for _, p in ipairs(LEDGER.properties) do
+			local body = bodies[p.name]
+			if p.items then assert.same(p.items, items(body), p.name .. ": items") end
+			if p.min then assert.equal(tostring(p.min), field(body, "minimum"), p.name .. ": minimum") end
+			if p.max then assert.equal(tostring(p.max), field(body, "maximum"), p.name .. ": maximum") end
+			if p.default ~= nil then assert.equal(tostring(p.default), field(body, "default"), p.name .. ": default") end
+			if p.tooltip then assert.equal(p.tooltip, field(body, "tooltip"), p.name .. ": tooltip") end
+			if p.type == "RANGED_INTEGER" then
+				assert.truthy(p.min and p.max and p.default ~= nil, p.name .. ": a ranged row has min, max and default")
+				assert.is_true(p.min <= p.default and p.default <= p.max, p.name .. ": default inside the range")
+			end
+		end
+		-- Rows 18 and 19 are marked PENDING PTK1 and PTK2 where they are declared (V59), and row 17
+		-- PENDING K3 (V46: its tooltip tells what the driver does once the address flags are on). The
+		-- comment is the one right before the row's <property>, and names the check as a whole token
+		-- ("PENDING K3" is not "PENDING K3a").
+		local raw = read("src/awol_projector/driver.xml")
+		for _, p in ipairs(LEDGER.properties) do
+			local check = p.marker or (p.status and p.status:match("^pending (%u+%d)"))
+			if check then
+				local before = raw:match("(.-)<name>" .. p.name:gsub("%p", "%%%0") .. "</name>")
+				local marker = before:match(".*(<!%-%-.-%-%->)%s*<property>%s*$")
+				assert.truthy(marker and marker:find("PENDING " .. check .. "[^%w]"),
+					p.name .. " is marked PENDING " .. check)
+			end
+		end
 	end)
 
 	xml_it("actions", function()

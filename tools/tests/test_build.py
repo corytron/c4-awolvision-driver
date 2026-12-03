@@ -351,6 +351,21 @@ class ReleaseBuildTest(BuildCase):
                     self.assertEqual(code, 1, out)
                     self.assertIn("projector/net.lua opens the Lua command window", out + err)
 
+    def test_an_icon_driver_xml_names_must_be_in_the_package(self):
+        icons = (
+            "<version>1</version>\n"
+            '\t<small image_source="c4z">images/devices_sm/%s_16.png</small>\n'
+            '\t<large image_source="c4z">images/devices_lg/%s_32.png</large>' % (DRIVER, DRIVER)
+        )
+        self.write("src/%s/driver.xml" % DRIVER, DRIVER_XML.replace("<version>1</version>", icons))
+        code, out, err = self.build()
+        self.assertEqual(code, 1, out)
+        self.assertIn("names the icon images/devices_lg/%s_32.png" % DRIVER, out + err)
+        self.assertNotIn("names the icon images/devices_sm/", out + err)
+        self.write("src/%s/www/images/devices_lg/%s_32.png" % (DRIVER, DRIVER), "\x89PNG\r\n\x1a\nicon")
+        code, out, err = self.build()
+        self.assertEqual(code, 0, out + err)
+
     def test_what_the_packager_slips_in_fails_the_build(self):
         for plant, reason in (
             ("common/devloop.lua", "common/devloop.lua is a development-only file"),

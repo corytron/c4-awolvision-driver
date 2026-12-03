@@ -107,30 +107,42 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 		local xml = read("src/" .. DRIVER .. "/driver.xml")
 		local bare = xml:gsub("<!%-%-.-%-%->", "")
 
-		it("is the release-1 frame: the tv proxy on 5001, no combo, 3.3.0 (docs/v1-design.md section 3.1)", function()
+		it("is the release-1 frame: tv proxy on 5001 with the icon pair, no combo, 3.3.0 (v1 section 3.1)", function()
 			assert.equal(NAME, field(bare, "name"))
 			assert.equal("AWOL Vision", field(bare, "manufacturer"))
 			assert.equal("IP", field(bare, "controlmethod"))
 			assert.is_nil(field(bare, "combo"), "the scaffold's combo element is removed")
-			assert.truthy(bare:find('<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro">tv</proxy>', 1,
-				true))
+			assert.truthy(bare:find('<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro"'
+				.. ' image_source="c4z" small_image="images/devices_sm/awol_projector_16.png"'
+				.. ' large_image="images/devices_lg/awol_projector_32.png">tv</proxy>', 1, true))
 			assert.equal("3.3.0", field(bare, "minimum_os_version"))
 			assert.equal("Audio/Video", field(field(bare, "composer_categories") or "", "category"))
 			assert.truthy(bare:find("<id>6001</id>", 1, true))
 		end)
 
 		it("marks every row a check must still settle with PENDING and the check's name", function()
-			for _, check in ipairs({ "K12", "K1", "K13", "G1", "Q11", "H7" }) do
-				assert.truthy(xml:find("PENDING " .. check, 1, true), check)
+			-- Section 3.14: the checks the frame waits for; the Q11 marker went with the "no icons" comment.
+			-- A check is named as a whole token: "PENDING K1" is not "PENDING K13" or "PENDING K19", so
+			-- deleting the real K1 marker on connection 6001 fails this case. K3 is marked twice, on
+			-- connection 6001 (the driver's own write of the address) and on Find And Follow Address (its
+			-- tooltip describes what the driver does only once the address flags are on, V46).
+			for _, row in ipairs({ { "K12" }, { "K1" }, { "K3", 2 }, { "K13" }, { "K17" }, { "K19" }, { "K20" },
+				{ "G1" }, { "H7" }, { "PTK1" }, { "PTK2" } }) do
+				local check, least = row[1], row[2] or 1
+				local count = 0
+				for _ in xml:gmatch("PENDING " .. check .. "[^%w]") do count = count + 1 end
+				assert.is_true(count >= least, check .. ": " .. count .. " marker(s), " .. least .. " wanted")
 			end
+			assert.is_nil(xml:find("PENDING Q11", 1, true), "the Q11 marker is removed")
 		end)
 
-		it("declares the 16 rows of section 3.5 in order, and Dev Server in development builds only", function()
+		it("declares the 20 rows of section 3.5 in order, and Dev Server in development builds only", function()
 			local names = {}
 			for body in bare:gmatch("<property>(.-)</property>") do names[#names + 1] = field(body, "name") end
 			assert.same({ "Driver Version", "Debug Mode", "Status", "Last Action", "Attention", "Power State",
 				"Current Input", "Picture", "Control Ports", "Projector", "Projector Address", "MAC Address",
-				"MAC Address Override", "PJLink Password", "Found Projectors", "Inputs", "Dev Server" }, names)
+				"MAC Address Override", "PJLink Password", "Found Projectors", "Inputs", "Find And Follow Address",
+				"Power On Delay (s)", "Input Switch Delay (s)", "Power-On Timing", "Dev Server" }, names)
 			local block = xml:match("<!%-%- DEV%-ONLY BEGIN.-<!%-%- DEV%-ONLY END %-%->")
 			assert.truthy(block and block:find("<name>Dev Server</name>", 1, true))
 			local password = bare:match("<property>%s*<name>PJLink Password</name>(.-)</property>")

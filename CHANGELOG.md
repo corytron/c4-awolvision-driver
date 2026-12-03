@@ -28,6 +28,11 @@ listed; what a prerelease brought is in the release that follows it.
   each on its own short connection, and Last Action shows whether it
   landed, was accepted, failed, was refused or was cancelled by a later
   one, with the reason (#10).
+- The device has its own icon in Composer, a pixel-art take on the film's
+  Voight-Kampff machine whose eye-lens throws a projector's beam, and four
+  new settings, inactive until the features behind them land: Find And
+  Follow Address, Power On Delay (s), Input Switch Delay (s) and a
+  read-only Power-On Timing (#10).
 - Power on by Wake-on-LAN, then the input Control4 asked for, read back
   from the projector; power off by the standby of the remote's power key,
   sent once and confirmed when the projector stops answering. Power State

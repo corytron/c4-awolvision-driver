@@ -9,6 +9,40 @@
 > switches) is a sibling document written in parallel. Every decision here is
 > a proposal; the v1 contract decides.
 
+> **Decided on 2026-12-03.** The owner replied to a numbered list of twenty
+> questions (`v1-design.md` section 13.1 gives each reply and matches it by
+> number to the contract's questions Q1, Q2, Q4 to Q7, Q9 to Q12 and Q20; Q3,
+> the laser at a power-on, got a reply he began with "I don't understand this
+> question", which is a reading and not an answer, and which was explained again
+> at 06:22 and put again in plain words at 10:41 UTC without a reply; Q8,
+> volume, and Q13, picture presets, were not on the numbered list: Q8 was put to
+> him in chat at 10:08 UTC with no reply, and Q13 was decided without asking;
+> Q14 to Q16 were put to him in chat on 2026-12-03, in part (Q14, and the
+> Default Source and CEC question of Q16 (a), at 09:29 and 10:08 UTC; the look
+> at which receiver output feeds the projector, Q16 (b), at 10:08), no reply, and
+> Q16 (c), Q17, Q18, Q19, the rest of Q16 (a) and (b) (Default Source to HDMI 2,
+> told to him as a plan only; the receiver's ARC or eARC naming) and the final
+> Q15 look at the committed icon sheet have not been asked). It
+> answered two of the questions of section 9 (Q1 by his reply 4, Q2 by his
+> replies 10 and 20), and he said yes to finding and following the projector's
+> address (reply 11), asked for a way to set a delay by hand on the power-on
+> (reply 3; what that delay holds back is v1's Q14, put to him in chat on
+> 2026-12-03, no reply), and asked
+> for a driver that is "fully AV compliant to C4 best practices" (reply 17).
+> Four contracts of that day decide the cases
+> they own, and **where this note's proposals differ, the contract wins**: the
+> address cases (L1, L8 to L11, N1 to N12, X3, X4, rules 2 and 11) by
+> [`address-follow-design.md`](address-follow-design.md); the power-on
+> notification, the input sequence and the delays (R1 to R10, "What is safe to
+> tell Director") by [`power-timing-design.md`](power-timing-design.md);
+> volume, mute and the capability frame by
+> [`av-compliance-review.md`](av-compliance-review.md); the icon (F28,
+> section 11) by [`icons-design.md`](icons-design.md). Sections 1 to 8 keep
+> the research of 2026-12-02 as written, with dated lines where a decision
+> changed them; **section 9's questions carry the owner's answers, sections
+> 10, 11 and 13 are amended in place, and section 14 carries the decision for
+> every case that changed and an index of the cases the contracts added.**
+
 The owner's rule: before anything acts on its own, every lifecycle corner
 case gets a decision. **A** = automatic (the driver does it by itself).
 **O** = offered (one click: an action, or a property the dealer sets in
@@ -86,7 +120,7 @@ one answer, close.
 | F25 | On the unit: one PJLink thread, one command per connection, no timeout; something holds that thread 30.0 s at a time, almost continuously, so a new connection waits 9–30 s for its greeting. That the holder is the stock driver's Director-kept socket is the obvious reading, not proven. | [R00 "The short version", marked WIRE] |
 | F26 | Programming refers to variables by the id `AddVariable` order gave them; commands arrive in `ExecuteCommand` by name with named parameters; a LIST parameter's items are plain strings; conditionals are answered by name in `TestCondition`. `GetAllCodeItems` and `GetCodeItems` (3.3.0) read programming; no API writes, disables or deletes it. | [API 36_variable/_1-AddVariable.md; API 5_director_command/_1-ExecuteCommand.md; FUND 9_commands/_1-COMMANDS.md; FUND 10_conditionals/_4-USINGTHETESTCONDITIONFUNCTION.md; MF `edge-cases-control4.md` F19] |
 | F27 | `OnPropertyChanged` fires only when a user changes a property in Composer, never for the driver's own `UpdateProperty`. | [API 24_properties/_3-OnPropertyChanged.md] |
-| F28 | A fresh device's property table is empty at its first init (a blank Driver Version was seen). A proxy device's tree icon is fixed when the device is created. | [HUE `composer-remote.md` "History" (rounds 24 to 29); MF `edge-cases-control4.md` F28, from HUE `design.md` "Composer Pro 3.4.2 UI"] |
+| F28 | A fresh device's property table is empty at its first init (a blank Driver Version was seen). A proxy device's tree icon is fixed when the device is created (refined 2026-12-03 from the Hue project's measurements: a device created under a build that declared the 16 and 32 px pair follows later changes of the image files, and one created without a declaration keeps Composer's default for good; so the declaration, placeholder art allowed, must be in the first build **of the real driver** that creates any device anywhere (a dev-loop scratch device, a beta or the house). A probe is a different driver whose devices do not count for this one, and of the probes only `awol_probe_icons` declares the pair, so that the two K12 probes stay the control of K17 (corrected 2026-12-03: the first text said a probe in a scratch room counted): `icons-design.md` I2, v1 V55). | [HUE `composer-remote.md` "History" (rounds 24 to 29); MF `edge-cases-control4.md` F28, from HUE `design.md` "Composer Pro 3.4.2 UI"] |
 
 Two facts matter most. **Nothing on the owner's controller has ever been
 measured about a static network connection:** neither the Hue drivers nor the
@@ -98,7 +132,7 @@ And **nothing has been measured for a display endpoint:** F16 is an AV switch.
 
 | # | Case | Director and Composer | Callbacks, in order | What survives | Driver: A / O / F | Dealer sees |
 | --- | --- | --- | --- | --- | --- | --- |
-| L1 | First add to a project | KNOWN: the proxy device is made once, now [FUND 14/_2]; the property table is empty at first init [F28]; Composer autobinds room connection 7000 for a TV driver [F17]. UNKNOWN (K6): whether adding a TV-proxy device to a room that already has a Video End Point (the stock projector) moves the endpoint to the new device. | OnDriverInit(`DIT_ADDING`) → OnDriverLateInit(`DIT_ADDING`) [F1]. No OnNetworkBindingChanged until 6001 is addressed; no OnBindingChanged for the room or HDMI bindings [F20]. | — | A: AddVariable in init; Driver Version and the status rows at late init; read `GetBindingAddress(6001)`; with no address, contact nothing. F: choosing a projector by itself, even the only one a search finds; any command or Wake-on-LAN. O: the projector side's discovery offer. | Status "No address: identify the projector under Connections ▸ Network (TCP 4352)" |
+| L1 | First add to a project | KNOWN: the proxy device is made once, now [FUND 14/_2]; the property table is empty at first init [F28]; Composer autobinds room connection 7000 for a TV driver [F17]. UNKNOWN (K6): whether adding a TV-proxy device to a room that already has a Video End Point (the stock projector) moves the endpoint to the new device. | OnDriverInit(`DIT_ADDING`) → OnDriverLateInit(`DIT_ADDING`) [F1]. No OnNetworkBindingChanged until 6001 is addressed; no OnBindingChanged for the room or HDMI bindings [F20]. | — | A: AddVariable in init; Driver Version and the status rows at late init; read `GetBindingAddress(6001)`; with no address, contact nothing. F: any command or Wake-on-LAN; choosing among several. **Superseded 2026-12-03 for an armed device** (AF4, AF5, CT1): a device with no address that has never held one, and is the project's only device of this driver, adopts the one eligible LTV-3500 Pro that answers (`INF2 ?` exactly `LTV-3500Pro`); several candidates, another model, a password or two devices in the project are offered, never picked. O: the projector side's discovery offer. | Status "No address: identify the projector under Connections ▸ Network (TCP 4352)" |
 | L2 | Update in place, Lua only (also a release over a release) | KNOWN: Destroyed(`DIT_UPDATING`), Init, LateInit(`DIT_UPDATING`) [F1]; timers killed [F2]; properties, persisted values, bindings and programming kept [F4, F6]; takes effect at once [F5]; LuaJIT to LuaJIT reuses the instance [F4]. UNKNOWN: whether the old code's open socket or UDP server survives into the new code; ASSUMED possible, since `C4:url` transfers outlived dev-loop reloads [HUE `design.md` "Concurrent transfers"]. | OnDriverDestroyed(`DIT_UPDATING`) → OnDriverInit(`DIT_UPDATING`) → OnDriverLateInit(`DIT_UPDATING`) | properties, persisted store, bindings, programming, variable ids; not timers or Lua tables (unless the instance is reused) | A: in OnDriverDestroyed, close any open transaction (`Close`, F11), `DestroyServer(4352)`, bump a generation number so stray callbacks are ignored; at late init read the projector once and report it; resume only the bounded intent of T3. F: re-sending the last command; firing events for a state that did not change. | `Driver Version` new; Last Action "Updated to build N; projector on, HDMI 1" |
 | L3 | Update adding a connection, property, event, variable or command | KNOWN: allowed, add only [F4]; new connections reach existing devices at once [F5] | as L2 | as L2 | A | new rows |
 | L4 | Update changing `<capabilities>` | KNOWN: "Restart Director?", old capabilities until the owner's System Manager reboot [F5] | as L2 | as L2, with the old capabilities | O: only with the reboot named in the deploy brief. Avoided by freezing the capabilities before the first device exists on the house | Composer's prompt |
@@ -183,7 +217,7 @@ report.
 | N9 | Composer's connection indicator | KNOWN: connections not held open show yellow (Offline) unless the driver sets the status [F9]. UNKNOWN (K2): whether `SetBindingStatus` works on a binding Director never connected | — | A: `SetBindingStatus` online after a transaction that answered, offline after the offline threshold | green or yellow row in Network Tools |
 | N10 | Connection events | KNOWN: without suppression every connect clears the room's media cache [F8] | — | A: suppressed (XML True; NetConnect's default on route A) | — |
 | N11 | The address answers as another device (projector replaced, address reused) | projector side decides identity | — | A: nothing sent. O: accept it (re-learn). F: adopting it by itself | as N4 |
-| N12 | The driver moves the address itself (if the projector side's address-follow policy allows it) | KNOWN: allowed on a static connection [F9]. UNKNOWN (K3): whether that write is saved in the project and shown on the Network page, and survives a restart | — | A only as the projector side's policy allows, after an identity match; Last Action names old and new; the dealer's next typed address wins. F: moving it on an announcement alone | Last Action "Followed the projector from 10.0.2.160 to 10.0.2.161" |
+| N12 | The driver moves the address itself (if the projector side's address-follow policy allows it) | KNOWN: allowed on a static connection [F9]. UNKNOWN (K3): whether that write is saved in the project and shown on the Network page, and survives a restart | — | **Decided 2026-12-03: yes**, under `address-follow-design.md` AF1 to AF14 and only on controller software K3 measured (AF24): after an identity match and the stored MAC twice in the controller's ARP table; Last Action names old and new; the dealer's next typed address wins. F: moving it on an announcement alone | Last Action "Followed the projector from 10.0.2.160 to 10.0.2.161" |
 
 ## 4. The room and the proxy
 
@@ -219,6 +253,24 @@ read-back). When `ON` goes out during the boot (at the Wake-on-LAN, at the
 first answer, or at the end of the warm-up) is the contract's choice [R05
 §12 question 2]; on the Control4 side every one is safe, because only the
 display follows it (K5 confirms).
+
+**Decided 2026-12-03** (owner question Q1 of v1, his reply 3,
+`power-timing-design.md` PT1 to PT4; that the delay holds only the proxy `ON`
+is the design's reading of his words, v1 Q14): for a Control4 `ON` that woke the projector, `ON` goes out at the
+first contact (the first answer or accepted connection) **plus the dealer's
+`Power On Delay (s)`**, default 0, never earlier than the evidence, and it is
+cancelled, never sent late, when the evidence goes or a Control4 `OFF`
+arrives. A projector found at a start, turned on outside Control4 or adopted
+after a failed wake gets no hold. Everything the driver itself says the
+projector is (Power State, `IS_ON`, Powered On, Current Input, Status) is
+observed and never waits, and `INPUT_CHANGED` follows the `ON` it belongs to.
+**What a held `ON` does to Director is undocumented**: whether a late `ON`
+counts, whether Director skips a Room Off for a device it believes off, and
+whether the chain's other devices wait for it are PTK1's questions, and the
+property ships only if PTK1 passes. The delay can serve what listens to this
+driver (the device's power display, dealer programming on Powered On); it
+cannot make the receiver or an Apple TV wait, which a dealer sequences in
+Control4 programming.
 
 ## 5. Programming surface
 
@@ -293,7 +345,7 @@ nothing.
 | X1 | Where the driver runs | ASSUMED: inside Director on the primary controller; the API names a "master controller" [F22] and a primary controller [API 22_miscellaneous/_18-GetSystemType.md]. Its sockets, broadcasts and the UDP listener live there | — |
 | X2 | UDP 4352 notifications go to one address, the projector's PJLink "remote IP" (projector side) | it must be the primary controller's address; a replacement controller or a new address leaves it stale (L16) | A: the documentation names the expected address (`GetControllerNetworkAddress`); Status says so when polling sees changes that no datagram reported. F: n/a (the menu is the projector's) |
 | X3 | Another driver already listens on UDP 4352 | KNOWN: `CreateServer` returns false and an error [F13]; `PortInUse` only from 3.3.1, with a race [F13] | A: polling only; Status names it; one bind attempt at each start and hourly (a failed bind costs nothing). F: anything that takes the port from another driver. The manual says our listener in turn keeps a later PJLink driver off the port |
-| X4 | Two devices of this driver (two projectors) | one listener per controller | A: the first device to bind forwards each datagram to the sibling whose address sent it (`SendToDevice`, unconfirmed [API 32_serial_network_device/_19-SendToDevice.md]); the others poll and show which device listens. If the owner device is deleted, another binds at its next attempt |
+| X4 | Two devices of this driver (two projectors) | one listener per controller | A: the first device to bind forwards each datagram to the sibling whose address sent it (`SendToDevice`, unconfirmed [API 32_serial_network_device/_19-SendToDevice.md]); the others poll and show which device listens. If the owner device is deleted, another binds at its next attempt. **Decided 2026-12-03** (AF18, MD1 to MD10): built as a hub with seven `AWOL_*` messages between devices, dormant (`SHARE_UDP` false) and switched on only after K8, K9a and AFK1 pass; the hub's goodbye on `OnDriverDestroyed` makes the takeover prompt |
 | X5 | Wake-on-LAN from the primary controller | KNOWN: local network only [F12] | A: a wake that gets no answer by its deadline is reported with the likely causes (another subnet or VLAN, Wi-Fi, Wake-on-LAN off in the menu). O: the documentation's network requirements |
 | X6 | Two Control4 projects or controllers on one LAN commanding the projector | not detectable [MF `edge-cases-control4.md` D11] | per-transaction connections keep both working; the manual warns |
 | X7 | Remote access (the app away from home) | ASSUMED: commands reach Director as local ones do | nothing special; the driver itself never uses the internet |
@@ -305,25 +357,40 @@ nothing.
    display after a restart: honour it (Control4 decides), or honour `OFF` and
    inputs but never wake a sleeping projector from a replay (a power cut at
    night would otherwise switch it on)? Recommended: the second, written down
-   as a departure with its reason.
+   as a departure with its reason. **Answered 2026-12-03: yes** (his reply 4):
+   asked whether to ignore an `ON` in the first 30 s after a controller restart
+   while the projector is off, the owner said yes (departure D2,
+   `GUARD_STARTUP_ON`). The guard stays, and v1's Q20 (keep or drop it) is
+   answered: keep. The manual says the reason in plain words, and K10 may
+   retire it (if Director never replays an `ON` at start the constant goes
+   false in a later release, and he is told first, v1 V45). It stays a
+   constant with no dealer property.
 2. **Q2 Resuming a pending ON across a driver update (T3).** Recommended: yes,
-   up to its deadline; never after a Director restart.
+   up to its deadline; never after a Director restart. **Answered 2026-12-03:
+   yes**, the owner (his reply 10, "a very rare edge case, but yes", and his
+   reply 20, "ok", to resuming only a power-on): an `ON` an update interrupted
+   is finished, with both delays read again at the resume (PE2, PE7).
 3. **Q3 The cutover sitting (6.2)** and **disarming per test sitting (M7)**:
-   both need the room free; the gap of C2 to C4 is a few minutes.
+   both need the room free; the gap of C2 to C4 is a few minutes. **Not
+   answered by the answers of 2026-12-03; stands**: the owner says when the
+   room is free, and nothing that switches the projector runs before.
 4. **Q4 A projector found on after a controller start (L14):** fire the
    "Turned On Outside Control4" event (recommended: one event, the cause in
-   Last Action), or a separate event?
+   Last Action), or a separate event? **Not asked; stands as recommended**:
+   one event with the cause in Last Action; `power-timing-design.md` PE7 says
+   what the build does when a start finds the projector on in the middle of a
+   hold (Turned On Outside Control4 only if no `awol.intent` was found).
 
 ## 10. Case → automatic, offered, forbidden
 
 | Case | A | O | F |
 | --- | --- | --- | --- |
-| L1 first add | status rows; read the address | discovery offer (projector side) | choosing a projector; any command |
+| L1 first add | status rows; read the address; a device with no address that is the project's only one searches and adopts the one eligible LTV-3500 Pro (2026-12-03) | `Find Projector`, `Use This Address` for several, another model or a password | choosing among several; any command |
 | L2 update in place | close sockets; one read; report; resume T3's intent | — | re-sending the last command |
 | L4 capability change | — | with the owner's reboot | — |
 | L5, L6 proxy, connection, id, jit changes | — | — | always |
 | L7 delete | close and stop | — | any command, a standby above all |
-| L8 delete and re-add | — | address, learn again | — |
+| L8 delete and re-add | the new device is armed and finds the projector again (CT5, 2026-12-03) | address, learn again, when it cannot | — |
 | L9 second projector | runs alone; shared listener (X4) | — | `SINGLETON_ID` |
 | L10 duplicate device | detect, report on both | the dealer deletes one | disabling either |
 | L11 added while unreachable | backoff; learn MAC at first answer | MAC override | a guessed MAC |
@@ -334,12 +401,12 @@ nothing.
 | L18 dev → release | ignore dev files | — | dev capabilities that differ |
 | N1 address typed | identity read; MAC; status | — | commands before the identity read |
 | N2 address property | read-only mirror | — | a second editable address |
-| N3, N4 address changed | re-check before sending; keep the desired state | accept a new projector | queued commands to an unverified address |
-| N5 address cleared | stop, cancel with reason | — | Wake-on-LAN without an address |
+| N3, N4 address changed | re-check before sending; keep the desired state; the changed address is pending until the projector answers there (persisted, 2026-12-03) | accept a new projector; `Use This Address` | queued commands to an unverified address; following or adopting while pending |
+| N5 address cleared | stop, cancel with reason; the permanent stop: nothing searches or writes again (AF4, 2026-12-03) | `Find Projector`, then `Use This Address` | Wake-on-LAN without an address; re-adoption |
 | N7 Director connects by itself | — | — | a static connection, if K1 shows it |
 | N11 another device answers | nothing sent | accept it | adopting it |
-| N12 driver moves the address | per the projector side's policy, logged | the dealer's typed address wins | on an announcement alone |
-| R1–R10, R14 room commands | desired state; last command wins; confirm, then notify | — | ignoring an OFF; notifying a hoped-for state |
+| N12 driver moves the address | **yes** (2026-12-03): after an identity match, two ARP reads, the caps and the switch, on measured software only; logged | the dealer's typed address wins; `Use This Address` | on an announcement alone; while pending or cleared |
+| R1–R10, R14 room commands | desired state; last command wins; confirm, then notify (the `ON` at the first contact plus the dealer's `Power On Delay (s)`, 2026-12-03) | — | ignoring an OFF; notifying a hoped-for state; sending `ON` before the evidence |
 | R11 remote used | rows, variables, events; truthful notifications | room follows power (later, off by default) | driving rooms |
 | R12 shared endpoint | obey each command | — | pathing logic in the driver |
 | R16 unknown input id | refuse with reason | — | mapping to a default |
@@ -351,13 +418,14 @@ nothing.
 | T3 interrupted intent | resume after an update | — | resume after a restart |
 | T4, T5 other store shapes | migrate; ignore unknown | — | deleting what is not understood |
 | X3 UDP port taken | poll; retry the bind | — | taking the port |
-| X4 two projectors | forward datagrams | — | — |
+| X4 two projectors | forward datagrams through the hub, dormant until AFK1 (2026-12-03) | `MAC Address Override` names the unit | taking another device's address or MAC |
 
 ## 11. What can never change after the first release
 
-Fixed by the first build that creates a device on the house (a later change
-corrupts the project, breaks the dealer's connections or programming, or needs
-a reboot):
+Fixed by the first build of the real driver that creates a device anywhere, the
+house's or a scratch room's (see the paragraph that closes this section): a
+later change corrupts the project, breaks the dealer's connections or
+programming, or needs a reboot:
 
 1. The driver file name `awol_projector.c4z` (Composer's update matches it
    [ASSUMED], and `GetDevicesByC4iName` keys on it [F21]).
@@ -366,17 +434,46 @@ a reboot):
    4352, its flags; and whether 4660 is a second port, which route C makes
    unnecessary); the video inputs 1000 to 1003 (HDMI 1 to 3, AV) and any audio
    inputs paired with them; the audio output 4000, first at 4000 [F17]; the
-   room connection 7000 [F17]. More connections may be added later.
+   room connection 7000 [F17]. More connections may be added later, but one that changes a count in `<capabilities>` costs the reboot: the eARC output 4001 would move `audio_provider_count`, so it is declared now (decided 2026-12-03). That the projector's own audio can return to the owner's receiver through it is **ASSUMED**: only the receiver's model number is known, and nothing sourced says whether that model takes ARC or eARC or which of its outputs is the capable one; **K20** reads the receiver's side before the settling pull request (the Windows session reads the Denon driver's model string and connections in Composer; the owner reads the receiver's menu once, changing nothing) and H30 listens on that path, so a 4001 that cannot work is dropped before the first install (v1 V53; `c4-av-guidelines.md` A38). K20 and H30 also record whether the sound returns with CEC off and whether the receiver names eARC or ARC (two further points assumed from general knowledge: ARC is negotiated over CEC while the owner's rule is that nothing relies on CEC, and the AVR-X2600H may be ARC only); a return that works only with CEC on is a finding for the owner, not something the session enables (v1 V53 and section 11.5 win).
 4. The table from input binding id to projector input (1000 to PJLink `INPT
    31`, and so on): programming and pathing name the binding id.
-5. `<capabilities>` (in practice: each change needs the owner's reboot, F5).
-6. The tree icon of the first device [F28].
+5. `<capabilities>` (in practice: each change needs the owner's reboot, F5). The audio frame (`has_audio`, the volume and mute flags, the audio counts) is chosen at the hardware session by the gate of `av-compliance-review.md` section 5.6, before the first install; so is whether the native `<power_delay>` and `<power_command_delay>` elements are declared (PTK2: adding `<config>` elements later is undocumented).
+6. The tree icon of the first device [F28]: the declaration of the 16 and 32 px pair must be in the first build of the real driver that creates any device anywhere (a dev-loop scratch device, a beta or the house; **not** a probe, which is another driver: corrected 2026-12-03, `icons-design.md` I2, v1 V55), placeholder art allowed; the art itself may change by an update afterwards, so the owner's look at it (v1 Q15, open) never has to hold up the declaration.
 7. The script's `jit` attribute [F4].
 8. Event ids and names; variable order, names and types; conditional names,
    types and LIST items; command names, parameter names and LIST item strings;
-   writable property names and types [F4, F26].
+   writable property names and types [F4, F26] (2026-12-03: three more, `Find And Follow Address`, a LIST of On and Off, and `Power On Delay (s)` and `Input Switch Delay (s)`, RANGED_INTEGERs of 0 to 120 and 0 to 60; the two delay properties ship only if PTK1 and PTK2 allow; in PTK1's third outcome, an unsafe or an unrun hold, `Power On Delay (s)` is replaced by `Powered On Delay (s)`, a RANGED_INTEGER of 0 to 120 that delays only the Powered On event, v1 V39). The ranges are frozen with the names: what a changed range does to a value already stored is undocumented. **PTK1** (can a proxy `ON` come late, up to N = 90) and **PTH2** (how long a cold boot takes, so how long the input window must be) are the checks that may still move 0 to 120 and 0 to 60 before the first install, and the settling pull request re-confirms both ranges against what they measured; `REPORT_DELAY_MAX_S` and `INPUT_DELAY_MAX_S` in `config.lua` are the same numbers and change in the same pull request.
 9. The persisted keys and the schema version key, and v1's tolerance of
-   unknown versions (T4, T5).
+   unknown versions (T4, T5); `awol.address` (schema 1) joins them (decided
+   2026-12-03).
+
+**Which device freezes this frame, and what a scratch device costs**
+(2026-12-03; the completeness critic's finding on the dev-loop check, settled
+by v1 V55). The frame above is fixed by the first device **of the real driver**
+that exists anywhere, not only the house's: the dev-loop check of v1 §11.4
+creates one in a scratch room, and so would a beta. A probe never counts
+(another driver). A build whose frame differs from the one a device was created
+under then costs one of three things: a changed proxy is project corruption
+[FUND `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md`, F4]; a
+removed connection (3000 to 3003, if K13 fails after the device exists) is
+forbidden [F4]; a changed `<capabilities>` loads only after the owner's reboot
+from System Manager [F5], which no Windows session can do. So **one rule
+holds**, the contract's: **no build of the real driver is installed on the
+controller until the settling pull request**, because everything that freezes
+the frame (K12 the proxy, K13 the connections, K19 and the audio gate the
+capabilities, PTK1 and PTK2 the `<config>` elements and the writable
+properties, K17 the icon declaration) is measured with probe drivers, which are
+separate drivers and need no reboot. The first real device, the dev-loop check's
+scratch device, is therefore created under the settled frame, icon pair
+included, and the same frame goes into the first beta, so no frame ever changes
+under a device. That scratch device is **deleted at the end of every sitting and
+never becomes the house device** (it carries the fake's MAC override and
+persisted state; the house device is the first beta's, added in the cutover).
+Under this rule no installed device's `<capabilities>` ever changes, so nothing
+in the order needs the owner's reboot: address-follow's AQ4 ("the first
+install's capability change needs one anyway") is withdrawn (v1 V55, V64), and
+K3r and K10 simply ride with the owner's next reboot, whenever that is and for
+whatever reason; no step of the session waits for it.
 
 Free to change: actions, read-only rows, descriptions, the documentation.
 
@@ -405,6 +502,40 @@ approval covers every step; the briefs say so.
 | K11 | Does disarming the stock device free the port? | In a sitting with the room free: the VM times one greeting (connect, read, close) at 10.0.2.160:4352; WS clears the stock 6001 address; the VM times three more greetings a minute apart; WS restores the address with Set (R00 hardware test 4) | yes, reversibly (one Set each way) |
 | K12 | `tv` or `projector`? (R05 probe P1) | Two probe packages, one per proxy, in the same scratch room as K4: Composer's device, programming and room views; Navigator's Watch and Devices | as K4 |
 
+**Checks added or changed on 2026-12-03** (the list, with the rows each
+settles, is in [`c4-av-guidelines.md`](c4-av-guidelines.md) section 5.1; the
+steps are in the contracts' sections 13 and 10 and in
+[`../tools/probes/README.md`](../tools/probes/README.md)):
+
+- **K3 is run on two shapes**, `awol_probe_net` and the proxy-shaped
+  `awol_probe_tv` (proxy 5001 plus static 6001, the real driver's shape), and
+  asks (a) what an edit sends, (b) whether a driver's write on an addressed
+  binding is tracked by `GetDeviceMAC` and is nil for an address with no host,
+  (c) survival of an update, (d) an unaddressed binding and the
+  write-clear-write cycle, (e) Composer's stale copy, (f) a dynamic binding
+  for ARP before the write (parked), (g) the cost of omitting `NetConnect`;
+  K3r waits for the owner's next controller reboot with K10. It sets
+  `MEASURED_OS` only if both shapes agree.
+- **K8 and K9a to c** are strengthened (listing the driver's devices by both
+  file-name spellings; a second bind on UDP 4352, `DestroyServer` freeing it,
+  a datagram arriving whole), and **K16** (does `SendBroadcast` reach UDP
+  4352) is a hard dependency of every search. **AFK1** (messages between two
+  devices of one file) decides the hub.
+- **PTK1** (a late proxy `ON`, a Room Off inside the hold) and **PTK2** (the
+  native power-delay elements) decide which delay properties ship; **K4**
+  also logs the `SET_INPUT` key spelling, `CONNECT_OUTPUT` and a source pick
+  while Director believes a turned-off projector on; **K12** also reads the
+  room's default video end point; **K13** runs on both audio frames; **K17**
+  (the icon probe) and **K19** (the audio probe against the fallback probe in
+  four scratch rooms) are new, and so is **K20** (the receiver's side of the
+  eARC output 4001: a read in Composer and of the receiver's menu, nothing
+  changed).
+- The probe packages are built as variants of one source with a declared
+  difference each (the audio frame, the fallback frame, the icons, the power
+  delay, the net probe). A probe is a new driver, so installing one needs no
+  controller reboot; a reboot is needed only when an installed package's
+  capabilities change.
+
 ## 13. Design rules that follow
 
 1. **Director never opens TCP 4352 for us.** `auto_connect`,
@@ -415,7 +546,10 @@ approval covers every step; the briefs say so.
    one transaction per projector at a time.
 2. **One place for the address:** the Network page. A read-only row mirrors
    it; the driver writes it only under the projector side's follow policy,
-   logged, and the dealer's next typed value wins.
+   logged, and the dealer's next typed value wins. (Decided 2026-12-03,
+   `address-follow-design.md` AF1 to AF14: a typed address is pending until
+   the projector answers there, clearing it is the permanent stop, and
+   `Find And Follow Address` turns the feature off.)
 3. **The device is the identity; never delete to fix.** The learned MAC is
    persisted and mirrored in a read-only row, so restores, reboots and
    updates still wake the projector.
@@ -424,7 +558,8 @@ approval covers every step; the briefs say so.
    boot waits until it can land, a failure past its deadline is reported.
 5. **Notify the truth only.** `ON`, `OFF` and `INPUT_CHANGED` after a
    confirming read, at start-up once, and after a change at the remote; never
-   a hoped-for state.
+   a hoped-for state. (2026-12-03: the `ON` for a Control4 power-on may be held
+   by the dealer's `Power On Delay (s)`, never sent early.)
 6. **Nothing commands the projector by itself:** not at add, start-up,
    restore, update (beyond T3's bounded resume), address change or delete.
 7. **Rooms are never driven by the driver.** Following the projector's power
@@ -433,14 +568,106 @@ approval covers every step; the briefs say so.
 8. **Other devices are read, never changed.** No `<replaces>`; the driver
    never clears, rebinds or deletes the stock device; it detects and reports,
    and WS does the Composer work.
-9. **Freeze the release-1 frame** of section 11 before the first device
-   exists on the house, and keep v1's programming set small.
+9. **Freeze the release-1 frame** of section 11 before the first device of the
+   real driver exists anywhere (a dev-loop scratch device included, section 11's
+   closing paragraph), and keep v1's programming set small.
 10. **Survive every restart quietly:** variables from persisted values,
     events only for real differences, a schema-versioned store that tolerates
     older and newer shapes, a generation number on every callback.
 11. **The UDP listener is shared and fails soft:** one per controller,
     forwarding to sibling devices, polling as the baseline, never fighting
-    another driver for the port.
+    another driver for the port. (2026-12-03: the hub is built and dormant
+    until AFK1; a search also needs K16.)
 12. **Every UNKNOWN above is settled by a check in section 12 before the
     contract relies on it;** K1, K2, K4 and K11 come first, because the
     transport and the cutover rest on them.
+
+## 14. Decided on 2026-12-03, and the cases that came with it
+
+This section says what was decided for each case of this note that the
+contracts changed, and indexes the cases they added, so that this note stays
+the one place that lists every Control4-side case. The contracts hold the full
+rows; here only the class is kept: **A** automatic, **O** offered (one click),
+**F** forbidden without a click. The projector-side cases of the same
+contracts are indexed in [`edge-cases-projector.md`](edge-cases-projector.md)
+section 12. Marks and short names are those of "Sources and markers"; PT,
+AF, AR and IC are the four contracts (`power-timing-design.md`,
+`address-follow-design.md`, `av-compliance-review.md`, `icons-design.md`),
+whose rows are cited by their own ids.
+
+### 14.1 The owner's answers that reach this note
+
+The reply numbers are those of his twenty replies of 2026-12-03 in
+[`v1-design.md`](v1-design.md) section 13.1.
+
+| Answer of 2026-12-03 | Where it lands |
+| --- | --- |
+| Reply 3: the recommendation (Control4 told the projector is on at its first answer, the question's wording) is ok, "but there needs to be a way to manually set a delay to show power on in the driver in case there are sequencing issues when powering up other devices in the chain" | PT1 to PT4: the proxy `ON` at the first contact plus `Power On Delay (s)` for a Control4 `ON`; "What is safe to tell Director" above; R1, R3, R6 and R8 keep their rows with that timing. That the delay holds only that notification is the design's reading of his words, put to him in chat as v1's Q14 (on 2026-12-03 at 09:29 and 10:08 UTC; no reply) |
+| Reply 9 (he began "I don't understand this question"; the question was explained again in chat at 06:22 and put again in plain words at 10:41 UTC, and he has not replied, so what follows is read, not answered): "Laser goes on when a video zone is invoked in the navigator and the chain of equipment power on is handled by normal control4 orchestration. we need to get the delays perfect or better yet poll until we know power is [on], know how long to wait after that until an HDMI switch will reliably switch" | PT5 to PT7: a readiness ladder with a recorder, the input switched only after a read says it must be, `Input Switch Delay (s)`, a timing row for dealers; the receiver's HDMI timing stays Control4 programming (R2 stands: no dependency on the receiver). Built for the first of two readings of "an HDMI switch" (the projector's own input select; the receiver's output coming up is the other, v1's Q14 (c), open) |
+| Replies 4, 10 and 20: ignore an `ON` in the first 30 s after a controller restart while the projector is off: yes (4). Finish an `ON` an update interrupted: yes, "a very rare edge case" (10); only a power-on resumes: ok (20) | Q1 and Q2 of section 9 (departure D2; T3) |
+| Reply 11: discover the address by itself, and "make it follow IP address if it changes" | L1, L8 to L11, N1 to N12, X3, X4 as below; CT1 to CT17 and MD1 to MD10 |
+| Reply 8: the goal is never to use IR; the only emitter near the projector is on a satellite EA3 controller | X8 stands: no IR in v1; decided only if H7 shows no network power-on, and an IR connection that changes no count needs no reboot |
+| Reply 13: "thats fine" to the `tv` proxy unless the Composer check shows otherwise (the question's wording; he also asked how the proxies differ). Reply 14: documented APIs only for OS 4.x. Reply 12: refuse other AWOL lines. Picture presets out of v1 is the contract's own default (not on the numbered list) | K12 still decides the proxy before the first device; L17 stands (nothing 3.3.1 or later is used); P7 stands |
+| Reply 17: "should be fully AV compliant to C4 best practices"; reply 1 and its later update: the icon brief | the capability frame and its gate (section 11 above), and the icon declaration (F28, section 11) |
+| Replies 5, 6 and 7, and the read-only probe: the unit showed HDMI 2 (reply 5; the probe's `INPT ?` answered 32); the receiver is a Denon AVR-X2600H (reply 6) and feeds the projector's HDMI 2 (reply 5, and his answer to the coordinator's first questions, 2026-12-02 evening, item 4, which puts the projector on the receiver's primary output); no PJLink password (reply 7: the password test is skipped; the probe's greeting was `PJLINK 0`, so none is set) | UNIT: 32 is HDMI 2; the house is a receiver room, which K19 must reproduce; the password path stays built and tested against the fake |
+
+### 14.2 The decision for each case that changed
+
+| EC id | Decision |
+| --- | --- |
+| L1 | **A**: late init reads the binding; an empty `Find And Follow Address` reads On; a device with no address that has never held one is armed and searches (the ladder: 5 s, 60 s, 2, 5, 10 min, then every 15 min); it adopts the one eligible LTV-3500 Pro that answers when it is the project's only device of the driver. **F**: any command or Wake-on-LAN at add; choosing among several (CT1, DS1, DS4, DS11) |
+| L2, L12, L13 | **A**: as written, plus: `OnDriverDestroyed` cancels the searches and any open lookup of a sibling and sends the hub's goodbye first; at late init the address record is reconciled (a half-done write is confirmed or undone, the ladder restarts from its first step, the follow caps and any pending address survive). The 30 s start-up guard (D2) stands (CT2, CT3, AF9) |
+| L8 | **A**: the new device is armed and finds the projector again; the loss of programming and bindings is unchanged, so the manual still says never delete to fix (CT5) |
+| L9, L10 | **O**: with two or more devices nothing is adopted by itself (a typed `MAC Address Override` names the unit); **F**: adopting an address or MAC another device of the driver holds; the second device of one projector says it is claimed (DS6, MD1, MD2) |
+| L11 | **A**: no address and a projector asleep: the ladder and the projector's own `%2LKUP` at its boot find it; Status says why; **O**: `MAC Address Override` (DS2) |
+| L15, L16 | **A**: `ever` and `pending` are read back from the read-only `Projector Address` row when a restore loses the store, so a stopped device stays stopped and a pending address stays pending; the follow caps and the adopted mark are lost, which is benign. After a replacement controller the search and any adoption anchor on the new controller's /24 (CT6, CT7, AF28) |
+| N1 | **A**, unchanged: a typed address is the dealer's edit |
+| N3, N4 | **A**: an address the driver did not write is a dealer edit and is **pending** until the stored projector answers there or the dealer clicks `Use This Address` or clears it; no follow, adoption or search to find a move meanwhile; pending is persisted; a dealer who types the old address back after a follow is not followed again; the driver's decisions wait 2 s after a callback and read the binding, never the callback's argument, because the SDK does not say what an edit from one address to another sends (CT11, FW4 to FW6) |
+| N5 | **F**: re-adoption and any search: clearing the address is the permanent stop; **O**: `Find Projector`, then `Use This Address` (AF4, DS13) |
+| N6 | **F**: following and adoption for a hostname, which tracks a move by itself (FW28) |
+| N9 | **A**: `SetBindingStatus` online after the confirming exchange; the Network page showing a driver-written address after a refresh is a condition for enabling writes (CT14) |
+| N11 | **A**: nothing sent; one search for the stored MAC per held episode, and a follow if it is found elsewhere and the gates pass (FW3). **O**: accept it. **F**: adopting it |
+| N12 | **A**, decided yes: one function, `write_binding`, is the only caller of `SetBindingAddress`; it re-reads the binding first, runs only at a quiet point, calls no `NetConnect` (departure AF-D1) and is confirmed by ARP, twice, equal to the stored MAC, or undone. Five outcomes for a write that does not stick or is not tracked (AF10); the automatic writes run only on controller software K3 measured and ship off until it has |
+| X3, X4 | **A**: as written; X4 is the hub, dormant until AFK1 (MD3 to MD10) |
+
+### 14.3 Cases added by `address-follow-design.md`
+
+| Ids | Case | Class and decision |
+| --- | --- | --- |
+| CT1, CT5 | A device is added; deleted and added again | **A**: armed, searches, adopts under the gates; nothing that changes the projector is sent |
+| CT2, CT3, CT4, CT16 | An update in place; a Director restart or controller boot; the device is deleted; stale callbacks after an update | **A**: sockets, searches and lookups closed; a generation number on every callback; the record reconciled at late init; on delete the goodbye goes to the siblings and nothing goes to the projector |
+| CT6, CT7, CT9, CT10 | A backup restored; a replacement controller; `MAC Address Override` edited; the switch toggled | **A**: flags read back from the address row; the new controller's /24 anchors a search and Attention `controller_moved` stands; the follower's target MAC follows the override; Off cancels what has not been written and On re-arms from the record |
+| CT8 | The stock device is armed | **A**: reads at a candidate are slow, never wrong, and nothing touches the stock device; the cutover still says to type the address |
+| CT11, CT12, CT13, CT14 | An edit that arrives as false then true or not at all; the driver's own write raising `OnNetworkBindingChanged`; Composer's stale copy putting the old address back; the Network page and Network Tools | **A**: read the binding after 2 s; the driver's own write updates `known` first so its own callback does nothing; until K3e shows a revert a change back is a dealer's edit with neutral text ("the address was changed to X at 21:02", never "you typed"), and if a short-window revert is measured the write is re-applied once; `SetBindingStatus` follows the confirming exchange |
+| CT15 | OS 4.x or any controller build K3 did not measure | **A**: search, reads, offers and the click work; the automatic writes are off (`MEASURED_OS`) and Status says so |
+| CT17 | Programming, Navigators and rooms | **A**: nothing changes when the address does; a follow decided before silence is announced shows nothing, one that lands later shows as the outage and return the power events already show. **F**: driving a room |
+| MD1, MD2, MD9 | Two devices, two projectors; two devices, one projector; a device added to a house that has a hub | **O** and **A**: both offered, nothing adopted by itself; the second device of one projector finds it claimed; the new device subscribes and only offers |
+| MD3, MD4, MD10 | The hub election; the hub's device deleted, updated or restarted; two devices both binding UDP 4352 | **A**: the first successful bind is the hub; the goodbye tells subscribers at once, each retries the bind after 2 s, 10 s and 60 s; the device with the higher id gives up the role, and if K9a shows both binds succeed `SHARE_UDP` stays false |
+| MD5, MD6, MD7 | A sibling silent or disabled; messages cannot be delivered (AFK1 fails); another driver holds UDP 4352 | **A**: adoption is unaffected, a follow's sibling check is skipped with a log line and ARP stands; a device that cannot bind polls and does no automatic address work (v1 behaviour); one bind attempt at each start and hourly. **F**: taking the port from another driver |
+| MD8 | Two projectors swap addresses | **A**: a sibling whose own check says it is at a wrong address does not hold it, so both follow, bounded by the caps |
+
+### 14.4 Cases added by `power-timing-design.md` (Control4 side)
+
+The delays are properties, so the cases are about their values and about what
+Director does with a held `ON`.
+
+| Ids | Case | Class and decision |
+| --- | --- | --- |
+| PE1 | A fresh device's properties are empty at first init, or hold a non-number | **A**: both delays read as 0; a number out of range clamps and a decimal floors; the value is logged |
+| PE2 | The dealer changes a delay during a boot | **A**: both delays are read once, when the `ON` is received, and kept in the intent; the next `ON` uses the new ones; an `ON` resumed after an update reads them at the resume |
+| PE3 | An update adds these properties to a device installed earlier | **A**: allowed (F4). ASSUMED: no reboot, and the new rows read as empty or their defaults; the first update after the first install checks it and notes whether "Restart Director?" appears |
+| PE4, PE5, PE6 | Silence is confirmed while a hold is pending; a Control4 `OFF` arrives during one; a second `ON` or a `SET_INPUT` arrives during one | **A**: the hold is cancelled and Control4 was never told `ON`; an `OFF` cancels it at receipt; a second `ON` or a `SET_INPUT` folds into the running `ON` (PT12). **UNKNOWN (PTK1)**: if Director believes the device off because its `ON` was held it may skip the `OFF`, leaving the projector on with the room off; that risk is why PTK1 gates the property, and a withheld property is replaced by a delay on the Powered On event alone, which cannot cause it (v1 V39) |
+| PE7, PE28 | A Director start, a controller reboot or an update while a hold is pending | **A**: the timers die; at late init the projector found on gets no hold (the proxy `ON` goes at once); an update resumes the `ON` and reads the delays then; the hold is shortened by the restart, which is written down as rare |
+| PE8, PE27 | The address changes or is cleared while a hold or the input sequence runs | **A**: a follow that keeps WAKING or BOOTING keeps the hold, the stage marks and the Wake-on-LAN time base; a dealer edit or a clear cancels the hold and the input sequence |
+| PE22, PE23 | Two devices of the driver; a project restore | **A**: each has its own delays, stages and row; the properties come back with the project and the timing row is reset at late init |
+
+### 14.5 Capability frame, audio and icon (Control4 side)
+
+| Item | Decision |
+| --- | --- |
+| The audio frame | **Gate** (H30, H31, K19, K13): the audio frame (`has_audio`, up/down volume, toggle mute, discrete mute; never discrete volume) is built dormant and declared only if the gate passes; otherwise the fallback frame ships and volume and mute are refused as in v1. A property cannot gate a capability, and Control4's own switch is the dealer's (the room's audio end point); a soundbar, Speaker Point or amplifier room where the projector becomes the end point costs one dealer click, written in the manual (AR section 5.6) |
+| Connections | Room 7000 keeps all three classes in both frames; the audio inputs 3000 to 3003 stay only if K13 shows Composer accepts and routes them on both frames; the eARC output 4001 is declared now, because the receiver feeds the projector's HDMI 2, the eARC port, and adding it later would cost a reboot; that audio can return to that receiver through it is ASSUMED (section 11, item 3), and K20 and H30 check it before the first install; they also record whether the sound returns with CEC off and whether the receiver names eARC or ARC, and a return that works only with CEC on is a finding for the owner, not something the session enables (v1 V53 and section 11.5 win) |
+| The `tv` proxy | Kept; K12 may overturn it only by showing that `projector` gives Composer or Navigator something the owner values and costs nothing (AR section 4.6) |
+| The icon | The 16 and 32 px pair is declared in the header and on proxy 5001 in the first build of the real driver that creates a device anywhere (a dev-loop scratch device and a beta included); of the probes only `awol_probe_icons` declares it, so the two K12 probes stay the control of K17; the Navigator set (70 to 1024 px) is designed and tested but not shipped, and `navigator_display_option` not declared, until K17 shows a display proxy uses it (declaring it later costs a reboot) |
+| The frame and the first device | The frame of section 11 is fixed by the first device of the real driver anywhere, a dev-loop scratch device included. The contract's rule (v1 V55): no build of the real driver is installed before the settling pull request, the frame being measured with probe drivers; the scratch device is created under the settled frame, deleted at the end of every sitting and never becomes the house device; so no capability change ever lands on an installed device and no reboot is scheduled (AQ4's remark is withdrawn). The two writable delay ranges stay open to PTK1 and PTH2 until the first install |
+| Documentation | The manual is rewritten once for all four contracts; every statement that waits on a check carries a `PENDING` marker removed by the pull request that settles the check |

@@ -337,6 +337,25 @@ for name in sorted(set(packed) & set(staged)):
             problems.append("%s opens the Lua command window (AllowExecute(true) or gIsDevelopmentVersionOfDriver)" % name)
         if MARKER.search(data):
             problems.append("%s carries a DEV-ONLY marker" % name)
+# Every icon driver.xml takes from the package (image_source="c4z") must be
+# in it under www/ (FUND 19_driver_icon_management; icons-design 8.5, V57).
+if "driver.xml" in packed:
+    try:
+        root = ET.fromstring(packed["driver.xml"])
+    except ET.ParseError:
+        root = None
+    icons = []
+    if root is not None:
+        for tag in ("small", "large"):
+            element = root.find(tag)
+            if element is not None and element.get("image_source") == "c4z" and element.text:
+                icons.append(element.text.strip())
+        for proxy in root.iter("proxy"):
+            if proxy.get("image_source") == "c4z":
+                icons += [proxy.get(a) for a in ("small_image", "large_image") if proxy.get(a)]
+    for path in sorted(set(icons)):
+        if "www/" + path not in packed:
+            problems.append("driver.xml names the icon %s, which is not www/%s in the package" % (path, path))
 if problems:
     sys.exit("%s:\n  %s" % (os.path.basename(package), "\n  ".join(problems)))
 PY

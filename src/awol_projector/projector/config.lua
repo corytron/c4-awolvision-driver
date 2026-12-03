@@ -97,6 +97,13 @@ M.LISTEN_UDP = true -- pending K9, G7
 M.UNBLANK_ON_POWER_ON = true -- pending H16, owner question Q3
 M.GUARD_STARTUP_ON = true -- pending owner question Q5, K10
 
+-- The frame (V59): which audio frame driver.xml declares (false: the fallback
+-- frame, every audio capability False; pending H30, H31, K19, K13), and the
+-- maxima of the two delay properties, which the XML's <maximum> must equal.
+M.AUDIO_FRAME = false
+M.REPORT_DELAY_MAX_S = 120 -- Power On Delay (s); pending PTK1
+M.INPUT_DELAY_MAX_S = 60 -- Input Switch Delay (s); pending PTK2
+
 -- Routes, by op. `servers` lists the servers to try, the first usable one
 -- first; a later one is tried only when nothing was written on an earlier
 -- one. `kind` says how the op may be repeated:

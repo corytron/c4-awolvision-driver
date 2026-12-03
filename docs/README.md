@@ -12,14 +12,16 @@ win.
 The owner's manual is not here but in the driver, as its Documentation tab
 in Composer:
 [`src/awol_projector/www/documentation.html`](../src/awol_projector/www/documentation.html)
-(until the v1 contract it says that the driver is not ready). What each
+(the v1 manual, with PENDING markers until the hardware session; to be
+rewritten once for the 2026-12-03 amendments, v1 V66, agent P17, PR 2). What each
 release changed is in [`CHANGELOG.md`](../CHANGELOG.md); the working rules
 of the AI sessions that build the driver are in [`CLAUDE.md`](../CLAUDE.md).
 
 Labels used below: **current** = kept true for the driver and the tools as
 they are; **contract** = the specification a piece was built against, with
-dated notes where it changed later; **record** = a dated note that stays as
-written.
+dated notes where it changed later; **review** = a dated read of the driver
+or its contract against a standard, with its findings; **record** = a dated
+note that stays as written.
 
 On 2026-12-02 the folder holds the scaffold's documents: the process of the
 author's Hue driver
@@ -27,7 +29,28 @@ author's Hue driver
 adapted the way his Modern Forms driver
 ([corytron/c4-modernforms-driver](https://github.com/corytron/c4-modernforms-driver))
 adapted it first, and the device research with its edge-case notes
-(below). The v1 contract is listed here when it lands.
+(below), and the v1 contract. On 2026-12-03 the owner replied to a numbered
+list of twenty questions. His replies answer the contract's questions Q1, Q2,
+Q4 to Q7, Q9 to Q12 and Q20 ([`v1-design.md`](v1-design.md) section 13.1 gives
+each reply and matches it by number). Q3, the laser at a power-on, got a reply
+that is a reading and not an answer: he wrote that he did not understand the
+question (his reply 9), it was explained to him again in chat (06:22) and put
+again in plain words (10:41 UTC), and he has not replied. Q8, volume, and Q13,
+picture presets, were not on the list (reply 17 is read as yes to volume, and a
+confirmation was put to him in chat at 10:08 UTC, no reply; presets were
+decided without asking, v1 section 13.2). Q14 to Q16 were put to him in chat
+the same day, in part (Q14, and the Default Source and CEC question of Q16 (a),
+at 09:29 and 10:08 UTC; the look at which receiver output feeds the projector,
+Q16 (b), at 10:08), no reply, and the icon drafts were sent to him at 09:43 UTC
+(Q15, the look), no reply; Q16 (c), Q17 to Q19, the rest of Q16 (a) and (b)
+(Default Source to HDMI 2, told to him as a plan only; the receiver's ARC or
+eARC naming) and the final look at the committed icon sheet have not been asked
+(Q20, the 30 s start-up guard, was answered by his reply 4). Four documents
+followed: three contracts that amend v1 (the power-on timing, the address, the
+icon) and one review (the AV compliance of the whole), listed below. None of
+the four is linked from the front page of `README.md`: contracts and reviews
+belong in this index. The amendments are designed and not yet built;
+[`status.md`](status.md) says where that stands.
 
 ## Start here
 
@@ -48,9 +71,10 @@ How the work is done; each is kept in step with the tools.
   must pass on the development machine, on the dev loop, in Composer and
   with the owner's remote and projector before it is called good, after a
   projector firmware update and after a controller OS upgrade (the
-  hardware passes are a skeleton until the v1 contract); how a release is
-  named, cut (the Release workflow) and brought to the house
-  (`tools/deploy.py`); prereleases.
+  projector sections were filled in from the v1 contract on 2026-12-02, #10;
+  the 2026-12-03 amendments add steps in agent P17's pass, v1 section 12.2; no
+  step has run, every one is Open); how a release is named, cut (the Release
+  workflow) and brought to the house (`tools/deploy.py`); prereleases.
 - [`dev-loop.md`](dev-loop.md) (current): the development loop. A `--dev`
   build of the driver fetches its Lua from `tools/devserver.py`, reloads
   itself, runs actions queued with `tools/devctl.py` and ships its log
@@ -64,8 +88,10 @@ How the work is done; each is kept in step with the tools.
   synthetic drag.
 - [`composer-checklist.md`](composer-checklist.md) (current steps, dated
   results): the steps only Composer, a Navigator, a remote or the projector
-  can show, with a "Done" line per step; the install steps are written, the
-  projector's are a skeleton until the v1 contract.
+  can show, with a "Done" line per step; the install steps are written and
+  the projector's were written from the v1 contract on 2026-12-02 (#10); the
+  2026-12-03 amendments add steps in agent P17's pass (v1 section 12.2); no
+  step has run, every one is Open.
 
 ## Process and tooling
 
@@ -110,6 +136,42 @@ follow them, and each says where its numbers are cited.
   module's interface, the wire contracts, the state machines, the answer to
   every edge case and guideline, the move from AWOL's own driver, the
   Composer surface, and the hardware session that settles what is pending.
+  Four documents of 2026-12-03 sit beside it and amend it by reference (below);
+  its "Precedence, numbering and the fold" block says which text wins where
+  they differ, and it carries the owner's twenty numbered replies (section 13.1)
+  and the questions still open (section 13, Q14 to Q19 and the confirmation of
+  Q8, put to him in chat on 2026-12-03 and not answered, except Q16 (c), Q17
+  to Q19, the final Q15 look and the parts of Q16 (a) and (b) that were not
+  put (Default Source to HDMI 2, the receiver's ARC or eARC naming), which are
+  not yet asked; Q20, keep or drop the 30 s start-up guard, is answered by his
+  reply 4: keep).
+
+- [`power-timing-design.md`](power-timing-design.md) (contract, 2026-12-03):
+  when Control4 is told the projector is on, and the dealer's delay on that
+  notification (`Power On Delay (s)`, counted from the first contact, held
+  only for a Control4 power-on); how the driver estimates that the projector
+  is ready when nothing reports it (a ladder of evidence and a stage
+  recorder); the input sequence of a power-on and `Input Switch Delay (s)`;
+  the dealer's timing row; the lifecycle cases of the new timers (PE1 to
+  PE28); and the hardware and Composer checks that set the numbers (PTH1 to
+  PTH3, PTK1, PTK2).
+- [`address-follow-design.md`](address-follow-design.md) (contract,
+  2026-12-03): how a device added with no address finds its projector, and how
+  the driver follows the projector when its address changes: the gates, the
+  ARP confirmation and the undo, the caps, the switch `Find And Follow
+  Address`, the rule that the dealer's typed address always wins, the hub that
+  shares UDP 4352 between devices, the lifecycle and failure cases (DS, FW,
+  CT, MD, FM), the security of accepting an address from the network, and the
+  checks K3, K8, K9, AFK1, AFH1 and AFC1.
+- [`icons-design.md`](icons-design.md) (contract, 2026-12-03): the device's
+  own icon, hand-authored pixel art in two sizes that closely resembles the
+  film's Voight-Kampff machine and still reads as a projector (the likeness
+  is the owner's decision and the copyright risk his; hand-authored pixels and
+  no title or logo in the images are the coordinator's two rules, told to him,
+  no objection): the files
+  and `driver.xml` lines, why the declaration must exist in the first build of
+  the real driver that creates any device, `tools/make_icons.py` and its
+  tests, the Navigator question and its check K17.
 
 The Composer probe packages for that session, throwaway drivers that answer
 questions about Director and are never part of the real driver, have their
@@ -149,19 +211,30 @@ automated: for each case what happens, how the driver can tell, and whether
 the driver acts by itself, offers a click, or does nothing without one.
 
 - [`edge-cases-projector.md`](edge-cases-projector.md) (current): the
-  projector and the network.
+  projector and the network. Amended on 2026-12-03 with the owner's answers
+  and a section that decides the address cases and indexes the cases the
+  contracts added.
 - [`edge-cases-control4.md`](edge-cases-control4.md) (current): Director,
-  Composer, the room and the move from AWOL's own driver.
+  Composer, the room and the move from AWOL's own driver. Amended the same day
+  in the same way.
 
 The checklist every feature contract answers:
 
 - [`c4-av-guidelines.md`](c4-av-guidelines.md) (current): what Control4
-  expects of a display driver in function and in UI, item by item, each with
-  its source and how it applies to this projector.
+  expects of a display driver in function and in UI, item by item (92 rows),
+  each with its source, how it applies to this projector and the status
+  decided on 2026-12-03; the departures that remain with their reasons, D2
+  and D4 recorded as the owner's choices, which the contract records as
+  departures from the rule (he was not asked to call them exceptions).
 
 ## Reviews
 
-None yet.
+- [`av-compliance-review.md`](av-compliance-review.md) (review, 2026-12-03):
+  the checklist's rows against the owner's "fully AV compliant to C4 best
+  practices": which departures the projector forces, which are the owner's
+  and which are avoidable; the compliant design for volume and mute behind a
+  hardware gate; the verdicts on the report delay, the address and the icon;
+  the pass over what is built (14 findings); the checks H30, H31 and K19.
 
 ## History
 
