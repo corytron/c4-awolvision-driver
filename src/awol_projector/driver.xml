@@ -12,6 +12,22 @@
 	<modified>12/02/2026 12:00 PM</modified>
 	<!-- tools/build.sh stamps the git commit count here in the staged copy. -->
 	<version>1</version>
+	<!-- The icon pair (docs/v1-design.md section 3.1, V55; docs/icons-design.md
+	     section 3), declared in the first build of the real driver installed
+	     anywhere: a proxy device's tree icon is decided when the device is
+	     created (HOUSE, measured by the Hue project on its light_v2 proxy in
+	     builds 125 and 135, as docs/edge-cases-control4.md F28 records it; that
+	     the tv proxy does the same is K17's; no SDK page says either), so no
+	     device may exist before this declaration. Element names: XML
+	     15_common_xml/_26-small.md, _27-large.md; image_source="c4z" and the
+	     proxy's small_image and large_image: Fundamentals
+	     19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md (the path is below
+	     the package's www folder). PENDING K17: Navigator's own icon set
+	     (navigator_display_option and display_icons inside the capabilities, and
+	     the five experience PNG files) is not declared; it is added only if K17
+	     shows Navigator uses it, which costs one controller reboot (V56). -->
+	<small image_source="c4z">images/devices_sm/awol_projector_16.png</small>
+	<large image_source="c4z">images/devices_lg/awol_projector_32.png</large>
 	<!-- The release-1 frame of docs/v1-design.md section 3. What the first
 	     device on the house freezes: connections, commands, events and LIST
 	     items can be added later but never changed or removed (Fundamentals
@@ -37,20 +53,30 @@
 	     Fundamentals 14_updating_released_drivers/_1-UPDATINGRELEASEDDRIVERS.md];
 	     what it does for a manual install is not documented. -->
 	<minimum_os_version>3.3.0</minimum_os_version>
-	<!-- No icons in v1: the tv proxy's own (V32). PENDING Q11 -->
 	<!-- The tv proxy on 5001 (V2). PENDING K12: if K12 shows the projector
 	     proxy gives something tv does not, the proxy text and 5001's class
 	     change here, before the first device exists; no Lua changes
-	     (projector/proxy.lua handles both proxies' commands). XML
-	     15_common_xml/_31-proxies.md, _32-proxy.md. -->
+	     (projector/proxy.lua handles both proxies' commands). The three icon
+	     attributes after name are the pair declared in the header above (V55).
+	     XML 15_common_xml/_31-proxies.md, _32-proxy.md (which lists
+	     proxybindingid, name and primary; the image attributes are
+	     Fundamentals 19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md's). -->
 	<proxies>
-		<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro">tv</proxy>
+		<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro" image_source="c4z" small_image="images/devices_sm/awol_projector_16.png" large_image="images/devices_lg/awol_projector_32.png">tv</proxy>
 	</proxies>
 	<!-- Section 3.2; the names are those of the TV example in XML
-	     15_common_xml/_33-capabilities.md. Declared only what works: no
-	     audio, volume or mute in v1 (V15, departure D3), no channels or tone.
-	     throttled_vol_ms_rate, has_feedback and transports are never
-	     declared. Transports (DPAD): PENDING K12 + G1 (V30), left out. -->
+	     15_common_xml/_33-capabilities.md. The build carries the fallback
+	     audio frame of section 3.12 (V51): no audio, volume or mute (departure
+	     D3), no channels or tone. PENDING K19 (with H30 and H31): has_audio,
+	     has_up_down_volume_control, has_toggle_mute_control and
+	     has_discrete_mute_control become True together (the discrete mute
+	     False if K19 picks the toggle only) only if the gate of section 3.12
+	     passes, and AUDIO_FRAME of projector/config.lua is then true with them
+	     (the ledger spec pairs the two); has_discrete_volume_control stays
+	     False in both frames, since no channel sets or reads a level.
+	     throttled_vol_ms_rate (PENDING H30: the value H30 measures, never below
+	     200, else not declared), has_feedback and transports are not declared.
+	     Transports (DPAD): PENDING K12 + G1 (V30), left out. -->
 	<capabilities>
 		<has_discrete_input_select>True</has_discrete_input_select>
 		<has_toad_input_select>False</has_toad_input_select>
@@ -73,17 +99,37 @@
 		<video_consumer_count>4</video_consumer_count>
 		<!-- PENDING K13: the four audio inputs 3000-3003, default included. -->
 		<audio_consumer_count>4</audio_consumer_count>
-		<!-- PENDING K13: 1 (optical 4000), 2 if K13 settles the eARC output 4001. -->
-		<audio_provider_count>1</audio_provider_count>
+		<!-- PENDING K13: 2, the optical output 4000 and the eARC output 4001,
+		     which is declared now because adding it later changes this count
+		     and costs a controller reboot (V53); K13 checks 4001's class and
+		     K20 the receiver's side of it, and a 4001 that K20 shows cannot
+		     work is dropped, with this count back to 1, before the first
+		     install. -->
+		<audio_provider_count>2</audio_provider_count>
 		<video_provider_count>0</video_provider_count>
 	</capabilities>
 	<config>
 		<script jit="1" file="driver.lua"/>
 		<documentation file="www/documentation.html"/>
+		<!-- PENDING PTK2: the native power_delay and power_command_delay
+		     elements of config are not declared, unless PTK2 shows Director
+		     honours them for this device type; that is decided before the
+		     first install, since adding them to an installed device is
+		     undocumented (V39; XML 15_common_xml/_54-powercommanddelay.md,
+		     _55-powerdelay.md). -->
 		<!-- Section 3.6 (free to change later): set-up actions, each with a
 		     unique sort_order (sort_order is 3.3.0). XML 30_actions/_10-action.md;
 		     the command is what ExecuteCommand's LUA_ACTION carries
-		     (projector/actions.lua). -->
+		     (projector/actions.lua). Use This Address is DORMANT here: its
+		     handler (ac:use_this_address, section 4.17) lands with the address
+		     feature, and until then common/dispatch.lua answers a click with
+		     one debug line, "no command handler for UseThisAddress", which is
+		     no error and makes no record (a silence AC1 forbids of a live
+		     action: so no build of this frame is installed before pull request
+		     2, V55 and V67). Pull request 2 gives it its row in
+		     projector/actions.lua, its RUN entry and its handler together;
+		     tests/spec/ledger_spec.lua fails an actions.lua row that has no
+		     RUN entry. -->
 		<actions>
 			<action>
 				<name>Test Connection</name>
@@ -96,14 +142,19 @@
 				<sort_order>1</sort_order>
 			</action>
 			<action>
+				<name>Use This Address</name>
+				<command>UseThisAddress</command>
+				<sort_order>2</sort_order>
+			</action>
+			<action>
 				<name>Use This Projector</name>
 				<command>UseThisProjector</command>
-				<sort_order>2</sort_order>
+				<sort_order>3</sort_order>
 			</action>
 			<action>
 				<name>Use Previous Projector</name>
 				<command>UsePreviousProjector</command>
-				<sort_order>3</sort_order>
+				<sort_order>4</sort_order>
 			</action>
 		</actions>
 		<!-- Section 3.10: names, parameters and LIST items final. XML
@@ -318,6 +369,68 @@
 				<type>STRING</type>
 				<readonly>true</readonly>
 			</property>
+			<!-- Rows 17 to 20 (V60), appended after Inputs and before the
+			     development-only row; none of v1's rows moves. Tooltips are the
+			     contract's (section 3.5; the XML reference has no description
+			     for a property, XML 20_properties/_30-tooltip.md). The two
+			     delays are RANGED_INTEGER (XML 20_properties/_40-minimum.md,
+			     _45-maximum.md, _35-default.md): whole seconds, read once when
+			     a Control4 ON is received, no property handler. Their ranges
+			     are frozen at the first install and stay open until the
+			     settling pull request. The three writable rows are DORMANT
+			     here: the Lua that reads them is the power-timing and address
+			     features'. -->
+			<!-- PENDING K3 (and K16, AFK1; V46): the tooltip below says what the
+			     driver does only once the address flags (ADDRESS_ADOPT,
+			     ADDRESS_FOLLOW, MEASURED_OS) are on, and they ship off until K3,
+			     K16 and AFK1 set them. The settling pull request rewords it if
+			     1.0 ships the search and the click without an automatic move. -->
+			<property>
+				<name>Find And Follow Address</name>
+				<type>LIST</type>
+				<items>
+					<item>On</item>
+					<item>Off</item>
+				</items>
+				<default>On</default>
+				<readonly>false</readonly>
+				<tooltip>On: the driver looks for the projector on the network when this device has no address, and follows it to a new address. Off: no search, no check and no change of the address. An address changed here under Connections is never overwritten.</tooltip>
+			</property>
+			<!-- PENDING PTK1 (V39): ships in the first install only if PTK1
+			     shows that a proxy ON arriving N seconds after its command
+			     moves nothing Director would then skip (no OFF dropped for a
+			     device it believes off); in outcome 3 (an OFF skipped, or PTK1
+			     not run) this row becomes Powered On Delay (s) with the same
+			     type, range and default. PENDING PTK1 also for the range: its
+			     longest N is 90. -->
+			<property>
+				<name>Power On Delay (s)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>0</minimum>
+				<maximum>120</maximum>
+				<default>0</default>
+				<readonly>false</readonly>
+				<tooltip>Seconds after the projector first answers, in a power-on Control4 started, before Control4 is told it is on. 0 tells Control4 at once. Raise it only if something in the room needs the projector to count as on later. The Power State row and the Powered On event do not wait.</tooltip>
+			</property>
+			<!-- PENDING PTK2 (V39): kept, replaced by the native power_delay
+			     and power_command_delay elements, or documented as an addition
+			     to them, as PTK2 decides; PENDING PTK2 and PTH2 also for the
+			     range (is 60 seconds of input delay ever too little?). -->
+			<property>
+				<name>Input Switch Delay (s)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>0</minimum>
+				<maximum>60</maximum>
+				<default>0</default>
+				<readonly>false</readonly>
+				<tooltip>Extra seconds to wait, after the projector takes commands, before the driver switches its input in a power-on. 0 switches as soon as a read shows the switch is needed.</tooltip>
+			</property>
+			<property>
+				<name>Power-On Timing</name>
+				<default>No power-on seen since the driver started</default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
 			<!-- DEV-ONLY BEGIN: tools/build.sh strips this block from release
 				 builds (docs/dev-loop.md); development builds keep it. -->
 			<property>
@@ -422,7 +535,12 @@
 		     keep_alive as NetPortOptions describes it, API
 		     32_serial_network_device/_25-NetPortOptions.md) and there is no
 		     delimiter. PENDING K1: if K1 shows Director connects a static port
-		     whose flags are False, this connection declares TCP 4660 only. -->
+		     whose flags are False, this connection declares TCP 4660 only.
+		     PENDING K3: whether the driver's own write of this binding's
+		     address (address-follow-design.md, AF10) sticks and which
+		     controller software it was measured on; the connection as declared
+		     here does not change with the answer, only how far the address
+		     feature goes. -->
 		<connection>
 			<id>6001</id>
 			<facing>6</facing>
@@ -525,8 +643,8 @@
 		     optical output at 4000 (PP 30.5_tv_proxy_events/_0-HEADER.md):
 		     routing only, no projector volume in v1. PENDING K13: whether
 		     Composer routes a source's audio through them with has_audio
-		     False; default included. The eARC output 4001 is left out unless
-		     K13 settles its class (it can be added later). -->
+		     False; default included on both audio frames (V53). The eARC
+		     output 4001 follows 4000, declared now. -->
 		<connection proxybindingid="5001">
 			<id>3000</id>
 			<facing>6</facing>
@@ -599,6 +717,28 @@
 			<classes>
 				<class>
 					<classname>DIGITAL_OPTICAL</classname>
+				</class>
+			</classes>
+		</connection>
+		<!-- The projector's HDMI 2 is its eARC port (docs/research/01-vendor-docs.md
+		     section 1.4); that the receiver output feeding it can carry the
+		     return is ASSUMED. PENDING K13: this class. PENDING K20: the
+		     receiver's side of it; a 4001 that K20 shows cannot work is dropped
+		     before the first install, with audio_provider_count back to 1.
+		     Declared now because adding it after a device exists changes a
+		     capability count and costs a controller reboot (V53). -->
+		<connection proxybindingid="5001">
+			<id>4001</id>
+			<facing>6</facing>
+			<connectionname>HDMI 2 eARC Out</connectionname>
+			<type>6</type>
+			<consumer>False</consumer>
+			<audiosource>True</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
 				</class>
 			</classes>
 		</connection>

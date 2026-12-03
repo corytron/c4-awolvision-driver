@@ -236,7 +236,7 @@ work parts of [`v1-design.md`](v1-design.md) §12.2 are cited as "agent P16".
 | --- | --- |
 | P1 | **One grid per size, drawn on that grid.** The 16x16, the 32x32 and the optional 64x64 are separate drawings of one design, each placed cell by cell; the 16 is never a resampled 32. They share the palette, the proportions and the motifs. The Navigator files are exact integer enlargements of the master (§7.6) **T**. |
 | P2 | **Hard cells only**: no anti-aliasing, blur, gradient, sub-cell position or rotation; every pixel of every file is one palette colour or transparent **T**. |
-| P3 | **A closed outline, one cell wide**, in the single outline colour on the whole outer edge: every opaque cell that touches a transparent cell (or the canvas edge) is outline-coloured **T**. The outline colour is a mid-tone steel blue-grey chosen so that it keeps at least **3:1** contrast (WCAG's relative-luminance ratio, as the yardstick) against white, against #f0f0f0 and against the dark Navigator wallpaper (24, 30, 44): 4.64, 4.07 and 3.59 for `#5F7790` **T**. A near-black outline would vanish on the wallpaper; a pale one on white. |
+| P3 | **A closed outline, one cell wide**, in the single outline colour on the whole outer edge of the machine: every opaque cell that touches a transparent cell (or the canvas edge) is outline-coloured **T**, **except the beam**. The cone of light is the one part that is not outlined: only a light colour (`A`, `Y`, `W` or `R`) inside the cone's box (`BEAM` in `tools/make_icons.py`: its first column and its first and last row in each map, running to the canvas's right edge, where the cone is cut off) may touch transparency without being `O`; the camera head and the case are outlined whatever the colour of a cell **T**. The outline colour is a mid-tone steel blue-grey chosen so that it keeps at least **3:1** contrast (WCAG's relative-luminance ratio, as the yardstick) against white, against #f0f0f0 and against the dark Navigator wallpaper (24, 30, 44): 4.14, 3.63 and 4.02 for `#6E7CA3` **T**. A near-black outline would vanish on the wallpaper; a pale one on white. |
 | P4 | **The silhouette alone says projector.** Fill the sprite with one colour at 16x16: a low machine, an arm with a head, and a widening trapezoid of light from that head must still read. The sprite is wide and low, and fills its canvas the way Composer's own icons do: its bounding box is at least 14 cells wide and 12 tall at 16 px, 28 by 24 at 32 px and 56 by 48 at 64 px **T**. |
 | P5 | **One object**: the opaque cells form a single 4-connected region, no stray speck **T**. The beam is joined to the lens head and the arm to the case. |
 | P6 | **Shape before colour.** In a grey-scale view the beam is clearly lighter than the case, the lens is a bright centre inside a darker ring, and the readouts are lighter marks on a darker panel. Hue contrast alone never separates two large parts. The exceptions are the amber iris pupil on the teal monitor, which differ in hue and shape, with the pupil small and bounded by outline cells. A drawing that does better is welcome. |
@@ -245,7 +245,7 @@ work parts of [`v1-design.md`](v1-design.md) §12.2 are cited as "agent P16".
 | P9 | **What the 16 drops** against the 32, in this order: the beam's dither (solid, two tones in alternate rows), the haze, the bellows' pleats beyond two, the monitor's iris detail, the readout digits (blocks stand in), the ribs beyond two. What it never drops: the outline, the beam, the lens head and arm, the bellows as a bump on the case, the monitor as a lit rectangle and one amber readout. |
 | P10 | **Light from the upper left**: the case's top edge and left side are lighter, its bottom and right darker; one glint on the lens, upper left. The beam is the brightest thing in the picture. |
 | P11 | **Dither is allowed in one place only**, the beam (and its haze at 32 and 64 px): a one-cell checkerboard (cells where x + y is odd) between two colours. Nowhere at 16 px. |
-| P12 | **No text, digit, letter, logo, wordmark or serial plate** anywhere, at any size (§7.3). The readouts are abstract: bars and blocks, never numerals. |
+| P12 | **No text, letter, logo, wordmark or serial plate** anywhere, at any size (§7.3), and no digit but one set: the readout of the 64 px master shows the three digits `108`, the prop's own readout and neither title, lettering nor logo of the film or of any maker (the coordinator's decision of 2026-12-03 under V58; the 16 and 32 px files carry none). Every other readout is abstract: bars and blocks. |
 | P13 | **Palette discipline**: at most 9 colours in the 16 px sprite and 11 in the 32 and 64 px, all from §7.4 **T**. |
 | P14 | **Look at it small.** The review sheet (§8) shows each size at 1x, on white, on #f0f0f0 and on the dark wallpaper; the art passes the coordinator's review (O5) only after the 1x row of the 16 px is read in place, not magnified. |
 
@@ -313,7 +313,7 @@ is the artist's memory of it, written here; no image is consulted, §7.3):
   haze (a sparse dither inside the beam) and the warm-against-cold light; it
   does not draw a room, a fan or blinds.
 
-**The projector reading.** The camera head's lens throws a cone of cold light
+**The projector reading.** The camera head's lens throws a cone of warm light
 that widens across the top of the picture to a bright cap line, like a picture
 thrown on a wall. That cone is the only part of the icon that is not the prop;
 it is also the most prominent part, so that the silhouette (P4) reads as a
@@ -342,7 +342,7 @@ that adds it says in its description that each was kept:
   image is opened, traced, sampled, imported or used as an underlay, and no
   image data is pasted in as pixels, by the person or agent drawing it. Git
   history is the provenance: every change to the maps is a visible commit.
-- **O2 No title, logo or lettering.** No text, numerals, letters, serial
+- **O2 No title, logo or lettering.** No text, letters, numerals (but the three digits `108` of the 64 px master's readout, P12), serial
   plates, film title, initials, company names (the fictional corporation's
   included), logos, and none of AWOL Vision's, Snap One's, Control4's or
   PJLink's marks. The SDK's template guide asks for no text or logo beyond what
@@ -371,29 +371,29 @@ as a yardstick only.
 
 | Key | Use | Hex | vs white | vs #f0f0f0 | vs wallpaper (24,30,44) |
 | --- | --- | --- | --- | --- | --- |
-| `O` | the outline | `#5F7790` | 4.64 | 4.07 | 3.59 |
-| `K` | deep blue-black: the case's shadow side, grooves, the monitor's frame | `#0B0F1C` | 19.10 | 16.76 | 1.15 |
-| `G` | gunmetal: the case, the arm, the camera head | `#2B3441` | 12.57 | 11.03 | 1.32 |
-| `S` | smoky blue-grey: ribs, bellows pleats, the haze | `#56677A` | 5.81 | 5.09 | 2.87 |
-| `H` | cool lit edge: the case's top edge and left side | `#93A6BC` | 2.49 | 2.19 | 6.68 |
-| `A` | amber: readouts, the pupil, a light | `#FFA126` | 2.02 | 1.78 | 8.23 |
-| `B` | burnt orange: dim readout bars, a faint light | `#C45512` | 4.51 | 3.96 | 3.69 |
-| `Y` | pale amber: the monitor's iris highlight | `#FFD890` | 1.36 | 1.19 | 12.27 |
-| `C` | cold cyan: the beam's bright tone | `#62CCE0` | 1.87 | 1.64 | 8.91 |
-| `T` | deep teal: the beam's second tone, the monitor's iris ring | `#25788F` | 5.05 | 4.43 | 3.30 |
-| `W` | warm white: the lens glint, the beam's cap line | `#F4F1E4` | 1.13 | 1.01 | 14.71 |
+| `O` | the outline, and the rim of the machine | `#6E7CA3` | 4.14 | 3.63 | 4.02 |
+| `K` | near-black: the case's shadow side, grooves, the monitor's frame, the iris's pupil | `#1A1E27` | 16.68 | 14.64 | 1.00 |
+| `G` | gunmetal: the case, the arm, the camera head | `#3B4455` | 9.79 | 8.59 | 1.70 |
+| `H` | lit metal: the case's top edge and left side | `#93A1BD` | 2.60 | 2.28 | 6.40 |
+| `A` | amber: readouts, the lens ring, the beam's edge, a light | `#FF9A1F` | 2.12 | 1.86 | 7.85 |
+| `Y` | amber, paler: the beam's fill (32 and 64 px) | `#F5B032` | 1.89 | 1.65 | 8.83 |
+| `R` | rust: dim readout bars, the beam's lower edge | `#8A4416` | 7.19 | 6.31 | 2.32 |
+| `W` | warm white: the lens glint, the beam's core | `#FFF6DC` | 1.08 | 1.06 | 15.44 |
+| `D` | deep teal: the monitor's screen | `#0F3A38` | 12.48 | 10.95 | 1.33 |
+| `T` | iris green | `#2FA084` | 3.24 | 2.84 | 5.14 |
+| `L` | iris light (32 and 64 px) | `#A6F0C0` | 1.33 | 1.16 | 12.57 |
 
 Why this palette (the call is the artist's; the owner's look at the sheet may
 change it, by an art commit): neo-noir is a dark, low-key picture with a few warm lights, so the case
-is blue-black and gunmetal and only the readouts and the pupil are amber and
-orange, the way the film's machine glowed in smoke. The beam is **cold cyan**
-rather than warm: against warm readouts it is the one complementary colour, it
-separates the thrown light from the machine in grey-scale and in hue (P6), and
-it reads as projector light, where an amber beam would blend with the amber
-readouts and look like a lamp or a shaft of window light. Cold-against-warm is
-also the film's own lighting scheme. The cyan is pale and desaturated enough
-to stay neo-noir rather than neon cyberpunk. Only `O` has to hold against every
-background; the others always lie inside it.
+is blue-black and gunmetal, the monitor a deep teal with a green iris (the film's
+screen, tinted), and the warm colour is amber: the readouts, the lens ring and the
+beam. The beam is **warm**, an amber cone with a near-white core: it is the
+picture's one bright shaft, the shaft of light through blinds that the film's
+rooms are full of, and it reads as projector light. It shares amber with the
+readouts and is told from them by its shape (a widening cone against bars and
+blocks) and by its core, the brightest cells of the sprite (P6, P10). The
+amber is warm and dark enough to stay neo-noir rather than neon. Only `O` has to
+hold against every background; the others always lie inside it.
 
 ### 7.5 Where the art lives
 
@@ -499,7 +499,8 @@ python3 tools/make_icons.py --inspect DIR    also write the review sheet under D
   when drawn, 64 (from the maps, typed by hand, O1); `enlarge(rows, k, canvas)`
   returns RGBA rows by nearest neighbour with the margin of §7.6; nothing else
   touches a pixel. A key outside the palette, a ragged row, a wrong map size
-  or an outer-edge cell that is not `O` stops the run before any file is
+  or an outer-edge cell that is neither `O` nor a light cell of the beam
+  stops the run before any file is
   written.
 - **PNG writer.** `struct` and `zlib` only: signature; `IHDR` (width, height,
   8, 6, 0, 0, 0); `pHYs` 3780, 3780, 1; one `IDAT` of `zlib.compress(raw, 9)`
@@ -543,7 +544,10 @@ process). A small PNG reader in the test (chunk walk, CRC check,
    is at least 3:1 against white, #f0f0f0 and (24, 30, 44), computed in the
    test.
 4. The sprite rules of §6: one 4-connected region; every outer-edge cell is
-   `O`; the bounding box meets P4 at each size; the maps match the
+   `O` or a light cell inside the beam's box (`BEAM`; a light colour on the
+   edge of the case or of the camera head fails); no enclosed hole and no
+   one-cell slot of two or more cells between opaque cells at 16 and 32 px
+   (P7's gap rule); the bounding box meets P4 at each size; the maps match the
    generator's.
 5. **Navigator group** (drawn into a temporary directory whether shipped or
    not): each size is square, every k by k block is one colour (the file is a
@@ -614,8 +618,10 @@ only in the proxy, with no custom icon, so the comparison "own icon or
 proxy's" is `awol_probe_tv` against `awol_probe_icons`. The art may be the
 first draft or a placeholder; the check does not judge the drawing. The probe
 builder takes the Composer pair from `src/awol_projector/www/` and draws the
-Navigator group with `python3 tools/make_icons.py --navigator --out <stage>`
-(the pixels the package would ship; never a second copy of an icon under
+Navigator group with `python3 tools/make_icons.py --navigator --out <tmp>` and
+copies the five files from `<tmp>/src/awol_projector/www/icons/device/` into the
+probe's `www/icons/device/` (`--out` replaces the repository root, §8.3; the
+pixels the package would ship; never a second copy of an icon under
 `tools/probes/`), and its "exactly four files" rule grows for this probe only.
 
 **Steps** (the Windows session, read-only apart from adding and deleting the
@@ -726,8 +732,9 @@ PNGs in it.
    except dither in the beam.
 4. Eleven palette colours only (§7.4); at most 9 at 16 px, 11 at 32 px and
    11 at 64 px.
-5. A closed one-cell outline of `#5F7790` on the whole outer edge, at least
-   3:1 against white, #f0f0f0 and (24, 30, 44).
+5. A closed one-cell outline of `#6E7CA3` on the whole outer edge of the
+   machine, at least 3:1 against white, #f0f0f0 and (24, 30, 44); the beam is
+   the one part without an outline (P3).
 6. One connected object that fills its canvas (§6, P4) and reads as a
    projector in a one-colour silhouette at 1x: a dark machine, an arm with
    an eye-camera, and a cone of light leaving the lens.
@@ -735,8 +742,8 @@ PNGs in it.
    edge, a rib, a gauge bar or a light; no one-cell gaps; lights and glints
    sit on a darker neighbour.
 8. Hand-drawn pixel circles; light from the upper left.
-9. No text, digits, letters, logo, wordmark, serial plate, film title or
-   company names; none of AWOL's, Snap One's, Control4's or PJLink's marks.
+9. No text, letters, logo, wordmark, serial plate, film title or company
+   names, and no digit but the three of `108` on the 64 px master's readout; none of AWOL's, Snap One's, Control4's or PJLink's marks.
 10. Hand-authored: every pixel typed by the artist into the character maps;
     nothing traced, sampled or pasted from a frame, photo, replica, fan art
     or drawing. The resemblance to the film's prop is by design and the
