@@ -1,34 +1,37 @@
 <devicedata>
-	<!-- AWOL probe: projector proxy (awol_probe_projector.c4z), a throwaway package for the
-	     Composer checks K4, K5, K6, K12 and K13 of docs/v1-design.md section
-	     11.5 and docs/edge-cases-control4.md section 12; tools/probes/README.md
-	     is the runbook. It is not the real driver (src/awol_projector), lives
-	     outside src/ so tools/build.sh and the Release workflow never see it,
-	     and is packed by tools/probes/build.sh. Its file, <name>, <model> and
-	     proxy name are its own (docs/edge-cases-control4.md section 12).
+	<!-- AWOL probe: projector proxy (awol_probe_projector.c4z), a throwaway
+	     package for the Composer check K12 (and K3 to K6, K8, K13, K19, AFK1 and
+	     PTK1 if K12 favours it) of docs/v1-design.md section 11.5;
+	     tools/probes/README.md is the runbook.
 
-	     It declares the frame of docs/v1-design.md sections 3.2 and 3.3 with
-	     the projector proxy, plus the output 4001 that K13 asks about. It is
-	     tools/probes/awol_probe_tv/driver.xml with the projector proxy: the two
-	     differ only in <name>, <model> and the <proxy> element
-	     (tools/probes/build.sh checks it), and their driver.lua files are the
-	     same, so K12 compares the proxy and nothing else. The projector proxy
-	     has no capabilities chapter and documents no class for its binding:
-	     the tv capabilities and the class TV stand here, as the one projector
-	     driver research note 05 found does (docs/research/05-control4-side.md
-	     1.1, REPORTED), so that the proxy is the only difference.
+	     It is tools/probes/awol_probe_tv/driver.xml (the base display probe) with
+	     ONE declared delta (docs/v1-design.md V64), which tools/probes/build.sh
+	     enforces (comments, <name>, <model>, <created>, <modified> and <version>
+	     aside). It runs the base's driver.lua, which the builder copies into its
+	     package. The delta: the <proxy> element's text is projector (and its name
+	     attribute). The projector proxy has no capabilities chapter and documents
+	     no class for its binding: the tv capabilities and the class TV stand here,
+	     as the one projector driver research note 05 found does
+	     (docs/research/05-control4-side.md 1.1, REPORTED), so the proxy is the
+	     only difference K12 can see. The proxy's commands and notifications: PP
+	     18_projector_proxy_commands/, 17_projector_protocol_notifications/.
+
+	     It is not the real driver (src/awol_projector), lives outside src/ so
+	     tools/build.sh and the Release workflow never see it, and is packed by
+	     tools/probes/build.sh. Its file, <name>, <model> and proxy name are its
+	     own.
 
 	     Doc paths below are relative to ~/c4-tools/reference/, each under
-	     source/includes: XML = docs-driverworks-xml, FUND =
-	     docs-driverworks-fundamentals, API = docs-driverworks-api, PP =
-	     docs-driverworks-proxyprotocol. Paraphrased, never quoted. -->
+	     source/includes: XML = docs-driverworks-xml, FUND = docs-driverworks-
+	     fundamentals, API = docs-driverworks-api, PP = docs-driverworks-
+	     proxyprotocol. Paraphrased, never quoted. -->
 	<copyright>Copyright 2026 Cory Fair. Licensed under the Apache License, Version 2.0 (see LICENSE). Not affiliated with AWOL Vision or Snap One.</copyright>
 	<creator>c4-awolvision-driver</creator>
 	<manufacturer>AWOL probe</manufacturer>
 	<name>AWOL probe: projector proxy (delete after the session)</name>
-	<model>AWOL probe: projector proxy, checks K4 K5 K6 K12 K13</model>
-	<created>12/02/2026 12:00 PM</created>
-	<modified>12/02/2026 12:00 PM</modified>
+	<model>AWOL probe: projector proxy, audio frame, checks K3 K4 K5 K6 K8 K12 K13 K19 AFK1 PTK1</model>
+	<created>12/03/2026 12:00 PM</created>
+	<modified>12/03/2026 12:00 PM</modified>
 	<!-- tools/probes/build.sh stamps <version> (minutes since 2026-01-01 UTC)
 	     and <modified> through dp3 [XML 15_common_xml/_25-version.md]. -->
 	<version>1</version>
@@ -44,16 +47,18 @@
 	<config>
 		<!-- LuaJIT, Lua 5.1 semantics [XML 15_common_xml/_71-script.md]. No
 		     <documentation>: a probe needs no Documentation tab. No icons
-		     (docs/v1-design.md V32: the proxy's own). -->
+		     (V55: the proxy's own; awol_probe_icons is the variant with
+		     them). -->
 		<script jit="1" file="driver.lua"/>
 		<properties>
-			<!-- [XML 20_properties/_20-type.md, _25-readonly.md, _30-tooltip.md] -->
+			<!-- [XML 20_properties/_20-type.md, _25-readonly.md, _30-tooltip.md,
+			     _35-default.md, _40-minimum.md, _45-maximum.md, _50-items.md] -->
 			<property>
 				<name>Probe</name>
 				<default></default>
 				<type>STRING</type>
 				<readonly>true</readonly>
-				<tooltip>Which probe this is, its proxy, its version and its checks; delete it after the session</tooltip>
+				<tooltip>Which probe this is, its proxy, its frame, its version and its checks; delete it after the session</tooltip>
 			</property>
 			<property>
 				<name>Last Result</name>
@@ -71,11 +76,95 @@
 				<readonly>false</readonly>
 				<tooltip>K4b only: the device id of a second room to watch as well; empty watches this device's room only</tooltip>
 			</property>
+			<!-- PTK1 (docs/power-timing-design.md section 10.9): the probe
+			     answers a Director-sent ON with the ON notification after N
+			     seconds, a property and never an action click. The default
+			     keeps the probe silent, as K4 needs (what a room sends a
+			     display that never answers). OFF cancels a pending answer
+			     and is answered at once, SET_INPUT is answered with
+			     INPUT_CHANGED after the ON, as the real driver will. -->
+			<property>
+				<name>ON Answer Delay (s)</name>
+				<type>LIST</type>
+				<items>
+					<item>Never answer</item>
+					<item>0</item>
+					<item>15</item>
+					<item>45</item>
+					<item>90</item>
+				</items>
+				<default>Never answer</default>
+				<readonly>false</readonly>
+				<tooltip>PTK1: seconds after a Director-sent ON before the probe sends the ON notification. Never answer is the silent display of K4. 0 answers at once. An OFF cancels the wait and is answered at once.</tooltip>
+			</property>
+			<!-- K19: whether the probe sends MUTE_CHANGED after a discrete
+			     MUTE_ON or MUTE_OFF, and which parameter spelling (the tv
+			     page's output and MUTE [PP 29_tv_protocol_notifications/_7-MUTECHANGED.md]
+			     or the projector page's MUTE alone [PP
+			     17_projector_protocol_notifications/_7-MUTECHANGED.md]).
+			     MUTE_TOGGLE is never answered, as the real driver will not. -->
+			<property>
+				<name>K19 Mute Echo</name>
+				<type>LIST</type>
+				<items>
+					<item>Off</item>
+					<item>On (output and MUTE)</item>
+					<item>On (MUTE only)</item>
+				</items>
+				<default>Off</default>
+				<readonly>false</readonly>
+				<tooltip>K19: Off never answers a mute command. On answers MUTE_ON and MUTE_OFF (never MUTE_TOGGLE) with MUTE_CHANGED, with the tv page's output and MUTE or the projector page's MUTE alone.</tooltip>
+			</property>
+			<!-- K3: the address "K3 Set Address" writes into 6001 with
+			     C4:SetBindingAddress. Nothing connects to it by itself. -->
+			<property>
+				<name>K3 New Address</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+				<tooltip>K3 only: an IPv4 address for "K3 Set Address" (the VM's, the Windows VM's or an unused one); empty refuses the action</tooltip>
+			</property>
+			<!-- K8: another driver's file name, as K7 read it from Composer
+			     (the stock device's, say), for "K8 List Devices Of Another
+			     Driver"; this repository carries no such name. -->
+			<property>
+				<name>K8 Other Driver File</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+				<tooltip>K8 only: the file name (name.c4z or name.c4i) of another driver, for "K8 List Devices Of Another Driver"; empty refuses the action</tooltip>
+			</property>
+			<!-- AFK1c: a ping to every sibling in this device's late init, and
+			     a pause in it, so a message can meet a receiver that is not
+			     ready. Read at OnDriverLateInit, so they apply from the next
+			     update in place or Director start. -->
+			<property>
+				<name>AFK1 Send At Late Init</name>
+				<type>LIST</type>
+				<items>
+					<item>No</item>
+					<item>Yes</item>
+				</items>
+				<default>No</default>
+				<readonly>false</readonly>
+				<tooltip>AFK1c: Yes pings every sibling device at the start of this device's late init (after the next update in place or Director start); No sends nothing by itself</tooltip>
+			</property>
+			<property>
+				<name>AFK1 Late Init Spin (ms)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>0</minimum>
+				<maximum>5000</maximum>
+				<default>0</default>
+				<readonly>false</readonly>
+				<tooltip>AFK1c: milliseconds this device's late init waits (busy) before it ends, so a message from a sibling arrives while it is busy; 0 does not wait</tooltip>
+			</property>
 		</properties>
 		<!-- Every action reaches ExecuteCommand as LUA_ACTION with its <command>
 		     in ACTION [API 5_director_command/_1-ExecuteCommand.md; FUND
 		     15_composerpro_interface_into_the_sdk/_6-ACTIONS.md]; sort_order on
-		     each [XML 30_actions/_45-sortorder.md]; none has parameters. -->
+		     each [XML 30_actions/_45-sortorder.md]; none has parameters, so no
+		     parameter dialog remembers old values (docs/composer-remote.md,
+		     rule 14). -->
 		<actions>
 			<action>
 				<name>Print Log (in 5 s)</name>
@@ -93,59 +182,121 @@
 				<sort_order>2</sort_order>
 			</action>
 			<action>
+				<name>K4 Summarize Proxy Commands</name>
+				<command>K4_SUMMARY</command>
+				<sort_order>3</sort_order>
+			</action>
+			<action>
 				<name>K5 Notify ON</name>
 				<command>K5_ON</command>
-				<sort_order>3</sort_order>
+				<sort_order>4</sort_order>
 			</action>
 			<action>
 				<name>K5 Notify OFF</name>
 				<command>K5_OFF</command>
-				<sort_order>4</sort_order>
+				<sort_order>5</sort_order>
 			</action>
 			<action>
 				<name>K5 Notify INPUT_CHANGED 1000 (HDMI 1)</name>
 				<command>K5_INPUT_1000</command>
-				<sort_order>5</sort_order>
+				<sort_order>6</sort_order>
 			</action>
 			<action>
 				<name>K5 Notify INPUT_CHANGED 1001 (HDMI 2)</name>
 				<command>K5_INPUT_1001</command>
-				<sort_order>6</sort_order>
+				<sort_order>7</sort_order>
 			</action>
 			<action>
 				<name>K5 Watch Room Variables</name>
 				<command>K5_WATCH</command>
-				<sort_order>7</sort_order>
+				<sort_order>8</sort_order>
 			</action>
 			<action>
 				<name>K5 Stop Watching</name>
 				<command>K5_UNWATCH</command>
-				<sort_order>8</sort_order>
+				<sort_order>9</sort_order>
+			</action>
+			<action>
+				<name>K19 Notify MUTE_CHANGED on</name>
+				<command>K19_MUTE_ON</command>
+				<sort_order>10</sort_order>
+			</action>
+			<action>
+				<name>K19 Notify MUTE_CHANGED off</name>
+				<command>K19_MUTE_OFF</command>
+				<sort_order>11</sort_order>
+			</action>
+			<action>
+				<name>K3 Set Address</name>
+				<command>K3_SET_ADDRESS</command>
+				<sort_order>12</sort_order>
+			</action>
+			<action>
+				<name>K3 Clear Address</name>
+				<command>K3_CLEAR_ADDRESS</command>
+				<sort_order>13</sort_order>
+			</action>
+			<action>
+				<name>K3 Read Address</name>
+				<command>K3_READ</command>
+				<sort_order>14</sort_order>
+			</action>
+			<action>
+				<name>K8 List Devices Of This Driver</name>
+				<command>K8_LIST</command>
+				<sort_order>15</sort_order>
+			</action>
+			<action>
+				<name>K8 List Devices Of Another Driver</name>
+				<command>K8_LIST_OTHER</command>
+				<sort_order>16</sort_order>
+			</action>
+			<action>
+				<name>AFK1 Ping Sibling</name>
+				<command>AFK1_PING</command>
+				<sort_order>17</sort_order>
+			</action>
+			<action>
+				<name>AFK1 Burst</name>
+				<command>AFK1_BURST</command>
+				<sort_order>18</sort_order>
+			</action>
+			<action>
+				<name>AFK1 Arm Send On Destroy</name>
+				<command>AFK1_ARM_DESTROY</command>
+				<sort_order>19</sort_order>
+			</action>
+			<action>
+				<name>AFK1 Show Arrivals</name>
+				<command>AFK1_SHOW</command>
+				<sort_order>20</sort_order>
 			</action>
 		</actions>
 	</config>
 	<!-- The proxy under test [XML 15_common_xml/_31-proxies.md, _32-proxy.md;
 	     FUND 8_proxies_and_proxy_types/_2-MODIFYINGTHEDEFAULTNAMINGOFPROXIES.md
-	     for the name attribute, the default device name; the proxy's commands
-	     and notifications: PP 18_projector_proxy_commands/,
-	     17_projector_protocol_notifications/]. -->
+	     for the name attribute, the default device name]. -->
 	<proxies>
 		<proxy proxybindingid="5001" primary="True" name="AWOL Probe Projector">projector</proxy>
 	</proxies>
-	<!-- docs/v1-design.md 3.2, with 4001 counted (audio_provider_count 2). The
-	     names are those of the TV example [XML 15_common_xml/_33-capabilities.md;
-	     PP 30_tv_capabilities/]. A capability is read when a device is created:
-	     changing one on an installed probe needs the owner's controller reboot
-	     from System Manager (docs/composer-remote.md, rule 10). No <transports>
-	     (docs/v1-design.md V30). -->
+	<!-- docs/v1-design.md 3.12, the AUDIO FRAME, with 4001 counted
+	     (audio_provider_count 2). The names are those of the TV example [XML
+	     15_common_xml/_33-capabilities.md; PP 30_tv_capabilities/]. Whether the
+	     tv proxy reads the up/down and toggle flags at all is undocumented (PP
+	     19_receiver_capabilities/ is the receiver's page): K19 reads it. The
+	     fallback probe (has_audio and the three flags below False) is its
+	     twin. A capability is read when a device is created: changing one on
+	     an installed probe needs the owner's controller reboot from System
+	     Manager (docs/composer-remote.md, rule 10), which is why each frame is
+	     its own package (V64). No <transports> (docs/v1-design.md V30). -->
 	<capabilities>
 		<has_discrete_input_select>True</has_discrete_input_select>
 		<has_toad_input_select>False</has_toad_input_select>
-		<has_audio>False</has_audio>
-		<has_up_down_volume_control>False</has_up_down_volume_control>
+		<has_audio>True</has_audio>
+		<has_up_down_volume_control>True</has_up_down_volume_control>
 		<has_discrete_volume_control>False</has_discrete_volume_control>
-		<has_discrete_mute_control>False</has_discrete_mute_control>
-		<has_toggle_mute_control>False</has_toggle_mute_control>
+		<has_discrete_mute_control>True</has_discrete_mute_control>
+		<has_toggle_mute_control>True</has_toggle_mute_control>
 		<has_discrete_channel_select>False</has_discrete_channel_select>
 		<has_channel_up_down>False</has_channel_up_down>
 		<requires_channel_after_input>False</requires_channel_after_input>
@@ -186,8 +337,9 @@
 			</classes>
 		</connection>
 		<!-- 6001 as tools/probes/awol_probe_net/driver.xml (K1): ports 4352 and
-		     4660, every flag False, events suppressed, no delimiter. Nothing in
-		     this probe's Lua uses it. -->
+		     4660, every flag False, events suppressed, no delimiter. This
+		     probe's Lua writes its address (K3: the proxy-shaped twin of the
+		     net probe, V48) and never connects it. -->
 		<connection>
 			<id>6001</id>
 			<facing>6</facing>

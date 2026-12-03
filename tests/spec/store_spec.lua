@@ -278,6 +278,249 @@ describe("projector.store", function()
 		assert.equal("10.0.2.10", db.values["awol.controller"])
 	end)
 
+	describe("awol.address (address-follow §5.1, V46)", function()
+		local KEY = "awol.address"
+		local T = 1764720000
+		-- every field, in the shape address.lua writes it
+		local FULL = {
+			ever = true,
+			pending = { address = "10.0.2.162", at = T },
+			wrote = { address = "10.0.2.161", from = "10.0.2.160", mac = MAC, at = T, how = "follow", confirmed = false },
+			adopted = { address = "10.0.2.160", mac = MAC, at = T, proven = true },
+			last_seen = { address = "10.0.2.160", at = T },
+			follows = { T - 7200, T - 60 },
+		}
+		local function copy(v)
+			if type(v) ~= "table" then return v end
+			local out = {}
+			for k, x in pairs(v) do out[k] = copy(x) end
+			return out
+		end
+
+		it("is a key of schema 1, read once at start with the others", function()
+			local found = false
+			for _, key in ipairs(store.KEYS) do found = found or key == KEY end
+			assert.is_true(found)
+			local s, db = new_store({ ["awol.schema"] = 1, [KEY] = copy(FULL) })
+			assert.same(FULL, s:load()[KEY])
+			assert.equal(1, db.count("get", KEY))
+			s:get(KEY)
+			s:load()
+			assert.equal(1, db.count("get", KEY), "never read again (EC T6)")
+		end)
+
+		it("round-trips the whole record and every part of it, across a restart", function()
+			local parts = { { ever = true }, { pending = FULL.pending }, { wrote = FULL.wrote }, { adopted = FULL.adopted },
+				{ last_seen = FULL.last_seen }, { follows = FULL.follows }, FULL,
+				-- a click's write has no `from` and no MAC to verify against until the offer carried one
+				{ wrote = { address = "10.0.2.161", at = T, how = "click", confirmed = true } },
+				{ wrote = { address = "10.0.2.160", at = T, how = "adopt", confirmed = false, mac = MAC } },
+				{ wrote = { address = "10.0.2.160", at = T, how = "reapply", from = "10.0.2.161", confirmed = true } },
+				{ follows = {} } }
+			for i, value in ipairs(parts) do
+				local s, db = new_store()
+				assert.is_true(s:put(KEY, copy(value)), "part " .. i)
+				assert.same(value, store.new(db.ctx):load()[KEY], "part " .. i)
+				assert.same(value, s:get(KEY), "part " .. i)
+			end
+		end)
+
+		it("accepts a host name as an address and a MAC in either case", function()
+			local s = new_store()
+			assert.is_true(s:put(KEY, { pending = { address = "projector.example.test", at = T } }))
+			assert.same({ pending = { address = "projector.example.test", at = T } }, s:get(KEY))
+			assert.is_true(s:put(KEY, { adopted = { address = "10.0.2.160", mac = "00:00:5E:00:53:01", at = T } }))
+			assert.equal(MAC, s:get(KEY).adopted.mac, "get returns it lower case, as identity does")
+		end)
+
+		it("tolerates missing fields: an empty record, a record with only some of its fields", function()
+			local s = new_store({ ["awol.schema"] = 1, [KEY] = {} })
+			assert.same({}, s:load()[KEY])
+			local partial = { wrote = { address = "10.0.2.161" }, last_seen = { address = "10.0.2.160" } }
+			s = new_store({ ["awol.schema"] = 1, [KEY] = copy(partial) })
+			assert.same(partial, s:load()[KEY])
+		end)
+
+		it("on a read drops each malformed field and keeps the rest of the value", function()
+			local s, db, log = new_store({
+				["awol.schema"] = 1,
+				[KEY] = {
+					ever = "yes",
+					pending = { address = "", at = T },                                     -- no address: the record goes
+					wrote = { address = "10.0.2.161", from = 7, mac = "not a mac", at = "soon", how = "teleport",
+						confirmed = "no" },                                                 -- only its address survives
+					adopted = { address = "10.0.2.160", at = T },                           -- an adoption without its MAC
+					last_seen = "10.0.2.160",
+					follows = { T - 100, "junk", 0 / 0, T - 50, -5, {} },
+				},
+			})
+			assert.same({ wrote = { address = "10.0.2.161" }, follows = { T - 100, T - 50 } }, s:load()[KEY])
+			assert.is_true(log.has("store: awol.address: field "))
+			assert.equal(0, db.count("set", KEY), "a read writes nothing")
+			assert.equal(0, db.count("delete"))
+		end)
+
+		it("ignores a value that is not a table, logs it, and leaves it as stored", function()
+			for _, bad in ipairs({ "10.0.2.160", 42, true }) do
+				local s, db, log = new_store({ ["awol.schema"] = 1, [KEY] = bad })
+				assert.is_nil(s:load()[KEY])
+				assert.is_true(log.has("awol.address ignored"))
+				assert.equal(0, db.count("set", KEY))
+				assert.equal(0, db.count("delete", KEY))
+				assert.equal(bad, db.values[KEY])
+			end
+		end)
+
+		it("keeps the newest follows when a stored list is longer than the bound", function()
+			local list = {}
+			for i = 1, 130 do list[i] = T + i end
+			local s = new_store({ ["awol.schema"] = 1, [KEY] = { follows = list } })
+			local got = s:load()[KEY].follows
+			assert.equal(100, #got)
+			assert.same({ T + 31, T + 130 }, { got[1], got[100] })
+		end)
+
+		it("keeps an unknown field, here and in a record a newer driver wrote, and carries it over on every put", function()
+			local s, db = new_store({
+				["awol.schema"] = 2,
+				[KEY] = { ever = true, probation = { until_epoch = T }, last_seen = { address = "10.0.2.160", at = T } },
+			})
+			assert.same({ ever = true, last_seen = { address = "10.0.2.160", at = T } }, s:load()[KEY],
+				"get leaves the unknown field out")
+			assert.is_false(s:put(KEY, { ever = true, last_seen = { address = "10.0.2.160", at = T } }),
+				"the unknown field alone does not make it a change")
+			assert.is_true(s:put(KEY, { ever = true, last_seen = { address = "10.0.2.161", at = T + 5 } }))
+			assert.same({ ever = true, probation = { until_epoch = T }, last_seen = { address = "10.0.2.161", at = T + 5 } },
+				db.values[KEY])
+			assert.is_true(s:put(KEY, { ever = true }))
+			assert.same({ ever = true, probation = { until_epoch = T } }, db.values[KEY])
+			assert.equal(2, db.values["awol.schema"], "a newer schema is never rewritten")
+			assert.is_true(s:put(KEY, nil), "emptying the record clears what this version knows")
+			assert.same({ probation = { until_epoch = T } }, db.values[KEY], "and keeps what a newer driver wrote")
+			assert.same({}, s:get(KEY), "get reads what a restart would: an empty record")
+			assert.is_false(s:put(KEY, nil), "emptying it again writes nothing")
+			assert.is_true(s:put(KEY, { ever = true }))
+			assert.same({ ever = true, probation = { until_epoch = T } }, db.values[KEY], "the known fields come back")
+			assert.equal(0, db.count("delete", KEY), "no delete was made")
+			assert.is_true(s:delete(KEY), "an explicit delete removes the whole key")
+			assert.is_nil(db.values[KEY])
+			assert.equal(1, db.count("delete", KEY))
+		end)
+
+		it("emptying a record that holds nothing else deletes the key, as before", function()
+			local s, db = new_store({ ["awol.schema"] = 1, [KEY] = { ever = true, follows = { T } } })
+			s:load()
+			assert.is_true(s:put(KEY, nil))
+			assert.is_nil(db.values[KEY])
+			assert.equal(1, db.count("delete", KEY))
+			assert.is_nil(s:get(KEY))
+		end)
+
+		it("emptying a record that a failing write cannot rewrite keeps it and reports the failure", function()
+			local s, db, log = new_store({ ["awol.schema"] = 2, [KEY] = { ever = true, probation = 1 } })
+			s:load()
+			db.ctx.set = function() error("database gone") end
+			local ok, why = s:put(KEY, nil)
+			assert.is_nil(ok)
+			assert.equal("write failed", why)
+			assert.is_true(s:get(KEY).ever, "the value in memory is unchanged")
+			assert.is_true(log.has("set awol.address failed"))
+		end)
+
+		it("on a write refuses a record whose known fields are malformed, and writes nothing", function()
+			local s, db, log = new_store()
+			s:load()
+			local before = db.count("set")   -- the schema, written by the first load
+			local refused = {
+				{ ever = false },
+				{ ever = "true" },
+				{ pending = { at = T } },                                                  -- no address
+				{ pending = { address = "", at = T } },
+				{ pending = { address = ("x"):rep(256), at = T } },
+				{ pending = { address = "10.0.2.1\n", at = T } },
+				{ pending = { address = "10.0.2.162", at = "later" } },
+				{ pending = { address = "10.0.2.162", at = 0 / 0 } },
+				{ pending = { address = "10.0.2.162", at = -1 } },
+				{ pending = "10.0.2.162" },
+				{ wrote = { address = "10.0.2.161", how = "teleport" } },
+				{ wrote = { address = "10.0.2.161", mac = "00:00:5e:00:53" } },
+				{ wrote = { address = "10.0.2.161", confirmed = "yes" } },
+				{ wrote = { address = "10.0.2.161", from = 160 } },
+				{ wrote = { how = "follow", confirmed = false } },
+				{ adopted = { address = "10.0.2.160", at = T } },                           -- no MAC
+				{ adopted = { address = "10.0.2.160", mac = MAC, proven = 1 } },
+				{ last_seen = { at = T } },
+				{ follows = "10.0.2.161" },
+				{ follows = { T, "later" } },
+				{ follows = { T, 0 / 0 } },
+				{ pending = { address = "10.0.2.162", at = T, run = print } },              -- not plain data
+				{ pending = { address = "10.0.2.162", at = T }, ever = true, wrote = { address = "10.0.2.161", how = "x" } },
+			}
+			for i, value in ipairs(refused) do
+				assert.is_nil(s:put(KEY, value), "refused " .. i)
+			end
+			assert.is_nil(s:get(KEY))
+			assert.equal(before, db.count("set"), "nothing written")
+			assert.is_true(log.has("refused a write of awol.address"))
+		end)
+
+		it("on a write refuses more follows than the bound, accepts exactly the bound", function()
+			local s = new_store()
+			local list = {}
+			for i = 1, 100 do list[i] = T + i end
+			assert.is_true(s:put(KEY, { follows = list }))
+			list[101] = T + 101
+			assert.is_nil(s:put(KEY, { follows = list }))
+			assert.equal(100, #s:get(KEY).follows)
+		end)
+
+		it("writes only on change, deep: the same record twice writes once, a changed field writes again", function()
+			local s, db = new_store()
+			assert.is_true(s:put(KEY, copy(FULL)))
+			assert.is_false(s:put(KEY, copy(FULL)))
+			local changed = copy(FULL)
+			changed.wrote.confirmed = true
+			assert.is_true(s:put(KEY, changed))
+			assert.is_false(s:put(KEY, copy(changed)))
+			changed.follows[#changed.follows + 1] = T
+			assert.is_true(s:put(KEY, changed))
+			assert.equal(3, db.count("set", KEY))
+			assert.is_true(s:put(KEY, nil))
+			assert.is_false(s:put(KEY, nil), "deleting an absent key writes nothing")
+			assert.equal(1, db.count("delete", KEY))
+		end)
+
+		it("keeps the value away from the caller's tables, in and out", function()
+			local s = new_store()
+			local value = copy(FULL)
+			assert.is_true(s:put(KEY, value))
+			value.wrote.address = "10.0.2.99"
+			value.follows[1] = 1
+			assert.equal("10.0.2.161", s:get(KEY).wrote.address)
+			local got = s:get(KEY)
+			got.pending.address = "changed by the caller"
+			got.follows[2] = 2
+			assert.same(FULL, s:get(KEY))
+		end)
+
+		it("is dropped after stop like every key, and a stale instance cannot overwrite a newer one's value", function()
+			local s, db = new_store()
+			assert.is_true(s:put(KEY, { ever = true }))
+			s:stop()
+			assert.is_nil(s:put(KEY, { ever = true, pending = { address = "10.0.2.162", at = T } }))
+			assert.is_nil(s:put(KEY, nil))
+			assert.same({ ever = true }, s:get(KEY))
+			assert.same({ ever = true }, db.values[KEY])
+		end)
+
+		it("holds no desired state: its fields say what was done, and an unknown one is never read as an order", function()
+			local s = new_store({ ["awol.schema"] = 1, [KEY] = { ever = true, desired = { address = "10.0.2.99" },
+				apply = true } })
+			assert.same({ ever = true }, s:load()[KEY])
+			assert.is_nil(s:put("awol.address.desired", { address = "10.0.2.99" }), "no other key of that name")
+		end)
+	end)
+
 	it("persists through the controller's Persist calls (API 26.5_persistence) in the fake runtime", function()
 		local c4 = fake.install_c4()
 		c4.persist["awol.seen"] = { power = "on", input = "31", at = 10 }

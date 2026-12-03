@@ -14,6 +14,7 @@
 --   sf:test_condition(name, params) -> bool
 --   sf:power(new, old, { outside = bool })  sf:input(current, since)  sf:picture(state)
 --   sf:attention(items)  sf:outcome(record) -> text  sf:status(s)  sf:counts()  sf:history()  sf:stop()
+--   sf:timing(text)  sf:found(text)  sf:address_outcome(record) -> text  sf:address_history()
 --
 -- The outcome history (section 4.15): sf:outcome numbers each record (record.seq: 1, 2, ... per
 -- runtime start, no gaps), keeps the last config.HISTORY_MAX of them, each with its Last Action
@@ -21,6 +22,23 @@
 -- "Outcome #<seq> <cmd> <result> <reason>: <Last Action text>" (reason "-" when there is none;
 -- warn for failed, info otherwise). sf:history() returns copies, oldest first: one Control4
 -- command, one new record, is what makes AC1 countable.
+--
+-- The address records (address-follow section 12.5, v1 section 10.6; V46): sf:address_outcome writes what
+-- the address module did and what the dealer did to the address (record.cmd = "address": adopted,
+-- followed, undone, edit, forgotten). They are not command outcomes. They never take a number from
+-- the outcome sequence, never count in sf:counts() (AC10), never enter the history of sf:history()
+-- (AC1) and fire no event; they have a ring of their own, the last config.ADDRESS_HISTORY_MAX records
+-- with their texts (sf:address_history(), copies, oldest first, numbered 1, 2, ... per runtime start),
+-- and one log line each, "Address #<n> <what>: <Last Action text>", at warn: the default log threshold is
+-- warn, and these records are the only trace of the driver changing (or refusing to change) the address by
+-- itself while Debug Mode is off; they are rare. Both kinds write the one Last Action row. The caller's
+-- record is not changed. The Use This Address row of section 10.6 is an action's record and goes through
+-- sf:outcome like every other action.
+--
+-- sf:timing(text) is the Power-On Timing row and sf:found(text) the Found Projectors row, each written
+-- only when its text changes, and left as it is for nil (rows.found answers nil until a search has run, and
+-- the Find Projector action's text must stay). sf:status(s) writes texts.status(s) of the table rows.status
+-- builds (the address states of section 10.6 are fields of it: find, following, changed_at).
 
 local texts = require("projector.texts")
 
@@ -130,6 +148,9 @@ function M.new(ctx)
 		seq = 0,
 		records = {},
 		history_max = (ctx.config or require("projector.config")).HISTORY_MAX or 50,
+		address_seq = 0,
+		address_records = {},
+		address_history_max = (ctx.config or require("projector.config")).ADDRESS_HISTORY_MAX or 10,
 		stopped = false,
 	}, Surface)
 	local input = self.vars.CURRENT_INPUT
@@ -448,9 +469,55 @@ function Surface:history()
 	return out
 end
 
--- texts.status(s) on the Status row.
+-- texts.status(s) on the Status row (s is rows.status's table, section 10.1 and 10.6).
 function Surface:status(s)
 	return self:row("Status", self.texts.status(s))
+end
+
+-- The Power-On Timing row (power-timing section 10.3, texts_timing.lua's words), on change; nil leaves it as
+-- it is (Surface:row would turn nil into an empty row).
+function Surface:timing(text)
+	if text == nil then
+		return false
+	end
+	return self:row("Power-On Timing", text)
+end
+
+-- The Found Projectors row (section 10.4), on change; nil leaves it as it is, so that the caller can pass what
+-- rows.found answered ("nothing to say") and never erase the text of a Find Projector click.
+function Surface:found(text)
+	if text == nil then
+		return false
+	end
+	return self:row("Found Projectors", text)
+end
+
+-- One address record (section 10.6): Last Action and one log line, a ring of its own, no event, no
+-- count. Returns the Last Action text (nil for a stopped surface or a record that is not a table).
+function Surface:address_outcome(record)
+	if self.stopped or type(record) ~= "table" then
+		return nil
+	end
+	self.address_seq = self.address_seq + 1
+	local text = self.texts.last_action(record)
+	local kept = copy(record)
+	kept.seq, kept.text = self.address_seq, text
+	self.address_records[#self.address_records + 1] = kept
+	while #self.address_records > self.address_history_max do
+		table.remove(self.address_records, 1)
+	end
+	self:row("Last Action", text)
+	self.log.warn("Address #%d %s: %s", self.address_seq, tostring(record.what), text)
+	return text
+end
+
+-- The last ADDRESS_HISTORY_MAX address records, copies, oldest first.
+function Surface:address_history()
+	local out = {}
+	for i, r in ipairs(self.address_records) do
+		out[i] = copy(r)
+	end
+	return out
 end
 
 -- How many outcomes of each result since start.

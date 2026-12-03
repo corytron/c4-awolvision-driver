@@ -3,8 +3,12 @@
 --
 -- Part 1 runs the machine against spec doubles built from §4's interfaces: a queue that runs one
 -- exchange at a time against a small simulated projector (its power timeline, its ports per state,
--- Wake-on-LAN), and doubles of identity, inputs, picture, transport and store. projector.wol is
--- the real module. Part 2 runs whole power-ons and power-offs through the real transport, queue,
+-- Wake-on-LAN), and doubles of identity, inputs, picture, transport, store and the address module.
+-- projector.wol and projector.readiness are the real modules. It also holds the amendments of
+-- 2026-12-03: the report hold of the proxy ON (power-timing PT1 to PT4, TR1 to TR6, PE1 to PE28, PTA1
+-- to PTA3, PTA7; v1 V38 to V40), readiness and the stage recorder (PT5, §4.20), the address module's
+-- hooks (AF26, AF27, V47) and the two UNREACHABLE rows (EP P17, P18). Part 2 runs whole power-ons and
+-- power-offs through the real transport, queue,
 -- codecs and feature modules against the Lua fake projector (tests/helpers/fake_projector.lua),
 -- for each value of POWER_OFF_PATH and of the fake's standby switches. Fake time only;
 -- placeholders only.
@@ -93,6 +97,8 @@ local function simulator(clk, opts)
 	-- the mode of a server now: "ok", "busy", "refused", "silent"
 	function s.mode(server)
 		s.settle()
+		-- a projector at another address (a move): the bound address is silent
+		if s.bound and s.host and s.bound() ~= s.host then return "silent" end
 		if (s.drop or 0) > 0 then
 			s.drop = s.drop - 1
 			return "silent"
@@ -131,10 +137,14 @@ local function queue_double(h)
 
 	local function result_of(job)
 		local server = job.k01 and "k01" or "pjlink"
-		local r = { server = server, op = job.op, written = false, at = clk.t }
+		local r = { server = server, op = job.op, written = false, at = clk.t, host = q.force_host or h.address }
 		if job.op == "probe" then
 			local m = sim.mode("k01")
 			r.outcome = (m == "ok" and "connected") or (m == "refused" and "refused") or "connect_timeout"
+			if r.outcome == "connected" then   -- the kept link's probe proves nothing (§4.5): transport sets kept
+				r.kept = h.transport.link_open or nil
+				h.transport.link_open = true
+			end
 			return r, m == "silent" and h.cfg.PROBE_CONNECT_MS or 20
 		end
 		local m = sim.mode(server)
@@ -152,6 +162,7 @@ local function queue_double(h)
 		end
 		r.written = true
 		if server == "k01" then
+			h.transport.link_open = true
 			sim.frames[#sim.frames + 1] = job.k01
 			if job.k01 == "power_off" then
 				sim.offs = sim.offs + 1
@@ -237,7 +248,7 @@ local function queue_double(h)
 		if job.pjlink then assert(pjlink.allowed(job.pjlink), "a line the codec builds: " .. tostring(job.pjlink)) end
 		if q.refuse then return nil, q.refuse end
 		q.next_id = q.next_id + 1
-		job.id = q.next_id
+		job.id, job.at = q.next_id, clk.t
 		for i, j in ipairs(q.pending) do
 			if job.key and j.key == job.key then
 				table.remove(q.pending, i)
@@ -262,6 +273,9 @@ local function queue_double(h)
 		return false
 	end
 
+	-- none of the driver's own exchanges is in flight (a spec may hold it busy)
+	function q.quiet() return not q.inflight and not q.busy end
+
 	function q.count(op)
 		local n = 0
 		for _, j in ipairs(q.log) do if j.op == op then n = n + 1 end end
@@ -279,11 +293,15 @@ local ROWS = {
 
 local function harness(opts)
 	opts = opts or {}
-	local h = { states = {}, records = {}, proxy = {}, events = {}, errors = {}, logs = {} }
+	local h = { states = {}, records = {}, proxy = {}, proxy_at = {}, order = {}, events = {}, errors = {}, logs = {},
+		timings = {}, releases = {} }
 	h.clk = clock()
 	h.cfg = setmetatable(deep(opts.cfg or {}), { __index = config })
 	h.sim = simulator(h.clk, opts)
+	h.sim.bound = function() return h.address end
 	local clk = h.clk
+	-- the dealer's two delays, as the closures of delays.lua over the properties would answer, now
+	h.delays = { report = opts.report_ms or 0, input = opts.input_ms or 0 }
 	local function sink(level)
 		return function(fmt, ...)
 			local ok, msg = pcall(string.format, fmt, ...)
@@ -315,23 +333,35 @@ local function harness(opts)
 	end
 	function h.identity.strings(self, t) self.strings = t end
 
-	h.inputs = { wants = {}, applies = {}, cancels = {}, result = "landed", apply_ms = 2000 }
+	h.inputs = { wants = {}, applies = {}, cancels = {}, result = "landed", apply_ms = 2000, detail = nil }
 	function h.inputs.want(self, b)
 		local r = ROWS[tonumber(b)]
 		if not r then return nil, "no input " .. tostring(b) .. " on this projector" end
 		self.wanted, self.wants[#self.wants + 1] = r, b
 		return r
 	end
-	function h.inputs.apply(self, from, done)
-		local a = { from = from, at = clk.t, row = self.wanted }
+	function h.inputs.apply(self, from, done, args)
+		local a = { from = from, at = clk.t, row = self.wanted, opts = args, done = done }
 		self.applies[#self.applies + 1] = a
 		clk.timer(self.apply_ms, function()
-			if not a.cancelled then done(self.result, { seen = a.row and a.row.name }) end
+			if a.cancelled then return end
+			a.finished = true
+			local detail = { seen = a.row and a.row.name }
+			if self.result == "landed" then detail.landed_at, detail.landed_ms = clk.t, 1500 end
+			for k, v in pairs(self.detail or {}) do detail[k] = v end
+			done(self.result, detail)
 		end)
 	end
+	-- inputs.lua tells the step's own caller at once: done("failed", { reason = "cancelled" }); cancel_done
+	-- makes this double do the same
 	function h.inputs.cancel(self, why)
 		self.cancels[#self.cancels + 1] = why
-		for _, a in ipairs(self.applies) do a.cancelled = true end
+		for _, a in ipairs(self.applies) do
+			if not a.cancelled and not a.finished then
+				a.cancelled = true
+				if self.cancel_done then a.done("failed", { reason = "cancelled", why = why }) end
+			end
+		end
 	end
 
 	h.picture = { calls = 0 }
@@ -340,12 +370,15 @@ local function harness(opts)
 		clk.timer(40, function() done("unchanged", {}) end)
 	end
 
-	h.transport = { closes = {}, unusable = {} }
+	h.transport = { closes = {}, unusable = {}, link_open = false }
 	function h.transport.usable(self, server)
 		if self.unusable[server] then return false, self.unusable[server] end
 		return true
 	end
-	function h.transport.k01_close(self, why) self.closes[#self.closes + 1] = why end
+	function h.transport.k01_close(self, why)
+		self.closes[#self.closes + 1] = why
+		self.link_open = false
+	end
 
 	h.store = { data = deep(opts.store or {}), puts = {}, deletes = {} }
 	function h.store.get(self, k) return deep(self.data[k]) end
@@ -360,6 +393,33 @@ local function harness(opts)
 		return true
 	end
 
+	-- the address module (address-follow §12.3): nothing in it acts, it records what power calls and holds
+	-- when_settled waiters while `settling` is true
+	if opts.address_object then
+		local ad = { calls = {}, settling = false, waiters = {}, is_verified = true }
+		function ad.outage(_, kind) ad.calls[#ad.calls + 1] = "outage:" .. tostring(kind) end
+		function ad.when_settled(_, fn)
+			ad.calls[#ad.calls + 1] = "when_settled"
+			if not ad.settling then return fn() end
+			ad.waiters[#ad.waiters + 1] = fn
+		end
+		function ad.wake_started() ad.calls[#ad.calls + 1] = "wake_started" end
+		function ad.wake_ended() ad.calls[#ad.calls + 1] = "wake_ended" end
+		function ad.proven() ad.calls[#ad.calls + 1] = "proven" end
+		function ad.verified() return ad.is_verified end
+		function ad.count(_, what)
+			local n = 0
+			for _, c in ipairs(ad.calls) do if c == what then n = n + 1 end end
+			return n
+		end
+		function ad.release()   -- the follow ended (or SETTLE_MAX_MS): every waiter goes, once
+			ad.settling = false
+			local list = ad.waiters
+			ad.waiters = {}
+			for _, fn in ipairs(list) do fn() end
+		end
+		h.ad = ad
+	end
 	h.address = opts.address == nil and HOST or opts.address or nil
 	if opts.address == false then h.address = nil end
 	h.wol = wol.new({ now = clk.now, timer = clk.timer, log = h.log, config = h.cfg,
@@ -373,13 +433,25 @@ local function harness(opts)
 		now = clk.now, epoch = clk.epoch, timer = clk.timer, log = h.log, config = h.cfg, queue = h.queue,
 		transport = h.transport, wol = h.wol, identity = h.identity, inputs = h.inputs, picture = h.picture,
 		store = h.store, address = function() return h.address end,
+		delays = { report_ms = function() return h.delays.report end, input_ms = function() return h.delays.input end },
+		on_timing = function(list, kind, at_epoch, info)
+			h.timings[#h.timings + 1] = { list = list, kind = kind, epoch = at_epoch, info = deep(info) }
+		end,
+		address_object = h.ad and function() return h.ad end or nil,
 		on_state = function(new, old, why)
 			h.states[#h.states + 1] = { new = new, old = old, why = why, at = clk.t - T0 }
-			if why.proxy then h.proxy[#h.proxy + 1] = why.proxy end
+			if why.proxy then
+				h.proxy[#h.proxy + 1] = why.proxy
+				h.proxy_at[#h.proxy] = clk.t - T0
+				h.order[#h.order + 1] = "proxy " .. why.proxy
+				-- PTA2: a proxy ON that came from a release pairs with a contact within FRESH_READ_MS
+				if why.reason == "report_released" then h.releases[#h.releases + 1] = h.pw:contact_fresh() end
+			end
 			for _, e in ipairs(why.events or {}) do h.events[#h.events + 1] = e end
 		end,
 		on_outcome = function(rec)
 			h.records[#h.records + 1] = rec
+			h.order[#h.order + 1] = "record " .. tostring(rec.cmd) .. " " .. tostring(rec.result)
 			if rec.event then h.events[#h.events + 1] = rec.event end
 		end,
 	})
@@ -439,8 +511,19 @@ local function invariants(h)
 	for i = 2, #h.proxy do
 		assert.is_true(h.proxy[i] ~= h.proxy[i - 1], "the proxy is never told " .. h.proxy[i] .. " twice in a row")
 	end
+	for _, fresh in ipairs(h.releases) do
+		assert.is_true(fresh, "a release pairs with a contact within FRESH_READ_MS (PTA2)")
+	end
+	-- TR6: a call that changes no state carries a proxy ON only as a release
+	for _, s in ipairs(h.states) do
+		if s.new == s.old and s.why.proxy ~= nil then
+			assert.equal("report_released", s.why.reason)
+			assert.equal("ON", s.why.proxy)
+		end
+	end
 	for _, j in ipairs(h.queue.log) do
 		assert.is_true(j.pjlink == nil or not j.pjlink:find("^%%1POWR 1"), "POWR 1 is never sent")
+		assert.is_true(j.pjlink == nil or not j.pjlink:find("IRES", 1, true), "no IRES read in release 1 (PT9, PTA5)")
 		if j.pjlink and j.pjlink:find("POWR") then
 			assert.is_true(j.pjlink == "%1POWR 0\r" or j.pjlink == "%1POWR ?\r")
 		end
@@ -1481,6 +1564,1646 @@ describe("projector.power", function()
 		end)
 	end)
 
+	-- The amendments of 2026-12-03 ---------------------------------------------------------------
+
+	-- The time (ms from T0) at which the observed state first became `state`; the jobs of one queue key.
+	local function first_at(hh, state)
+		for _, s in ipairs(hh.states) do
+			if s.new == state and s.old ~= state then return s.at end
+		end
+	end
+	local function jobs_key(hh, key)
+		local out = {}
+		for _, j in ipairs(hh.queue.log) do if j.key == key then out[#out + 1] = j end end
+		return out
+	end
+	-- What the observed rows did, step by step: the state, the events due at it, whether it was outside.
+	local function trail(hh)
+		local out = {}
+		for _, s in ipairs(hh.states) do
+			if s.new ~= s.old then
+				out[#out + 1] = s.new .. ":" .. table.concat(s.why.events or {}, ",") .. (s.why.outside and ":outside" or "")
+			end
+		end
+		return out
+	end
+	-- A Control4 ON with an input against a projector in standby, the delays as given.
+	local function boot_on(opts)
+		opts = opts or {}
+		opts.start = "standby"
+		local hh = harness(opts).settled()
+		hh.pw:request_on({ input = 1001, from = "proxy" })
+		return hh
+	end
+	-- Run on until `ms` after T0 (the same clock as first_at and proxy_at).
+	local function run_to(hh, ms)
+		hh.run(ms - (hh.clk.t - T0))
+	end
+	-- An INPT ? reply as the codec parses it, fed to note by hand.
+	local function pj_answer(code)
+		return { server = "pjlink", op = "input_read", outcome = "replied", host = HOST, written = true,
+			reply = { class = "1", cmd = "INPT", value = code } }
+	end
+
+	describe("the report hold of the proxy ON (PT1 to PT4, V38 to V40)", function()
+		it("a delay of 0 is v1: the proxy ON at the first contact, nothing held, no report time", function()
+			h = boot_on()
+			h.wait_for("BOOTING")
+			assert.same({ "OFF", "ON" }, h.proxy)
+			assert.is_nil(h.pw:state().report_at)
+			assert.is_true(h.pw:state().reported)
+			h.run(60000)
+			local on = rec_of(h, "on")
+			assert.equal("landed", on[1].result)
+			assert.is_nil(on[1].detail.report_s)
+			assert.same({ 1 }, h.events)
+		end)
+
+		it("N seconds after the first contact, and Power State, Powered On and the rest identical to N = 0 (PTA1)", function()
+			local base = boot_on()
+			base.run(200000)
+			assert.same({ "OFF", "ON" }, base.proxy)
+			local want = trail(base)
+			invariants(base)
+			for _, n in ipairs({ 5, 120 }) do
+				h = boot_on({ report_ms = n * 1000 })
+				h.wait_for("BOOTING")
+				local contact = first_at(h, "BOOTING")
+				assert.same({ "OFF" }, h.proxy, "held: " .. n .. " s")
+				assert.is_false(h.pw:state().reported)
+				assert.equal(E0 + math.floor(contact / 1000) + n, h.pw:state().report_at, "when the proxy ON will go")
+				h.run(n * 1000 + 15000)
+				assert.same({ "OFF", "ON" }, h.proxy)
+				assert.is_true(h.proxy_at[2] >= contact + n * 1000, "never before first contact + N")
+				assert.is_true(h.proxy_at[2] <= contact + n * 1000 + 3000, "and the release does not dawdle")
+				assert.is_nil(h.pw:state().report_at)
+				assert.is_true(h.pw:state().reported)
+				assert.same(want, trail(h), "the rows say the same at every step, N = " .. n)
+				assert.same({ 1 }, h.events)
+				h.run(200000)
+				invariants(h)
+			end
+			h = nil
+		end)
+
+		it("each cause cancels the hold and the proxy ON is never sent late (TR2, PE4, PE5, PE8)", function()
+			local function held(opts)
+				opts = opts or {}
+				opts.report_ms = 100000
+				local hh = boot_on(opts)
+				hh.wait_for("BOOTING")
+				assert.is_truthy(hh.pw:state().report_at)
+				return hh
+			end
+			-- confirmed silence (the remote, a cut): Control4 was never told ON; the events pair
+			h = held()
+			h.sim.power = "standby"
+			h.run(40000)
+			assert.equal("OFF", h.obs())
+			assert.is_nil(h.pw:state().report_at)
+			assert.same({ "OFF" }, h.proxy, "v1's dedupe: an OFF only when the last thing told was not OFF")
+			assert.equal("turned_off_again", h.last().reason)
+			h.run(200000)
+			assert.same({ "OFF" }, h.proxy)
+			invariants(h)
+			-- a Control4 OFF at receipt, not at ready (PE5)
+			h = held()
+			h.pw:request_off({ from = "proxy" })
+			assert.is_nil(h.pw:state().report_at)
+			assert.equal("report_cancelled", h.states[#h.states].why.reason)
+			assert.same({}, h.states[#h.states].why.events)
+			assert.equal("BOOTING", h.obs(), "the off waits for ready, as v1")
+			h.run(200000)
+			assert.equal("OFF", h.obs())
+			assert.same({ "OFF" }, h.proxy, "never ON, the OFF deduped on told")
+			assert.equal("landed", rec_of(h, "off")[1].result)
+			invariants(h)
+			-- a stop
+			h = held()
+			h.pw:stop()
+			assert.is_nil(h.pw:state().report_at)
+			h.run(300000)
+			assert.same({ "OFF" }, h.proxy)
+			-- UNREACHABLE: refused beyond the boot window
+			h = held({ cfg = { BOOT_WINDOW_MS = 60000 } })
+			h.sim.mode = function() return "refused" end
+			h.run(80000)
+			assert.equal("UNREACHABLE", h.obs())
+			assert.is_nil(h.pw:state().report_at)
+			h.run(200000)
+			assert.same({ "OFF" }, h.proxy)
+			invariants(h)
+			-- an address cleared: UNKNOWN
+			h = held()
+			h.address = nil
+			h.pw:hint("address")
+			assert.equal("UNKNOWN", h.obs())
+			assert.is_nil(h.pw:state().report_at)
+			h.run(200000)
+			assert.same({ "OFF" }, h.proxy)
+			-- a dealer's edit to another address: the projector found there gets no hold (PE8, PT3)
+			h = held()
+			h.address = "10.0.2.161"
+			h.pw:hint("address")
+			assert.is_nil(h.pw:state().report_at)
+			h.run(3000)
+			assert.same({ "OFF", "ON" }, h.proxy, "found: the proxy ON at once, no hold")
+			assert.is_nil(h.pw:state().report_at)
+			h.run(60000)
+			assert.equal("ON", h.obs())
+			assert.same({ "OFF", "ON" }, h.proxy)
+			h = nil
+		end)
+
+		it("a hold that is cancelled drops nothing it should keep: Powered Off pairs with Powered On (TR2)", function()
+			-- ready came, then the silence: Powered On fired, so Powered Off follows
+			h = boot_on({ report_ms = 100000 })
+			h.wait_for("ON")
+			h.run(2000)
+			assert.is_truthy(h.pw:state().report_at)
+			assert.same({ 1 }, h.events)
+			h.sim.power = "standby"
+			h.run(config.POLL_ON_MS + 15000)
+			assert.equal("OFF", h.obs())
+			assert.same({ 1, 2, 4, 5 }, h.events, "Powered On and Off, outside, and the On still running failed (PE4)")
+			assert.equal("turned_off_again", h.last().reason)
+			assert.same({ "OFF" }, h.proxy)
+			invariants(h)
+			-- silence before ready: Powered On never fired, so Powered Off never does
+			h = boot_on({ report_ms = 100000 })
+			h.wait_for("BOOTING")
+			h.sim.power = "standby"
+			h.run(30000)
+			assert.equal("OFF", h.obs())
+			assert.same({ 5 }, h.events, "only Power On Failed: no Powered On fired, so no Powered Off does")
+		end)
+
+		it("a second ON and a SET_INPUT during the hold fold into the running On; the hold is unchanged (PE6)", function()
+			h = boot_on({ report_ms = 60000 })
+			h.wait_for("BOOTING")
+			local due = h.pw:state().report_at
+			h.run(3000)
+			h.pw:request_on({ input = 1002, from = "proxy" })
+			h.pw:request_on({ from = "proxy" })
+			assert.equal(due, h.pw:state().report_at)
+			h.run(120000)
+			assert.equal(1, #rec_of(h, "on"))
+			assert.equal("HDMI 3", rec_of(h, "on")[1].what)
+			assert.same({ "OFF", "ON" }, h.proxy)
+		end)
+
+		it("a refresh during the hold changes no row and sends no proxy message (TR6, PTA1)", function()
+			h = boot_on({ report_ms = 60000 })
+			h.wait_for("ON")
+			local n = #h.proxy
+			h.pw:request_off({ from = "proxy" })   -- cancels the hold: the only call that follows is its own
+			h.pw:request_off({ from = "proxy" })   -- a folded Off: refresh("off")
+			assert.equal(n, #h.proxy)
+			h.run(60000)
+			invariants(h)
+		end)
+
+		it("a Control4 OFF during the hold: the off at ready, the proxy never told ON, the events pair", function()
+			h = boot_on({ report_ms = 60000 })
+			h.wait_for("BOOTING")
+			h.pw:request_off({ from = "proxy" })
+			h.run(120000)
+			assert.equal("OFF", h.obs())
+			assert.same({ "OFF" }, h.proxy)
+			assert.same({ 1, 2 }, h.events, "Powered On at ready, Powered Off with the off")
+			assert.equal("superseded", rec_of(h, "on")[1].result)
+			assert.equal("landed", rec_of(h, "off")[1].result)
+		end)
+
+		it("a boot whose hold a Control4 OFF cancelled never tells ON; once it is off the next On holds and tells (TR2)",
+			function()
+				h = boot_on({ report_ms = 60000 })
+				h.wait_for("BOOTING")
+				h.pw:request_off({ from = "proxy" })
+				h.run(200000)
+				assert.equal("OFF", h.obs())
+				assert.same({ "OFF" }, h.proxy, "the first boot never told ON, not at ready and not later")
+				-- the block ended with that boot: the second boot is a new one, held and then told
+				h.pw:request_on({ input = 1001, from = "proxy" })
+				h.wait_for("BOOTING", 120000)
+				assert.is_truthy(h.pw:state().report_at, "this boot holds")
+				h.run(150000)
+				assert.same({ "OFF", "ON" }, h.proxy)
+				assert.equal(60, rec_of(h, "on")[2].detail.report_s)
+			end)
+
+		it("the block ends with the boot: after the silence an outside boot is told ON at once, as v1 does (TR2)", function()
+			h = boot_on({ report_ms = 60000 })
+			h.wait_for("BOOTING")
+			h.pw:request_off({ from = "proxy" })
+			h.run(200000)
+			assert.equal("OFF", h.obs())
+			assert.same({ "OFF" }, h.proxy)
+			h.sim.remote_power()
+			h.run(config.POLL_OFF_MS + 40000)
+			assert.equal("ON", h.obs())
+			assert.is_true(h.pw:state().outside)
+			assert.same({ "OFF", "ON" }, h.proxy, "a new boot: nothing of the old one's cancelled hold is left")
+			assert.is_nil(h.pw:state().report_at)
+		end)
+
+		it("a new On in the same boot lifts the block: told ON at ready, not after the delay (the last command wins)",
+			function()
+				h = boot_on({ report_ms = 60000 })
+				h.wait_for("BOOTING")
+				local contact = first_at(h, "BOOTING")
+				h.pw:request_off({ from = "proxy" })
+				h.run(2000)
+				assert.equal("BOOTING", h.obs())
+				h.pw:request_on({ from = "proxy" })
+				h.run(60000)
+				assert.equal("ON", h.obs())
+				assert.same({ "OFF", "ON" }, h.proxy)
+				assert.is_true(h.proxy_at[2] < contact + 60000, "at ready, as v1 does")
+				assert.is_nil(h.pw:state().report_at)
+				assert.equal("landed", rec_of(h, "on")[2].result)
+			end)
+
+		it("an Off the projector ignores comes back to ON and Control4 is still not told ON: SHUTTING_DOWN does not end the "
+			.. "boot (TR2)", function()
+			h = boot_on({ report_ms = 60000, sim = { ignore_off = true } })
+			h.wait_for("BOOTING")
+			h.pw:request_off({ from = "proxy" })
+			h.run(200000)
+			local path = table.concat(h.path(), ",")
+			assert.is_truthy(path:find("SHUTTING_DOWN,ON", 1, true), "the off was tried and the state came back: " .. path)
+			assert.equal("ON", h.obs())
+			local off = rec_of(h, "off")[1]
+			assert.equal("failed", off.result)
+			assert.equal("still_answering", off.reason)
+			assert.same({ "OFF" }, h.proxy, "Control4's last command is OFF and its hold was cancelled: never told ON late")
+			assert.same({ 1, 6 }, h.events, "Powered On at ready, Power Off Failed")
+			-- a new On is a new command: told at once, as v1 does
+			h.pw:request_on({ from = "proxy" })
+			h.run(1000)
+			h.sim.ignore_off = nil
+			h.pw:request_off({ from = "proxy" })
+			h.run(120000)
+			assert.equal("OFF", h.obs())
+		end)
+
+		it("an outside boot told ON, then not answering, then a Control4 On with a delay: no hold arms (PE12)",
+			function()
+				h = harness({ start = "standby", report_ms = 60000, cfg = { BOOT_WINDOW_MS = 60000 } }).settled()
+				h.sim.remote_power()
+				h.wait_for("BOOTING", config.POLL_OFF_MS + 40000)
+				assert.same({ "OFF", "ON" }, h.proxy)
+				local mode = h.sim.mode
+				h.sim.mode = function() return "refused" end
+				h.run(80000)
+				assert.equal("UNREACHABLE", h.obs())
+				assert.same({ "OFF", "ON" }, h.proxy, "UNREACHABLE sends no OFF, so told stays ON")
+				h.sim.mode = mode
+				h.pw:request_on({ input = 1001, from = "proxy" })
+				h.run(5000)
+				assert.is_nil(h.pw:state().report_at, "a hold arms only when it would tell")
+				h.run(200000)
+				assert.same({ "OFF", "ON" }, h.proxy, "and nothing is told twice")
+				assert.equal("landed", rec_of(h, "on")[1].result)
+				assert.is_nil(rec_of(h, "on")[1].detail.report_s)
+			end)
+
+		it("report_at is the first contact plus the delay, rounded up to a whole second", function()
+			h = boot_on({ report_ms = 12500 })
+			h.wait_for("BOOTING")
+			local contact = first_at(h, "BOOTING")
+			assert.equal(E0 + math.floor(contact / 1000) + 13, h.pw:state().report_at)
+		end)
+
+		it("while the release waits for a contact Status never names a time that has passed (PT2)", function()
+			h = boot_on({ report_ms = 20000 })
+			h.wait_for("ON")
+			h.sim.pjlink = "busy"   -- another client holds the thread: no reply line, no ON
+			local contact = first_at(h, "BOOTING")
+			run_to(h, contact + 19000)
+			local due = h.pw:state().report_at
+			local function ahead() return h.pw:state().report_at - h.clk.epoch() end
+			run_to(h, contact + 20000 + 500)   -- the timer ended and its read is under way
+			assert.is_true(ahead() >= 1, "the next try is named ahead of now, not only clamped to it")
+			run_to(h, contact + 20000 + config.GREETING_MS + 500)   -- that read ended with no reply line: the retry waits
+			assert.is_true(ahead() >= 1, "and so is the retry's")
+			assert.same({ "OFF" }, h.proxy)
+			for _ = 1, 400 do   -- 40 s: the release keeps looking
+				h.run(100)
+				local at = h.pw:state().report_at
+				assert.is_truthy(at, "the hold waits, it is not cancelled")
+				assert.is_true(at >= h.clk.epoch(), "never a time that has already passed")
+			end
+			assert.same({ "OFF" }, h.proxy)
+			assert.is_true(h.pw:state().report_at > due, "moved on from the first due time")
+			h.sim.pjlink = "ok"
+			h.run(8000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			assert.is_nil(h.pw:state().report_at)
+		end)
+	end)
+
+	describe("the release: a contact no older than FRESH_READ_MS (PT4, §4.5, PTA2)", function()
+		it("with a PJLink reply that recent the proxy ON goes at once, with no read of its own", function()
+			h = boot_on({ report_ms = 5000 })
+			h.wait_for("BOOTING")
+			h.run(60000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			assert.equal(0, #jobs_key(h, "power_hold_read"), "BOOTING polls every 2 s: always a recent answer")
+			assert.equal(0, #jobs_key(h, "power_hold_probe"))
+			assert.same({ true }, h.releases)
+		end)
+
+		it("when the last answer is stale one INPT ? goes first, at seq priority, and the ON follows its answer", function()
+			h = boot_on({ report_ms = 60000 })
+			h.wait_for("BOOTING")
+			local contact = first_at(h, "BOOTING")
+			h.run(70000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			local reads = jobs_key(h, "power_hold_read")
+			assert.equal(1, #reads, "ON polls every 30 s: the answer was older than 3 s")
+			assert.equal("seq", reads[1].prio)
+			assert.equal("%1INPT ?\r", reads[1].pjlink)
+			assert.is_false(reads[1].changes_state)
+			assert.is_true(h.proxy_at[2] >= contact + 60000)
+			assert.is_true(h.proxy_at[2] - (contact + 60000) < 1000, "right after the refresh answered")
+			assert.same({ true }, h.releases)
+		end)
+
+		it("with PJLink held, off or asking a password the refresh is a new 4660 connection, never the kept probe", function()
+			h = boot_on({ report_ms = 60000 })
+			h.wait_for("ON")
+			h.transport.unusable.pjlink = "pjlink_held"
+			h.run(70000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			assert.equal(0, #jobs_key(h, "power_hold_read"))
+			local probes = jobs_key(h, "power_hold_probe")
+			assert.equal(1, #probes)
+			assert.equal("seq", probes[1].prio)
+			assert.is_truthy(probes[1].k01)
+			local closed = false
+			for _, why in ipairs(h.transport.closes) do
+				if why == "a new connection for the release" then closed = true end
+			end
+			assert.is_true(closed, "the kept link is closed first so the probe has to connect")
+			assert.same({ true }, h.releases)
+			invariants(h)
+		end)
+
+		it("PJLink refusing the release's read: the next try is a new 4660 connection whatever the poll does", function()
+			h = boot_on({ report_ms = 60000 })
+			h.wait_for("ON")
+			h.sim.pjlink = "refused"
+			h.run(70000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			assert.is_true(#jobs_key(h, "power_hold_probe") >= 1)
+			assert.same({ true }, h.releases)
+			assert.is_true(#h.transport.closes >= 1)
+			invariants(h)
+		end)
+
+		it("contact_fresh: a PJLink reply and a new 4660 connection count; the kept link's probe never does", function()
+			h = harness().settled()
+			h.freshen()
+			assert.is_true(h.pw:contact_fresh(), "a PJLink reply a moment ago")
+			h.run(config.FRESH_READ_MS + 100)
+			assert.is_false(h.pw:contact_fresh(), "older than FRESH_READ_MS")
+			h.pw:note({ server = "k01", op = "probe", outcome = "connected", kept = true, host = HOST })
+			assert.is_false(h.pw:contact_fresh(), "a probe on an open kept link proves nothing")
+			h.pw:note({ server = "k01", op = "probe", outcome = "connected", host = HOST })
+			assert.is_true(h.pw:contact_fresh(), "a connection that was opened")
+			h.run(config.FRESH_READ_MS + 100)
+			assert.is_false(h.pw:contact_fresh())
+		end)
+
+		it("a slow or busy read releases nothing until the projector answers; confirmed silence cancels instead", function()
+			h = boot_on({ report_ms = 60000 })
+			h.wait_for("ON")
+			h.sim.pjlink = "busy"   -- another client holds the thread
+			h.run(80000)
+			assert.same({ "OFF" }, h.proxy, "no reply line, no ON")
+			assert.is_truthy(h.pw:state().report_at, "still waiting for a reply line, not cancelled")
+			assert.equal("ON", h.obs())
+			h.sim.pjlink = "ok"
+			h.run(8000)
+			assert.same({ "OFF", "ON" }, h.proxy, "the release tries again each transition poll, it does not wait 30 s")
+			invariants(h)
+			h = boot_on({ report_ms = 60000 })
+			h.wait_for("ON")
+			h.sim.pjlink = "busy"
+			h.run(61000)
+			h.sim.power = "standby"
+			h.run(120000)
+			assert.equal("OFF", h.obs())
+			assert.same({ "OFF" }, h.proxy, "a hold that never found a fresh contact is cancelled, never sent late")
+			h = nil
+		end)
+
+		it("a 4660-only boot (PJLink never answers): the new connection tells it", function()
+			h = boot_on({ report_ms = 30000, sim = { boot = { up = 5000, pj = 10 ^ 9 } } })
+			h.wait_for("BOOTING")
+			local contact = first_at(h, "BOOTING")
+			h.run(40000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			assert.is_true(h.proxy_at[2] >= contact + 30000)
+			assert.equal(1, #jobs_key(h, "power_hold_probe"))
+			assert.same({ true }, h.releases)
+			h = nil
+		end)
+
+		it("a contact after the timer ended releases at once; the release does not wait for its own retry", function()
+			h = boot_on({ report_ms = 60000, cfg = { POLL_ON_MS = 10 ^ 8 } })   -- no poll after ready: only what this feeds
+			h.wait_for("ON")
+			local contact = first_at(h, "BOOTING")
+			h.sim.pjlink = "busy"
+			run_to(h, contact + 60000 + config.GREETING_MS + 500)   -- the busy read has ended, the retry is 2 s away
+			assert.same({ "OFF" }, h.proxy, "the timer ended and the projector's PJLink is held: nothing to tell it by")
+			assert.is_truthy(h.pw:state().report_at)
+			h.pw:note(pj_answer("32"))   -- a reply line from anywhere: a datagram's read, a user's command
+			assert.same({ "OFF", "ON" }, h.proxy, "no wait for the next try of the release")
+			assert.same({ true }, h.releases)
+		end)
+
+		it("a release already reading asks for no second read (a second contact meanwhile)", function()
+			h = boot_on({ report_ms = 60000, cfg = { POLL_ON_MS = 10 ^ 8 } })
+			h.wait_for("ON")
+			local contact = first_at(h, "BOOTING")
+			run_to(h, contact + 59000)
+			h.queue.paused = true   -- the read waits in the queue
+			run_to(h, contact + 60500)
+			assert.equal(1, #jobs_key(h, "power_hold_read"), "the timer ended: one read, queued")
+			h.pw:hold_release()
+			h.pw:hold_release()
+			assert.equal(1, #jobs_key(h, "power_hold_read"), "still the one: the answer to it releases")
+			h.queue.paused = false
+			h.queue.kick()
+			h.run(1000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+		end)
+
+		it("PJLink refusing the poll sends the release to a new 4660 connection with no INPT ? of its own", function()
+			h = boot_on({ report_ms = 60000, cfg = { POLL_ON_MS = 10 ^ 8 } })
+			h.wait_for("ON")
+			local contact = first_at(h, "BOOTING")
+			run_to(h, contact + 30000)
+			h.pw:note({ server = "pjlink", op = "input_read", outcome = "refused", host = HOST })   -- the poll was refused
+			h.run(40000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			assert.equal(0, #jobs_key(h, "power_hold_read"), "PJLink says it is off: it is not asked again")
+			assert.equal(1, #jobs_key(h, "power_hold_probe"))
+			assert.same({ true }, h.releases)
+		end)
+
+		it("the kept 4660 link is closed for the release only when the queue is quiet, and the release goes on after a few "
+			.. "looks whatever the queue does", function()
+			h = boot_on({ report_ms = 60000, cfg = { POLL_ON_MS = 10 ^ 8 } })
+			h.wait_for("ON")
+			h.transport.unusable.pjlink = "pjlink_held"
+			local contact = first_at(h, "BOOTING")
+			local function closed()
+				local n = 0
+				for _, why in ipairs(h.transport.closes) do
+					if why == "a new connection for the release" then n = n + 1 end
+				end
+				return n
+			end
+			h.queue.busy = true   -- a key or an input frame is in flight on the kept link
+			run_to(h, contact + 62000)
+			assert.equal(0, closed(), "a frame in flight on that link would lose its reply, and keys are never retried")
+			assert.equal(0, #jobs_key(h, "power_hold_probe"))
+			assert.same({ "OFF" }, h.proxy)
+			assert.is_truthy(h.pw:state().report_at)
+			h.queue.busy = false
+			h.run(500)
+			assert.equal(1, closed())
+			assert.equal(1, #jobs_key(h, "power_hold_probe"))
+			h.run(2000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			-- a queue that is never quiet does not hold the notification back for good
+			h = boot_on({ report_ms = 60000, cfg = { POLL_ON_MS = 10 ^ 8 } })
+			h.wait_for("ON")
+			h.transport.unusable.pjlink = "pjlink_held"
+			contact = first_at(h, "BOOTING")
+			h.queue.busy = true
+			run_to(h, contact + 60000 + 12000)
+			assert.equal(1, closed(), "after QUIET_TRIES looks")
+			h.run(2000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+		end)
+	end)
+
+	describe("what gets no hold (PT3, PE11, PE25, PE26)", function()
+		it("a projector found on at a start: the proxy ON at once", function()
+			h = harness({ report_ms = 60000 })
+			h.pw:start("DIT_ADDING")
+			h.run(3000)
+			assert.same({ "ON" }, h.proxy)
+			assert.is_nil(h.pw:state().report_at)
+		end)
+
+		it("a boot turned on outside Control4: the proxy ON at once, with no input and no delay", function()
+			h = harness({ start = "standby", report_ms = 60000 }).settled()
+			h.sim.remote_power()
+			h.run(config.POLL_OFF_MS + 20000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			assert.is_nil(h.pw:state().report_at)
+			assert.is_true(h.pw:state().outside)
+			assert.equal(0, #h.inputs.applies)
+		end)
+
+		it("a late boot after a failed wake: the proxy ON at once, the asked input still applied (PE25)", function()
+			h = harness({ start = "standby", report_ms = 60000, input_ms = 7000, sim = { wol_from_standby = false } }).settled()
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.run(config.WAKE_WINDOW_MS + 1000)
+			h.sim.boot_now()
+			h.run(config.POLL_OFF_MS + 30000)
+			assert.equal("ON", h.obs())
+			assert.same({ "OFF", "ON" }, h.proxy)
+			assert.is_nil(h.pw:state().report_at)
+			assert.equal(1, #h.inputs.applies, "the input of the adopted On")
+			assert.equal(7000, h.inputs.applies[1].opts.input_ms, "with the delay its intent held, not a newer reading")
+			assert.equal(1, #rec_of(h, "on"), "no second record")
+		end)
+
+		it("an On during a boot already told ON (outside) folds and applies its input, no hold (PE26)", function()
+			h = harness({ start = "standby", report_ms = 60000 }).settled()
+			h.sim.remote_power()
+			h.wait_for("BOOTING", config.POLL_OFF_MS + 40000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			h.pw:request_on({ input = 1000, from = "proxy" })
+			assert.is_nil(h.pw:state().report_at)
+			h.run(60000)
+			assert.equal("landed", rec_of(h, "on")[1].result)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			assert.equal(1, #h.inputs.applies)
+		end)
+
+		it("a network blip with the proxy already told ON arms no hold (PE12)", function()
+			h = boot_on({ report_ms = 5000 })
+			h.run(120000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			h.sim.drop = 1
+			h.run(config.POLL_ON_MS + 60000)
+			assert.is_nil(h.pw:state().report_at)
+			assert.same({ "OFF", "ON" }, h.proxy)
+		end)
+	end)
+
+	describe("the ON record while a hold is pending (§5.2, §10.4)", function()
+		it("landed waits for the release and names the delay; the proxy ON goes before the record", function()
+			h = boot_on({ report_ms = 60000 })
+			h.run(50000)
+			assert.equal("ON", h.obs())
+			assert.equal(1, #h.inputs.applies)
+			assert.same({}, rec_of(h, "on"), "ready and the input landed, but Control4 has not been told yet")
+			h.run(60000)
+			local on = rec_of(h, "on")
+			assert.equal(1, #on)
+			assert.equal("landed", on[1].result)
+			assert.equal("ready", on[1].reason)
+			assert.equal(60, on[1].detail.report_s)
+			assert.is_true(on[1].ms >= 60000)
+			local at_proxy, at_record
+			for i, o in ipairs(h.order) do
+				if o == "proxy ON" then at_proxy = at_proxy or i end
+				if o == "record on landed" then at_record = i end
+			end
+			assert.is_true(at_proxy < at_record, "told first, then recorded")
+		end)
+
+		it("another input asked after the landing, while the release waits, is applied: the On's own step again", function()
+			h = boot_on({ report_ms = 100000 })
+			h.run(50000)
+			assert.same({}, rec_of(h, "on"))
+			assert.equal(1, #h.inputs.applies)
+			h.pw:request_on({ input = 1002, from = "proxy" })
+			h.run(5000)
+			assert.equal(2, #h.inputs.applies, "the new input is switched, not only recorded")
+			assert.same({}, rec_of(h, "on"), "still waiting for the release")
+			h.run(120000)
+			local on = rec_of(h, "on")
+			assert.equal(1, #on)
+			assert.equal("HDMI 3", on[1].what)
+			assert.equal("landed", on[1].result)
+		end)
+
+		it("accepted and failed end at once, the hold still running", function()
+			for _, result in ipairs({ "accepted", "failed" }) do
+				h = boot_on({ report_ms = 100000 })
+				h.inputs.result = result
+				h.run(50000)
+				local on = rec_of(h, "on")
+				assert.equal(1, #on, result .. " ends at once")
+				assert.equal(result, on[1].result)
+				assert.is_truthy(h.pw:state().report_at, "the hold belongs to the boot, not to the intent")
+				assert.same({ "OFF" }, h.proxy)
+				h.run(100000)
+				assert.same({ "OFF", "ON" }, h.proxy, "and it still tells ON for the boot")
+				assert.equal(1, #rec_of(h, "on"))
+				invariants(h)
+			end
+			h = nil
+		end)
+
+		it("a revert ends it failed input_reverted at once, with what was seen, and nothing is sent again (V43)", function()
+			h = boot_on({ report_ms = 100000 })
+			h.inputs.result = "failed"
+			h.inputs.detail = { reason = "input_reverted", reverted = "android", seen = "android", sets = 1,
+				landed_at = h.clk.now() + 30000, landed_ms = 1500 }
+			h.run(50000)
+			local on = rec_of(h, "on")
+			assert.equal(1, #on)
+			assert.equal("failed", on[1].result)
+			assert.equal("input_reverted", on[1].reason)
+			assert.equal(5, on[1].event)
+			assert.equal("android", on[1].detail.reverted)
+			assert.equal("HDMI 2", on[1].detail.input)
+			assert.equal(1, #h.inputs.applies, "no second apply")
+			assert.is_true(power.REASONS.input_reverted)
+			assert.is_truthy(h.pw:state().report_at, "the boot's hold is not the intent's")
+			-- the row says the input came, then went
+			local last = h.timings[#h.timings]
+			assert.equal("android", last.info.reverted)
+			assert.equal("HDMI 2", last.info.input)
+		end)
+
+		it("an address edit while landed waits ends it landed, naming the cancelled hold; no release can come", function()
+			h = boot_on({ report_ms = 100000 })
+			h.run(50000)
+			assert.same({}, rec_of(h, "on"))
+			h.address = "10.0.2.161"
+			h.pw:hint("address")
+			local on = rec_of(h, "on")
+			assert.equal(1, #on)
+			assert.equal("landed", on[1].result)
+			assert.equal("cancelled", on[1].detail.hold)
+			assert.is_nil(h.pw:state().report_at)
+		end)
+
+		it("an address cleared while landed waits ends it landed too, not as the failure it is to a running On", function()
+			h = boot_on({ report_ms = 100000 })
+			h.run(50000)
+			assert.same({}, rec_of(h, "on"))
+			h.address = nil
+			h.pw:hint("address")
+			assert.equal("UNKNOWN", h.obs())
+			local on = rec_of(h, "on")
+			assert.equal(1, #on)
+			assert.equal("landed", on[1].result)
+			assert.equal("ready", on[1].reason)
+			assert.equal("cancelled", on[1].detail.hold)
+			assert.is_nil(on[1].event, "no Power On Failed for an On that landed")
+			assert.is_false(h.has_event(5))
+			assert.is_nil(h.pw:state().report_at)
+			assert.is_nil(h.pw:state().intent)
+		end)
+
+		it("a release that comes during a later On's input step does not name its delay there", function()
+			h = boot_on({ report_ms = 30000 })
+			h.inputs.result = "failed"
+			h.wait_for("ON")
+			h.run(4000)
+			assert.equal(1, #rec_of(h, "on"), "the first On failed at once")
+			assert.is_truthy(h.pw:state().report_at, "the boot's hold goes on")
+			h.inputs.result, h.inputs.apply_ms = "landed", 60000
+			h.pw:request_on({ input = 1002, from = "proxy" })   -- a second On: its step outlasts the release
+			h.run(70000)
+			assert.same({ "OFF", "ON" }, h.proxy)
+			local on = rec_of(h, "on")
+			assert.equal(2, #on)
+			assert.equal("landed", on[2].result)
+			assert.is_nil(on[2].detail.report_s, "it did not wait for the release: that On's delay was not its own")
+		end)
+
+		it("a release that comes before the input lands still names the delay in the landed record (PE10)", function()
+			h = boot_on({ report_ms = 1000 })
+			h.run(50000)
+			local on = rec_of(h, "on")
+			assert.equal(1, #on)
+			assert.equal("landed", on[1].result)
+			assert.equal(1, on[1].detail.report_s, "told one second after the first contact, before the input landed")
+			assert.is_true(h.proxy_at[2] < first_at(h, "ON"), "the proxy ON went before ready")
+			-- a delay of 0 names none
+			h = boot_on({ report_ms = 0 })
+			h.run(50000)
+			assert.is_nil(rec_of(h, "on")[1].detail.report_s)
+		end)
+	end)
+
+	describe("the delays are read once, at receipt (PE1, PE2, PE7)", function()
+		it("the intent's deadline sums the windows and the two delays read then; a later change moves nothing", function()
+			h = harness({ start = "standby", report_ms = 10000, input_ms = 4000 }).settled()
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			local c = config
+			local span = c.WAKE_WINDOW_MS + c.BOOT_WINDOW_MS + 10000 + c.INPUT_AFTER_READY_MS + 4000 + c.INPUT_WINDOW_ON_MS
+				+ c.INPUT_HOLD_MS
+			local it = h.pw:state().intent
+			assert.equal(span, it.deadline - it.started)
+			h.delays.report, h.delays.input = 0, 0   -- the dealer edits the properties mid-boot
+			assert.equal(span, h.pw:state().intent.deadline - h.pw:state().intent.started)
+			assert.equal(math.ceil(span / 1000), h.store.data["awol.intent"].deadline - h.store.data["awol.intent"].received)
+			assert.is_true(span / 1000 < 3600, "under store.MAX_INTENT_S")
+			h.wait_for("BOOTING")
+			assert.is_truthy(h.pw:state().report_at, "the running On keeps the delay it read")
+			h.run(30000)
+			h.pw:request_on({ from = "proxy" })   -- a new On after the intent ended reads 0 now
+			assert.is_nil(h.pw:state().report_at)
+		end)
+
+		it("an On with no delay closure, or one that answers nothing usable, reads 0", function()
+			for _, bad in ipairs({ "x", -5, 0 / 0 }) do
+				h = harness({ start = "standby" }).settled()
+				h.delays.report, h.delays.input = bad, bad
+				h.pw:request_on({ from = "proxy" })
+				local it = h.pw:state().intent
+				assert.equal(config.WAKE_WINDOW_MS + config.BOOT_WINDOW_MS + config.INPUT_AFTER_READY_MS
+					+ config.INPUT_WINDOW_ON_MS + config.INPUT_HOLD_MS, it.deadline - it.started)
+				invariants(h)
+			end
+			h = harness({ start = "standby" })
+			h.pw.ctx.delays = nil
+			h.pw:start("DIT_ADDING")
+			h.run(15000)
+			h.pw:request_on({ from = "proxy" })
+			assert.is_truthy(h.pw:state().intent)
+			h = nil
+		end)
+
+		it("an On resumed after an update reads the delays when it is resumed (V20, PE7)", function()
+			local intent = { kind = "on", input = 1001, received = E0 - 10, deadline = E0 + 400 }
+			h = harness({ start = "standby", report_ms = 7000, input_ms = 3000, store = { ["awol.intent"] = intent } })
+			h.pw:start("DIT_UPDATING")
+			h.wait_for("BOOTING", 60000)
+			assert.is_truthy(h.pw:state().report_at, "the resumed On holds the proxy ON for the delay read at the resume")
+			h.run(60000)
+			assert.equal(3000, h.inputs.applies[1].opts.input_ms)
+			assert.same({ "ON" }, { h.proxy[#h.proxy] })
+			assert.equal("ready", h.last().reason)
+		end)
+	end)
+
+	describe("takes_input (PT12, PTA7)", function()
+		it("false while an On's input step has not finished, true after and with no On", function()
+			h = harness().settled()
+			assert.is_true(h.pw:takes_input(), "on, no intent")
+			h = boot_on({ report_ms = 60000 })
+			assert.is_false(h.pw:takes_input(), "not on yet")
+			h.wait_for("ON")
+			h.run(500)
+			assert.equal(1, #h.inputs.applies, "the step is running")
+			assert.is_false(h.pw:takes_input(), "its input step has not finished: a SET_INPUT folds in")
+			h.run(5000)
+			assert.same({}, rec_of(h, "on"), "landed, and waiting for the release")
+			assert.is_true(h.pw:takes_input(), "finished: a SET_INPUT is a lone one now")
+			assert.is_true(h.pw:ready(), "ready() is unchanged")
+			h.pw:request_off({ from = "proxy" })
+			assert.is_true(h.pw:takes_input() or h.obs() ~= "ON")
+		end)
+	end)
+
+	describe("readiness and the stage recorder (PT5, §4.20, PTA3, PTA5)", function()
+		local function answer(code)   -- an INPT ? reply, as the codec parses it
+			local err = code:find("^ERR") and code or nil
+			return { server = "pjlink", op = "input_read", outcome = "replied", host = HOST, written = true,
+				reply = { class = "1", cmd = "INPT", value = code, err = err } }
+		end
+
+		it("with the defaults ready is v1's: five seconds after the first contact, once PJLink has answered", function()
+			h = boot_on()
+			h.wait_for("BOOTING")
+			local contact = first_at(h, "BOOTING")
+			h.wait_for("ON")
+			local ready = first_at(h, "ON")
+			assert.is_true(ready - contact >= config.BOOT_SETTLE_MS)
+			assert.is_true(ready - contact < config.BOOT_SETTLE_MS + 8000)
+			assert.equal("ready", h.states[#h.states].why.reason)
+			-- PTA5: nothing before something answered but probes, and about one INPT ? per transition poll
+			local reads = 0
+			for _, j in ipairs(h.queue.log) do
+				if j.op == "input_read" and j.at - T0 >= contact and j.at - T0 <= ready then reads = reads + 1 end
+				if j.at - T0 < contact and j.at - T0 > 15000 then assert.equal("probe", j.op, "WAKING touches no PJLink") end
+			end
+			assert.is_true(reads <= (ready - contact) / config.POLL_TRANSITION_MS + 1)
+		end)
+
+		it("a projector found answering is ready at once, with no settle and no timeline", function()
+			h = harness()
+			h.pw:start("DIT_ADDING")
+			h.run(3000)
+			assert.equal("found", h.states[#h.states].why.reason)
+			assert.equal(0, #h.timings)
+			assert.is_nil(h.pw:state().stage_kind)
+			assert.same({}, h.pw:state().stages)
+		end)
+
+		it("with TVAPP_EVIDENCE on, two answers 31 to 34 end BOOTING before a long settle, after a PJLink answer", function()
+			h = boot_on({ cfg = { TVAPP_EVIDENCE = true, BOOT_SETTLE_MS = 30000 }, sim = { boot = { up = 5000, pj = 8000 } } })
+			h.wait_for("BOOTING")
+			local contact = first_at(h, "BOOTING")
+			h.wait_for("ON")
+			local ready = first_at(h, "ON")
+			assert.equal("ready_evidence", h.states[#h.states].why.reason)
+			assert.is_true(ready - contact < 30000, "well before the settle")
+			assert.is_true(ready - contact >= 2000, "not before the PJLink answer and a second read")
+			-- without evidence the same boot waits out the settle
+			h = boot_on({ cfg = { BOOT_SETTLE_MS = 30000 }, sim = { boot = { up = 5000, pj = 8000 } } })
+			h.wait_for("BOOTING")
+			contact = first_at(h, "BOOTING")
+			h.wait_for("ON")
+			assert.is_true(first_at(h, "ON") - contact >= 30000)
+			assert.equal("ready", h.states[#h.states].why.reason)
+		end)
+
+		it("ERR3 or 0 resets the run; the second answer in a row ends it; a stale run never carries over (PTA3)", function()
+			h = boot_on({ cfg = { TVAPP_EVIDENCE = true, BOOT_SETTLE_MS = 600000 } })
+			h.wait_for("BOOTING")
+			h.queue.paused = true   -- nothing but what this spec feeds
+			h.pw:note(answer("ERR3"))
+			h.pw:note(answer("31"))
+			h.pw:note(answer("ERR3"))
+			h.pw:note(answer("31"))
+			h.pw:note(answer("0"))
+			h.pw:note(answer("33"))
+			assert.equal("BOOTING", h.obs(), "no run of two yet")
+			h.pw:note(answer("34"))
+			assert.equal("ON", h.obs())
+			assert.equal("ready_evidence", h.states[#h.states].why.reason)
+			-- off, then a second boot: the first answer alone is a run of one
+			h.queue.paused = false
+			h.sim.power = "standby"
+			h.run(60000)
+			assert.equal("OFF", h.obs())
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.wait_for("BOOTING")
+			h.queue.paused = true
+			h.pw:note(answer("31"))
+			assert.equal("BOOTING", h.obs(), "the first boot's run died with the silence")
+			h.pw:note(answer("32"))
+			assert.equal("ON", h.obs())
+		end)
+
+		it("the TV app is never marked before the first answer of the boot (the stage ladder keeps its order)", function()
+			h = harness({ start = "standby", cfg = { TVAPP_CONFIRMS = 1 } }).settled()
+			h.pw:request_on({ from = "proxy" })
+			assert.equal("WAKING", h.obs())
+			h.queue.paused = true
+			h.pw:note(pj_answer("32"))   -- the first thing that answers is an INPT ? read
+			local function marked(name)
+				for _, m in ipairs(h.pw:state().stages) do
+					if m.name == name then return true end
+				end
+				return false
+			end
+			assert.is_true(marked("up"))
+			assert.is_false(marked("tvapp"), "one answer counted, but the boot had not shown itself yet")
+			h.pw:note(pj_answer("32"))
+			assert.is_true(marked("tvapp"), "the next one is the TV app")
+		end)
+
+		it("a follow restarts the run with the contact record, keeping the state (V47)", function()
+			h = boot_on({ cfg = { TVAPP_EVIDENCE = true, BOOT_SETTLE_MS = 600000 } })
+			h.wait_for("BOOTING")
+			h.queue.paused = true
+			h.pw:note(answer("31"))
+			assert.equal("BOOTING", h.obs())
+			h.pw:hint("address", "follow")
+			assert.equal("BOOTING", h.obs())
+			h.pw:note(answer("31"))
+			assert.equal("BOOTING", h.obs(), "the run before the follow does not count")
+			h.pw:note(answer("32"))
+			assert.equal("ON", h.obs())
+		end)
+
+		it("never ready on evidence before a PJLink answer, whatever the run says", function()
+			h = boot_on({ cfg = { TVAPP_EVIDENCE = true, BOOT_SETTLE_MS = 600000, TVAPP_CONFIRMS = 1 },
+				sim = { boot = { up = 5000, pj = 10 ^ 9 } } })
+			h.wait_for("BOOTING")
+			h.queue.paused = true
+			h.pw:note({ server = "k01", op = "probe", outcome = "connected", host = HOST })
+			assert.equal("BOOTING", h.obs())
+		end)
+
+		it("4660 only: ready by the settle while PJLink is unusable, and by the window when it is merely silent", function()
+			h = boot_on()
+			h.transport.unusable.pjlink = "pjlink_held"
+			h.wait_for("BOOTING")
+			local contact = first_at(h, "BOOTING")
+			h.wait_for("ON")
+			assert.is_true(first_at(h, "ON") - contact >= config.BOOT_SETTLE_MS)
+			assert.is_true(first_at(h, "ON") - contact < config.BOOT_SETTLE_MS + 4000)
+			assert.equal("ready_k01", h.states[#h.states].why.reason)
+			h = harness({ start = "standby", sim = { boot = { up = 5000, pj = 10 ^ 9 } } }).settled()
+			h.pw:request_on({ from = "proxy" })
+			h.wait_for("BOOTING")
+			contact = first_at(h, "BOOTING")
+			h.run(config.BOOT_WINDOW_MS + 5000)
+			assert.equal("ON", h.obs())
+			assert.is_true(first_at(h, "ON") - contact >= config.BOOT_WINDOW_MS - 3000)
+		end)
+
+		it("the stages of a wake: from the first packet, in time order, the row rewritten as each is reached", function()
+			h = boot_on()
+			h.run(90000)
+			local last = h.timings[#h.timings]
+			assert.equal("wake", last.kind)
+			assert.is_true(#h.timings >= 6, "rewritten at each stage")
+			local seen, prev = {}, -1
+			for _, s in ipairs(last.list) do
+				seen[s.name] = s.ms
+				assert.is_true(s.ms >= prev, "time order")
+				prev = s.ms
+			end
+			for _, name in ipairs({ "wake", "up", "pjlink", "tvapp", "ready", "told", "input_landed" }) do
+				assert.is_truthy(seen[name], name .. " reached")
+			end
+			assert.equal(0, seen.wake)
+			assert.is_true(seen.up > 0 and seen.pjlink >= seen.up and seen.ready >= seen.pjlink)
+			assert.equal(seen.up, seen.told, "D = 0: told at the first contact")
+			assert.equal("HDMI 2", last.info.input)
+			assert.equal(E0 + 15, last.epoch, "the epoch of the first packet is given")
+			local at = h.pw:state()
+			assert.equal("wake", at.stage_kind)
+			assert.same(last.list, at.stages)
+			-- and the hold moves told, nothing else
+			local held = boot_on({ report_ms = 20000 })
+			held.run(90000)
+			local hl = held.timings[#held.timings].list
+			local hs = {}
+			for _, s in ipairs(hl) do hs[s.name] = s.ms end
+			assert.is_true(hs.told >= hs.up + 20000 and hs.told < hs.up + 23000,
+				"Control4 told at the first contact plus the delay, after a refresh read at most")
+			assert.equal(seen.ready, hs.ready, "readiness does not wait for it")
+			assert.equal(seen.input_landed, hs.input_landed)
+		end)
+
+		it("a boot the driver did not start is timed from its first answer, with no wake and no input", function()
+			h = harness({ start = "standby" }).settled()
+			h.sim.remote_power()
+			h.run(config.POLL_OFF_MS + 40000)
+			local last = h.timings[#h.timings]
+			assert.equal("first_answer", last.kind)
+			local seen = {}
+			for _, s in ipairs(last.list) do seen[s.name] = s.ms end
+			assert.is_nil(seen.wake)
+			assert.is_nil(seen.input_landed)
+			assert.equal(0, seen.up)
+			assert.is_truthy(seen.pjlink and seen.ready and seen.told)
+		end)
+
+		it("the recorder starts again with each wake and silence: boot, off, boot reads the second's marks", function()
+			h = boot_on()
+			h.run(60000)
+			local first = h.pw:state().stages
+			assert.is_true(#first >= 5)
+			h.pw:request_off({ from = "proxy" })
+			h.run(60000)
+			assert.equal("OFF", h.obs())
+			assert.same({}, h.pw:state().stages, "cleared by the confirmed silence")
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.run(1000)
+			local names = {}
+			for _, s in ipairs(h.pw:state().stages) do names[#names + 1] = s.name end
+			assert.same({ "wake" }, names, "only the new wake so far")
+			h.run(60000)
+			local second = {}
+			for _, s in ipairs(h.pw:state().stages) do second[s.name] = s.ms end
+			assert.is_true(second.up < 40000, "counted from the second wake, not the first")
+		end)
+
+		it("a state change to UNKNOWN clears the recorder", function()
+			h = boot_on()
+			h.run(60000)
+			assert.is_true(#h.pw:state().stages > 0)
+			h.address = "10.0.2.161"
+			h.pw:hint("address")
+			assert.equal("UNKNOWN", h.obs())
+			assert.same({}, h.pw:state().stages)
+			assert.is_nil(h.pw:state().stage_kind)
+		end)
+	end)
+
+	describe("the address module's hooks (AF26, AF27, V47, §12.3)", function()
+		local MOVED = "10.0.2.161"
+		local function puts_of(hh, key)
+			local n = 0
+			for _, p in ipairs(hh.store.puts) do if p.key == key then n = n + 1 end end
+			return n
+		end
+
+		it("a confirmed follow keeps WAKING: the intent and its deadline, the wake, no event, no seen write (FW2)", function()
+			h = harness({ start = "standby", address_object = true, sim = { host = MOVED } }).settled()
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.run(40000)
+			assert.equal("WAKING", h.obs(), "the probes ask the old address, which is silent")
+			local deadline = h.pw:state().intent.deadline
+			local states, seen_puts, resets
+			assert.is_true(h.wol:running())
+			local waited = 0
+			while not (h.queue.inflight and h.queue.inflight.op == "probe") and waited < 5000 do
+				h.run(100)
+				waited = waited + 100
+			end
+			assert.is_truthy(h.queue.inflight, "a probe to the old address is in flight")
+			states, seen_puts, resets = #h.states, puts_of(h, "awol.seen"), h.identity.resets
+			local jobs = #h.queue.log
+			h.address = MOVED
+			h.pw:hint("address", "follow")
+			assert.equal(jobs + 1, #h.queue.log, "the probe moves to the new address at once, not after the old one ends")
+			assert.equal("WAKING", h.obs())
+			assert.equal(deadline, h.pw:state().intent.deadline)
+			assert.equal(states, #h.states, "no state change, so no event and no call")
+			assert.same({}, h.events)
+			assert.equal(seen_puts, puts_of(h, "awol.seen"))
+			assert.equal(resets + 1, h.identity.resets, "identity is read again at the new address")
+			assert.is_true(h.wol:running(), "the burst goes on until a server answers")
+			h.run(1)
+			local last = h.queue.log[#h.queue.log]
+			assert.equal("probe", last.op, "the probe moves to the new address at once")
+			h.run(60000)
+			assert.equal("ON", h.obs())
+			local on = rec_of(h, "on")
+			assert.equal(1, #on)
+			assert.equal("landed", on[1].result)
+			assert.equal("ready", on[1].reason)
+			assert.equal("HDMI 2", on[1].what)
+			assert.is_false(h.wol:running())
+		end)
+
+		it("a follow in BOOTING keeps the hold and the stage marks; the settle counts from the first answer there", function()
+			h = boot_on({ address_object = true, report_ms = 100000 })
+			h.wait_for("BOOTING")
+			h.run(1000)
+			local report_at, marks, states = h.pw:state().report_at, h.pw:state().stages, #h.states
+			h.sim.host = MOVED   -- the projector went to its new address: the bound one is silent
+			h.address = MOVED
+			h.pw:hint("address", "follow")
+			assert.equal("BOOTING", h.obs())
+			assert.equal(report_at, h.pw:state().report_at, "the hold is kept")
+			assert.same(marks, h.pw:state().stages, "and the marks, the Wake-on-LAN time base")
+			assert.equal("wake", h.pw:state().stage_kind)
+			assert.equal(states, #h.states)
+			h.run(1)
+			local again = first_at(h, "BOOTING")
+			h.run(config.BOOT_SETTLE_MS - 1000)
+			assert.equal("BOOTING", h.obs(), "the settle counts again from the first answer at the new address")
+			h.run(10000)
+			assert.equal("ON", h.obs())
+			assert.is_true(first_at(h, "ON") - again >= config.BOOT_SETTLE_MS)
+			assert.same({ 1 }, h.events, "Powered On once, none of the outside events")
+			assert.same({ "OFF" }, h.proxy, "the hold still stands")
+		end)
+
+		it("a follow in ON keeps ON, tells nothing and reads the identity again", function()
+			h = harness({ address_object = true }).settled()
+			local checks, states = h.identity.checks, #h.states
+			h.sim.host = MOVED
+			h.address = MOVED
+			h.pw:hint("address", "follow")
+			h.run(5000)
+			assert.equal("ON", h.obs())
+			assert.equal(states, #h.states)
+			assert.same({ "ON" }, h.proxy)
+			assert.same({}, h.events)
+			assert.equal(checks + 1, h.identity.checks)
+			assert.equal(1, puts_of(h, "awol.seen"), "awol.seen written once, for the first state")
+		end)
+
+		it("a dealer's edit or a clear keeps v1's UNKNOWN: the hook is told apart by its argument", function()
+			h = harness({ address_object = true }).settled()
+			h.address = MOVED
+			h.pw:hint("address")
+			assert.equal("UNKNOWN", h.obs())
+			h = harness({ address_object = true }).settled()
+			h.address = MOVED
+			h.pw:hint("address", "edit")
+			assert.equal("UNKNOWN", h.obs(), "any argument but follow is an edit")
+		end)
+
+		it("the first silent contact of an outage tells the address module once, a standby it ordered not (T3)", function()
+			h = harness({ address_object = true }).settled()
+			h.sim.power = "standby"
+			h.run(config.POLL_ON_MS + 15000)
+			assert.equal(1, h.ad:count("outage:outage"))
+			assert.equal("OFF", h.obs())
+			assert.same({ 2, 4 }, h.events, "no follow: the events fire as in v1")
+			-- an Off the driver ordered: no outage
+			h = harness({ address_object = true }).settled()
+			h.freshen()
+			h.pw:request_off({ from = "proxy" })
+			h.run(40000)
+			assert.equal("OFF", h.obs())
+			assert.equal(0, h.ad:count("outage:outage"))
+			-- a wake: the projector off is silent by design
+			h = harness({ start = "standby", address_object = true }).settled()
+			h.run(150000)
+			assert.equal(0, h.ad:count("outage:outage"))
+			assert.equal(0, h.ad:count("outage:start"))
+		end)
+
+		it("at a start that last saw the projector on and finds it silent it is the same call (T5)", function()
+			h = harness({ start = "standby", address_object = true, store = { ["awol.seen"] = { power = "on" } } })
+			h.pw:start("DIT_STARTUP")
+			h.run(15000)
+			assert.equal(1, h.ad:count("outage:start"))
+			assert.equal("OFF", h.obs())
+			-- seen off: nothing to look for
+			h = harness({ start = "standby", address_object = true, store = { ["awol.seen"] = { power = "off" } } })
+			h.pw:start("DIT_STARTUP")
+			h.run(15000)
+			assert.equal(0, h.ad:count("outage:start"))
+		end)
+
+		it("silence confirmed waits for the follow: it lands first and Powered Off never fires (AF27, FW1)", function()
+			h = harness({ address_object = true }).settled()
+			h.ad.settling = true
+			h.sim.host = MOVED
+			h.run(config.POLL_ON_MS + 30000)
+			assert.equal("ON", h.obs(), "the confirmation waits on when_settled")
+			assert.is_true(h.ad:count("when_settled") >= 1)
+			assert.same({}, h.events)
+			h.address = MOVED
+			h.pw:hint("address", "follow")
+			h.ad.release()
+			h.run(10000)
+			assert.equal("ON", h.obs())
+			assert.same({}, h.events, "no Powered Off, no Turned Off Outside Control4")
+			assert.same({ "ON" }, h.proxy)
+			-- no follow: the window ends and the events fire as in v1
+			h = harness({ address_object = true }).settled()
+			h.ad.settling = true
+			h.sim.power = "standby"
+			h.run(config.POLL_ON_MS + 30000)
+			assert.equal("ON", h.obs())
+			h.ad.release()
+			assert.equal("OFF", h.obs())
+			assert.same({ 2, 4 }, h.events)
+			assert.same({ "ON", "OFF" }, h.proxy)
+		end)
+
+		it("an Off whose reads failed waits for a follow under way, then reads again from the start (FW29)", function()
+			h = harness({ address_object = true }).settled()
+			h.run(25000)
+			h.ad.settling = true
+			h.sim.pjlink = "busy"
+			h.pw:request_off({ from = "proxy" })
+			h.run(30000)
+			assert.equal(0, #h.jobs("power_off"))
+			assert.same({}, rec_of(h, "off"), "no Power Off Failed for a projector that is being found")
+			h.sim.pjlink = "ok"
+			h.pw:hint("address", "follow")
+			h.ad.release()
+			h.run(60000)
+			assert.equal(1, #h.jobs("power_off"))
+			assert.equal("OFF", h.obs())
+			local off = rec_of(h, "off")
+			assert.equal(1, #off)
+			assert.equal("landed", off[1].result)
+			-- the settle ends with no follow: it fails as in v1
+			h = harness({ address_object = true }).settled()
+			h.run(25000)
+			h.ad.settling = true
+			h.sim.pjlink = "busy"
+			h.pw:request_off({ from = "proxy" })
+			h.run(30000)
+			assert.same({}, rec_of(h, "off"))
+			h.ad.release()
+			local failed = rec_of(h, "off")[1]
+			assert.equal("failed", failed.result)
+			assert.equal("no_fresh_answer", failed.reason)
+			assert.equal(6, failed.event)
+		end)
+
+		it("tells the address module when a wake begins, that a line was sent and when it ends, once (any cause)", function()
+			-- a server answers
+			h = harness({ start = "standby", address_object = true }).settled()
+			h.pw:request_on({ from = "proxy" })
+			assert.equal(1, h.ad:count("proven"), "a state-changing line goes out")
+			assert.equal(1, h.ad:count("wake_started"))
+			assert.equal(0, h.ad:count("wake_ended"))
+			h.wait_for("BOOTING")
+			assert.equal(1, h.ad:count("wake_ended"))
+			h.run(120000)
+			assert.equal(1, h.ad:count("wake_ended"), "once")
+			-- the window ends; and the old identity:locate is gone
+			h = harness({ start = "standby", address_object = true, sim = { wol_from_standby = false } }).settled()
+			h.identity.locates = 0
+			function h.identity.locate(self) self.locates = self.locates + 1 end
+			h.pw:request_on({ from = "proxy" })
+			h.run(config.WAKE_WINDOW_MS + 1000)
+			assert.equal(1, h.ad:count("wake_ended"))
+			assert.equal(0, h.identity.locates, "no identity:locate: the address module owns the searches")
+			-- an Off supersedes the wake
+			h = harness({ start = "standby", address_object = true, sim = { wol_from_standby = false } }).settled()
+			h.pw:request_on({ from = "proxy" })
+			h.run(1000)
+			h.pw:request_off({ from = "proxy" })
+			assert.equal(1, h.ad:count("wake_ended"))
+			-- a stop
+			h = harness({ start = "standby", address_object = true, sim = { wol_from_standby = false } }).settled()
+			h.pw:request_on({ from = "proxy" })
+			h.pw:stop()
+			assert.equal(1, h.ad:count("wake_ended"))
+			-- an address cleared
+			h = harness({ start = "standby", address_object = true, sim = { wol_from_standby = false } }).settled()
+			h.pw:request_on({ from = "proxy" })
+			h.address = nil
+			h.pw:hint("address")
+			assert.equal(1, h.ad:count("wake_ended"))
+			-- nothing to call while the module is dormant
+			h = harness({ start = "standby" }).settled()
+			h.pw:request_on({ from = "proxy" })
+			h.run(120000)
+			assert.equal("ON", h.obs())
+		end)
+
+		it("takes no evidence from another host, nor from the bound one while a follow is unconfirmed (AF26)", function()
+			h = harness({ start = "standby", address_object = true }).settled()
+			h.pw:note({ server = "k01", op = "probe", outcome = "connected", host = "10.0.2.170" })
+			assert.equal("OFF", h.obs(), "another host's answer is no evidence")
+			h.ad.is_verified = false
+			h.pw:note({ server = "k01", op = "probe", outcome = "connected", host = HOST })
+			assert.equal("OFF", h.obs(), "unverified: not counted")
+			h.ad.is_verified = true
+			h.pw:note({ server = "k01", op = "probe", outcome = "connected", host = HOST })
+			assert.equal("BOOTING", h.obs(), "verified, from the bound address: an outside boot")
+			-- a result with no host (a double that does not say) is the bound address's
+			h = harness({ start = "standby" }).settled()
+			h.pw:note({ server = "k01", op = "probe", outcome = "connected" })
+			assert.equal("BOOTING", h.obs())
+		end)
+
+		it("probe_now reads the bound address once, changes nothing and says what came back (G11)", function()
+			h = harness().settled()
+			local before = #h.jobs()
+			local got
+			assert.is_true(h.pw:probe_now(function(e, result) got = { e = e, result = result } end))
+			h.run(200)
+			local job = h.queue.log[before + 1]
+			assert.equal("power_probe_now", job.key)
+			assert.equal("seq", job.prio)
+			assert.is_false(job.changes_state)
+			assert.equal("answer", got.e)
+			assert.equal(HOST, got.result.host)
+			assert.equal("ON", h.obs())
+			-- silent
+			h.sim.power = "standby"
+			got = nil
+			h.pw:probe_now(function(e) got = e end)
+			h.run(5000)
+			assert.equal("silent", got)
+			-- another host's answer is visible to the caller by result.host
+			h.sim.power = "on"
+			h.queue.force_host = "10.0.2.170"
+			got = nil
+			h.pw:probe_now(function(_, result) got = result.host end)
+			h.run(5000)
+			assert.equal("10.0.2.170", got)
+			h.queue.force_host = nil
+			-- not queued: refused, done is not called
+			h.queue.refuse = "no"
+			local called = false
+			local ok, why = h.pw:probe_now(function() called = true end)
+			assert.is_false(ok)
+			assert.equal("not_queued", why)
+			assert.is_false(called)
+			h.queue.refuse = nil
+			-- no address, or stopped
+			h.address = nil
+			assert.same({ false, "no_address" }, { h.pw:probe_now(function() end) })
+			h.address = HOST
+			h.pw:stop()
+			assert.same({ false, "stopped" }, { h.pw:probe_now(function() end) })
+			h = nil
+		end)
+
+		it("probe_now leaves the poll's own bookkeeping alone: the PJLink refusal flag, the kept link in a shutdown (G11)",
+			function()
+				h = harness({ cfg = { POLL_ON_MS = 10000 } }).settled()
+				h.freshen()
+				h.pw:note({ server = "pjlink", op = "input_read", outcome = "refused", host = HOST })   -- PJLink refused
+				local before = #h.queue.log
+				h.pw:probe_now(function() end)
+				local mine = h.queue.log[before + 1]
+				assert.equal("probe", mine.op, "PJLink just refused: the read goes by 4660")
+				-- the poll that follows still skips PJLink once (probe_now did not reset the flag), then reads it again
+				h.run(25000)
+				local polls = {}
+				for i = before + 2, #h.queue.log do
+					local j = h.queue.log[i]
+					if j.key == "power_read" or j.key == "power_probe" then polls[#polls + 1] = j.op end
+				end
+				assert.equal("probe", polls[1], "the flag stands until a poll has used it")
+				assert.equal("input_read", polls[2])
+				-- a shutdown being watched: the poll closes the kept link to see the standby, probe_now does not
+				h = harness().settled()
+				h.freshen()
+				h.pw:request_off({ from = "proxy" })
+				h.run(300)
+				assert.equal("SHUTTING_DOWN", h.obs())
+				h.transport.unusable.pjlink = "pjlink_held"
+				local closes = #h.transport.closes
+				h.pw:probe_now(function() end)
+				assert.equal(closes, #h.transport.closes, "the link the Off is watching is left open")
+			end)
+
+		it("takes no evidence from any host once the address is cleared: a late result of the exchange in flight (AF26)",
+			function()
+				h = harness().settled()
+				h.address = nil
+				h.pw:hint("address")
+				assert.equal("UNKNOWN", h.obs())
+				h.pw:note({ server = "k01", op = "probe", outcome = "connected", host = HOST })
+				assert.equal("UNKNOWN", h.obs(), "with nothing bound, no host is the bound one")
+				h.pw:note({ server = "pjlink", op = "input_read", outcome = "replied", host = HOST, written = true,
+					reply = { class = "1", cmd = "INPT", value = "31" } })
+				assert.equal("UNKNOWN", h.obs())
+				assert.same({}, h.pw:state().stages)
+				assert.is_false(h.pw:contact_fresh())
+				-- a result that names no host is not another host's
+				h.pw:note({ server = "k01", op = "probe", outcome = "connected" })
+				assert.equal("BOOTING", h.obs())
+			end)
+
+		it("a Control4 Off that is done, a remote that turns the projector on, then silence: an outage again (T3)", function()
+			h = harness({ address_object = true }).settled()
+			h.freshen()
+			h.pw:request_off({ from = "proxy" })
+			h.run(40000)
+			assert.equal("OFF", h.obs())
+			assert.equal(0, h.ad:count("outage:outage"))
+			h.sim.remote_power()
+			h.run(config.POLL_OFF_MS + 40000)
+			assert.equal("ON", h.obs())
+			assert.is_true(h.pw:state().outside)
+			assert.equal("off", h.pw:state().desired, "the last Control4 command was still the Off")
+			h.sim.power = "standby"
+			h.run(config.POLL_ON_MS + 15000)
+			assert.equal(1, h.ad:count("outage:outage"), "no Control4 Off is behind this silence: the follow gets its search")
+			assert.equal("OFF", h.obs())
+		end)
+
+		it("an Off whose fresh read meets the first silence is a possible outage: one search, then it lands (T3)", function()
+			h = harness({ address_object = true }).settled()
+			h.run(25000)   -- the last answer is stale: the Off reads before it sends
+			h.sim.power = "standby"
+			h.pw:request_off({ from = "proxy" })
+			h.run(30000)
+			assert.equal("OFF", h.obs())
+			assert.equal(1, h.ad:count("outage:outage"), "nothing was sent yet: no standby the driver ordered")
+			assert.equal("landed", rec_of(h, "off")[1].result, "a projector that is not found is off, as in v1")
+		end)
+
+		it("the Off waits on the search the silence started, and goes to the address the follow left (FW29)", function()
+			h = harness({ address_object = true }).settled()
+			h.run(25000)   -- the last answer is stale: the Off reads before it sends
+			h.ad.settling = true   -- the search the silence starts is open
+			h.sim.host = MOVED   -- the projector moved without a word: the bound address is silent
+			h.pw:request_off({ from = "proxy" })
+			h.run(config.CONFIRM_SILENCE_MS + 20000)
+			assert.equal(1, h.ad:count("outage:outage"))
+			assert.equal("ON", h.obs(), "the Off did not land at an address that stopped answering")
+			assert.same({}, rec_of(h, "off"), "no record while the follow is being looked for")
+			assert.equal(0, #h.jobs("power_off"), "nothing was sent to the projector yet")
+			h.address = MOVED
+			h.pw:hint("address", "follow")
+			h.ad.release()
+			h.run(60000)
+			assert.equal(1, #h.jobs("power_off"), "the Off was sent once, to the address the follow left")
+			assert.equal("OFF", h.obs())
+			assert.equal("landed", rec_of(h, "off")[1].result)
+			assert.same({ 2 }, h.events, "Powered Off once, no Turned Off Outside Control4")
+		end)
+
+		it("a confirmation that waited through a follow is not acted on twice: the stale waiter is dropped (AF27)", function()
+			h = harness({ address_object = true }).settled()
+			h.ad.settling = true
+			h.sim.power = "standby"   -- silent
+			h.run(config.POLL_ON_MS + 30000)
+			assert.equal("ON", h.obs())
+			assert.equal(1, #h.ad.waiters, "the first silence confirmed: its waiter is parked")
+			h.pw:hint("address", "follow")   -- a follow lands: the contact record starts again
+			h.run(30000)
+			assert.equal("ON", h.obs())
+			assert.equal(2, #h.ad.waiters, "the projector is silent at the new address too: a second cycle, a second waiter")
+			local resets = h.identity.resets
+			h.ad.release()
+			assert.equal("OFF", h.obs())
+			assert.same({ 2, 4 }, h.events, "Powered Off and Turned Off Outside, once")
+			assert.equal(resets + 1, h.identity.resets, "one confirmation acted, the one that began after the follow")
+		end)
+
+		it("the address module hears of a wake ending only once, whatever ends the machine's wake_over later", function()
+			h = harness({ start = "standby", address_object = true }).settled()
+			h.pw:request_on({ from = "proxy" })
+			h.wait_for("BOOTING")
+			assert.equal(1, h.ad:count("wake_ended"))
+			h.address = nil
+			h.pw:hint("address")   -- wake_over runs again for the cleared address
+			assert.equal(1, h.ad:count("wake_ended"), "no wake was open")
+			h.pw:stop()
+			assert.equal(1, h.ad:count("wake_ended"))
+		end)
+	end)
+
+	describe("UNKNOWN | Control4 ON or OFF (§6.1): the intent waits for the first read, its deadline running", function()
+		it("an ON before the first read: nothing sent, then as from the state found", function()
+			h = harness()   -- on
+			h.pw:start("DIT_ADDING")
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			assert.equal("UNKNOWN", h.obs())
+			assert.is_nil(h.sent_wol)
+			assert.is_truthy(h.pw:state().intent, "the intent waits")
+			h.run(10000)
+			assert.equal("landed", h.last().result)
+			assert.equal("already_on", h.last().reason)
+			assert.equal(1, #h.inputs.applies)
+			assert.is_nil(h.sent_wol)
+			h = harness({ start = "standby" })
+			h.pw:start("DIT_ADDING")
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.run(12000)
+			assert.equal("WAKING", h.obs(), "found off: the wake")
+			assert.is_truthy(h.sent_wol)
+			h.run(90000)
+			assert.equal("landed", h.last().result)
+			assert.equal("ready", h.last().reason)
+			h = nil
+		end)
+
+		it("an OFF before the first read: the off once the projector is found on, already off if found off", function()
+			h = harness()
+			h.pw:start("DIT_ADDING")
+			h.pw:request_off({ from = "proxy" })
+			assert.equal("UNKNOWN", h.obs())
+			h.run(40000)
+			assert.equal("OFF", h.obs())
+			assert.equal(1, #h.jobs("power_off"))
+			assert.equal("landed", h.last().result)
+			h = harness({ start = "standby" })
+			h.pw:start("DIT_ADDING")
+			h.pw:request_off({ from = "proxy" })
+			h.run(15000)
+			assert.equal(0, #h.jobs("power_off"))
+			assert.equal("landed", h.last().result)
+			assert.equal("already_off", h.last().reason)
+			h = nil
+		end)
+	end)
+
+	describe("the two UNREACHABLE rows (EP P17, P18; §6.1)", function()
+		local function unreachable()
+			local hh = harness({ start = "standby", sim = { looks = "refused" } }).settled()
+			hh.run(config.BOOT_WINDOW_MS)
+			assert.equal("UNREACHABLE", hh.obs())
+			return hh
+		end
+
+		it("P17: a Control4 ON wakes as from Off, its deadline running from receipt, under the same guards", function()
+			h = unreachable()
+			h.sim.looks = "silent"
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			assert.equal("WAKING", h.obs())
+			assert.is_true(h.wol:running())
+			local it = h.pw:state().intent
+			assert.equal(h.clk.now(), it.started, "the deadline counts from receipt")
+			h.run(120000)
+			assert.equal("ON", h.obs())
+			assert.equal("landed", rec_of(h, "on")[1].result)
+			invariants(h)
+			-- no MAC, a held identity, no address: refused for the same reasons
+			h = unreachable()
+			h.identity.the_mac = nil
+			h.pw:request_on({ from = "proxy" })
+			assert.equal("no_mac", h.last().reason)
+			assert.equal("UNREACHABLE", h.obs())
+			h = unreachable()
+			h.identity.is_held = true
+			h.pw:request_on({ from = "proxy" })
+			assert.equal("identity_held", h.last().reason)
+			assert.is_nil(h.sent_wol)
+			h = nil
+		end)
+
+		it("P18: a Control4 OFF writes nothing, fails not_answering, is not 'already off', and polling goes on", function()
+			h = unreachable()
+			local written = #h.jobs("power_off") + #h.jobs("power_off_full")
+			local n = #h.jobs()
+			h.pw:request_off({ from = "proxy" })
+			assert.equal("UNREACHABLE", h.obs())
+			assert.equal(written, #h.jobs("power_off") + #h.jobs("power_off_full"), "no standby sent blind")
+			assert.equal("failed", h.last().result)
+			assert.equal("not_answering", h.last().reason)
+			assert.are_not.equal("already_off", h.last().reason)
+			assert.equal(6, h.last().event)
+			h.run(config.POLL_BACKOFF_MAX_MS * 3)
+			assert.is_true(#h.jobs() > n, "polling goes on")
+			-- confirmed silence still ends in Off with the proxy OFF
+			h.sim.looks = "silent"
+			h.run(config.POLL_BACKOFF_MAX_MS * 2)
+			assert.equal("OFF", h.obs())
+			assert.same({ "OFF" }, h.proxy)
+			invariants(h)
+		end)
+	end)
+
+	describe("an input step cancelled by the machine ends the On with the reason that cancelled it (PE27)", function()
+		-- inputs.lua answers a cancel at once with done("failed", cancelled): the On's own reason must win
+		local function applying(opts)
+			opts = opts or {}
+			opts.cfg = opts.cfg or {}
+			local hh = boot_on(opts)
+			hh.inputs.apply_ms = 10 ^ 9
+			hh.inputs.cancel_done = true
+			hh.wait_for("ON")
+			hh.run(3000)
+			assert.equal(1, #hh.inputs.applies, "the input step is running")
+			return hh
+		end
+
+		it("silence confirmed during the step: turned_off_again, once", function()
+			h = applying()
+			h.sim.power = "standby"
+			h.run(config.POLL_ON_MS + 15000)
+			assert.equal(1, #rec_of(h, "on"))
+			assert.equal("turned_off_again", h.last().reason)
+			assert.equal(1, #h.inputs.cancels)
+			invariants(h)
+		end)
+
+		it("the On's deadline during the step: window", function()
+			h = applying()
+			h.run(700000)
+			assert.equal(1, #rec_of(h, "on"))
+			assert.equal("window", h.last().reason)
+		end)
+
+		it("a Control4 OFF during the step: superseded, the cancel not taken for a failure", function()
+			h = applying()
+			h.pw:request_off({ from = "proxy" })
+			assert.equal("superseded", rec_of(h, "on")[1].result)
+			assert.equal("superseded_by_off", rec_of(h, "on")[1].reason)
+			assert.equal(1, #rec_of(h, "on"))
+		end)
+
+		it("an address cleared during the step: refused no_address", function()
+			h = applying()
+			h.address = nil
+			h.pw:hint("address")
+			assert.equal(1, #rec_of(h, "on"))
+			assert.equal("no_address", h.last().reason)
+			assert.equal(1, #h.inputs.cancels)
+		end)
+
+		it("an address edited during the step: the step dies with it, the On applies its input again when found", function()
+			h = applying()
+			h.address = "10.0.2.161"
+			h.pw:hint("address")
+			assert.equal(1, #h.inputs.cancels)
+			assert.same({}, rec_of(h, "on"), "the On is still running")
+			h.inputs.apply_ms = 2000
+			h.run(60000)
+			assert.equal(2, #h.inputs.applies, "applied again at the new address")
+			assert.equal(1, #rec_of(h, "on"))
+			assert.equal("landed", h.last().result)
+		end)
+	end)
+
+	describe("the power-on input step's profile (PT6, PT7, V42)", function()
+		it("passes the Input Switch Delay read at receipt, and the power-on step's origin", function()
+			h = boot_on({ input_ms = 15000 })
+			h.run(90000)
+			assert.equal(1, #h.inputs.applies)
+			assert.equal("power", h.inputs.applies[1].from)
+			assert.equal(15000, h.inputs.applies[1].opts.input_ms)
+			local on = rec_of(h, "on")
+			assert.equal("landed", on[1].result)
+			assert.equal("ready", on[1].reason)
+		end)
+
+		it("marks the landing at the read-back's own time, not at the end of the hold read", function()
+			h = boot_on()
+			h.inputs.apply_ms = 5000
+			h.run(90000)
+			local last = h.timings[#h.timings]
+			local seen = {}
+			for _, s in ipairs(last.list) do seen[s.name] = s.ms end
+			assert.is_truthy(seen.input_landed)
+			local landed = h.inputs.applies[1].at + 5000   -- the double's own landing time, detail.landed_at
+			assert.equal(landed - (T0 + 15000), seen.input_landed, "from the first packet, at the step's own figure")
+		end)
+
+		it("a lost SET_INPUT, an unconfirmed input and a refusal each end the On as before (failed, accepted)", function()
+			h = boot_on()
+			h.inputs.result = "refused"
+			h.run(90000)
+			assert.equal("failed", h.last().result)
+			assert.equal("input_failed", h.last().reason)
+			assert.equal(5, h.last().event)
+			local last = h.timings[#h.timings]
+			assert.equal("refused", last.info.input_result)
+		end)
+	end)
+
 	-- Part 2: whole sequences against the Lua fake projector ------------------------------------
 
 	describe("against the Lua fake projector, through the real transport, queue and modules", function()
@@ -1552,9 +3275,16 @@ describe("projector.power", function()
 			pw = power.new({ now = now, epoch = epoch, timer = timer, log = log, config = cfg, queue = s.q,
 				transport = s.tr, wol = s.wol, identity = s.id, inputs = ins, picture = pic, store = s.store,
 				address = address,
+				delays = { report_ms = function() return opts.report_ms or 0 end,
+					input_ms = function() return opts.input_ms or 0 end },
+				on_timing = function(list) s.timing = list end,
 				on_state = function(new, old, why)
-					s.states[#s.states + 1] = { new = new, old = old, why = why }
-					if why.proxy then s.proxy[#s.proxy + 1] = why.proxy end
+					s.states[#s.states + 1] = { new = new, old = old, why = why, at = c4:GetTime() - T0 }
+					if why.proxy then
+						s.proxy[#s.proxy + 1] = why.proxy
+						s.proxy_at = s.proxy_at or {}
+						s.proxy_at[#s.proxy] = c4:GetTime() - T0
+					end
 					for _, e in ipairs(why.events or {}) do s.events[#s.events + 1] = e end
 				end,
 				on_outcome = function(r)
@@ -1773,6 +3503,51 @@ describe("projector.power", function()
 				assert.is_truthy(s.written()[i]:find("?", 1, true), "only reads after the remote")
 			end
 			assert.same({ "ON", "OFF", "ON" }, s.proxy)
+			s.check()
+		end)
+
+		it("the hold against the fake: the proxy ON 15 s after the first contact, Powered On at ready, one record", function()
+			local s = stack({ start = "standby", report_ms = 15000,
+				persist = { ["awol.identity"] = { mac = MAC, how = "arp", at = E0 - 86400 } } })
+			s.pw:start("DIT_ADDING")
+			s.wait_for("OFF", 30000)
+			s.pw:request_on({ input = 1001, from = "proxy" })
+			s.wait_for("BOOTING", 120000)
+			local contact
+			for _, st in ipairs(s.states) do if st.new == "BOOTING" then contact = st.at end end
+			assert.same({ "OFF" }, s.proxy, "held")
+			s.run(40000)
+			assert.same({ "OFF", "ON" }, s.proxy)
+			assert.is_true(s.proxy_at[2] >= contact + 15000)
+			assert.is_true(s.proxy_at[2] <= contact + 15000 + 3000)
+			assert.same({ 1 }, s.events, "Powered On at ready, never delayed")
+			local on = s.outcomes("on")
+			assert.equal(1, #on)
+			assert.equal("landed", on[1].result)
+			assert.equal(15, on[1].detail.report_s)
+			assert.equal("hdmi2", s.pj:get("source"))
+			assert.is_truthy(s.timing, "the Power-On Timing row's data")
+			s.check()
+		end)
+
+		it("with PJLink refused the release connects to 4660 anew, and tells ON only after that", function()
+			local s = stack({ start = "standby", report_ms = 40000,
+				persist = { ["awol.identity"] = { mac = MAC, how = "arp", at = E0 - 86400 } } })
+			s.pw:start("DIT_ADDING")
+			s.wait_for("OFF", 30000)
+			s.pw:request_on({ from = "proxy" })
+			s.wait_for("BOOTING", 120000)
+			local contact
+			for _, st in ipairs(s.states) do if st.new == "BOOTING" then contact = st.at end end
+			s.pj:fault("refuse", { server = "pjlink" })
+			s.run(contact + 40000 - (s.c4:GetTime() - T0) - 3000)
+			assert.same({ "OFF" }, s.proxy, "not yet")
+			local mark = s.pj:mark("before the release")
+			s.run(8000)
+			assert.same({ "OFF", "ON" }, s.proxy)
+			assert.is_true(s.pj:count({ kind = "accept", server = "k01", since = mark }) >= 1,
+				"a connection that was opened for it, not the kept link's probe")
+			assert.is_true(s.proxy_at[2] >= contact + 40000)
 			s.check()
 		end)
 

@@ -1,7 +1,17 @@
--- Every word the driver shows in Composer (docs/v1-design.md, section 10):
+-- Every word the driver shows in Composer (docs/v1-design.md, sections 10 and 10.6):
 -- Status, Last Action, Attention, the other read-only rows, and the values of
 -- the variables and conditionals, so the same words are used everywhere (AV
 -- A67). tests/spec/texts_spec.lua compares them exactly.
+--
+-- The texts are spread over small files, none above the next (V61, V66):
+--   texts_reasons.lua  the phrase of every reason key, and the formatting helpers (hhmm, seconds, short_mac ...)
+--   texts_timing.lua   the Power-On Timing row, the Status suffix of a held ON, two Last Action details
+--   texts_records.lua  the Last Action builders of the commands (cut out of this file as a pure move)
+--   texts_address.lua  Status of a device with no address, the address records, Found Projectors, the
+--                      Attention templates of finding and following
+--   texts_audio.lua    the Last Action texts of volume and mute (dormant until the audio frame ships)
+--   texts.lua          (this file) FIELDS and the rendering of templates, Status, Attention, the other rows,
+--                      and the one public surface the rest of the driver calls
 --
 -- Pure: no C4 call, no state between calls. Times are the controller's local
 -- hh:mm of an epoch in seconds (common/num.lua refuses an absurd one).
@@ -11,21 +21,33 @@
 -- MAC, section 3.11, EC L15) and on Found Projectors (copied by the dealer);
 -- everywhere else as its last two octets. No password or digest is read from
 -- any record. The driver speaks the PJLink protocol; no text claims compliance.
+--
+-- What `texts.status(s)` reads (the first case that applies; every field optional):
+--   os_old, min_os, address, held, other_line, power (section 6.1 state), elapsed_ms, since (epoch), input (an
+--   input row | "android" | "other" | nil), pjlink (PJLink health state), wake_failed_at, wake_again,
+--   report_at (epoch: Control4 will be told the projector is on then; adds "; Control4 told it is on at hh:mm:ss"
+--   to Starting and On), find (a device with no address: texts_address's find_status table, its `kind` and
+--   fields), following (the address a follow is moving to), changed_at (epoch: the dealer changed the address
+--   and the follower waits; adds a clause to Not Answering).
 
 local num = require("common.num")
+local words = require("projector.texts_reasons")
+local timing = require("projector.texts_timing")
+local records = require("projector.texts_records")
+local addr = require("projector.texts_address")
+local audio = require("projector.texts_audio")
 
 local M = {}
 
 M.MIN_OS = "3.3.0"
-local SEP = " · "
+local SEP = words.SEP
 
 -- The outcome record's reasons (section 4.15) as the phrase a Last Action line
 -- ends with, the refusals that are faults, and the phrase for a key no module
 -- emits: projector/texts_reasons.lua.
-local reasons = require("projector.texts_reasons")
-M.REASONS = reasons.REASONS
-M.FAULTS = reasons.FAULTS
-M.GENERIC = reasons.GENERIC
+M.REASONS = words.REASONS
+M.FAULTS = words.FAULTS
+M.GENERIC = words.GENERIC
 
 -- The power state (section 6.1) as the Composer word (section 3.5): the row,
 -- POWER_STATE and the conditional's LIST item. awol.seen's words map too.
@@ -35,71 +57,28 @@ M.POWER = {
 }
 local SEEN_POWER = { on = "ON", off = "OFF", unreachable = "UNREACHABLE" }
 
-M.KEY_NAMES = {
-	up = "Up", down = "Down", left = "Left", right = "Right", ok = "OK", back = "Back",
-	menu = "Menu", settings = "Settings", home = "Home",
-}
+M.KEY_NAMES = records.KEY_NAMES
 
--- Helpers -----------------------------------------------------------------------
+-- Helpers (texts_reasons.lua) ---------------------------------------------------------------------
 
-function M.hhmm(epoch)
-	return num.date("%H:%M", epoch, "--:--")
-end
+M.hhmm = words.hhmm
+M.hhmmss = words.hhmmss
+M.short_mac = words.short_mac
+M.seconds = words.seconds
+M.firmware = words.firmware
+local elapsed, paren = words.elapsed, words.paren
 
--- "…:53:01": the last two octets, whatever the case or separator.
-function M.short_mac(mac)
-	local hex = tostring(mac or ""):lower():gsub("[^0-9a-f]", "")
-	if #hex ~= 12 then
-		return "…"
-	end
-	return "…:" .. hex:sub(9, 10) .. ":" .. hex:sub(11, 12)
-end
+-- The Power-On Timing row and the Status suffix (texts_timing.lua).
+M.TIMING_NONE = timing.none
+M.timing_row = timing.timing_row
+M.told_suffix = timing.told_suffix
 
--- A duration: tenths under 10 s ("2.1 s", "7 s"), whole seconds above ("41 s").
-function M.seconds(ms)
-	ms = num.finite(ms)
-	if ms == nil or ms < 0 then
-		return nil
-	end
-	if ms >= 9950 then
-		return string.format("%d s", math.floor(ms / 1000 + 0.5))
-	end
-	local tenths = math.floor(ms / 100 + 0.5)
-	return string.format(tenths % 10 == 0 and "%d s" or "%.1f s", tenths / 10)
-end
-
--- Whole seconds of a state still running: "35 s".
-local function elapsed(ms)
-	ms = num.finite(ms)
-	return string.format("%d s", (ms and ms > 0) and math.floor(ms / 1000) or 0)
-end
-
--- The firmware up to its build date, "V1.00.1A.20250506": the two fields after
--- it are not settled (section 5.4, C3).
-function M.firmware(sver)
-	sver = tostring(sver or "")
-	local fields = {}
-	for field in (sver .. "."):gmatch("([^.]*)%.") do
-		fields[#fields + 1] = field
-		if #fields > 1 and field:match("^%d%d%d%d%d%d%d%d$") then
-			return table.concat(fields, ".")
-		end
-	end
-	return sver
-end
-
--- The phrase of a reason key; a key no module emits gets the generic phrase,
--- never the key itself.
-local function phrase(key)
-	if key == nil then
-		return nil
-	end
-	return M.REASONS[key] or M.GENERIC
-end
-
-local function paren(text)
-	return text and (" (" .. text .. ")") or ""
-end
+-- Finding and following the address (texts_address.lua).
+M.find_status = addr.find_status
+M.following = addr.following
+M.pending_suffix = addr.pending_suffix
+M.address_row = addr.address_row
+M.udp_text = addr.udp_text
 
 -- Words for the variables, conditionals and rows -------------------------------
 
@@ -135,9 +114,7 @@ function M.input(current, since)
 	return text .. (num.timestamp(since) and (" (since " .. M.hhmm(since) .. ")") or "")
 end
 
--- Status (section 10.1), the first case that applies. s = { os_old, min_os, address, held,
--- other_line, power = <section 6.1 state>, elapsed_ms, since, input = row | "android" |
--- "other" | nil, pjlink = <PJLink health state>, wake_failed_at = epoch, wake_again }
+-- Status (section 10.1 and 10.6), the first case that applies (fields above).
 local DEGRADED = {
 	busy = " (PJLink busy)", resting = " (PJLink busy)", off = " (PJLink switched off)",
 	auth_required = " (PJLink password needed)", auth_rejected = " (PJLink password needed)",
@@ -146,10 +123,15 @@ local DEGRADED = {
 function M.status(s)
 	s = type(s) == "table" and s or {}
 	local address, power = s.address, s.power or "UNKNOWN"
+	-- while Control4's ON is held back (the Power On Delay): when it will be told, as a clock time
+	local told = timing.told_suffix(s.report_at)
+	told = told and ("; " .. told) or ""
 	if s.os_old then
 		return "Needs controller OS " .. (s.min_os or M.MIN_OS) .. " or later"
 	elseif address == nil or address == "" then
-		return "No address: identify the projector under Connections ▸ Network"
+		return addr.find_status(s.find)
+	elseif s.following then
+		return addr.following(type(s.following) == "string" and s.following or nil)
 	elseif s.held then
 		return address .. " answers as another device: no command is sent (reads continue)"
 	elseif s.other_line then
@@ -157,10 +139,10 @@ function M.status(s)
 	elseif power == "WAKING" then
 		return "Waking the projector (" .. elapsed(s.elapsed_ms) .. ")"
 	elseif power == "BOOTING" then
-		return "Projector starting (" .. elapsed(s.elapsed_ms) .. ")"
+		return "Projector starting (" .. elapsed(s.elapsed_ms) .. ")" .. told
 	elseif power == "ON" then
 		return "On, " .. (input_word(s.input, "Android home or app", "other source") or "input not read")
-			.. (DEGRADED[s.pjlink or ""] or "")
+			.. (DEGRADED[s.pjlink or ""] or "") .. told
 	elseif power == "SHUTTING_DOWN" then
 		return s.wake_again and "Turning off; will wake again" or ("Turning off (" .. elapsed(s.elapsed_ms) .. ")")
 	elseif power == "OFF" then
@@ -168,271 +150,38 @@ function M.status(s)
 		return "Off since " .. M.hhmm(s.since)
 	elseif power == "UNREACHABLE" then
 		return "Not answering as a projector at " .. address .. " since " .. M.hhmm(s.since)
+			.. (s.changed_at ~= nil and addr.pending_suffix(s.changed_at) or "")
 	end
 	return "Reading the projector at " .. address .. "…"
 end
 
--- Last Action (section 10.2): "hh:mm <what>: <outcome>[ in <n> s][ (<detail>)]" --------
+-- Last Action (sections 10.2 and 10.6): "hh:mm <what>: <outcome>[ in <n> s][ (<detail>)]" ----
+-- The builders are texts_records.lua's. These records are texts of their own files: an address record
+-- (cmd "address"), the click of Use This Address, volume and mute (audio frame only) and the refusal of a volume
+-- level ("steps only").
 
-local NO_ANSWER_CAUSES = "Wake-on-LAN off in the projector's menu, power, cable, another network segment, "
-	.. "or it was shut down fully"
-
-local function in_secs(r)
-	local secs = M.seconds(r.ms)
-	return secs and (" in " .. secs) or ""
-end
-
--- What the projector showed when an input was not confirmed.
-local function seen_hint(seen)
-	if seen == "android" then
-		return " (Android home in front?)"
-	elseif seen == "other" then
-		return " (the projector shows another source)"
+local function plug(r, d)
+	local cmd = r.cmd
+	if cmd == "address" then
+		return addr.record_text(r, d)
+	elseif cmd == "action" and r.what == "Use This Address" then
+		return addr.use_text(r, d)
+	elseif cmd == "volume" then
+		return audio.volume_text(r, d)
+	elseif cmd == "mute" then
+		return audio.mute_text(r, d)
+	elseif cmd == "unsupported" and r.reason == "steps_only" then
+		return audio.level_text(r)
 	end
-	return (type(seen) == "string" and seen ~= "") and (" (the projector shows " .. seen .. ")") or ""
+	return nil
 end
-
-local function not_confirmed(d)
-	return " not confirmed after " .. tostring(d.tries or "several") .. " tries" .. seen_hint(d.seen)
-end
-
--- An On's input step: projector/power.lua passes the input sequence's detail
--- as d.input_detail (its reason, tries and what was seen).
-local function on_text(r, d)
-	local result, reason = r.result, r.reason
-	local step = type(d.input_detail) == "table" and d.input_detail or d
-	if result == "landed" and reason == "already_on" then
-		return "On: already on" .. paren(d.input and (d.input .. " confirmed"))
-	elseif result == "landed" then
-		return "On: landed" .. in_secs(r) .. paren(d.input and (d.input .. " confirmed"))
-	elseif result == "accepted" then
-		local why = (reason == "input_not_confirmed" and step.reason) or reason
-		return "On: accepted" .. in_secs(r) .. " (" .. (d.input and (d.input .. " not confirmed: ") or "")
-			.. (phrase(why ~= "input_not_confirmed" and why or nil) or "no read-back") .. ")"
-	elseif result == "superseded" then
-		return (reason == nil or reason == "superseded_by_off") and "On cancelled by Off"
-			or ("On: cancelled (" .. phrase(reason) .. ")")
-	elseif result == "refused" and reason == "startup_guard" then
-		return "On at Director start: not acted on (a restart must not switch the projector on)"
-	elseif result == "refused" and reason == "dropped_at_start" then
-		return "On: dropped (interrupted by a Director start)"
-	elseif result == "refused" then
-		return "On: not sent: " .. (phrase(reason) or "refused")
-	elseif reason == "input_not_confirmed" or (reason == "input_failed" and step.reason == "input_not_confirmed") then
-		return "On: the projector is on, " .. (d.input or "the input") .. not_confirmed(step)
-	elseif reason == "input_failed" then
-		return "On: the projector is on, " .. (d.input or "the input") .. " failed: " .. (phrase(step.reason) or "no detail")
-	elseif reason == "no_answer" then
-		return "On: failed: no answer " .. (M.seconds(d.after_ms or r.ms) or "long") .. " after Wake-on-LAN ("
-			.. NO_ANSWER_CAUSES .. ")"
-	end
-	return "On: failed: " .. (phrase(reason) or "no detail")
-end
-
-local function off_text(r, d)
-	local result, reason = r.result, r.reason
-	if result == "landed" and reason == "already_off" then
-		return "Off: already off"
-	elseif result == "landed" or result == "accepted" then
-		return "Off: " .. result .. in_secs(r)
-	elseif result == "superseded" then
-		return (reason == nil or reason == "superseded_by_on") and "Off cancelled by On"
-			or ("Off: cancelled (" .. phrase(reason) .. ")")
-	elseif result == "refused" then
-		return "Off: not sent: " .. (phrase(reason) or "refused")
-	elseif reason == "still_answering" then
-		local head = "Off: failed: still answering " .. (M.seconds(d.after_ms or r.ms) or "long")
-		if d.path == "shutdown" then
-			return head .. " after the shutdown; not repeated"
-		end
-		return head .. " after the standby; not repeated (a second press could turn it back on)"
-	elseif reason == "no_fresh_answer" then
-		-- d.cause: why the reads before the off gave no answer (a key of texts.REASONS)
-		return "Off: failed: the projector gave no answer to confirm it is on" .. paren(d.cause and phrase(d.cause))
-			.. "; the " .. (d.path == "shutdown" and "shutdown" or "standby") .. " was not sent"
-	end
-	return "Off: failed: " .. (phrase(reason) or "no detail")
-end
-
-local function input_text(r, d)
-	local name, result, reason = r.what or d.input or "Input", r.result, r.reason
-	if result == "refused" and reason == "no_input" and d.id ~= nil then
-		return "Not switched: no input " .. tostring(d.id) .. " on this projector"
-	elseif result == "refused" and (reason == "no_input" or reason == "no_input_given") then
-		return "Not switched: the command named no input"
-	elseif result == "landed" then
-		return name .. ": landed" .. in_secs(r)
-	elseif result == "accepted" then
-		return name .. ": accepted by the projector, not confirmed (" .. (phrase(reason) or "no read-back") .. ")"
-	elseif result == "superseded" then
-		return name .. ": cancelled (a later input replaced it)"
-	elseif result == "refused" then
-		return name .. ": not sent: " .. (phrase(reason) or "refused")
-	elseif reason == "input_not_confirmed" then
-		return name .. ": failed:" .. not_confirmed(d)
-	end
-	return name .. ": failed: " .. (phrase(reason) or "no detail")
-end
-
-local function blank_text(r, d)
-	-- a Toggle is named as asked; its record's what is the state it set (section 4.12)
-	local head = "Picture blank " .. (d.toggle and "Toggle" or tostring(r.what or "?")) .. ": "
-	local stored = d.stored and paren("the projector stores " .. tostring(d.stored)
-		.. (r.reason == "stored_other" and " after one re-send" or "")) or nil
-	local result = r.result
-	if result == "landed" then
-		return head .. result .. (stored or "")
-	elseif result == "accepted" then
-		return head .. "accepted, not confirmed" .. paren(phrase(r.reason) or "no read-back")
-	elseif result == "refused" then
-		return head .. "not sent" .. paren(phrase(r.reason) or "refused")
-	elseif result == "superseded" then
-		return head .. "cancelled (a later command replaced it)"
-	elseif d.toggle and r.reason == "not_read" then
-		return head .. "failed (the stored value could not be read)"
-	end
-	return head .. "failed" .. (stored or paren(phrase(r.reason) or "no detail"))
-end
-
-local HOLD_ENDED = { released = "released", cap = "stopped at the hold limit", another_key = "another key was pressed" }
-
-local function key_text(r, d)
-	local head = "Key " .. (M.KEY_NAMES[r.what] or tostring(r.what or "?"))
-	if d.hold then
-		head = head .. " held"
-	end
-	local result, reason = r.result, r.reason
-	if reason == "no_reply" then
-		return head .. ": no answer in " .. (M.seconds(d.ms or r.ms) or "time") .. ": it may have been pressed; not repeated"
-	elseif d.hold and (result == "accepted" or result == "landed") then
-		local n = tonumber(d.presses) or 0
-		return head .. ": " .. n .. (n == 1 and " press" or " presses") .. " accepted" .. paren(HOLD_ENDED[d.ended])
-	elseif result == "accepted" or result == "landed" then
-		return head .. ": accepted"
-	elseif result == "refused" then
-		return head .. ": " .. (reason == "key_in_flight" and "dropped" or "not sent") .. paren(phrase(reason) or "refused")
-	elseif result == "superseded" then
-		return head .. ": cancelled (a later key replaced it)"
-	end
-	return head .. ": failed" .. paren(phrase(reason) or "no detail")
-end
-
--- Section 10.2 for volume (its "…" stands for "Not supported by the
--- projector", as the manual reads it), section 4.16 for input cycling.
-local function unsupported_text(r)
-	if r.reason == "choose_input" then
-		return "Not supported: choose an input"
-	elseif r.reason == "volume" then
-		return "Not supported by the projector: " .. phrase(r.reason)
-	end
-	return "Not supported by the projector: " .. tostring(r.what or "?")
-end
-
--- A change outside Control4: cmd "outside" with what "on" | "off", or
--- projector/power.lua's record with cmd "on" | "off" and from "outside"
--- (reason "outside", or "found_on" / "found_off" at a start).
-local OUTSIDE = {
-	on = { "Turned on outside Control4", found_on = "found on at the start, after being off",
-		answering_again = "answering again" },
-	off = { "Turned off outside Control4", default = "remote, timer or power",
-		found_off = "found off at the start, after being on",
-		not_answering = "not answering: remote, timer, power or network" },
-}
-
-local function outside_text(r)
-	local t = OUTSIDE[tostring((r.cmd == "outside" and r.what) or r.cmd or "off"):lower()] or OUTSIDE.off
-	return t[1] .. paren(t[r.reason or "default"] or t.default)
-end
-
-local START = { DIT_STARTUP = "Director started", DIT_ADDING = "Added", DIT_LOADED = "Loaded" }
-local START_POWER = { on = "projector on", off = "projector off", unreachable = "projector not answering" }
-
-local function start_text(r, d)
-	local head = START[r.what] or "Started"
-	if r.what == "DIT_UPDATING" then
-		head = d.build and ("Updated to build " .. tostring(d.build)) or "Updated"
-	end
-	local power = d.power and tostring(d.power):lower()
-	local tail = START_POWER[power] or "projector not read yet"
-	if power == "on" and d.input then
-		tail = tail .. ", " .. d.input
-	end
-	return head .. "; " .. tail .. (d.resumed and " (an interrupted On resumes)" or "")
-end
-
--- Test Connection's parts: PJLink, 4660, the MAC check, the firmware.
-local PJLINK_SEEN = {
-	busy = "PJLink busy (another system)", resting = "PJLink not tried (resting after busy answers)",
-	auth_required = "PJLink asks for a password", auth_rejected = "PJLink password refused",
-	not_pjlink = "PJLink not answering as PJLink", refused = "PJLink refused", silent = "PJLink not answering",
-	off = "PJLink switched off", none = "PJLink not tried", unusable = "PJLink not usable now",
-}
-local K01_SEEN = {
-	refused = "4660 refused", silent = "4660 not answering", none = "4660 not tried",
-	mute = "4660 not responding", unusable = "4660 not usable now",
-}
-local VERDICTS = {
-	same = "same", learned = "learned", unverified = "not verified: no ARP entry",
-	mismatch = "another device", unknown = "not checked",
-}
-
-local function test_text(d)
-	local pj, k = d.pjlink or {}, d.k01 or {}
-	local parts = {
-		pj.seen == "answer" and ("PJLink answers" .. paren(M.seconds(pj.ms)))
-			or PJLINK_SEEN[pj.seen or "none"] or ("PJLink " .. tostring(pj.seen)),
-		k.seen == "answer" and "4660 answers" or K01_SEEN[k.seen or "none"] or ("4660 " .. tostring(k.seen)),
-		d.mac and ("MAC " .. M.short_mac(d.mac) .. paren(VERDICTS[d.verdict or "unknown"] or tostring(d.verdict)))
-			or "MAC not known",
-	}
-	if d.sver and d.sver ~= "" then
-		parts[#parts + 1] = "firmware " .. M.firmware(d.sver)
-	end
-	return "Test Connection: " .. table.concat(parts, ", ")
-end
-
-local function action_text(r, d)
-	local what = r.what or "Action"
-	if what == "Test Connection" and r.result ~= "refused" then
-		return test_text(d)
-	elseif r.result == "refused" or r.result == "failed" then
-		return what .. ": not done" .. paren(phrase(r.reason) or "refused")
-	elseif what == "Find Projector" then
-		local n = tonumber(d.count) or 0
-		if n == 0 then
-			return "Find Projector: no answers in " .. (M.seconds(d.window_ms or 5000) or "5 s")
-		end
-		return "Find Projector: " .. n .. (n == 1 and " answer" or " answers")
-	elseif what == "Use This Projector" and d.was ~= nil and d.was == d.mac then
-		return "Use This Projector: still " .. M.short_mac(d.mac) .. " (the same projector answers)"
-	elseif what == "Use This Projector" then
-		return "Use This Projector: now " .. M.short_mac(d.mac) .. " ("
-			.. (d.was and ("was " .. M.short_mac(d.was) .. "; ") or "") .. "Use Previous Projector undoes it)"
-	elseif what == "Use Previous Projector" then
-		return "Use Previous Projector: now " .. M.short_mac(d.mac) .. paren(d.was and ("was " .. M.short_mac(d.was)))
-	end
-	return what .. ": " .. tostring(r.result or "done") .. paren(phrase(r.reason))
-end
-
-local BY_CMD = {
-	on = on_text, off = off_text, input = input_text, blank = blank_text, key = key_text,
-	unsupported = unsupported_text, outside = outside_text, start = start_text, action = action_text,
-	debug = function(_, d)
-		return "Debug Mode turned itself off after " .. tostring(d.hours or 8) .. " hours"
-	end,
-}
 
 -- record = { cmd, what, result, reason, detail, ms, at, from } (section 4.15).
 function M.last_action(record)
-	local r = type(record) == "table" and record or {}
-	local d = type(r.detail) == "table" and r.detail or {}
-	local fn = r.from == "outside" and outside_text or BY_CMD[r.cmd]
-	local text = fn and fn(r, d) or (tostring(r.what or r.cmd or "Command") .. ": " .. tostring(r.result or "done")
-		.. in_secs(r) .. paren(phrase(r.reason)))
-	return num.timestamp(r.at) and (M.hhmm(r.at) .. " " .. text) or text
+	return records.last_action(record, plug)
 end
 
--- Attention (section 10.3): one item per line, joined; "None" when empty --------------
+-- Attention (sections 10.3 and 10.6): one item per line, joined; "None" when empty ------
 
 local ATTENTION = {
 	pjlink_off = "PJLink is switched off on the projector: switch it on in Settings ▸ General ▸ PJLink "
@@ -445,8 +194,6 @@ local ATTENTION = {
 	hung = "The projector's software is not responding; AWOL's manual says to unplug it for a minute",
 	another_device = "Another device answers at {address} (MAC {seen}, not {stored}): if the projector was "
 		.. "replaced, Use This Projector; else correct the address",
-	moved = "The projector now answers at {address}: type that address in Connections ▸ Network (and reserve "
-		.. "it in the router)",
 	settings_reset = "The projector's settings look reset{firmware}: switch PJLink on, set its PJLink remote IP "
 		.. "to {controller}, check Wake-on-LAN, Default Source and CEC",
 	wake_failed = "Wake-on-LAN got no answer: check Settings ▸ Network ▸ WOL, the projector's power and its cable",
@@ -456,17 +203,22 @@ local ATTENTION = {
 		.. "relays it",
 	wifi = "The projector seems to be on Wi-Fi: Wake-on-LAN is not confirmed there; use its wired network",
 	notifications = "Instant updates off: set the projector's PJLink remote IP to {controller}",
-	udp_taken = "Instant updates off: another driver holds UDP 4352 on this controller",
 	controller_moved = "This controller is now {controller}: set the projector's PJLink remote IP to it",
 }
+-- the items of finding and following (texts_address.lua): `moved` rewritten, `udp_taken` changed, five new
+for key, template in pairs(addr.ATTENTION) do
+	ATTENTION[key] = template
+end
 M.ATTENTION_KEYS = {}
 for key in pairs(ATTENTION) do
 	M.ATTENTION_KEYS[key] = true
 end
 
--- The placeholders of the items above, from the item's fields.
+-- The placeholders of the items above, from the item's fields. A placeholder with no field here renders "?"
+-- (M.render), so the refresh of the Attention row never fails; the spec walks every template to prove each
+-- of its placeholders has one.
 local FIELDS = {
-	address = function(i) return tostring(i.address or "the address") end,
+	address = function(i) return words.address(i.address, "the address") end,
 	controller = function(i) return tostring(i.controller or "this controller") end,
 	seen = function(i) return M.short_mac(i.seen) end,
 	stored = function(i) return M.short_mac(i.stored) end,
@@ -476,7 +228,61 @@ local FIELDS = {
 		end
 		return (i.new or i.old) and (" (firmware " .. M.firmware(i.new or i.old) .. ")") or ""
 	end,
+	-- the bound address a candidate was announced instead of
+	was = function(i) return words.address(i.was, "the bound address") end,
+	-- why a candidate is held back: a key (address_switched_off, pending, outside ...) for a clause of
+	-- texts_address.WHY, itself a template over the fields below; or the clause already worded, which is kept
+	why = function(i)
+		if type(i.why) == "string" and i.why:find("[^%l%d_]") then
+			return i.why
+		end
+		return M.render(addr.why_template(i.why), i)
+	end,
+	-- a count, as a whole number
+	n = function(i)
+		local n = num.finite(i.n)
+		return n and tostring(math.floor(n)) or "?"
+	end,
+	-- a clock time: an epoch becomes hh:mm, a text is kept
+	time = function(i)
+		if type(i.time) == "string" and i.time ~= "" then
+			return i.time
+		end
+		return num.timestamp(i.time) and M.hhmm(i.time) or "?"
+	end,
+	-- the address the dealer typed
+	typed = function(i) return words.address(i.typed, "another address") end,
 }
+M.FIELDS = FIELDS
+
+local function field_text(name, item)
+	local fn = FIELDS[name]
+	if fn == nil then
+		return "?"
+	end
+	local ok, text = pcall(fn, item)
+	return ok and tostring(text) or "?"
+end
+
+-- A template with its {placeholders} filled from `item`; one with no field (or a field that raises) is "?".
+function M.render(template, item)
+	item = type(item) == "table" and item or {}
+	return (tostring(template):gsub("{([%w_]+)}", function(name)
+		return field_text(name, item)
+	end))
+end
+
+-- Every template of this file and texts_address.lua that carries a {placeholder}, for the spec that walks them.
+function M.templates()
+	local out = {}
+	for key, template in pairs(ATTENTION) do
+		out["attention." .. key] = template
+	end
+	for key, template in pairs(addr.WHY) do
+		out["why." .. key] = template
+	end
+	return out
+end
 
 -- One item, { key = <above>, <its fields> } or the key alone.
 function M.attention_item(item)
@@ -488,9 +294,7 @@ function M.attention_item(item)
 	if template == nil then
 		return "Something needs attention that this driver does not describe: see the Lua log"
 	end
-	return (template:gsub("{(%w+)}", function(field)
-		return FIELDS[field](item)
-	end))
+	return M.render(template, item)
 end
 
 function M.attention(items)
@@ -505,7 +309,7 @@ function M.attention(items)
 	return #lines == 0 and "None" or table.concat(lines, SEP)
 end
 
--- The other rows (section 10.4) ---------------------------------------------------------
+-- The other rows (sections 10.4 and 10.6) ---------------------------------------------------
 
 local PORT_WORDS = {
 	unknown = "not tried yet", ok = "answering", off = "switched off", auth_required = "password needed",
@@ -514,7 +318,7 @@ local PORT_WORDS = {
 }
 
 -- health = { pjlink = transport:health("pjlink"), k01 = transport:health("k01"),
---            udp = listener:status() | nil, now = ms, epoch = s }
+--            udp = listener:status() | nil, devices = hub:info().devices | nil, now = ms, epoch = s }
 function M.ports(health)
 	health = type(health) == "table" and health or {}
 	local now, epoch = num.finite(health.now), num.finite(health.epoch)
@@ -524,33 +328,32 @@ function M.ports(health)
 		local since = num.finite(pj.since)
 		pj_text = "busy (another system" .. ((now and since) and (", " .. elapsed(now - since)) or "") .. ")"
 	end
-	local udp_text = "off"
-	if type(udp) == "table" and udp.bound then
+	local at
+	if type(udp) == "table" then
 		local last = type(udp.last) == "table" and udp.last or {}
-		local at = num.finite(last.epoch)
+		at = num.finite(last.epoch)
 		if at == nil and num.finite(last.at) and now and epoch then
 			at = epoch - (now - last.at) / 1000
 		end
-		udp_text = "listening" .. paren(at and ("last " .. M.hhmm(at)))
-	elseif type(udp) == "table" and udp.err == "switched off" then
-		udp_text = "switched off (polling only)"
-	elseif type(udp) == "table" then
-		udp_text = udp.err and "held by another driver" or "not listening"
 	end
 	return "PJLink: " .. pj_text .. SEP .. "4660: " .. (PORT_WORDS[k.state or "unknown"] or tostring(k.state))
-		.. SEP .. "UDP 4352: " .. udp_text
+		.. SEP .. "UDP 4352: " .. addr.udp_text(udp, health.devices, at)
 end
 
--- picture:state() = { blanked, how = "set" | "stored", at }
+-- picture:state() = { blanked, how = "set" | "stored", at, last_known }. `last_known` is true while the laser state
+-- is the one known before a 2x code (an audio mute) said nothing of it (V52, av-compliance 5.5): the row says so.
 function M.picture(state)
 	if type(state) ~= "table" or state.blanked == nil then
 		return "Not read"
-	elseif state.blanked and state.how == "set" then
-		return "Blanked by Control4 at " .. M.hhmm(state.at)
-	elseif state.blanked then
-		return "Stored by the projector as blanked; not set by this driver"
 	end
-	return "Shown" .. paren((state.how == "set" and num.timestamp(state.at)) and ("set " .. M.hhmm(state.at)) or nil)
+	local last = state.last_known == true and "last known" or nil
+	if state.blanked and state.how == "set" then
+		return "Blanked by Control4 at " .. M.hhmm(state.at) .. paren(last)
+	elseif state.blanked then
+		return "Stored by the projector as blanked; not set by this driver" .. paren(last)
+	end
+	local set = (state.how == "set" and num.timestamp(state.at)) and ("set " .. M.hhmm(state.at)) or nil
+	return "Shown" .. paren(set and last and (set .. "; " .. last) or set or last)
 end
 
 -- The Projector row from the identity strings { model, sver, name } (identity:info()).
@@ -585,13 +388,10 @@ function M.mac(m)
 	return tostring(m.mac) .. paren(HOW[m.how] and string.format(HOW[m.how], num.date("%Y-%m-%d", m.at)))
 end
 
--- Found Projectors: { { ip, mac, this = bool }, ... }
-function M.found(list, window_ms)
-	local parts = {}
-	for _, item in ipairs(type(list) == "table" and list or {}) do
-		parts[#parts + 1] = tostring(item.ip) .. " " .. tostring(item.mac) .. (item.this and " (this projector)" or "")
-	end
-	return #parts == 0 and ("No answers in " .. (M.seconds(window_ms or 5000) or "5 s")) or table.concat(parts, SEP)
+-- Found Projectors: { { address | ip, mac, class, model, claimed_by, this = bool }, ... } with the finder's classes
+-- (texts_address.lua), `more` further answers the list dropped.
+function M.found(list, window_ms, more)
+	return addr.found(list, window_ms, more)
 end
 
 -- Inputs: { { name = "HDMI 1", bound = "AV Receiver" | nil }, ... }

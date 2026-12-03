@@ -9,9 +9,10 @@ it to slip a file into the package or to append lines to driver.lua. What is che
 git tracks are staged; a release package holds exactly its stage and nothing development-only, by
 name (devloop*, devkey*, devcmds*), by DEV-ONLY marker or by a call that opens the Lua command window,
 while the call that locks it passes; common/build_kind.lua says the kind of build; no symbolic link
-reaches a package; the Documentation tab carries the changelog and passes the doc-tabs check; a dev
-build carries the dev key without printing it; and a parallel build packs byte for byte what a serial
-one packs.
+reaches a package; every module a packaged .lua requires by name is in the package (a module that was
+never added to git is left out of the stage, and the package could not load); the Documentation tab
+carries the changelog and passes the doc-tabs check; a dev build carries the dev key without printing
+it; and a parallel build packs byte for byte what a serial one packs.
 
 The dev-key rules of .gitleaks.toml are tested against fake keys made at run time, never the real
 key: no test vector here is a literal of the form the rules look for.
@@ -351,6 +352,62 @@ class ReleaseBuildTest(BuildCase):
                     self.assertEqual(code, 1, out)
                     self.assertIn("projector/net.lua opens the Lua command window", out + err)
 
+    def test_every_module_a_packaged_lua_requires_is_in_the_package(self):
+        driver = "src/%s/driver.lua" % DRIVER
+        lock = SOURCES[driver]
+        # present in the package: a literal require of a module that ships, in each spelling
+        self.write(driver, lock + 'local net = require("projector.net")\nlocal log = require "common.log"\n')
+        code, out, err = self.build()
+        self.assertEqual(code, 0, out + err)
+        # a module that is not tracked is left out of the stage, and the build must not pretend otherwise
+        self.write("src/%s/projector/new.lua" % DRIVER, "return {}\n", track=False)
+        self.write(driver, lock + 'local new = require("projector.new")\n')
+        code, out, err = self.build()
+        self.assertEqual(code, 1, out)
+        self.assertIn("driver.lua requires projector.new, which is not in the package as projector/new.lua", out + err)
+        self.assertIn("is not tracked by git", err, "the warning is still there, and now it is not the only word")
+        self.assertFalse(os.path.exists(self.package()) and self.names().count("projector/new.lua"))
+        # a module that requires one that is missing, another that requires it, and each is named once
+        self.write(
+            "src/%s/projector/net.lua" % DRIVER,
+            'local x = require("projector.missing")\nlocal y = require("projector.missing")\n',
+        )
+        self.write(driver, lock)
+        code, out, err = self.build()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(
+            (out + err).count("projector/net.lua requires projector.missing, which is not in the package"), 1
+        )
+        # a directory module is a module too
+        self.write("src/%s/projector/pkg/init.lua" % DRIVER, "return {}\n")
+        self.write("src/%s/projector/net.lua" % DRIVER, 'local x = require("projector.pkg")\n')
+        code, out, err = self.build()
+        self.assertEqual(code, 0, out + err)
+
+    def test_what_is_no_require_of_a_module_is_not_one(self):
+        driver = "src/%s/driver.lua" % DRIVER
+        lock = SOURCES[driver]
+        for text in (
+            '-- the driver does require("projector.hub") of nobody\n',
+            '--[[ require("projector.hub") ]]\n',
+            '--[==[\nrequire("projector.hub")\n]==]\n',
+            'local ok, kind = pcall(require, "common.build_kind")\n',
+            'local ok, version = pcall(require, "common.build_version")\n',
+            'local function optional(name) return pcall(require, name) end\noptional("common.devloop")\n',
+            'local s = "require(projector.hub)"\n',
+        ):
+            with self.subTest(text=text):
+                self.write(driver, lock + text)
+                code, out, err = self.build()
+                self.assertEqual(code, 0, out + err)
+
+    def test_a_release_build_is_excused_the_development_modules_it_strips(self):
+        driver = "src/%s/driver.lua" % DRIVER
+        self.write(driver, SOURCES[driver] + 'local loop = require("common.devloop")\n')
+        code, out, err = self.build()
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("common/devloop.lua", self.names())
+
     def test_an_icon_driver_xml_names_must_be_in_the_package(self):
         icons = (
             "<version>1</version>\n"
@@ -515,6 +572,25 @@ class DevBuildTest(BuildCase):
         super().setUp()
         if not os.path.isfile(os.path.join(self.root, "tools", "devserver.py")):
             self.skipTest("tools/devserver.py is not in this checkout")
+
+    def test_a_dev_build_is_excused_no_module_the_package_lacks(self):
+        driver = "src/%s/driver.lua" % DRIVER
+        # the development modules a dev build ships are there to be required
+        self.write(
+            driver, SOURCES[driver] + 'local loop = require("common.devloop")\nlocal c = require("projector.devcmds")\n'
+        )
+        code, out, err = self.build("--dev")
+        self.assertEqual(code, 0, err)
+        # and a development-only name that is not in the package is as missing as any other
+        self.write(driver, SOURCES[driver] + 'local c = require("common.devcmds")\n')
+        code, out, err = self.build("--dev")
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "driver.lua requires common.devcmds, which is not in the package as common/devcmds.lua", out + err
+        )
+        self.write(driver, SOURCES[driver] + 'local c = require("common.devcmds")\n')
+        code, out, err = self.build()
+        self.assertEqual(code, 0, "a release build strips such a module and is excused it: " + out + err)
 
     def test_a_dev_build_carries_the_key_without_printing_it(self):
         self.write("CHANGELOG.md", SOURCES["CHANGELOG.md"] + "\n### Added\n- The projector driver (#3).\n")

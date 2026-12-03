@@ -8,6 +8,7 @@ Every fake runs in this process on 127.0.0.1, every port the system's pick, its 
 Run: python3 -B -m unittest discover -s tools/tests -p test_fakepj_control.py -v
 """
 
+import base64
 import contextlib
 import http.client
 import json
@@ -313,6 +314,234 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(opened["scale"], SCALE)  # the fake's own scale by default
         self.assertEqual(self.fake.post("/bridge/poll", session=opened["session"])["events"], [])
         self.assertIn("no such bridge session", self.refuse("POST", "/bridge/poll", {"session": "s999"}))
+
+
+def b64(data):
+    return base64.b64encode(data).decode("ascii")
+
+
+class AddressTest(unittest.TestCase):
+    """2026-12-03 (address-follow §12.7): the address event through the controller and the bridge it made, the search
+    answered at the driver's 4352 listener, the filtered network, forged datagrams, a second projector."""
+
+    OLD, NEW, SECOND = "10.0.2.160", "10.0.2.161", "10.0.2.162"
+
+    def setUp(self):
+        self.fake = Fake(self)
+        self.pj = self.fake.pj
+        self.session = self.fake.post("/bridge/open")["session"]
+        self.fake.post("/bridge/route", session=self.session, host=self.OLD, pj="pj1")
+        self.fake.post("/bridge/udp_listen", session=self.session, port=4352)
+
+    def refuse(self, route, body):
+        with self.assertRaises(control.ControlError) as caught:
+            self.fake.client.call("POST", route, body)
+        return str(caught.exception)
+
+    def datagrams(self, until, timeout=3.0):
+        seen, deadline = [], time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            seen += [
+                e for e in self.fake.post("/bridge/poll", session=self.session, wait_ms=100)["events"]
+                if e["kind"] == "datagram"
+            ]  # fmt: skip
+            if until(seen):
+                return seen
+        return seen
+
+    @staticmethod
+    def text(event):
+        return base64.b64decode(event["data_b64"])
+
+    def test_the_controller_hands_its_projectors_the_hooks(self):
+        self.assertTrue(callable(self.pj.address_hook))
+        self.assertTrue(callable(self.pj.inject_hook))
+        self.assertEqual(self.pj.search_reply_port, self.fake.ctl.controller.bridge.search_reply_port)
+
+    def test_an_explicit_search_reply_port_is_kept(self):
+        pj = fake_server.start(time_scale=SCALE, search_reply_port=4999)
+        self.addCleanup(pj.stop)
+        ctl = pj.control()
+        self.addCleanup(ctl.stop)
+        self.assertEqual(pj.search_reply_port, 4999)
+
+    def test_the_address_event_with_down_s_moves_the_routes_then_notifies_from_the_new_host(self):
+        answer = self.fake.post("/event", name="address", args={"host": self.NEW, "down_s": 2})
+        self.assertTrue(answer["ok"])
+        self.assertEqual((answer["state"]["host"], answer["state"]["hosts"]), (self.NEW, [self.NEW]))
+        got = self.datagrams(lambda seen: len(seen) >= 1)
+        self.assertEqual([(self.text(e), e["from_host"], e["port"]) for e in got],
+                         [(b"%2LKUP=00:00:5E:00:53:01\r", self.NEW, 4352)])  # fmt: skip
+        old = self.fake.post("/bridge/connect", session=self.session, host=self.OLD, port=4352)["id"]
+        new = self.fake.post("/bridge/connect", session=self.session, host=self.NEW, port=4352)["id"]
+        seen = []
+        end = time.monotonic() + 3
+        while not any(e["kind"] == "data" for e in seen) and time.monotonic() < end:
+            seen += self.fake.post("/bridge/poll", session=self.session, wait_ms=100)["events"]
+        self.assertEqual([e["kind"] for e in seen if e["id"] == new][:2], ["connected", "data"])
+        self.assertEqual([e for e in seen if e["id"] == old], [], "the old address is silent")
+
+    def test_a_host_alone_moves_the_routes_and_sends_nothing(self):
+        self.fake.post("/event", name="address", args={"host": self.NEW})
+        self.assertEqual(self.datagrams(lambda seen: bool(seen), timeout=0.5), [])
+        got = self.fake.post("/bridge/udp_send", session=self.session, host=self.NEW, port=4352,
+                             data_b64=b64(b"%2SRCH\r"))  # fmt: skip
+        self.assertEqual(got["delivered"], 1)
+
+    def test_the_arguments_are_checked_before_anything_moves(self):
+        for args, word in (
+            ({"host": "pj.example"}, "IPv4"),
+            ({"host": 5}, "IPv4"),  # a number or a boolean is no address, though ipaddress takes 5 for 0.0.0.5
+            ({"host": True}, "IPv4"),
+            ({"host": 2130706433}, "IPv4"),
+            ({"host": self.NEW, "down_s": "long"}, "down_s"),
+            ({"host": self.NEW, "down_s": -1}, "down_s"),
+            ({"host": self.NEW, "notify": "yes"}, "notify"),
+            ({"host": self.NEW, "colour": "red"}, "colour"),
+            ({"ports": [1]}, "ports"),
+        ):
+            with self.subTest(args=args):
+                self.assertIn(word, self.refuse("/event", {"name": "address", "args": args}))
+        self.assertEqual(self.pj.host, None, "no route moved")
+        got = self.fake.post("/bridge/udp_send", session=self.session, host=self.OLD, port=4352,
+                             data_b64=b64(b"%2SRCH\r"))  # fmt: skip
+        self.assertEqual(got["delivered"], 1)
+
+    def test_a_reset_puts_the_routes_back_where_the_projector_is(self):
+        # The model goes back to the run's own address; the bridge's routes follow it, or the projector is
+        # unreachable at the address it reports (POST /reset between two flows).
+        self.fake.post("/event", name="address", args={"host": self.NEW})
+        self.assertEqual(self.fake.get("/state")["host"], self.NEW)
+        self.assertEqual(self.reach(self.NEW), 1)
+        self.assertEqual(self.reach(self.OLD), 0, "the old address is gone")
+        self.fake.post("/reset")
+        self.assertEqual(self.fake.get("/state")["host"], self.OLD)
+        self.assertEqual((self.reach(self.OLD), self.reach(self.NEW)), (1, 0), "routed where it reports it is")
+        self.fake.post("/reset")  # nothing to put back
+        self.assertEqual((self.reach(self.OLD), self.reach(self.NEW)), (1, 0))
+        # And it can move again, and the notifications come from the new host
+        self.fake.post("/event", name="address", args={"host": self.NEW, "down_s": 1})
+        got = self.datagrams(lambda seen: bool(seen))
+        self.assertEqual([e["from_host"] for e in got], [self.NEW])
+
+    def reach(self, host):
+        """How many projectors a datagram to `host`'s UDP 4352 reaches in this session."""
+        sent = self.fake.post("/bridge/udp_send", session=self.session, host=host, port=4352, data_b64=b64(b"x"))
+        return sent["delivered"]
+
+    def test_the_bridge_refuses_a_move_it_could_not_make_before_anything_moves(self):
+        for host, word in (("10.0.2.255", "broadcast"), ("127.0.0.1", "loopback"), ("0.0.0.0", "unspecified"),
+                           ("224.0.0.1", "multicast"), ("255.255.255.255", "broadcast")):  # fmt: skip
+            with self.subTest(host=host):
+                self.assertIn(word, self.refuse("/event", {"name": "address", "args": {"host": host, "down_s": 1}}))
+        self.assertEqual((self.fake.get("/state")["host"], self.pj.host), (self.OLD, None), "nothing moved")
+        self.assertEqual((self.reach(self.OLD), self.reach(self.NEW)), (1, 0))
+        # Nor a label route() would refuse
+        for host in ("10.0.2.255", "127.0.0.1", "0.0.0.0", "224.0.0.1"):
+            with self.subTest(route=host):
+                self.assertIn("not a projector", self.refuse("/bridge/route", {"session": self.session, "host": host,
+                                                                                   "pj": "pj1"}))  # fmt: skip
+
+    def test_a_search_is_answered_at_the_listener_of_the_driver_with_the_firmwares_port(self):
+        self.assertEqual(self.pj.get("switches.udp.srch_reply_to"), "4352")
+        sent = self.fake.post("/bridge/udp_send", session=self.session, host="255.255.255.255", port=4352,
+                              data_b64=b64(b"%2SRCH\r"), broadcast=True)  # fmt: skip
+        self.assertEqual(sent["delivered"], 1)
+        got = self.datagrams(lambda seen: bool(seen))
+        self.assertEqual([(self.text(e), e["from_host"], e["port"], e["from_port"]) for e in got],
+                         [(b"%2ACKN=00:00:5E:00:53:01", self.OLD, 4352, 4352)])  # fmt: skip
+
+    def test_the_filtered_network_reaches_the_bridge_through_the_lookup(self):
+        self.fake.post("/profile", set={"udp.srch_filtered": True})
+        sent = self.fake.post("/bridge/udp_send", session=self.session, host="255.255.255.255", port=4352,
+                              data_b64=b64(b"%2SRCH\r"), broadcast=True)  # fmt: skip
+        self.assertEqual(sent["delivered"], 0)
+        sent = self.fake.post("/bridge/udp_send", session=self.session, host=self.OLD, port=4352,
+                              data_b64=b64(b"%2SRCH\r"))  # fmt: skip
+        self.assertEqual(sent["delivered"], 1)
+        self.assertEqual([self.text(e) for e in self.datagrams(lambda seen: bool(seen))], [b"%2ACKN=00:00:5E:00:53:01"])
+
+    def inject(self, **body):
+        return self.fake.post("/inject", **body)
+
+    def test_inject(self):
+        answer = self.inject(**{"from": self.SECOND, "data": "%2LKUP=00:00:5E:00:53:01\r"})
+        self.assertEqual(answer, {"ok": True, "delivered": 1})
+        got = self.datagrams(lambda seen: bool(seen))
+        self.assertEqual([(self.text(e), e["from_host"], e["from_port"], e["port"]) for e in got],
+                         [(b"%2LKUP=00:00:5E:00:53:01\r", self.SECOND, 4352, 4352)])  # fmt: skip
+        # PU8: one `control` entry, the Lua twin's; a `datagram_out` is what the projector sent
+        [entry] = [e for e in self.pj.entries(kind="control") if e["note"].startswith("inject from ")]
+        self.assertTrue(entry["note"].startswith("inject from %s: %%2LKUP=" % self.SECOND), entry["note"])
+        self.assertEqual(entry["peer"], "%s:4352" % self.SECOND)
+        self.assertEqual(self.pj.count(kind="datagram_out"), 0)
+        self.assertEqual(self.pj.count(kind="exec", action="notify:%2LKUP=00:00:5E:00:53:01"), 0, "no part in it")
+        # data_b64 (bytes that are not text), other ports, and a session
+        answer = self.inject(**{"from": self.SECOND, "data_b64": b64(b"\x00\xff"), "from_port": 40000, "port": 4352,
+                                "session": self.session})  # fmt: skip
+        self.assertEqual(answer["delivered"], 1)
+        got = self.datagrams(lambda seen: bool(seen))
+        self.assertEqual([(self.text(e), e["from_port"]) for e in got], [(b"\x00\xff", 40000)])
+        self.assertEqual(self.inject(**{"from": self.SECOND, "data": "x", "port": 5000})["delivered"], 0)
+
+    def test_there_is_one_name_for_it(self):
+        # The names are the contract between the twins: POST /inject and `from`; the first draft's other names
+        # (/inject_datagram, from_host) were in no contract and are gone.
+        self.assertIn("no such control request", self.refuse("/inject_datagram", {"from": self.SECOND, "data": "x"}))
+        self.assertIn("IPv4", self.refuse("/inject", {"from_host": self.SECOND, "data": "x"}))
+        self.assertEqual(self.datagrams(lambda seen: bool(seen), timeout=0.3), [])
+
+    def test_inject_refusals(self):
+        for body, word in (
+            ({"from": self.SECOND}, "data"),
+            ({"from": self.SECOND, "data": "x", "data_b64": "eA=="}, "not both"),
+            ({"from": self.SECOND, "data": "\u20ac"}, "one byte"),
+            ({"from": self.SECOND, "data": 5}, "text"),
+            ({"from": self.SECOND, "data_b64": "!!"}, "base64"),
+            ({"data": "x"}, "IPv4"),
+            ({"from": "a name", "data": "x"}, "IPv4"),
+            ({"from": 5, "data": "x"}, "IPv4"),
+            ({"from": True, "data": "x"}, "IPv4"),
+            ({"from": 2130706433, "data": "x"}, "IPv4"),
+            ({"from": "127.0.0.1", "data": "x"}, "loopback"),
+            ({"from": "10.0.2.255", "data": "x"}, "broadcast"),
+            ({"from": self.SECOND, "data": "x", "port": 0}, "port"),
+            ({"from": self.SECOND, "data": "x", "session": "s99"}, "no such bridge session"),
+        ):
+            with self.subTest(body=body):
+                self.assertIn(word, self.refuse("/inject", body))
+
+    def test_a_second_projector_in_one_session_moves_by_itself(self):
+        fleet = fake_server.Fleet(
+            [{"pj_id": "pj1", "time_scale": SCALE}, {"pj_id": "pj2", "time_scale": SCALE, "mac": "00:00:5e:00:53:02"}]
+        ).start()
+        self.addCleanup(fleet.stop)
+        ctl = fleet.control()
+        self.addCleanup(ctl.stop)
+        d = tempfile.mkdtemp(prefix="fakepj-control-")
+        self.addCleanup(lambda: (os.unlink(os.path.join(d, "server.json")), os.rmdir(d)))
+        control.write_state(d, {"pid": os.getpid(), "control_url": ctl.url, "token": ctl.token})
+        client = control.Client(d)
+        s = client.call("POST", "/bridge/open")["session"]
+        client.call("POST", "/bridge/route", {"session": s, "host": self.OLD, "pj": "pj1"})
+        client.call("POST", "/bridge/route", {"session": s, "host": self.SECOND, "pj": "pj2"})
+        client.call("POST", "/bridge/udp_listen", {"session": s, "port": 4352})
+        client.call("POST", "/event", {"pj": "pj2", "name": "address", "args": {"host": self.NEW, "down_s": 1}})
+        seen, end = [], time.monotonic() + 3
+        while not seen and time.monotonic() < end:
+            seen += [e for e in client.call("POST", "/bridge/poll", {"session": s, "wait_ms": 100})["events"]
+                     if e["kind"] == "datagram"]  # fmt: skip
+        self.assertEqual([(base64.b64decode(e["data_b64"]), e["from_host"]) for e in seen],
+                         [(b"%2LKUP=00:00:5E:00:53:02\r", self.NEW)])  # fmt: skip
+        sent = client.call("POST", "/bridge/udp_send", {"session": s, "host": "255.255.255.255", "port": 4352,
+                           "data_b64": b64(b"%2SRCH\r"), "broadcast": True})  # fmt: skip
+        self.assertEqual(sent["delivered"], 2, "pj1 at its address, pj2 at its new one; nothing at the old")
+        seen, end = [], time.monotonic() + 3
+        while len(seen) < 2 and time.monotonic() < end:
+            seen += [e for e in client.call("POST", "/bridge/poll", {"session": s, "wait_ms": 100})["events"]
+                     if e["kind"] == "datagram"]  # fmt: skip
+        answers = sorted((e["from_host"], base64.b64decode(e["data_b64"])) for e in seen)
+        self.assertEqual(answers, [(self.OLD, b"%2ACKN=00:00:5E:00:53:01"), (self.NEW, b"%2ACKN=00:00:5E:00:53:02")])
 
 
 class FleetTest(unittest.TestCase):

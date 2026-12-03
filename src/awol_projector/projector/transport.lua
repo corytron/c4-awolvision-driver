@@ -4,15 +4,21 @@
 --
 --   local tr = transport.new(ctx)
 --   -- ctx: now, timer, log, config, tx (a common.tcp_tx), address = fn() -> host | nil,
---   --      password = fn() -> text, md5 = fn(text) -> hex, on_health = fn(server, health, why)
+--   --      password = fn() -> text, md5 = fn(text) -> hex, on_health = fn(server, health, why),
+--   --      verified = fn() -> bool (the bound address is a confirmed projector; absent: true)
 --   tr:pjlink(line, opts, done)   opts = { reply_ms, op }; done(result) once
+--   tr:pjlink_at(host, line, opts, done)   one read at a host that is not the bound address
 --   tr:k01(id, opts, done)        opts = { reply_ms, op }; opens the link if needed, sends one frame
 --   tr:probe(done)                opens the 4660 link if it is not open: "connected" or a failure
 --   tr:k01_close(why)             the projector went off, the address changed, or stop
---   tr:health(server) -> { state, since, rest_until, detail, reason, last }
+--   tr:health(server) -> { state, since, rest_until, detail, reason, last, audio_noreply }
+--   tr:host_health(host) -> { state = "busy" | "resting", busy, rest_until } | nil   -- one host's busy rest
 --   tr:usable(server, op) -> true | false, why, reason
 --   tr:password_changed()  tr:stop()
 --   transport.evidence(result) -> "answer" | "up" | "refused" | "silent" | "none"
+--   result = { server, op, outcome, written, reply, at, t, code, msg, kept, reason, host }
+--     host: the address the call went to (the bound one for pjlink, k01 and probe), so a consumer
+--     can drop a result that arrives after the address moved (address-follow §12.3)
 --
 -- What holds whatever the callers do:
 --  * TCP 4352 is opened only with a line in hand, and carries that one line:
@@ -34,6 +40,26 @@
 --  * The password and the digest are never logged: lines are logged without
 --    the authentication prefix.
 --
+-- Amended 2026-12-03 (V46, V49, V52, V53; address-follow AF21, §12.3; av-compliance §5.5):
+--  * tr:pjlink_at asks a host that is not the bound address: it never answers a seed (a
+--    "PJLINK 1" greeting ends "auth_required", nothing written), sends one of the three standard reads
+--    (CLSS ?, SVER ?, INF2 ?, AF21) and nothing else, never touches health, never uses the bound address's
+--    one slot, and runs at most one exchange per host, across both calls: a bound tr:pjlink to a host that
+--    a pjlink_at read is still asking (the follow wrote that candidate as the binding), or a pjlink_at to
+--    the host an old bound exchange still waits on, ends "unusable" ("in_flight"), so the driver never has
+--    two connections to one projector's one PJLink thread (§4.6). A host that holds the thread rests by
+--    §6.2's rules (health.lua keeps that small table). Same deadlines and evidence as tr:pjlink.
+--  * ctx.verified gates the digest at the bound address: a "PJLINK 1" greeting is answered only
+--    while it returns true (from the write of a followed address until its ARP confirmation it does
+--    not); otherwise the exchange ends "unverified", nothing written, no health note.
+--  * Nothing goes out of an exchange whose address was left: when its greeting arrives (the line, and with
+--    it a digest, are written in that callback) the live address() is read, and a bound exchange that was
+--    started at another host ends "cancelled", nothing written, no health note (AF8, AF21: a dealer edit,
+--    a click or an undo can move the binding while a call waits, with verified() already true). The
+--    exchange itself is not torn down when the binding moves; it ends at that greeting or at its deadlines.
+--  * Every result carries host. The no_reply of a volume step or the mute key is counted apart in
+--    health.lua and never feeds K01_MUTE_LIMIT while K01_AUDIO_COUNTS_TOWARD_MUTE is false (ARA4).
+--
 -- Beside every human text (a result's msg, usable's why, health.detail) goes a
 -- stable key from a closed list: result.reason on every result that is not
 -- "replied" or "connected", usable's third value, health.reason. M.REASONS is
@@ -41,16 +67,13 @@
 
 local pjlink = require("projector.pjlink")
 local k01 = require("projector.k01")
+local health = require("projector.health")
 
 local M = {}
 
 local PJLINK_PORT, K01_PORT = 4352, 4660
 local GREETING_MAX, REPLY_MAX, K01_MAX = 64, 256, 128
 local WATCH_MARGIN_MS = 2000
--- Fallbacks for config.lua's K01_MUTE_SPAN_MS and K01_MUTE_RETRY_MS: "K01_MUTE_LIMIT
--- no_reply ... a minute apart" (§6.2), and how often a mute 4660 port gets one
--- more frame, without which mute could never end.
-local MUTE_SPAN_MS, MUTE_RETRY_MS = 60000, 60000
 local GREETING_SLOW_MS = 500   -- fallback for config.lua's
 
 -- §4.1: what each outcome says about the projector.
@@ -73,45 +96,25 @@ end
 
 local NAMES = { pjlink = "PJLink", k01 = "4660" }
 
--- The reason key of each health state, and of each outcome that is not a
--- success (an explicit key given with a refusal wins).
-local STATE_REASON = {
-	unknown = "not_contacted", ok = "answered", busy = "pjlink_held", resting = "pjlink_held", off = "pjlink_off",
-	auth_required = "pjlink_password_required", auth_rejected = "pjlink_password_rejected", not_pjlink = "not_pjlink",
-	refused = "refused", silent = "unreachable", mute = "k01_mute",
-}
+-- The reason key of each outcome that is not a success (an explicit key given
+-- with a refusal wins); the keys of the health states are health.lua's.
 local OUTCOME_REASON = {
 	busy = "pjlink_held", resting = "pjlink_held", auth_required = "pjlink_password_required",
 	auth_rejected = "pjlink_password_rejected", not_pjlink = "not_pjlink", refused = "refused",
 	connect_timeout = "unreachable", unreachable = "unreachable", no_reply = "no_reply", reply_timeout = "no_reply",
 	reply_closed = "no_reply", greeting_closed = "closed", overflow = "bad_reply", cancelled = "cancelled",
-	error = "error", unusable = "error",
+	error = "error", unusable = "error", unverified = "unverified",
 }
 M.REASONS = { address_unset = true, in_flight = true, never_send = true, no_result = true, stopped = true,
 	pjlink_slow = true }
-for _, map in ipairs({ STATE_REASON, OUTCOME_REASON }) do
-	for _, key in pairs(map) do M.REASONS[key] = true end
-end
-local STATE_WHY = {
-	auth_required = "the projector asks for a PJLink password and none is set",
-	auth_rejected = "the projector rejected the PJLink password",
-	not_pjlink = "the address answers port 4352, but not as PJLink",
-}
+for key in pairs(health.REASONS) do M.REASONS[key] = true end
+for _, key in pairs(OUTCOME_REASON) do M.REASONS[key] = true end
 
 local T = {}
 T.__index = T
 
-local function fresh(now)
-	return { state = "unknown", since = now, text = "not contacted yet", key = STATE_REASON.unknown, busy = 0,
-		noreply = 0 }
-end
-
 local function show(line)
 	return (tostring(line):gsub("[\r\n]", ""))
-end
-
-local function detail_of(r)
-	return r.msg and (tostring(r.outcome) .. ": " .. tostring(r.msg)) or tostring(r.outcome)
 end
 
 -- One PJLink line the codec builds, alone: "%1NAME ?" + CR, nothing after it,
@@ -121,17 +124,27 @@ local function valid_line(line)
 		and line:sub(1, -2):find("[\r\n]") == nil
 end
 
+-- The lines pjlink_at may send, by codec name: the three standard reads (AF21), because nothing but those goes
+-- to an address the driver has not confirmed. The list is this module's, not a property of the codec.
+local AT_READS = { CLSS_Q = true, SVER_Q = true, INF2_Q = true }
+
+local function valid_query(line)
+	if not valid_line(line) then return false end
+	return AT_READS[pjlink.allowed(line)] == true
+end
+
 function M.new(ctx)
 	assert(type(ctx) == "table" and type(ctx.now) == "function" and type(ctx.timer) == "function" and ctx.tx,
 		"transport.new: ctx needs now, timer and tx")
 	local self = setmetatable({
 		ctx = ctx, cfg = ctx.config or require("projector.config"), log = ctx.log or require("common.log"),
-		tx = ctx.tx, timers = {}, stopped = false, seen = false,
+		tx = ctx.tx, timers = {}, stopped = false, seen = false, at = {},
 	}, T)
-	self.mute_span = self.cfg.K01_MUTE_SPAN_MS or MUTE_SPAN_MS
-	self.mute_retry = self.cfg.K01_MUTE_RETRY_MS or MUTE_RETRY_MS
 	self.slow_ms = self.cfg.GREETING_SLOW_MS or GREETING_SLOW_MS
-	self.hs = { pjlink = fresh(ctx.now()), k01 = fresh(ctx.now()) }
+	self.hl = health.new({
+		now = ctx.now, timer = ctx.timer, log = self.log, config = self.cfg, on_health = ctx.on_health,
+		link_open = function() return self.lk ~= nil and self.lk.open == true end,
+	})
 	return self
 end
 
@@ -154,133 +167,15 @@ function T:_cancel(entry)
 	if entry.h and entry.h.cancel then pcall(entry.h.cancel, entry.h) end
 end
 
--- Health -------------------------------------------------------------------
-
-function T:_copy(server)
-	local h = self.hs[server]
-	return { state = h.state, since = h.since, rest_until = h.rest_until, detail = h.text, reason = h.key,
-		last = h.last }
-end
+-- Health (health.lua holds the table and its rules) -----------------------------
 
 function T:health(server)
-	if not self.hs[server] then return nil end
+	if not self.hl:has(server) then return nil end
 	if not self.stopped then
 		self:_check_address()
-		self:_lazy()
+		self.hl:lazy()
 	end
-	return self:_copy(server)
-end
-
-function T:_set(server, state, why)
-	local h = self.hs[server]
-	if h.state == state then
-		if why then h.text = why end
-		return
-	end
-	h.state, h.since, h.text, h.key = state, self:_now(), why or state, STATE_REASON[state] or "error"
-	if state ~= "resting" then h.rest_until = nil end
-	self.log.info("transport: %s %s (%s)", NAMES[server], state, tostring(why))
-	local cb = self.ctx.on_health
-	if type(cb) == "function" then
-		local ok, err = pcall(cb, server, self:_copy(server), why)
-		if not ok then self.log.error("transport: on_health failed: %s", tostring(err)) end
-	end
-end
-
--- The rest's end, when its timer has not run yet (same millisecond).
-function T:_lazy()
-	local h = self.hs.pjlink
-	if h.state == "resting" and h.rest_until and self:_now() >= h.rest_until then self:_rest_over() end
-end
-
-function T:_rest()
-	local h, cfg = self.hs.pjlink, self.cfg
-	local ms = h.rest_ms or cfg.PJLINK_REST_MS
-	h.rest_ms = math.min(ms * 2, cfg.PJLINK_REST_MAX_MS)
-	h.busy = 0
-	h.rest_until = self:_now() + ms
-	self:_cancel(self.rest_timer)
-	self.rest_timer = self:_after(ms, function()
-		self.rest_timer = nil
-		self:_rest_over()
-	end)
-	self:_set("pjlink", "resting",
-		string.format("another system holds PJLink (no greeting); resting %d s", math.floor(ms / 1000)))
-end
-
-function T:_rest_over()
-	local h = self.hs.pjlink
-	if h.state ~= "resting" then return end
-	self:_cancel(self.rest_timer)
-	self.rest_timer = nil
-	-- one try: one more busy starts the next, longer rest (§6.2)
-	h.busy = self.cfg.PJLINK_BUSY_LIMIT - 1
-	self:_set("pjlink", "busy", "rest over: one try")
-end
-
-function T:_k01_answering(since)
-	return (self.k01_up_at ~= nil and self.k01_up_at >= since) or (self.lk ~= nil and self.lk.open == true)
-end
-
-function T:_note_pjlink(r)
-	local h, cfg, now, o = self.hs.pjlink, self.cfg, self:_now(), r.outcome
-	h.last = detail_of(r)
-	if o ~= "refused" then h.refused_since = nil end
-	if o == "replied" then
-		h.busy, h.rest_ms = 0, nil
-		self:_set("pjlink", "ok", "answered")
-	elseif o == "busy" then
-		h.busy = (h.state == "busy") and (h.busy + 1) or 1
-		if h.busy >= cfg.PJLINK_BUSY_LIMIT then return self:_rest() end
-		self:_set("pjlink", "busy", "no greeting: another system holds PJLink")
-	elseif o == "refused" then
-		h.refused_since = h.refused_since or now
-		if h.state == "off" then return end
-		if now - h.refused_since >= cfg.BOOT_WINDOW_MS and self:_k01_answering(h.refused_since) then
-			h.retry_at = now + cfg.PJLINK_OFF_RETRY_MS
-			return self:_set("pjlink", "off", "PJLink refuses while the 4660 port answers (switched off in the menu?)")
-		end
-		self:_set("pjlink", "refused", "connection refused")
-	elseif o == "connect_timeout" or o == "unreachable" then
-		if h.state ~= "off" then self:_set("pjlink", "silent", "no answer to a connect") end
-	elseif STATE_WHY[o] then
-		self:_set("pjlink", o, STATE_WHY[o])
-	end
-	if h.state ~= "busy" then h.busy = 0 end
-end
-
-function T:_note_k01(r)
-	local h, cfg, now, o = self.hs.k01, self.cfg, self:_now(), r.outcome
-	h.last = detail_of(r)
-	if o == "replied" then
-		h.noreply, h.first = 0, nil
-		self.k01_up_at = now
-		self:_set("k01", "ok", "answered")
-	elseif o == "connected" then
-		self.k01_up_at = now
-	elseif o == "no_reply" then
-		h.noreply = h.noreply + 1
-		h.first = h.first or now
-		if h.noreply >= cfg.K01_MUTE_LIMIT and now - h.first >= self.mute_span then
-			h.retry_at = now + self.mute_retry
-			self:_set("k01", "mute", string.format("no reply to %d frames in a row", h.noreply))
-		end
-	elseif o == "refused" or o == "connect_timeout" or o == "unreachable" then
-		h.noreply, h.first = 0, nil
-		self:_set("k01", o == "refused" and "refused" or "silent",
-			o == "refused" and "connection refused" or "no answer to a connect")
-	end
-end
-
-function T:_reset_health(why)
-	self:_cancel(self.rest_timer)
-	self.rest_timer = nil
-	self.k01_up_at = nil
-	for _, server in ipairs({ "pjlink", "k01" }) do
-		local h = self.hs[server]
-		h.busy, h.noreply, h.first, h.rest_ms, h.refused_since, h.retry_at, h.last = 0, 0, nil, nil, nil, nil, nil
-		self:_set(server, "unknown", why)
-	end
+	return self.hl:copy(server)
 end
 
 -- The address: a change resets both servers and closes the link ("unknown:
@@ -294,7 +189,7 @@ function T:_check_address()
 	if not first then
 		self.log.info("transport: address %s -> %s", tostring(old), tostring(host))
 		self:k01_close("address changed")
-		self:_reset_health("address changed")
+		self.hl:reset("address changed")
 	end
 	return host
 end
@@ -302,28 +197,22 @@ end
 function T:usable(server, op)
 	if self.stopped then return false, "stopped", "stopped" end
 	if not self:_check_address() then return false, "no address", "address_unset" end
-	local h, now = self.hs[server], self:_now()
-	if not h then return false, "no such server: " .. tostring(server), "error" end
+	local ok, why, reason = self.hl:gate(server, op)
+	if not ok then return false, why, reason end
 	if server == "pjlink" then
-		self:_lazy()
-		local s = h.state
-		if s == "resting" or STATE_WHY[s] or (s == "off" and now < (h.retry_at or 0)) then return false, h.text, h.key end
 		-- our own exchange still waits for its greeting: another client holds the thread
-		local pj = self.pj
+		local pj, now = self.pj, self:_now()
 		if pj and pj.started and not pj.greeted and now - pj.started > self.slow_ms then
 			return false, string.format("another system holds PJLink: no greeting in %d ms", now - pj.started),
 				"pjlink_slow"
 		end
-	elseif h.state == "mute" and op ~= "probe" and now < (h.retry_at or 0) then
-		return false, h.text, h.key
 	end
 	return true
 end
 
 function T:password_changed()
 	if self.stopped then return end
-	local s = self.hs.pjlink.state
-	if s == "auth_required" or s == "auth_rejected" then self:_set("pjlink", "unknown", "the PJLink password changed") end
+	self.hl:password_changed()
 end
 
 -- Requests -----------------------------------------------------------------
@@ -339,14 +228,21 @@ function T:_deliver(req, f, note)
 	local r = {
 		server = req.server, op = req.op, outcome = f.outcome or "error", written = f.written == true,
 		reply = f.reply, at = f.at or self:_now(), t = f.t or {}, code = f.code, msg = f.msg, kept = f.kept,
+		host = req.host,
 	}
 	if r.outcome ~= "replied" and r.outcome ~= "connected" then
 		r.reason = f.reason or OUTCOME_REASON[r.outcome] or "error"
 	end
-	if note and req.host == self.host then
-		if req.server == "pjlink" then self:_note_pjlink(r) else self:_note_k01(r) end
+	-- no note for a host that is not the bound address (the transport notices a move first, so a result that
+	-- comes after it never lands in the new address's table), nor for a gate's "unverified" (AF21)
+	if note and not req.at and r.outcome ~= "unverified" then
+		self:_check_address()
+		if req.host == self.host then self.hl:note(req.server, r, { audio = req.audio }) end
+	elseif req.at then
+		self.hl:host_note(req.host, r)
 	end
-	self.log.debug("transport: %s %s -> %s%s%s", NAMES[req.server], req.what or tostring(req.op), r.outcome,
+	local who = req.at and (NAMES[req.server] .. " at " .. tostring(req.host)) or NAMES[req.server]
+	self.log.debug("transport: %s %s -> %s%s%s", who, req.what or tostring(req.op), r.outcome,
 		r.written and " (written)" or "", r.msg and (": " .. tostring(r.msg)) or "")
 	if type(req.done) == "function" then
 		local ok, err = pcall(req.done, r)
@@ -372,7 +268,7 @@ function T:_watch(req, ms)
 		self:_deliver(req, { outcome = "error", msg = "no result from the TCP layer", written = req.handed == true,
 			reason = "no_result" })
 		if req.server == "pjlink" then
-			if self.pj == req then self.pj = nil end
+			self:_pj_free(req)
 			if req.run and req.run.cancel then pcall(req.run.cancel, req.run, "no result") end
 		else
 			if self.k == req then self.k = nil end
@@ -392,12 +288,55 @@ function T:pjlink(line, opts, done)
 	if not host then return self:_refuse(req, "unusable", "no address", "address_unset") end
 	if not valid_line(line) then return self:_refuse(req, "error", "not a single PJLink line", "never_send") end
 	if self.pj then return self:_refuse(req, "unusable", "a PJLink exchange is in flight", "in_flight") end
+	-- one connection per host: a pjlink_at read still asking this host (it became the binding meanwhile)
+	if self.at[host] then
+		return self:_refuse(req, "unusable", "a PJLink read of " .. host .. " is in flight", "in_flight")
+	end
 	local ok, why, reason = self:usable("pjlink", opts.op)
 	if not ok then
-		return self:_refuse(req, self.hs.pjlink.state == "resting" and "resting" or "unusable", why, reason)
+		return self:_refuse(req, self.hl:state("pjlink") == "resting" and "resting" or "unusable", why, reason)
 	end
-	local cfg, h = self.cfg, self.hs.pjlink
-	if h.state == "off" then h.retry_at = self:_now() + cfg.PJLINK_OFF_RETRY_MS end
+	self.hl:before_send("pjlink")
+	self.pj = req
+	self:_pj_start(req, host, line, opts)
+end
+
+-- One read at a host that is not the bound address (a candidate being verified, address-follow §6.2). It
+-- never authenticates, never touches health and never uses the bound address's slot (self.pj); one
+-- exchange per host at a time (across both slots), and a host that holds the thread rests by health.lua's
+-- per-host rules.
+function T:pjlink_at(host, line, opts, done)
+	if self.stopped then return end
+	opts = type(opts) == "table" and opts or {}
+	local req = self:_request("pjlink", opts.op, done)
+	req.what, req.at, req.host = show(line), true, host
+	if type(host) ~= "string" or host == "" then
+		req.host = nil
+		return self:_refuse(req, "unusable", "no address", "address_unset")
+	end
+	local bound = self.ctx.address and self.ctx.address() or nil
+	if host == bound then
+		return self:_refuse(req, "error", "pjlink_at is for hosts other than the bound address", "error")
+	end
+	if not valid_query(line) then return self:_refuse(req, "error", "not a single PJLink query line", "never_send") end
+	if self.at[host] or (self.pj and not self.pj.ended and self.pj.host == host) then
+		return self:_refuse(req, "unusable", "an exchange to " .. host .. " is in flight", "in_flight")
+	end
+	local ok, why, reason = self.hl:host_gate(host)
+	if not ok then return self:_refuse(req, "resting", why, reason) end
+	self.at[host] = req
+	self:_pj_start(req, host, line, opts)
+end
+
+function T:host_health(host)
+	if type(host) ~= "string" then return nil end
+	return self.hl:host_info(host)
+end
+
+-- The one exchange of a PJLink request: connect, the greeting, the line, the reply. The caller has taken
+-- the request's slot (self.pj, or self.at[host]).
+function T:_pj_start(req, host, line, opts)
+	local cfg = self.cfg
 	req.line, req.cmd = line, pjlink.command(line)
 	local reply_ms = tonumber(opts.reply_ms) or (req.cmd == "RCNC" and cfg.KEY_REPLY_MS or cfg.REPLY_MS)
 	local spec = {
@@ -405,14 +344,31 @@ function T:pjlink(line, opts, done)
 		greeting = { ms = cfg.GREETING_MS, max = GREETING_MAX, on_line = function(raw) return self:_greeted(req, raw) end },
 		reply = { ms = reply_ms, max = REPLY_MAX },
 	}
-	self.pj, req.started = req, self:_now()
+	req.started = self:_now()
 	self:_watch(req, cfg.CONNECT_MS + cfg.GREETING_MS + reply_ms)
 	local okx, run = pcall(self.tx.exchange, self.tx, spec, function(r) self:_pj_done(req, r) end)
 	if not okx then
-		if self.pj == req then self.pj = nil end
+		self:_pj_free(req)
 		return self:_refuse(req, "error", "tcp_tx: " .. tostring(run))
 	end
 	req.run = run
+end
+
+function T:_pj_free(req)
+	if self.pj == req then self.pj = nil end
+	if req.at and self.at[req.host] == req then self.at[req.host] = nil end
+end
+
+-- ctx.verified: the bound address is a confirmed projector (absent: yes). An error counts as no.
+function T:_verified()
+	local fn = self.ctx.verified
+	if type(fn) ~= "function" then return true end
+	local ok, v = pcall(fn)
+	if not ok then
+		self.log.error("transport: verified failed: %s", tostring(v))
+		return false
+	end
+	return v == true
 end
 
 -- Inside OnRead: the greeting decides, and the line goes out in this callback.
@@ -420,6 +376,16 @@ function T:_greeted(req, raw)
 	if self.stopped or req.ended then return nil, "cancelled" end
 	if req.greeted then return nil, "a second greeting" end
 	req.greeted = true
+	-- the binding moved while this exchange waited for its greeting: nothing is written to an address the
+	-- driver has left (it may be another device now), whatever the greeting says (AF8, AF21)
+	if not req.at then
+		local live = self.ctx.address and self.ctx.address() or nil
+		if live == "" then live = nil end
+		if live ~= req.host then
+			req.decided, req.decided_msg = "cancelled", "the address moved while the exchange waited"
+			return nil, "cancelled"
+		end
+	end
 	local ok, g = pcall(pjlink.greeting, raw)
 	if not ok or type(g) ~= "table" then
 		req.decided = "not_pjlink"
@@ -431,6 +397,16 @@ function T:_greeted(req, raw)
 	end
 	local bytes = req.line
 	if g.auth then
+		-- a host that is not the bound address is never answered (AF21); the bound address only while
+		-- it is verified: no digest of the stored password goes to a host that may be a forgery
+		if req.at then
+			req.decided = "auth_required"
+			return nil, "auth_required"
+		end
+		if not self:_verified() then
+			req.decided = "unverified"
+			return nil, "unverified"
+		end
 		local pw = self.ctx.password and self.ctx.password() or nil
 		if type(pw) ~= "string" or pw == "" then
 			req.decided = "auth_required"
@@ -455,12 +431,13 @@ end
 
 function T:_pj_done(req, r)
 	if self.stopped or req.ended then return end
-	if self.pj == req then self.pj = nil end
+	self:_pj_free(req)
 	r = type(r) == "table" and r or {}
 	local f = { written = r.written == true or req.handed == true, at = r.at, t = r.t, code = r.code, msg = r.msg }
 	local o = r.outcome
 	if req.decided and not req.handed then
 		o = req.decided
+		f.msg = f.msg or req.decided_msg
 	elseif o == "greeting_timeout" then
 		o = "busy"
 	end
@@ -538,7 +515,7 @@ function T:_opened(lk, req, r, go)
 	end
 	if r.outcome == "connected" then
 		lk.open, lk.t = true, r.t
-		self.k01_up_at = self:_now()
+		self.hl:k01_up()
 		return go(lk, r)
 	end
 	self.lk = nil
@@ -558,7 +535,7 @@ function T:k01(id, opts, done)
 	opts = type(opts) == "table" and opts or {}
 	local host = self:_check_address()
 	local req = self:_request("k01", opts.op, done)
-	req.what = tostring(id)
+	req.what, req.audio = tostring(id), health.is_audio(id)
 	if not host then return self:_refuse(req, "unusable", "no address", "address_unset") end
 	if self.k then return self:_refuse(req, "unusable", "a 4660 exchange is in flight", "in_flight") end
 	local ok, why, reason = self:usable("k01", opts.op)
@@ -568,11 +545,11 @@ function T:k01(id, opts, done)
 		return self:_refuse(req, "error", "no 4660 frame " .. tostring(id) .. ": " .. tostring(okf and fwhy or frame),
 			"never_send")
 	end
-	local cfg, h = self.cfg, self.hs.k01
+	local cfg = self.cfg
 	local row = type(k01.ROWS) == "table" and k01.ROWS[id] or nil
 	local reply_ms = tonumber(opts.reply_ms)
 		or ((type(row) == "table" and row.kind == "key") and cfg.KEY_REPLY_MS or cfg.K01_REPLY_MS)
-	if h.state == "mute" then h.retry_at = self:_now() + self.mute_retry end
+	self.hl:before_send("k01")
 	self.k = req
 	self:_watch(req, ((self.lk and self.lk.open) and 0 or cfg.CONNECT_MS) + reply_ms)
 	self:_link_up(req, cfg.CONNECT_MS, function(lk) self:_send(req, lk, frame, reply_ms) end)
@@ -655,9 +632,13 @@ function T:stop()
 		if entry.h and entry.h.cancel then pcall(entry.h.cancel, entry.h) end
 	end
 	self.timers = {}
-	local pj, lk = self.pj, self.lk
-	self.pj, self.k, self.lk = nil, nil, nil
+	self.hl:stop()
+	local pj, lk, at = self.pj, self.lk, self.at
+	self.pj, self.k, self.lk, self.at = nil, nil, nil, {}
 	if pj and pj.run and pj.run.cancel then pcall(pj.run.cancel, pj.run, "stopped") end
+	for _, req in pairs(at) do
+		if req.run and req.run.cancel then pcall(req.run.cancel, req.run, "stopped") end
+	end
 	if lk and lk.link and lk.link.close then pcall(lk.link.close, lk.link, "stopped") end
 end
 

@@ -7,9 +7,11 @@ and keep the faults of §5 except the three it takes (boot_hang, slow_boot, ui_b
 (PW3, AV4, PJ16, K4, WL3, ...) and 08's sections (R1.2, R2.2, ...). Placeholders only.
 
 API (§9.1)
-  Projector(profile, clock, *, pj_id="pj1", start=None, overrides=None)
+  Projector(profile, clock, *, pj_id="pj1", start=None, overrides=None, host="10.0.2.160", also_at=())
       profile: a resolved dict (profiles.resolve) or a profile's name; overrides: a run's dotted `set`;
-      start: "on", "standby" or "off" (PW1; None takes the profile's start.power, "on" in every profile)
+      start: "on", "standby" or "off" (PW1; None takes the profile's start.power, "on" in every profile);
+      host: the address the projector answers at, and also_at the others of a dual-homed one (ID4): labels,
+      reported in state() as `host` and `hosts`
   p.sync()                                  apply every timeline step due by clock.now(), each at its own time
   p.next_due() -> float | None              fake time (s) of the next step or pending notification
   p.ports() -> {"pjlink": mode, "k01": mode, "udp": mode}     serve, backlog, refused, silent (§1.2)
@@ -69,6 +71,22 @@ when a dead server's service is re-created; a run that starts on or in standby i
 `AVMT ?`'s value across reboots (08 R2.3); a factory reset (and an update with reset, and another unit with
 factory settings) starts it again at pjlink.avmt_initial.
 
+Added 2026-12-03 (v1-design.md §11.1, address-follow §12.7, power-timing §10.8, av-compliance §5.5), each a
+switch with a default a hardware check sets, the same names and behaviour as the Lua fake (docs/fake-projector-
+design.md PW13, AV9, ID4, PU7, PU8, PJ18): input.boot_stale_source (INPT ? answers the stored source's code while
+the boot's foreground is still `boot`); udp.srch_filtered (a search to a broadcast address never arrives:
+udp_in(..., broadcast=True) is dropped, a unicast one is answered) and udp.srch_delay_ms as a number or a range
+[low, high], a seeded random delay inside it per search (an `other_brand` projector answers after 0 to 10 s);
+mute.shared (the key's mute, remote and 4660, and AVMT's are one state or two: `muted_key` and `muted_avmt`,
+`muted` true while either is), avmt10.unmutes (AVMT 10 clears the AVMT mute), volume.reachable_while_muted (a
+volume step does nothing while muted when false), k01.ack_volume (the two 4660 volume-step rows answer no k01y
+when false). The address event (PW13): with only a host the move is instant and silent (the projector's `host`
+changes, `hosts` follows); with down_s or notify it is a change of IP address: the link is down for down_s (default
+0, every port silent, PW11) and then a network-up runs from the new address (`%2POWR=1` only the first time of the
+process, `%2LKUP=<mac>`), unless notify is false (the outage happens, nothing is sent) or udp.lkup_on_address_change
+is off (no connectivity change at all: no network-up, no notification, no restart of the service). The address is a
+label (the socket bridge routes by it): the model starts at `host` (default 10.0.2.160) and answers at `hosts`.
+
 Clocks (§7.3): seconds. ManualClock moves only by advance() (the tests', the scenarios', the Lua fake's);
 ScaledClock is wall time times the scale plus whatever advance() added (the servers').
 """
@@ -109,6 +127,7 @@ BOOT_FAULTS = ("boot_hang", "slow_boot")  # count: boots (default the next one);
 FAULT_PASSTHROUGH = ("id", "server", "match")  # record fields a server may hand over with the parameters
 SETTING_KEYS = tuple(profiles.SETTINGS)
 REPLACE_UNIT_MAC = "00:00:5e:00:53:02"  # ID3, SC §2.2
+DEFAULT_HOST = "10.0.2.160"  # the placeholder projector address (SC §2.2)
 
 GREETING_OPEN = b"PJLINK 0 \r"  # PJ9, with the space before the CR (UNIT)
 ERRA = b"PJLINK ERRA\r"  # PJ10
@@ -128,6 +147,7 @@ QUERY_COMMANDS = ("INST", "NAME", "INF1", "INF2", "INFO", "CLSS", "SVER", "RRES"
 FIRMWARE_CLASS_1 = ("AVMT", "NAME", "INF1", "INF2", "INFO", "CLSS")  # 08 R2.2
 FIRMWARE_CLASS_2 = ("SVER", "IRES", "RRES", "RCNC", "SVOL")
 JAVA_INT_RE = re.compile(rb"[+-]?[0-9]+")
+VOLUME_STEP_ACTIONS = ("key:vol_up", "key:vol_down")  # the 4660 rows k01.ack_volume covers
 KEY_ROW_PREFIXES = ("key:", "source:", "foreground:")  # 08 R3.2: rows whose ACK precedes their effect
 
 
@@ -238,7 +258,7 @@ def _java_int(raw, fallback):
 class Projector:
     """One fake LTV-3500 Pro: the state of §1.1 and every rule of §1 to §4 (as 08 amends them)."""
 
-    def __init__(self, profile, clock, *, pj_id="pj1", start=None, overrides=None):
+    def __init__(self, profile, clock, *, pj_id="pj1", start=None, overrides=None, host=DEFAULT_HOST, also_at=()):
         if isinstance(profile, str):
             profile = profiles.resolve(profile)
         else:
@@ -253,6 +273,8 @@ class Projector:
         self.profile = profile
         self.clock = clock
         self.pj_id = pj_id
+        self.host = host  # PW13: the address this projector answers at (a label); also_at: ID4's second address
+        self._hosts = {host, *also_at}
         start = profile["start"]["power"] if start is None else start
         if start not in profiles.START_POWERS:
             raise ValueError("start: wanted on, standby or off, not %r" % (start,))
@@ -267,6 +289,8 @@ class Projector:
         self._model_faults = {}
         self._sessions = {}  # sessions of conn objects that take no attribute
         self._rng = random.Random("fakepj:" + str(pj_id))  # deterministic seeds (PJ10)
+        self._rng_search = random.Random("fakepj:search:" + str(pj_id))  # udp.srch_delay_ms's range
+        self._link_cause = None  # the address event behind the link drop in progress, if one is
         self._begin(start)
         self._record("start", "start %s, profile %s: a test shortcut (PW1)" % (start, profile["name"]))
 
@@ -278,7 +302,7 @@ class Projector:
         self.foreground = start["foreground"]
         self.laser = start["laser"]
         self.volume = start["volume"]
-        self.muted = start["muted"]
+        self.muted_key = self.muted_avmt = start["muted"]  # AV9: the key's mute and AVMT's, equal until they split
         self.picture_mode = start["picture_mode"]
         self.sdr_mode = start["sdr_mode"]
         self.hdr_mode = start["hdr_mode"]
@@ -309,6 +333,20 @@ class Projector:
     @property
     def switches(self):
         return self.profile["switches"]
+
+    @property
+    def muted(self):
+        """AV5, AV9: the sound is muted while the key's mute or AVMT's is."""
+        return self.muted_key or self.muted_avmt
+
+    @muted.setter
+    def muted(self, value):
+        self.muted_key = self.muted_avmt = bool(value)
+
+    @property
+    def hosts(self):
+        """ID4: every address the projector answers at, sorted."""
+        return sorted(self._hosts)
 
     @property
     def model_faults(self):
@@ -519,9 +557,10 @@ class Projector:
             self.power = "off"
             self._start_boot("cold", "model", sver=args["sver"], reset=args["reset"])
 
-    def _network_up(self, kind):
+    def _network_up(self, kind, address=None):
         """PW6, PW11, 08 R2.4 and R3.4: the 4660 app re-arms Wake-on-LAN (ST3); a dead PJLink service is
-        re-created; the PJLink server (while switched on) notifies (PU5)."""
+        re-created; the PJLink server (while switched on) notifies (PU5). `address` is the address event's record
+        when the link drop came from it: its notifications follow notify and udp.lkup_on_address_change."""
         if self._rearms() and not self.wol_armed:
             self.wol_armed = True
             self._record("step", "Wake-on-LAN re-armed (ST3)")
@@ -529,6 +568,9 @@ class Projector:
             self._new_process()
             self._record("step", "PJLink service re-created")
         if not self.settings["pjlink"] or (kind == "resume" and not self.switches["notify.at_resume"]):
+            return
+        if address is not None and not address["notify"]:
+            self._record("step", "new address: no notification (notify false)")
             return
         send_powr = not (self.switches["notify.powr_once_per_process"] and self._powr_sent)
         send_lkup = self.switches["notify.lkup_each_network_up"] or not self._lkup_sent
@@ -561,9 +603,12 @@ class Projector:
             or (self.power == "booting" and self._reached("network"))
             or (self.power == "shutting_down" and not self._reached("ports_close"))
         )
+        cause, self._link_cause = self._link_cause, None
         self._record("step", "link up")
-        if android:
-            self._network_up("link")
+        if android and cause is not None and not self.switches["udp.lkup_on_address_change"]:
+            self._record("step", "new address: no connectivity change (udp.lkup_on_address_change is off)")
+        elif android:
+            self._network_up("link", address=cause)
 
     # ----------------------------------------------------------------------------------------- ports
 
@@ -639,13 +684,24 @@ class Projector:
     # ----------------------------------------------------------------------------------------- shared rules
 
     def _step_volume(self, direction, channel):
-        """AV5: one step of volume.step, stopping at the ends."""
+        """AV5: one step of volume.step, stopping at the ends; none while the sound is muted when
+        volume.reachable_while_muted is false (H30)."""
+        if self.muted and not self.switches["volume.reachable_while_muted"]:
+            self._record("control", "volume step while muted (volume.reachable_while_muted)")  # AV9: a control entry
+            return []
         top, step = self.switches["volume.max"], self.switches["volume.step"]
         self.volume = max(0, min(top, self.volume + direction * step))
         return [self._act("volume:%d" % self.volume, channel)]
 
-    def _set_muted(self, muted, channel):
-        self.muted = muted
+    def _set_muted(self, muted, channel, avmt=False):
+        """AV5, AV9: the mute of a key (`muted_key`) or of AVMT (`avmt`, `muted_avmt`): one state while
+        mute.shared, else each its own."""
+        if self.switches["mute.shared"]:
+            self.muted = muted
+        elif avmt:
+            self.muted_avmt = muted
+        else:
+            self.muted_key = muted
         return [self._act("mute:on" if muted else "mute:off", channel)]
 
     def _set_foreground(self, value, channel):
@@ -710,8 +766,9 @@ class Projector:
                 actions += self._return_to_livetv(channel)
         elif key in ("home", "settings"):
             actions += self._set_foreground(key, channel)
-        elif key == "mute":
-            actions += self._set_muted(not self.muted, channel)
+        elif key == "mute":  # the key toggles its own state (the shared one with mute.shared)
+            shared = self.switches["mute.shared"]
+            actions += self._set_muted(not (self.muted if shared else self.muted_key), channel)
         elif key in ("vol_up", "vol_down"):
             actions += self._step_volume(1 if key == "vol_up" else -1, channel)
         return actions
@@ -871,6 +928,8 @@ class Projector:
     def _pj_INPT(self, text, param, cls, firmware):
         if text.endswith("?") if firmware else param == "?":
             if self.foreground != "livetv":
+                if self.foreground == "boot" and self.switches["input.boot_stale_source"]:
+                    return SOURCE_CODES.get(self.source, "0"), 0.0, "act_first"  # PTH2: the stored source, stale
                 return "ERR3", 0.0, "act_first"
             return SOURCE_CODES.get(self.source, "0"), 0.0, "act_first"
         if firmware:  # 08 R2.2: exactly 9 characters, a pattern check, any other passing pair is HDMI 1
@@ -899,7 +958,11 @@ class Projector:
             self.laser = code[1] == "0"  # AV3: 11 and 31 blank, 10 and 30 light
             self._act("laser:on" if self.laser else "laser:off", "pjlink")
         if code[0] in "23":
-            self._set_muted(code[1] == "1", "pjlink")
+            self._set_muted(code[1] == "1", "pjlink", avmt=True)
+        elif code == "10" and self.switches["avmt10.unmutes"]:  # H31: the stored value is one: 10 ends a mute
+            was = self.muted if self.switches["mute.shared"] else self.muted_avmt
+            if was:
+                self._set_muted(False, "pjlink", avmt=True)
         self.avmt_stored = code
         self._act("avmt_store:" + code, "pjlink")
         return "OK", 0.0, order
@@ -1018,6 +1081,8 @@ class Projector:
         )
         order = "reply_first" if early else "act_first"
         reply = {"after": ACK, "before": ACK, "nak": NAK, "none": None}[ack]
+        if action in VOLUME_STEP_ACTIONS and not self.switches["k01.ack_volume"]:
+            reply = None  # H30: whether every volume step is acknowledged (the step still happens)
         delay = base
         if action == "none":
             pass  # an empty stub or no handler (08 R1.2)
@@ -1048,15 +1113,23 @@ class Projector:
 
     # ----------------------------------------------------------------------------------------- UDP, WoL
 
-    def udp_in(self, data, src):
-        """PU1 to PU3, 08 R2.4: a datagram to UDP 4352 from `src` (host, port); the replies to send."""
+    def _search_delay_s(self):
+        """udp.srch_delay_ms in seconds: one number, or a seeded random point of its range [low, high]."""
+        low, high = profiles.srch_delay_range(self.switches["udp.srch_delay_ms"])
+        return (low if low == high else self._rng_search.uniform(low, high)) / 1000.0
+
+    def udp_in(self, data, src, broadcast=False):
+        """PU1 to PU3, 08 R2.4: a datagram to UDP 4352 from `src` (host, port); the replies to send. A search
+        sent to a broadcast address never arrives while udp.srch_filtered is on (address-follow FM1)."""
         self.sync()
         if self._ports()["udp"] != "serve" or SRCH not in bytes(data):
             return []
+        if broadcast and self.switches["udp.srch_filtered"]:
+            return []  # PU7: it never arrived, so nothing is recorded
         reply_to = self.switches["udp.srch_reply_to"]  # notify_port: 4352's stand-in on loopback (ST4)
         port = {"source": src[1], "notify_port": self.settings["notify_port"]}.get(reply_to, FIXED_SEARCH_PORT)
         reply = ("%2ACKN=" + self._mac_text() + self.switches["udp.ackn_terminator"]).encode("ascii")
-        return [((src[0], port), reply, self.switches["udp.srch_delay_ms"] / 1000.0)]
+        return [((src[0], port), reply, self._search_delay_s())]
 
     def wol_in(self, data):
         """WL2, WL3, WL5: one datagram to the Wake-on-LAN listener."""
@@ -1124,6 +1197,7 @@ class Projector:
         """PW8: every port silent at once, connections abandoned, packets ignored."""
         self._tr = None
         self._link_down_until = None
+        self._link_cause = None
         self._outbox = []
         self.power = "mains_off"
         self._record("transition", "mains off")
@@ -1170,9 +1244,12 @@ class Projector:
         self._start_shutdown("to_off", then=("cold", {}))
 
     def _event_connectivity_change(self, down_s=2):
-        """PW11: every port silent for down_s, then a network-up."""
+        """PW11: every port silent for down_s, then a network-up. It is a plain link bounce: it replaces a link drop
+        in progress, an address event's included, so the network-up that ends it is no address's (the Lua twin's
+        link_gen does the same): it notifies whatever that address event asked."""
         down_s = _number(down_s, "connectivity_change down_s")
         self._link_down_until = self._t + down_s
+        self._link_cause = None
         self._record("event", "link down for %s s" % down_s)
 
     def _event_signal(self, source, timing):
@@ -1203,9 +1280,35 @@ class Projector:
         self._process_as_booted()
         self._record("event", "another unit, %s" % mac)
 
-    def _event_address(self, **args):
-        """§6.2: the address and the listeners are the servers'; the model only records it."""
-        self._record("event", "address %s" % ", ".join("%s=%s" % item for item in sorted(args.items())))
+    def _event_address(self, host=None, down_s=None, notify=None, **args):
+        """PW13, §6.2: the projector answers at `host` from now on. Without a host (the listeners moved, the
+        servers' business) the model only records it. With only a host the move is instant and silent; with
+        down_s or notify it is a change of IP address: the link is down for down_s (default 0, PW11) and then a
+        network-up runs from the new address (`%2POWR=1` only the first time of the process, `%2LKUP=<mac>`),
+        unless notify is false (nothing is sent) or udp.lkup_on_address_change is off (no connectivity change)."""
+        shown = dict(args)
+        for key, value in (("host", host), ("down_s", down_s), ("notify", notify)):
+            if value is not None:
+                shown[key] = value
+        self._record("event", "address %s" % ", ".join("%s=%s" % item for item in sorted(shown.items())))
+        if host is None:
+            return
+        profiles.check_value(host, profiles.STR, "address host")
+        if notify is not None and not isinstance(notify, bool):
+            raise ValueError("address notify: wanted true or false, not %r" % (notify,))
+        if down_s is not None:
+            _number(down_s, "address down_s")
+        old = self.host
+        if host != old:
+            self._hosts.discard(old)
+            self.host = host
+        self._hosts.add(host)
+        self._record("step", "address %s -> %s" % (old, host))
+        if down_s is None and notify is None:
+            return
+        self._link_down_until = self._t + (0.0 if down_s is None else float(down_s))
+        self._link_cause = {"host": host, "notify": notify is not False}
+        self._record("event", "address %s: link down for %s s" % (host, 0 if down_s is None else down_s))
 
     # ----------------------------------------------------------------------------------------- faults
 
@@ -1259,6 +1362,10 @@ class Projector:
             "avmt_stored": self.avmt_stored,
             "volume": self.volume,
             "muted": self.muted,
+            "muted_key": self.muted_key,
+            "muted_avmt": self.muted_avmt,
+            "host": self.host,
+            "hosts": self.hosts,
             "picture_mode": self.picture_mode,
             "sdr_mode": self.sdr_mode,
             "hdr_mode": self.hdr_mode,
@@ -1331,6 +1438,7 @@ class Projector:
         self._tr = None
         if power == "mains_off":
             self._link_down_until = None
+            self._link_cause = None
             self._outbox = []
         self.power = power
         if self.foreground == "boot":
@@ -1360,6 +1468,8 @@ AV_FIELDS = {
     "avmt_stored": profiles.STR,
     "volume": None,  # 0 to volume.max (_av_spec)
     "muted": profiles.BOOL,
+    "muted_key": profiles.BOOL,
+    "muted_avmt": profiles.BOOL,
     "picture_mode": ("int", 0, 9),
     "sdr_mode": ("int", 0, 999),
     "hdr_mode": ("int", 0, 999),

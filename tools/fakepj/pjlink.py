@@ -393,7 +393,10 @@ class UdpServer:
     def _bind(host, port):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # An ephemeral port (0) is bound without SO_REUSEADDR (see WolListener._bind): the kernel then
+            # never hands the same port to another socket of the VM, REUSEADDR or not.
+            if port:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             sock.bind((host, port))
         except OSError:

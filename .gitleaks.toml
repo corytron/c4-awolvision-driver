@@ -87,6 +87,20 @@ regexes = [
     # Not an address: the version number of AWOL's ELAN driver for the
     # projector, which the research notes cite.
     '''^23\.05\.15\.00$''',
+    # 169.254.0.0/16 (RFC 3927 link-local) is never a routed LAN host; the
+    # address finder refuses it, and its specs feed such addresses.
+    '''^169\.254\.[0-9]{1,3}\.[0-9]{1,3}$''',
+]
+[[rules.allowlists]]
+description = "The specs' synthetic addresses, in tests only: more hosts of the placeholder networks 10.0.2.x to 10.0.9.x (never the house subnet 10.0.1.x, which its own rule refuses everywhere), the private-range boundaries the address finder is tested at, a public resolver as the off-subnet example, and controller version strings (3.4.3.1) that look like addresses"
+condition = "AND"
+paths = [
+    '''^tests/''',
+]
+regexes = [
+    '''^0{0,2}10\.0{1,3}\.0{0,2}[2-9]\.[0-9]{1,3}$''',
+    '''^(?:172\.(?:15|16|31|32)\.[0-9]{1,3}\.[0-9]{1,3}|192\.16[89]\.[0-9]{1,3}\.[0-9]{1,3}|8\.8\.8\.8)$''',
+    '''^[34]\.[0-9]\.[0-9]\.[0-9]{1,2}$''',
 ]
 
 # The house subnet, 10.0.1.x, in every spelling the Hue project's address
@@ -207,6 +221,9 @@ regexes = [
     '''^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$''',
     '''(?i)^(?:none|empty|null|nil|unset|redacted)$''',
     '''(?i)^(?:str|string|bytes|text)$''',
+    # The address finder's status and reason keys, written beside the key
+    # "password" (a projector that asks for one): busy, unresolved, offer_stale.
+    '''^(?:busy|unresolved|offer_stale|unreachable|capped|edited|not_pjlink|write_refused)$''',
 ]
 [[rules.allowlists]]
 description = "The fake projector's fault switch whose name ends in the word: its value names a behaviour (the server dies), not a password"

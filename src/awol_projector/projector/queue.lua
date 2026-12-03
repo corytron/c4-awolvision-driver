@@ -3,11 +3,12 @@
 -- the one retry of a query (docs/v1-design.md §4.7, §5.7, §6.3, AC3).
 --
 --   local q = queue.new(ctx)  -- ctx: now, timer, log, config, transport, identity,
---                             --      on_result = fn(job, result), on_unsupported = fn(op, server, map)
+--                             --      on_result = fn(job, result), on_unsupported = fn(op, server, map),
+--                             --      settling = fn() -> bool, proven = fn(job, result)
 --   local id = q:submit(job)  -- nil, why, reason when refused at once (done is then never called)
 --   job = { op, kind, prio = "user" | "seq" | "poll", key, pjlink = line, k01 = id, name,
 --           changes_state, reply_ms, deadline = ms (ctx.now's clock), done = fn(result, info) }
---   q:cancel(key_or_id, why) -> n   q:clear(why)   q:idle() -> bool   q:stop()
+--   q:cancel(key_or_id, why) -> n   q:clear(why)   q:idle() -> bool   q:quiet() -> bool   q:stop()
 --   q:unsupported() -> { ["op:server"] = true }   q:set_unsupported(map)   q:forget_unsupported(why)
 --
 -- What holds whatever the callers do:
@@ -31,6 +32,38 @@
 --    "refused" (identity held) or "unusable" (no route). A watchdog ends an
 --    attempt the transport never answers, as written (the safe assumption).
 --  * After stop() nothing is reported and nothing is sent.
+--
+-- Amended 2026-12-03 (V49, V52, V61; address-follow AF26, §12.3):
+--  * q:quiet(): none of the driver's own exchanges is in flight to the bound address (the address
+--    module waits for it before it writes a new address).
+--  * ctx.settling: while it returns true a followed address is being confirmed, and a state-changing
+--    job that is submitted, or reaches the front, is PARKED: it stays in its lane, in order, is never
+--    refused and never ends identity_held for the wait, and is released when settling turns false
+--    (looked at every SETTLE_POLL_MS, 250 ms when config.lua has no such row) or SETTLE_MAX_MS after it
+--    was first parked in that window of settling, whichever comes first; it then takes the normal path,
+--    where a held identity still refuses. The clock is per window: a pump pass that finds settling false
+--    ends the window and every parked job forgets its clock, so a second follow parks it again for its own
+--    SETTLE_MAX_MS (queue_route.lua). Its own deadline keeps running (a parked job can expire), and a
+--    later job of its key still supersedes it. Reads are not parked.
+--  * ctx.proven(job, result) is called when a state-changing exchange was written (address-follow AF4:
+--    the address has taken a command), not for a result the queue made from a guess (assumed = true: its
+--    own watchdog, or a transport call that raised: bytes may or may not have gone). The transport's own
+--    watchdog result says exactly what it handed to tcp_tx and counts. result.host says which address the
+--    exchange went to: a consumer that proves the BOUND address compares it with the binding.
+--  * The routes of the audio frame (mute_set, mute_read, mute_key, vol_step) are served like any other:
+--    the route table says which server and which kind, the job says whether it changes state. The lost
+--    acknowledgements of the 4660 volume steps and the mute key (FW-only until H30 and H31) are not counted
+--    toward "unsupported" while K01_AUDIO_COUNTS_TOWARD_MUTE is false (ARA4, health.lua names the frames):
+--    vol_step has no other route, and the marking would outlast every reboot until the firmware changes.
+--  * The queue's part of the digest gate: a result "unverified" (the transport would not answer a PJLink
+--    digest at an unconfirmed bound address) wrote nothing, and ends the job: it is neither retried nor
+--    handed to the route's other server, so no frame goes to the other port of an address nobody has
+--    vouched for (AF21). The job is not lost to the dealer: its reason says what happened.
+--
+-- A result of an exchange carries host, the address it went to (transport.lua), so a consumer can drop a
+-- late one that belongs to an address the driver has left (address-follow §12.3); a result the queue makes
+-- itself, without an exchange (unusable, expired, cancelled ...), has none. A result the queue makes from a
+-- guess, with written = true (its watchdog, or a transport call that raised), carries assumed = true.
 --
 -- Every exchange result goes to on_result(job, result) as it arrives (each
 -- attempt's, the fallback's first included, for the evidence it carries),
@@ -57,7 +90,11 @@
 --   the queue       identity_held, unsupported (op marked unsupported on that server),
 --                   superseded, expired, no_route (nothing to send on any usable server),
 --                   bad_job (malformed at submit), key_in_flight
+--   the address     unverified (a PJLink digest was asked for at the bound address while it is not
+--                   confirmed: nothing was written)
 --   health only     not_contacted (unknown: start, address or password change), answered (ok)
+
+local queue_route = require("projector.queue_route")
 
 local M = {}
 
@@ -70,7 +107,7 @@ M.REASONS = {}
 for key in ([[pjlink_held pjlink_off pjlink_password_required pjlink_password_rejected not_pjlink k01_mute
 	refused unreachable closed no_reply bad_reply error no_result address_unset in_flight never_send cancelled
 	stopped identity_held unsupported superseded expired no_route bad_job key_in_flight not_contacted
-	answered pjlink_slow]]):gmatch("%S+") do
+	answered pjlink_slow unverified]]):gmatch("%S+") do
 	M.REASONS[key] = true
 end
 
@@ -80,11 +117,12 @@ local OUTCOME_REASON = {
 	auth_rejected = "pjlink_password_rejected", not_pjlink = "not_pjlink", refused = "refused",
 	connect_timeout = "unreachable", unreachable = "unreachable", no_reply = "no_reply", reply_timeout = "no_reply",
 	reply_closed = "no_reply", greeting_closed = "closed", overflow = "bad_reply", cancelled = "cancelled",
-	superseded = "superseded", expired = "expired",
+	superseded = "superseded", expired = "expired", unverified = "unverified",
 }
 
 local Q = {}
 Q.__index = Q
+queue_route.install(Q, { REASONS = M.REASONS, WATCH_MARGIN_MS = WATCH_MARGIN_MS, LANES = LANES })
 
 function M.new(ctx)
 	assert(type(ctx) == "table" and type(ctx.now) == "function" and type(ctx.timer) == "function" and ctx.transport,
@@ -120,6 +158,19 @@ function Q:_held()
 	if not (id and id.held) then return false end
 	local ok, held = pcall(id.held, id)
 	return ok and held == true
+end
+
+-- ctx.settling: an address change is being confirmed (false when absent; an error counts as no, so a
+-- broken callback can never wedge the commands).
+function Q:_settling()
+	local fn = self.ctx.settling
+	if type(fn) ~= "function" then return false end
+	local ok, v = pcall(fn)
+	if not ok then
+		self.log.error("queue: settling failed: %s", tostring(v))
+		return false
+	end
+	return v == true
 end
 
 local function lane_of(e) return e.prio end
@@ -182,7 +233,9 @@ function Q:submit(job)
 	if self.stopped then return nil, "stopped", "stopped" end
 	local route, kind = self:_check(job)
 	if not route then return nil, kind, "bad_job" end
-	if job.changes_state and self:_held() then return nil, "identity held", "identity_held" end
+	-- a state-changing job is parked, never refused, while an address is being confirmed (AF26)
+	local parks = job.changes_state and self:_settling()
+	if job.changes_state and not parks and self:_held() then return nil, "identity held", "identity_held" end
 	if kind == "key" and self:_key_busy() then return nil, "one key in flight", "key_in_flight" end
 	self.nextid = self.nextid + 1
 	local req = { id = self.nextid, job = job }
@@ -204,6 +257,7 @@ function Q:submit(job)
 			reqs = { req }, state = "queued", attempts = 0 }
 		req.entry = e
 		table.insert(self.lanes[e.prio], e)
+		if parks then self:_park(e, self:_now()) end
 		self.log.debug("queue: %s #%d queued (%s, %s)", job.op, req.id, kind, e.prio)
 	end
 	if job.deadline then
@@ -271,6 +325,7 @@ function Q:_kick()
 end
 
 function Q:_pump()
+	self:_look()
 	local box = self.outbox
 	self.outbox = {}
 	for _, item in ipairs(box) do
@@ -299,14 +354,7 @@ function Q:_pump()
 		end
 	end
 	if not self.stopped and self.flight and not self.side then self:_beside() end
-end
-
-function Q:_pop()
-	for _, name in ipairs(LANES) do
-		local list = self.lanes[name]
-		if #list > 0 then return table.remove(list, 1) end
-	end
-	return nil
+	self:_park_watch()
 end
 
 function Q:_report(e, r)
@@ -323,158 +371,6 @@ function Q:_done(req, r, info)
 	if type(fn) ~= "function" then return end
 	local ok, err = pcall(fn, r, info)
 	if not ok then self.log.error("queue: done of %s failed: %s", tostring(req.job.op), tostring(err)) end
-end
-
--- Attempts -------------------------------------------------------------------
-
-local function servers_of(e)
-	local route, name = e.route, e.job.name
-	if type(route.except) == "table" and name ~= nil and type(route.except[name]) == "table" then
-		return route.except[name]
-	end
-	return type(route.servers) == "table" and route.servers or {}
-end
-
-local function has(e, server)
-	if e.kind == "probe" then return server == "k01" end
-	if server == "pjlink" then return e.job.pjlink ~= nil end
-	if server == "k01" then return e.job.k01 ~= nil end
-	return false
-end
-
--- AC3: the flight is our PJLink exchange stuck before its greeting; the first
--- queued user job that can go to 4660 goes there now. Its routing skips
--- PJLink by itself (usable says "pjlink_slow"), so it never touches the held
--- thread; nothing else starts beside it.
-function Q:_beside()
-	local f = self.flight
-	if f.server ~= "pjlink" or not f.token then return end
-	local ok, _, reason = self.tr:usable("pjlink", f.op)
-	if ok or reason ~= "pjlink_slow" then return end
-	local now = self:_now()
-	for i, e in ipairs(self.lanes.user) do
-		local route_k01 = false
-		for _, s in ipairs(servers_of(e)) do
-			if s == "k01" then route_k01 = true end
-		end
-		local live = false
-		for _, req in ipairs(e.reqs) do
-			if not (req.job.deadline and now >= req.job.deadline) then live = true end
-		end
-		if route_k01 and live and e.kind ~= "probe" and has(e, "k01") and not self.unsup[e.op .. ":k01"]
-			and not (e.job.changes_state and self:_held()) and self.tr:usable("k01", e.op) then
-			table.remove(self.lanes.user, i)
-			self.log.info("queue: PJLink is held by another client; %s goes to 4660 beside it", e.op)
-			return self:_start(e, "side")
-		end
-	end
-end
-
-function Q:_start(e, slot)
-	e.state, e.servers, e.index, e.slot = "flight", servers_of(e), 0, slot
-	self[slot] = e
-	for _, req in ipairs(e.reqs) do
-		self:_cancel(req.dl)
-		req.dl = nil
-	end
-	self:_attempt(e)
-end
-
--- The next server of the route that has something to send and is usable.
-function Q:_attempt(e)
-	local why, reason
-	while not e.cancelled do
-		e.index = e.index + 1
-		local s = e.servers[e.index]
-		if not s then break end
-		if has(e, s) then
-			if self.unsup[e.op .. ":" .. s] then
-				if not why then why, reason = s .. " does not support " .. e.op, "unsupported" end
-			else
-				local ok, uwhy, ureason = self.tr:usable(s, e.op)
-				if ok then return self:_send(e, s) end
-				if not why then why, reason = uwhy or (s .. " is not usable"), M.REASONS[ureason] and ureason or "error" end
-			end
-		end
-	end
-	if e.last then return self:_final(e, e.last, why, reason) end
-	local outcome = e.cancelled and "cancelled" or "unusable"
-	if e.cancelled then
-		why, reason = e.cancelled, "cancelled"
-	elseif not why then
-		why, reason = "nothing to send on this route", "no_route"
-	end
-	local r = { server = nil, op = e.op, outcome = outcome, written = false, at = self:_now(), t = {}, msg = why,
-		reason = reason }
-	self:_report(e, r)
-	self:_final(e, r, why, reason)
-end
-
-function Q:_send(e, s)
-	e.attempts = e.attempts + 1
-	e.server = s
-	local token = {}
-	e.token = token
-	local cfg, job = self.cfg, e.job
-	local reply = math.max(cfg.REPLY_MS or 0, cfg.KEY_REPLY_MS or 0, tonumber(job.reply_ms) or 0)
-	e.watch = self:_after((cfg.CONNECT_MS or 0) + (cfg.GREETING_MS or 0) + reply + WATCH_MARGIN_MS, function()
-		e.watch = nil
-		self.log.warn("queue: no result from the transport for %s on %s", e.op, s)
-		self:_back(e, token, s, { outcome = "error", written = true, msg = "no result from the transport",
-			reason = "no_result" })
-	end)
-	local function cb(r) self:_back(e, token, s, r) end
-	local opts = { op = e.op, reply_ms = job.reply_ms }
-	self.log.debug("queue: %s #%d on %s, attempt %d", e.op, e.reqs[1] and e.reqs[1].id or 0, s, e.attempts)
-	local ok, err
-	if e.kind == "probe" then
-		ok, err = pcall(self.tr.probe, self.tr, cb)
-	elseif s == "pjlink" then
-		ok, err = pcall(self.tr.pjlink, self.tr, job.pjlink, opts, cb)
-		-- past GREETING_SLOW_MS a user job may go to 4660 beside it (AC3)
-		e.slow = self:_after((cfg.GREETING_SLOW_MS or 500) + 1, function()
-			e.slow = nil
-			self:_kick()
-		end)
-	else
-		ok, err = pcall(self.tr.k01, self.tr, job.k01, opts, cb)
-	end
-	if not ok then
-		self.log.error("queue: the transport failed: %s", tostring(err))
-		-- bytes may have gone: treated as written, so nothing is sent again
-		self:_after(1, function()
-			self:_back(e, token, s, { outcome = "error", written = true, msg = "transport: " .. tostring(err),
-				reason = "error" })
-		end)
-	end
-end
-
-function Q:_back(e, token, s, r)
-	if self.stopped or e.token ~= token then return end
-	e.token = nil
-	self:_cancel(e.watch)
-	self:_cancel(e.slow)
-	e.watch, e.slow = nil, nil
-	r = type(r) == "table" and r or { outcome = "error", written = false, msg = "no result" }
-	if r.server == nil then r.server = s end
-	if r.op == nil then r.op = e.op end
-	if r.written then e.written = true end
-	self:_learn(e.op, s, r)
-	self:_report(e, r)
-	if self.stopped then return end
-	local ok = r.outcome == "replied" or (e.kind == "probe" and r.outcome == "connected")
-	if ok or e.cancelled then return self:_final(e, r) end
-	if not r.written and not e.written then
-		e.last = r
-		self.log.debug("queue: %s on %s: %s, nothing written; next server", e.op, s, tostring(r.outcome))
-		return self:_attempt(e)
-	end
-	if e.kind == "query" and not e.retried then
-		e.retried, e.last, e.index = true, r, 0
-		self.log.debug("queue: %s on %s: %s after the write; one retry", e.op, s, tostring(r.outcome))
-		return self:_attempt(e)
-	end
-	self:_final(e, r)
 end
 
 local function failure_why(r)
@@ -504,10 +400,12 @@ function Q:_final(e, r, why, reason)
 end
 
 -- Unsupported (EP S6, T7): no reply for one op on one server twice in a row,
--- while that server answered something else in between.
-function Q:_learn(op, s, r)
+-- while that server answered something else in between. `audio` (a volume step or the mute key while
+-- K01_AUDIO_COUNTS_TOWARD_MUTE is false, ARA4): its lost reply is not counted, its answer still is one.
+function Q:_learn(op, s, r, audio)
 	local key = op .. ":" .. s
 	if r.outcome == "no_reply" then
+		if audio then return end
 		local rec = self.nr[key]
 		if rec and rec.between then
 			self.nr[key] = nil
@@ -611,6 +509,12 @@ function Q:clear(why)
 	end
 	if self.flight then self.flight.cancelled = why end
 	if self.side then self.side.cancelled = why end
+end
+
+-- None of the driver's own exchanges is in flight to the bound address (the queue is the only caller of
+-- the transport's exchanges at the bound address).
+function Q:quiet()
+	return not (self.flight or self.side)
 end
 
 function Q:idle()

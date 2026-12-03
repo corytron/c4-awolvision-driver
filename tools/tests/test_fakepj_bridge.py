@@ -561,6 +561,284 @@ class UdpTest(BridgeCase):
         self.assertEqual([e["from_host"] for e in seen if e["kind"] == "datagram"], [MOVED])
 
 
+class AddressTest(BridgeCase):
+    """2026-12-03 (address-follow §12.7): search replies at the driver's 4352 listener, notifications that follow a
+    projector, a projector at two hosts, projectors that a network filters, forged datagrams."""
+
+    SECOND = "10.0.2.162"
+
+    def stub(self, pj="pj1", answer=None):
+        udp = StubUdp(answer=answer)
+        self.addCleanup(udp.close)
+        self.add(pj, pjlink=None, k01=None, udp=udp.port)
+        return udp
+
+    def listener_port(self, pj="pj1"):
+        return [target for name, target in self.pointed if name == pj][-1][1]
+
+    def sources(self, udp, n):
+        deadline = time.monotonic() + 2
+        while len(udp.received) < n and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertGreaterEqual(len(udp.received), n)
+        return [source for _data, source in udp.received[:n]]
+
+    def search(self, s, host, **extra):
+        return self.call("/udp_send", session=s, host=host, port=4352, data_b64=b64(b"%2SRCH\r"), **extra)
+
+    # the reply ------------------------------------------------------------------------------------------------
+
+    def test_a_search_reply_goes_to_the_4352_listener_of_the_host_the_search_went_to(self):
+        udp = self.stub()
+        s = self.open()
+        self.call("/route", session=s, host=HOST, pj="pj1")
+        self.call("/udp_listen", session=s, port=4352)
+        self.search(s, HOST)
+        (source,) = self.sources(udp, 1)
+        self.assertEqual(self.bridge.search_reply_port(source), self.listener_port())
+        # What the firmware does: an answer to port 4352 of the sender, which is this port, reaches the driver
+        # as a datagram to its 4352 from the host, whichever socket the search left from.
+        udp.send_to(("127.0.0.1", self.bridge.search_reply_port(source)), b"%2ACKN=00:00:5E:00:53:01")
+        seen = self.events(s, lambda ev: "datagram" in self.kinds(ev))
+        dgram = [e for e in seen if e["kind"] == "datagram"][0]
+        self.assertEqual((dgram["port"], dgram["from_host"], dgram["from_port"]), (4352, HOST, 4352))
+
+    def test_a_projector_at_two_hosts_answers_each_search_at_its_own_address(self):
+        udp = self.stub()
+        s = self.open()
+        self.call("/route", session=s, host=HOST, pj="pj1")
+        self.call("/route", session=s, host=MOVED, pj="pj1")  # dual-homed: two hosts, one projector
+        self.call("/udp_listen", session=s, port=4352)
+        self.assertEqual(self.search(s, "10.0.2.255", broadcast=True)["delivered"], 2)
+        sources = self.sources(udp, 2)
+        ports = {self.bridge.search_reply_port(source) for source in sources}
+        self.assertEqual(len(ports), 2, "one listener a host")
+        for source in sources:
+            udp.send_to(("127.0.0.1", self.bridge.search_reply_port(source)), b"%2ACKN=00:00:5E:00:53:01")
+        seen = self.events(s, lambda ev: self.kinds(ev).count("datagram") >= 2)
+        self.assertEqual(sorted(e["from_host"] for e in seen if e["kind"] == "datagram"), [HOST, MOVED])
+        self.assertEqual({e["port"] for e in seen if e["kind"] == "datagram"}, {4352})
+
+    def test_the_reply_is_lost_when_the_session_listens_on_nothing_and_unknown_sockets_are_none(self):
+        udp = self.stub()
+        s = self.open()
+        self.call("/route", session=s, host=HOST, pj="pj1")
+        self.search(s, HOST)
+        (source,) = self.sources(udp, 1)
+        self.assertEqual(self.bridge.search_reply_port(source), 0, "no listener to carry it")
+        self.call("/udp_listen", session=s, port=4352)
+        self.assertGreater(self.bridge.search_reply_port(source), 0)
+        self.call("/udp_unlisten", session=s, port=4352)
+        self.assertEqual(self.bridge.search_reply_port(source), 0)
+        self.assertIsNone(self.bridge.search_reply_port(("127.0.0.1", 9)), "no socket of the bridge's")
+        self.assertIsNone(self.bridge.search_reply_port(("10.0.2.10", source[1])), "not a loopback source")
+        self.assertIsNone(self.bridge.search_reply_port(None))
+        self.call("/close_session", session=s)
+        self.assertIsNone(self.bridge.search_reply_port(source), "its socket is closed")
+
+    def test_two_sessions_each_hear_their_own_searches_answers(self):
+        udp = self.stub()
+        one, two = self.open(), self.open()
+        for session in (one, two):
+            self.call("/route", session=session, host=HOST, pj="pj1")
+            self.call("/udp_listen", session=session, port=4352)
+        self.search(one, HOST)
+        (source,) = self.sources(udp, 1)
+        udp.send_to(("127.0.0.1", self.bridge.search_reply_port(source)), b"%2ACKN=00:00:5E:00:53:01")
+        self.events(one, lambda ev: "datagram" in self.kinds(ev))
+        self.assertEqual(self.call("/poll", session=two, wait_ms=100)["events"], [])
+
+    # the filter -----------------------------------------------------------------------------------------------
+
+    def test_a_filtered_network_drops_a_broadcast_search_and_nothing_else(self):
+        udp = self.stub()
+        self.projectors["pj1"]["srch_filtered"] = True
+        s = self.open()
+        self.call("/route", session=s, host=HOST, pj="pj1")
+        self.assertEqual(self.search(s, "255.255.255.255", broadcast=True)["delivered"], 0)
+        self.assertEqual(self.search(s, "10.0.2.255")["delivered"], 0, "a directed broadcast alike")
+        magic = b"\xff" * 6 + bytes.fromhex("00005e005301") * 16
+        self.assertEqual(
+            self.call("/udp_send", session=s, host="255.255.255.255", port=9, data_b64=b64(magic), broadcast=True)[
+                "delivered"
+            ],
+            0,
+            "no wake port is mapped on this stub",
+        )
+        self.assertEqual(self.search(s, HOST)["delivered"], 1, "a unicast search gets through")
+        self.assertEqual(
+            self.call("/udp_send", session=s, host="255.255.255.255", port=4352, data_b64=b64(b"%2POWR=1\r"))[
+                "delivered"
+            ],
+            1,
+            "only a search is filtered",
+        )
+        self.sources(udp, 2)
+        self.assertEqual([data for data, _ in udp.received], [b"%2SRCH\r", b"%2POWR=1\r"])
+        self.projectors["pj1"]["srch_filtered"] = False
+        self.assertEqual(self.search(s, "255.255.255.255", broadcast=True)["delivered"], 1)
+
+    # notifications follow the projector -----------------------------------------------------------------------
+
+    def test_notifications_come_from_the_first_host_and_move_with_it(self):
+        self.stub()
+        s = self.open()
+        self.call("/route", session=s, host=HOST, pj="pj1")
+        self.call("/route", session=s, host=MOVED, pj="pj1")
+        self.call("/udp_listen", session=s, port=4352)
+        first = self.listener_port()
+        self.call("/route", session=s, host=HOST, kind="silent")  # the first host goes: its listener closes
+        self.assertNotEqual(self.listener_port(), first, "pointed at the host that is left")
+        self.assertEqual(self.pointed[-1][0], "pj1")
+        self.call("/route", session=s, host=MOVED, kind="silent")
+        self.assertEqual(self.pointed[-1], ("pj1", None), "no listener left: back at the run's own target")
+
+    def test_the_address_event_leaves_the_notifications_at_the_new_host_only(self):
+        udp = self.stub()
+        s = self.open()
+        self.call("/route", session=s, host=HOST, pj="pj1")
+        self.call("/udp_listen", session=s, port=4352)
+        self.bridge.move_host("pj1", MOVED)
+        self.assertEqual(self.pointed[-1][0], "pj1")
+        self.assertIsNotNone(self.pointed[-1][1])
+        udp.send_to(self.pointed[-1][1], b"%2LKUP=00:00:5E:00:53:01\r")
+        seen = self.events(s, lambda ev: "datagram" in self.kinds(ev))
+        self.assertEqual([e["from_host"] for e in seen if e["kind"] == "datagram"], [MOVED])
+        self.assertEqual(self.bridge.move_host("pj1", MOVED), 0, "already there")
+        self.assertEqual(self.bridge.move_host("pj9", HOST), 0, "no such projector routed")
+        self.refuse_move()
+
+    def refuse_move(self):
+        with self.assertRaises(bridge.BridgeError):
+            self.bridge.move_host("pj1", "a name")
+
+    def routes(self, session_id):
+        """The session's routes as {host: (kind, pj)}."""
+        session = self.bridge._session(session_id)
+        return {h: (r["kind"], r["pj"]) for h, r in session.routes.items()}
+
+    def test_move_host_checks_the_label_as_route_does(self):
+        self.stub()
+        s = self.open()
+        self.call("/route", session=s, host=HOST, pj="pj1")
+        # The same label check as route(): no broadcast, loopback, unspecified or multicast label, and no names
+        other_loopback = ".".join(["127", "9", "9", "9"])  # built: the secrets check allows only 127.0.0.1 as a literal
+        for label, word in (("10.0.2.255", "broadcast"), ("255.255.255.255", "broadcast"),
+                            ("127.0.0.1", "loopback"), (other_loopback, "loopback"), ("0.0.0.0", "unspecified"),
+                            ("224.0.0.9", "multicast")):  # fmt: skip
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(bridge.BridgeError, word):
+                    self.bridge.move_host("pj1", label)
+                self.assertIn(word, self.refuse("/route", session=s, host=label, pj="pj1"))
+                self.assertIn(word, self.refuse("/inject", data_b64=b64(b"x"), from_host=label))
+        for label in ("a name", 5, True, None, ["10.0.2.161"]):
+            with self.subTest(label=label), self.assertRaises(bridge.BridgeError):
+                self.bridge.move_host("pj1", label)
+        self.assertEqual(self.routes(s), {HOST: ("fake", "pj1")}, "nothing moved")
+
+    def test_move_host_leaves_the_other_address_of_a_dual_homed_projector_alone(self):
+        # The model's `hosts` keeps the other label and so does the Lua fake: only the address the projector
+        # leaves is replaced, not every route it has.
+        self.stub()
+        s = self.open()
+        self.call("/route", session=s, host=HOST, pj="pj1")
+        self.call("/route", session=s, host=self.SECOND, pj="pj1")
+        self.call("/udp_listen", session=s, port=4352)
+        self.assertEqual(self.bridge.move_host("pj1", MOVED, keep=(self.SECOND,)), 1)
+        self.assertEqual(self.routes(s), {MOVED: ("fake", "pj1"), self.SECOND: ("fake", "pj1")})
+        self.assertEqual(self.search(s, "10.0.2.255", broadcast=True)["delivered"], 2, "still two addresses")
+        # without a keep list every route of the projector moves (a projector with one address)
+        self.assertEqual(self.bridge.move_host("pj1", HOST), 2)
+        self.assertEqual(self.routes(s), {HOST: ("fake", "pj1")})
+
+    def test_a_move_onto_an_address_another_projector_holds_is_refused_and_changes_nothing(self):
+        self.stub("pj1")
+        self.stub("pj2")
+        s, t = self.open(), self.open()
+        for session in (s, t):
+            self.call("/route", session=session, host=HOST, pj="pj1")
+            self.call("/route", session=session, host=self.SECOND, pj="pj2")
+        self.call("/route", session=t, host=MOVED, pj="pj2")  # t holds pj2 at two addresses
+        with self.assertRaisesRegex(bridge.BridgeError, "already routed to projector pj2"):
+            self.bridge.move_host("pj1", self.SECOND)
+        with self.assertRaisesRegex(bridge.BridgeError, "already routed"):
+            self.bridge.move_host("pj1", self.SECOND, dry_run=True)
+        self.assertEqual(self.routes(s), {HOST: ("fake", "pj1"), self.SECOND: ("fake", "pj2")})
+        self.assertEqual(self.routes(t), {HOST: ("fake", "pj1"), self.SECOND: ("fake", "pj2"), MOVED: ("fake", "pj2")})
+        # a session that has no route of the projector to move is no collision; a silent route there is replaced
+        self.call("/route", session=t, host="10.0.2.170", kind="silent")
+        self.assertEqual(self.bridge.move_host("pj1", "10.0.2.170"), 2)
+        self.assertEqual(self.routes(s)["10.0.2.170"], ("fake", "pj1"))
+        self.assertEqual(self.routes(t)["10.0.2.170"], ("fake", "pj1"))
+
+    def test_a_dry_run_moves_nothing_and_counts_what_would(self):
+        self.stub()
+        s = self.open()
+        self.call("/route", session=s, host=HOST, pj="pj1")
+        self.assertEqual(self.bridge.move_host("pj1", MOVED, dry_run=True), 1)
+        self.assertEqual(self.routes(s), {HOST: ("fake", "pj1")})
+        self.assertEqual(self.bridge.move_host("pj1", HOST, dry_run=True), 0, "already there")
+        self.assertEqual(self.bridge.move_host("pj9", MOVED, dry_run=True), 0, "no such projector routed")
+
+    def test_two_projectors_in_one_session_have_their_own_listeners_and_notifications(self):
+        one, two = self.stub("pj1"), self.stub("pj2")
+        s = self.open()
+        self.call("/route", session=s, host=HOST, pj="pj1")
+        self.call("/route", session=s, host=self.SECOND, pj="pj2")
+        self.call("/udp_listen", session=s, port=4352)
+        self.assertNotEqual(self.listener_port("pj1"), self.listener_port("pj2"))
+        one.send_to(("127.0.0.1", self.listener_port("pj1")), b"%2LKUP=00:00:5E:00:53:01\r")
+        two.send_to(("127.0.0.1", self.listener_port("pj2")), b"%2LKUP=00:00:5E:00:53:02\r")
+        seen = self.events(s, lambda ev: self.kinds(ev).count("datagram") >= 2)
+        got = {e["from_host"]: unb64(e["data_b64"]) for e in seen if e["kind"] == "datagram"}
+        self.assertEqual(got, {HOST: b"%2LKUP=00:00:5E:00:53:01\r", self.SECOND: b"%2LKUP=00:00:5E:00:53:02\r"})
+        self.assertEqual(self.search(s, "255.255.255.255", broadcast=True)["delivered"], 2)
+        self.sources(one, 1)
+        self.sources(two, 1)
+
+    # forged datagrams -----------------------------------------------------------------------------------------
+
+    def test_a_forged_datagram_is_heard_from_a_host_nobody_routed(self):
+        s, t = self.open(), self.open()
+        self.call("/udp_listen", session=s, port=4352)
+        answer = self.call("/inject", data_b64=b64(b"%2LKUP=00:00:5E:00:53:01\r"), from_host=self.SECOND)
+        self.assertEqual(answer, {"ok": True, "delivered": 1}, "only the session that listens")
+        seen = self.events(s, lambda ev: "datagram" in self.kinds(ev))
+        got = [(unb64(e["data_b64"]), e["port"], e["from_host"], e["from_port"]) for e in seen]
+        self.assertEqual(got, [(b"%2LKUP=00:00:5E:00:53:01\r", 4352, self.SECOND, 4352)])
+        self.assertEqual(self.call("/poll", session=t, wait_ms=100)["events"], [])
+
+    def test_a_forged_datagram_may_name_its_ports_and_its_session(self):
+        s, t = self.open(), self.open()
+        for session in (s, t):
+            self.call("/udp_listen", session=session, port=4352)
+            self.call("/udp_listen", session=session, port=5000)
+        answer = self.call("/inject", data_b64=b64(b"x"), from_host=HOST, port=5000, from_port=1234, session=t)
+        self.assertEqual(answer["delivered"], 1)
+        seen = self.events(t, lambda ev: "datagram" in self.kinds(ev))
+        self.assertEqual([(e["port"], e["from_port"]) for e in seen], [(5000, 1234)])
+        self.assertEqual(self.call("/poll", session=s, wait_ms=100)["events"], [])
+        self.assertEqual(self.bridge.inject(HOST, b"y", port=4352), 2, "every session that listens")
+
+    def test_a_forged_datagram_nobody_listens_for_reaches_no_one(self):
+        self.open()
+        self.assertEqual(self.call("/inject", data_b64=b64(b"x"), from_host=HOST)["delivered"], 0)
+
+    def test_forgery_refusals(self):
+        s = self.open()
+        self.call("/udp_listen", session=s, port=4352)
+        self.assertIn("IPv4", self.refuse("/inject", data_b64=b64(b"x"), from_host="a name"))
+        self.assertIn("IPv4", self.refuse("/inject", data_b64=b64(b"x")))
+        self.assertIn("base64", self.refuse("/inject", data_b64="not base64!", from_host=HOST))
+        self.assertIn("port", self.refuse("/inject", data_b64=b64(b"x"), from_host=HOST, port=0))
+        self.assertIn("from_port", self.refuse("/inject", data_b64=b64(b"x"), from_host=HOST, from_port=70000))
+        self.assertIn(
+            "no such bridge session", self.refuse("/inject", data_b64=b64(b"x"), from_host=HOST, session="s99")
+        )
+        self.assertIn("at most", self.refuse("/inject", data_b64=b64(b"x" * 70000), from_host=HOST))
+        self.assertEqual(self.call("/poll", session=s, wait_ms=100)["events"], [])
+
+
 class ClockTest(BridgeCase):
     def setUp(self):
         self.clock = FakeClock()

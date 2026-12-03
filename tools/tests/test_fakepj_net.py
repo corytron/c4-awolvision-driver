@@ -619,8 +619,10 @@ class FleetTest(unittest.TestCase):
         with server.start() as pj:
             control = pj.control()
             self.assertTrue(control.port)
-        with self.assertRaises(OSError):
-            socket.create_connection((HOST, control.port), timeout=0.5).close()
+        # The listening socket is closed. A connection to its port is no proof of it: under many processes at once
+        # another one may have taken the freed port, and a connection to that one succeeds.
+        self.assertEqual(control._httpd.socket.fileno(), -1)
+        self.assertIsNone(control._thread)
 
 
 if __name__ == "__main__":

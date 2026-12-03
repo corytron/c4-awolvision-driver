@@ -15,6 +15,15 @@
 -- of its ends passes. Placeholders only: projector 10.0.2.160,
 -- controller 10.0.2.10, MAC 00:00:5e:00:53:01, password
 -- TEST-PASSWORD-NOT-REAL (a wrong one is that text reversed).
+--
+-- Amended 2026-12-03 (docs/fake-projector-design.md §7.7, ID4): a scenario may name `units`, other
+-- projectors on the same network (each { host, profile, start, set }; the scenario's own `set` is the main
+-- projector's), and `also_at`, further addresses the main projector answers at (a dual-homed unit). A
+-- wire step (pjlink, pjlink_lines, pjlink_hold, k01, k01_writes, udp) may name a `host` (default the main
+-- projector's current address; an address nobody holds is silent), a udp step may be a `broadcast`, a
+-- `unit` (1 the main projector, 2 the first of `units`, ...) aims event, set, key, fault, clear and
+-- expect_state at another projector, and `inject` (with `from`, and `from_port`) delivers a forged
+-- datagram to the controller's UDP 4352.
 
 local json = require("dkjson")
 
@@ -28,9 +37,11 @@ local SEARCH_SOURCE_PORT = 50000
 local CONNECT_MS, GREETING_MS, COLLECT_MS, K01_MS, UDP_MS, SETTLE_MS = 1000, 2000, 2000, 1000, 200, 30
 local NOTIFY_WAIT_MS = 200
 local SETTLE_AFTER = { key = true, event = true, set = true, fault = true, clear = true, release = true }
+local BROADCAST = "10.0.2.255"
 local ACTIONS = {
 	"pjlink", "pjlink_lines", "pjlink_hold", "release", "k01", "k01_writes", "udp", "wol", "key", "event", "set",
-	"fault", "clear", "advance_s", "expect_state", "expect_actions", "expect_notifications", "expect_count",
+	"fault", "clear", "advance_s", "inject", "expect_state", "expect_actions", "expect_notifications",
+	"expect_count",
 }
 
 local loaded, fake_projector = pcall(require, "helpers.fake_projector")
@@ -190,15 +201,28 @@ Run.__index = Run
 local function new_run(scenario)
 	local self = setmetatable({}, Run)
 	self.scenario = scenario
+	local also_at
+	for _, host in ipairs(scenario.also_at or {}) do
+		also_at = also_at or {}
+		also_at[host] = {}
+	end
 	self.pj = fake_projector.new({
 		profile = scenario.profile, set = to_fake(scenario.set or {}), start = scenario.start,
-		host = HOST, controller = CONTROLLER,
+		host = HOST, controller = CONTROLLER, also_at = also_at,
 	})
+	self.units = { self.pj }
+	for i, unit in ipairs(scenario.units or {}) do
+		self.units[#self.units + 1] = fake_projector.new({
+			profile = unit.profile or scenario.profile, set = to_fake(unit.set or {}),
+			start = unit.start or scenario.start, host = unit.host, controller = CONTROLLER, id = "pj" .. (i + 1),
+		})
+	end
+	self.net = #self.units > 1 and fake_projector.network(self.units) or self.pj
 	self.listen_4352 = notify_configured(scenario)
 	if self.listen_4352 then
-		assert(self.pj:udp_listen(UDP_PORT))
+		assert(self.net:udp_listen(UDP_PORT))
 	end
-	assert(self.pj:udp_listen(SEARCH_SOURCE_PORT))
+	assert(self.net:udp_listen(SEARCH_SOURCE_PORT))
 	self.conns = {}      -- by transport id: { connect, data, ended }
 	self.k01_conns = {}  -- by scenario name: the 4660 connection
 	self.holds = {}      -- by scenario name: transport id
@@ -212,7 +236,15 @@ local function new_run(scenario)
 end
 
 function Run:now()
-	return self.pj:now_ms()
+	return self.net:now_ms()
+end
+
+-- The projector a step aims at: `unit` (1 the main projector), else the main one.
+function Run:target(step)
+	if is_null(step.unit) then
+		return self.pj
+	end
+	return assert(self.units[step.unit], "no unit " .. tostring(step.unit))
 end
 
 function Run:handle(ev)
@@ -257,12 +289,12 @@ function Run:pump(until_ms, stop)
 			return true
 		end
 		local now = self:now()
-		local due = self.pj:next_due()
+		local due = self.net:next_due()
 		if due == nil or due > until_ms then
 			if until_ms > now then
-				self.pj:advance(until_ms - now)
+				self.net:advance(until_ms - now)
 			end
-			local events = self.pj:take_due(until_ms)
+			local events = self.net:take_due(until_ms)
 			if #events == 0 then
 				return stop ~= nil and stop() or false
 			end
@@ -271,9 +303,9 @@ function Run:pump(until_ms, stop)
 			end
 		else
 			if due > now then
-				self.pj:advance(due - now)
+				self.net:advance(due - now)
 			end
-			for _, ev in ipairs(self.pj:take_due(math.max(due, now))) do
+			for _, ev in ipairs(self.net:take_due(math.max(due, now))) do
 				self.queue[#self.queue + 1] = ev
 			end
 		end
@@ -285,16 +317,16 @@ function Run:wait(ms)
 	self:pump(self:now() + ms)
 end
 
-function Run:open(port)
+function Run:open(port, host)
 	self.next_id = self.next_id + 1
 	local id = "s" .. self.next_id
 	local conn = { id = id, data = "" }
 	self.conns[id] = conn
-	self.pj:tcp_connect({ id = id, host = HOST, port = port })
+	self.net:tcp_connect({ id = id, host = host or self.pj.host, port = port })
 	self:pump(self:now() + CONNECT_MS, function() return conn.connect ~= nil end)
 	if not conn.connect then
 		conn.connect = "silent"
-		self.pj:tcp_close(id)
+		self.net:tcp_close(id)
 		self.conns[id] = nil
 	end
 	return conn
@@ -302,7 +334,7 @@ end
 
 function Run:close(conn)
 	if self.conns[conn.id] then
-		self.pj:tcp_close(conn.id)
+		self.net:tcp_close(conn.id)
 		self.conns[conn.id] = nil
 	end
 end
@@ -321,8 +353,8 @@ function Run:greeting(conn)
 	return greeting
 end
 
-function Run:pjlink(lines, same_write, how)
-	local conn = self:open(PJLINK_PORT)
+function Run:pjlink(lines, same_write, how, host)
+	local conn = self:open(PJLINK_PORT, host)
 	if conn.connect ~= "ok" then
 		return { connect = conn.connect }
 	end
@@ -344,7 +376,7 @@ function Run:pjlink(lines, same_write, how)
 	if pending and same_write then
 		first, pending = first .. pending, nil
 	end
-	self.pj:tcp_send(conn.id, first)
+	self.net:tcp_send(conn.id, first)
 	-- Collect until the end, or until 2 s pass with nothing new; the second line goes after the first CR of
 	-- the reply (or when none came in time, as a client that gave up waiting would).
 	local deadline = self:now() + COLLECT_MS
@@ -357,7 +389,7 @@ function Run:pjlink(lines, same_write, how)
 			break
 		end
 		if pending and (conn.data:find("\r", 1, true) or not stopped) then
-			self.pj:tcp_send(conn.id, pending)
+			self.net:tcp_send(conn.id, pending)
 			pending = nil
 			deadline = self:now() + COLLECT_MS
 		elseif #conn.data > seen then
@@ -373,8 +405,8 @@ function Run:pjlink(lines, same_write, how)
 	return got
 end
 
-function Run:hold(name)
-	local conn = self:open(PJLINK_PORT)
+function Run:hold(name, host)
+	local conn = self:open(PJLINK_PORT, host)
 	if conn.connect ~= "ok" then
 		return { connect = conn.connect }
 	end
@@ -394,7 +426,7 @@ end
 -- One or more writes on the kept 4660 connection `name`, then what arrives within 1 s (until the expected
 -- reply's length when one is expected). A connection that ended while its step waited is dropped at the
 -- end of that step; one found ended by a later step gives that step nothing, then is dropped.
-function Run:k01(name, writes, gap_ms, want)
+function Run:k01(name, writes, gap_ms, want, host)
 	local conn = self.k01_conns[name]
 	if conn and conn.ended then
 		self.k01_conns[name] = nil
@@ -403,7 +435,7 @@ function Run:k01(name, writes, gap_ms, want)
 		return nil
 	end
 	if not conn then
-		conn = self:open(K01_PORT)
+		conn = self:open(K01_PORT, host)
 		if conn.connect ~= "ok" then
 			self:close(conn)
 			return nil
@@ -415,7 +447,7 @@ function Run:k01(name, writes, gap_ms, want)
 		if i > 1 then
 			self:wait(gap_ms)
 		end
-		self.pj:tcp_send(conn.id, chunk)
+		self.net:tcp_send(conn.id, chunk)
 	end
 	self:pump(self:now() + K01_MS, function()
 		if conn.ended then
@@ -432,9 +464,10 @@ function Run:k01(name, writes, gap_ms, want)
 	return got ~= "" and got or nil
 end
 
-function Run:udp(data, expected)
+function Run:udp(data, expected, host, broadcast)
 	self.window = {}
-	self.pj:udp_send(HOST, UDP_PORT, data, { source_port = SEARCH_SOURCE_PORT })
+	self.net:udp_send(broadcast and BROADCAST or host or self.pj.host, UDP_PORT, data,
+		{ source_port = SEARCH_SOURCE_PORT, broadcast = broadcast or nil })
 	local window = self.window
 	self:pump(self:now() + UDP_MS, function() return expected > 0 and #window >= expected end)
 	self.window = nil
@@ -442,24 +475,28 @@ function Run:udp(data, expected)
 end
 
 function Run:wol(mac)
-	local _, verdict = self.pj:udp_send("255.255.255.255", WOL_PORT, mac_packet(mac), { broadcast = true })
+	local _, verdict = self.net:udp_send("255.255.255.255", WOL_PORT, mac_packet(mac), { broadcast = true })
 	return verdict
 end
 
 function Run:control(kind, step)
+	local pj = self:target(step)
 	if kind == "key" then
-		self.pj:key(step.key, not is_null(step["repeat"]) and step["repeat"] or nil)
+		pj:key(step.key, not is_null(step["repeat"]) and step["repeat"] or nil)
 	elseif kind == "event" then
-		self.pj:event(step.event, plain(step.args) or {})
+		pj:event(step.event, plain(step.args) or {})
 	elseif kind == "set" then
-		self.pj:set(step.set, to_fake(step.value))
+		pj:set(step.set, to_fake(step.value))
 	elseif kind == "fault" then
-		self.pj:fault(step.fault, {
+		pj:fault(step.fault, {
 			server = plain(step.server), count = plain(step.count), match = plain(step.match),
 			params = plain(step.params) or {},
 		})
 	elseif kind == "clear" then
-		self.pj:clear(plain(step.clear))
+		pj:clear(plain(step.clear))
+	elseif kind == "inject" then
+		self.pj:inject_datagram(step.from, step.inject, not is_null(step.from_port) and step.from_port or nil)
+		self:wait(0)
 	end
 end
 
@@ -531,24 +568,24 @@ function Run:step(step)
 	local auth = not is_null(step.auth) and step.auth or "none"
 	local found = {}
 	if kind == "pjlink" then
-		found = compare_exchange(expect, self:pjlink({ step.pjlink }, false, auth))
+		found = compare_exchange(expect, self:pjlink({ step.pjlink }, false, auth, plain(step.host)))
 	elseif kind == "pjlink_lines" then
-		found = compare_exchange(expect, self:pjlink(step.pjlink_lines, step.same_write == true, auth))
+		found = compare_exchange(expect, self:pjlink(step.pjlink_lines, step.same_write == true, auth, plain(step.host)))
 	elseif kind == "pjlink_hold" then
-		found = compare_exchange(expect, self:hold(step.pjlink_hold))
+		found = compare_exchange(expect, self:hold(step.pjlink_hold, plain(step.host)))
 	elseif kind == "release" then
 		self:release(step.release)
 	elseif kind == "k01" or kind == "k01_writes" then
 		local writes = kind == "k01" and { step.k01 } or step.k01_writes
 		local want = expect.reply
 		local got = self:k01(not is_null(step.conn) and step.conn or "a", writes, step.gap_ms or 0,
-			type(want) == "string" and want or nil)
+			type(want) == "string" and want or nil, plain(step.host))
 		if expect.reply ~= nil and not same(want, got) then
 			found[#found + 1] = "reply: expected " .. show(want) .. ", got " .. show(got)
 		end
 	elseif kind == "udp" then
 		local want = expect.datagrams
-		local got = self:udp(step.udp, type(want) == "table" and #want or 0)
+		local got = self:udp(step.udp, type(want) == "table" and #want or 0, plain(step.host), step.broadcast == true)
 		if type(want) == "table" and not same(sorted_copy(want), sorted_copy(got)) then
 			found[#found + 1] = "datagrams: expected " .. show(want) .. ", got " .. show(got)
 		end
@@ -560,7 +597,7 @@ function Run:step(step)
 	elseif kind == "advance_s" then
 		self:wait(step.advance_s * 1000)
 	elseif kind == "expect_state" then
-		local state = self.pj:state()
+		local state = self:target(step):state()
 		local paths = {}
 		for path in pairs(step.expect_state) do
 			paths[#paths + 1] = path

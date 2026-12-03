@@ -54,8 +54,11 @@ LTV3500PRO_SWITCHES = {
     "pjlink.svol_reply": "none",
     MALFORMED: "server_dies",
     "input.from_android": "switches",
+    "input.boot_stale_source": False,
     "udp.srch_reply_to": "4352",
     "udp.srch_delay_ms": 0,
+    "udp.lkup_on_address_change": True,
+    "udp.srch_filtered": False,
     "udp.mac_case": "upper",
     "udp.ackn_terminator": "",
     "udp.notify_from": "ephemeral",
@@ -73,6 +76,10 @@ LTV3500PRO_SWITCHES = {
     "k01.idle_timeout_s": None,
     "k01.accept_pause_ms": 100,
     "k01.ack_before_effect": True,
+    "k01.ack_volume": True,
+    "mute.shared": True,
+    "avmt10.unmutes": False,
+    "volume.reachable_while_muted": True,
     "av.laser_after_source_change": "keep",
     "av.laser_after_resume": "on",
     "volume.max": 100,
@@ -146,7 +153,7 @@ def write_fixture(test, data):
 class FixtureTests(unittest.TestCase):
     def test_every_named_profile_resolves_and_validates(self):
         names = profiles.profile_names(FIXTURE)
-        self.assertEqual(names, ["ltv3500pro", "fixed", "other_model", "other_line"])
+        self.assertEqual(names, ["ltv3500pro", "fixed", "other_model", "other_line", "other_brand", "imitator"])
         for name in names:
             with self.subTest(name=name):
                 profile = profiles.resolve(name, fixture=FIXTURE)
@@ -159,7 +166,7 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(FIXTURE["version"], 1)
         root = FIXTURE["profiles"]["ltv3500pro"]
         self.assertEqual(set(root), set(profiles.SECTIONS) | {"sources"})
-        for name in ("fixed", "other_model", "other_line"):
+        for name in ("fixed", "other_model", "other_line", "other_brand", "imitator"):
             self.assertEqual(set(FIXTURE["profiles"][name]), {"base", "set"})
 
     def test_ltv3500pro_values(self):
@@ -482,6 +489,89 @@ class MacTests(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaises(profiles.ProfileError):
                     profiles.parse_mac(text)
+
+
+class AddedSwitchTests(unittest.TestCase):
+    """The switches of 2026-12-03 (v1-design.md §11.1): their defaults, their types, the range of the search delay,
+    the two new profiles, and the loader that takes a default for a switch an older fixture lacks."""
+
+    ADDED = {
+        "input.boot_stale_source": False,
+        "udp.lkup_on_address_change": True,
+        "udp.srch_filtered": False,
+        "mute.shared": True,
+        "avmt10.unmutes": False,
+        "volume.reachable_while_muted": True,
+        "k01.ack_volume": True,
+    }
+
+    def test_the_added_switches_are_in_the_fixture_at_their_defaults(self):
+        self.assertEqual(profiles.ADDED_SWITCHES, self.ADDED)
+        switches = FIXTURE["profiles"]["ltv3500pro"]["switches"]
+        for name, default in self.ADDED.items():
+            with self.subTest(switch=name):
+                self.assertIn(name, profiles.SWITCHES)
+                self.assertIs(switches[name], default)
+                for value in (True, False):
+                    self.assertIs(profiles.resolve(set={"switches." + name: value})["switches"][name], value)
+                self.assertIn("true or false", self.refusal({"switches." + name: "yes"}))
+
+    @staticmethod
+    def refusal(overrides):
+        try:
+            profiles.resolve(set=overrides)
+        except profiles.ProfileError as error:
+            return str(error)
+        raise AssertionError("not refused: %r" % (overrides,))
+
+    def test_a_root_profile_without_them_takes_the_defaults(self):
+        fixture = profiles.load_fixture()
+        root = fixture["profiles"]["ltv3500pro"]["switches"]
+        for name in self.ADDED:
+            del root[name]
+        resolved = profiles.resolve("ltv3500pro", fixture=fixture)
+        for name, default in self.ADDED.items():
+            self.assertIs(resolved["switches"][name], default)
+        self.assertEqual(resolved["switches"], LTV3500PRO_SWITCHES)
+
+    def test_an_unknown_switch_is_still_refused(self):
+        fixture = profiles.load_fixture()
+        fixture["profiles"]["ltv3500pro"]["switches"]["udp.nonsense"] = True
+        with self.assertRaises(profiles.ProfileError):
+            profiles.resolve("ltv3500pro", fixture=fixture)
+
+    def test_the_search_delay_is_a_number_or_a_range(self):
+        for value in (0, 250, 1.5, [0, 10000], [500, 500], [0.5, 2]):
+            with self.subTest(value=value):
+                profile = profiles.resolve(set={"switches.udp.srch_delay_ms": value})
+                self.assertEqual(profile["switches"]["udp.srch_delay_ms"], value)
+        for value in (-1, [5, 1], [0], [0, 1, 2], [-1, 5], ["a", "b"], "250", None, True, {"lo": 0, "hi": 1}):
+            with self.subTest(value=value):
+                self.assertIn("milliseconds", self.refusal({"switches.udp.srch_delay_ms": value}))
+
+    def test_srch_delay_range(self):
+        self.assertEqual(profiles.srch_delay_range(0), (0.0, 0.0))
+        self.assertEqual(profiles.srch_delay_range(250), (250.0, 250.0))
+        self.assertEqual(profiles.srch_delay_range([0, 10000]), (0.0, 10000.0))
+
+    def test_other_brand_is_a_standard_class_2_projector_of_another_maker(self):
+        fixed = profiles.flatten(profiles.resolve("fixed"))
+        other = profiles.flatten(profiles.resolve("other_brand"))
+        changed = {path: value for path, value in other.items() if fixed[path] != value}
+        self.assertEqual(changed["identity.mac"], "00:00:5e:00:53:02")
+        self.assertEqual(changed["switches.udp.srch_delay_ms"], [0, 10000])
+        self.assertEqual(changed["switches.k01.enabled"], False)
+        self.assertEqual(other["identity.clss"], "2")  # the specification's Class 2, as `fixed`
+        self.assertNotEqual(other["identity.inf1"], fixed["identity.inf1"])
+        self.assertNotIn("LTV", other["identity.inf2"])
+
+    def test_imitator_passes_for_an_ltv_with_its_own_mac(self):
+        base = profiles.flatten(profiles.resolve("ltv3500pro"))
+        imitator = profiles.flatten(profiles.resolve("imitator"))
+        self.assertEqual(
+            {p: v for p, v in imitator.items() if base[p] != v},
+            {"identity.mac": "00:00:5e:00:53:02", "switches.k01.enabled": False},
+        )
 
 
 if __name__ == "__main__":

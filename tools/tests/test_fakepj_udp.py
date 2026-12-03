@@ -111,6 +111,7 @@ class UdpTest(unittest.TestCase):
         sender = wire.udp_exchange(HOST, pj.ports["udp"], SRCH, timeout=0.2)
         self.assertEqual(sender, [])
         self.assertEqual(listener.payloads(1, 1), [payload])
+        self.assertTrue(wait_for(lambda: pj.count(kind="datagram_out") == 1))
         self.assertEqual(pj.entries(kind="datagram_out")[0]["peer"], "%s:%d" % (HOST, listener.port))
 
     def test_default_search_reply_goes_to_4352(self):
@@ -138,6 +139,7 @@ class UdpTest(unittest.TestCase):
         pj = self.start(set=overrides)
         got = wire.udp_exchange(HOST, pj.ports["udp"], SRCH, timeout=2, count=1)
         self.assertEqual(len(got), 1)
+        self.assertTrue(wait_for(lambda: pj.count(kind="datagram_out") == 1))  # the log follows the send
         t_in = pj.entries(kind="datagram_in")[0]["t_ms"]
         t_out = pj.entries(kind="datagram_out")[0]["t_ms"]
         self.assertGreaterEqual(t_out - t_in, 1900)
@@ -247,6 +249,247 @@ class UdpTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: pj.count(kind="fault", server="udp") == 1))
         self.assertIn("not loopback", pj.entries(kind="fault", server="udp")[0]["note"])
         self.assertEqual(pj.count(kind="datagram_out"), 0)
+
+    # --- 2026-12-03: PU7 (the filtered network, the delay's range), PW13 (the address event), the redirect --------
+
+    def test_pu7_a_filtered_broadcast_search_is_not_answered_and_a_unicast_one_is(self):
+        pj = self.start(set={"switches.udp.srch_reply_to": "source", "switches.udp.srch_filtered": True})
+        self.assertEqual(len(wire.udp_exchange(HOST, pj.ports["udp"], SRCH, timeout=1, count=1)), 1)
+        # the server thread sends the reply and then logs it: the client has the reply before the log has the entry
+        self.assertTrue(wait_for(lambda: pj.count(kind="datagram_out") == 1), "the unicast answer is logged")
+        pj.udp_datagram(
+            SRCH, (HOST, 40000), broadcast=True
+        )  # a loopback socket cannot see a broadcast: the bridge says
+        self.assertEqual(pj.count(kind="datagram_in"), 1, "it never arrived: no trace in the log")
+        self.assertEqual(pj.count(kind="datagram_out"), 1, "the broadcast got no answer")
+        pj.set_profile(set={"udp.srch_filtered": False})
+        sink = self.receiver()
+        pj.udp_datagram(SRCH, (HOST, sink.port), broadcast=True)
+        self.assertEqual(sink.payloads(1, 1), [search_reply({"switches.udp.srch_reply_to": "source"})[1]])
+
+    def test_pu7_a_range_for_the_search_delay_is_drawn_per_search_on_the_fake_clock(self):
+        sink = self.receiver()
+        pj = self.start(set={"switches.udp.srch_reply_to": "source", "switches.udp.srch_delay_ms": [200, 400]},
+                        time_scale=1)  # fmt: skip
+        started = time.monotonic()
+        pj.udp_datagram(SRCH, (HOST, sink.port))
+        pj.udp_datagram(SRCH, (HOST, sink.port))
+        self.assertEqual(len(sink.payloads(2, 2)), 2)
+        self.assertGreaterEqual(time.monotonic() - started, 0.19)
+        self.assertLess(time.monotonic() - started, 3.0, "a delay of the range, not a stuck one")
+
+    def test_a_search_reply_redirect_may_be_a_function_of_the_source(self):
+        mine, other = self.receiver(), self.receiver()
+        seen = []
+
+        def redirect(src):
+            seen.append(src)
+            return {mine.port: other.port}.get(src[1])  # None: not a source it knows
+
+        pj = self.start(search_reply_port=redirect)  # the firmware's reply to port 4352 of the sender
+        pj.udp_datagram(SRCH, (HOST, mine.port))
+        self.assertEqual(other.payloads(1, 1), [search_reply()[1]])
+        self.assertEqual(seen, [(HOST, mine.port)])
+        self.assertEqual(pj.entries(kind="datagram_out")[0]["peer"], "%s:%d" % (HOST, other.port))
+
+    def test_a_redirect_that_answers_zero_loses_the_reply_and_none_leaves_it_alone(self):
+        sink = self.receiver()
+        pj = self.start(search_reply_port=lambda src: 0)
+        pj.udp_datagram(SRCH, (HOST, sink.port))
+        self.assertEqual(sink.payloads(1, 0.3), [])
+        # A reply that was not sent is no `datagram_out` (what the projector sent): it is a fault entry
+        self.assertTrue(any("not sent" in e["note"] for e in pj.entries(kind="fault")))
+        self.assertEqual(pj.count(kind="datagram_out"), 0, "an unsent reply is not counted as a sent one")
+        pj.search_reply_port = lambda src: None  # the reply goes where the model sent it: port 4352 of the sender
+        pj.udp_datagram(SRCH, (HOST, sink.port))
+        self.assertTrue(wait_for(lambda: len(pj.entries(kind="datagram_out")) == 1))
+        self.assertEqual(pj.entries(kind="datagram_out")[-1]["peer"], "%s:4352" % HOST)
+
+    def test_pw13_the_address_event_notifies_from_the_new_address_after_the_outage(self):
+        r = self.receiver()
+        pj = self.start(notify=(HOST, r.port), time_scale=20)
+        moved = []
+        pj.address_hook = lambda host, keep=(), dry_run=False: moved.append((host, keep, dry_run))
+        pj.event("address", host="10.0.2.161", down_s=40)  # 2 s on this clock: the ports are silent till then
+        self.assertEqual(
+            moved,
+            [("10.0.2.161", (), True), ("10.0.2.161", (), False)],
+            "the controller's hook checks the move, then moves the bridge's routes, first (no other address to keep)",
+        )
+        self.assertEqual(pj.host, "10.0.2.161")
+        self.assertEqual(pj.state()["host"], "10.0.2.161")
+        self.assertEqual(pj.applied_ports(), {"pjlink": "silent", "k01": "silent"})
+        self.assertEqual(r.payloads(1, 10), [("%2LKUP=00:00:5E:00:53:01\r").encode()])
+        self.assertEqual(self.notified(pj)[-1], b"%2LKUP=00:00:5E:00:53:01\r")
+        self.assertEqual(pj.applied_ports(), {"pjlink": "serve", "k01": "serve"})
+
+    def test_pu8_inject_logs_one_control_entry_hands_the_datagram_to_the_hook_and_takes_no_part(self):
+        pj = self.start(notify=(HOST, self.receiver().port))
+        got = []
+        pj.inject_hook = lambda *args: got.append(args) or 2
+        self.assertEqual(pj.inject("10.0.2.162", b"%2LKUP=00:00:5E:00:53:01\r"), 2)
+        self.assertEqual(pj.inject("10.0.2.162", "%2ACKN=00:00:5E:00:53:01", 40001, port=5000, session="s1"), 2)
+        self.assertEqual(
+            got,
+            [
+                ("10.0.2.162", b"%2LKUP=00:00:5E:00:53:01\r", 4352, 4352, None),
+                ("10.0.2.162", b"%2ACKN=00:00:5E:00:53:01", 5000, 40001, "s1"),
+            ],
+        )
+        # PU8: the projector counts no notification, changes no state and logs one `control` entry, as the Lua twin
+        # does; a `datagram_out` entry would be counted as a datagram the projector sent.
+        entries = [e for e in pj.entries(kind="control") if e["note"].startswith("inject from ")]
+        self.assertEqual([e["peer"] for e in entries], ["10.0.2.162:4352", "10.0.2.162:40001"])
+        self.assertEqual(entries[0]["bytes"], "%2LKUP=00:00:5E:00:53:01\\r")
+        self.assertEqual(entries[0]["note"], "inject from 10.0.2.162: %2LKUP=00:00:5E:00:53:01\\r (to 2 session(s))")
+        self.assertEqual({e["server"] for e in entries}, {"control"})
+        self.assertEqual(pj.count(kind="datagram_out"), 0, "nothing the projector sent")
+        self.assertEqual(pj.count(kind="exec"), 0, "the projector took no part in it")
+        self.assertEqual(self.notified(pj), [], "and counted no notification")
+        pj.inject_hook = None
+        self.assertEqual(pj.inject("10.0.2.162", b"x"), 0, "no bridge: nobody hears it")
+        # A label is an address in text: a number or a boolean is not one, though ipaddress would take it
+        for bad in (("a name", b"x"), ("10.0.2.162", "\u20ac"), (5, b"x"), (True, b"x"), (2130706433, b"x"),
+                    (None, b"x"), (b"10.0.2.162", b"x")):  # fmt: skip
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                pj.inject(*bad)
+
+    def test_pw13_a_host_alone_moves_instantly_and_silently(self):
+        r = self.receiver()
+        pj = self.start(notify=(HOST, r.port))
+        pj.event("address", host="10.0.2.161")
+        self.assertEqual(pj.applied_ports(), {"pjlink": "serve", "k01": "serve"})
+        self.assertEqual(r.payloads(1, 0.3), [])
+        self.assertEqual((pj.host, pj.state()["hosts"]), ("10.0.2.161", ["10.0.2.161"]))
+
+    def test_pw13_notify_false_and_the_switch_off_send_nothing(self):
+        r = self.receiver()
+        pj = self.start(notify=(HOST, r.port), time_scale=20)
+        pj.event("address", host="10.0.2.161", down_s=1, notify=False)
+        self.assertEqual(r.payloads(1, 0.5), [])
+        pj.set_profile(set={"udp.lkup_on_address_change": False})
+        pj.event("address", host="10.0.2.162", down_s=1)
+        self.assertEqual(r.payloads(1, 0.5), [])
+        pj.set_profile(set={"udp.lkup_on_address_change": True})
+        pj.event("address", host="10.0.2.160", down_s=1)
+        self.assertEqual(r.payloads(1, 2), [b"%2LKUP=00:00:5E:00:53:01\r"])
+
+    def test_pw13_the_connections_open_to_the_old_address_are_abandoned(self):
+        pj = self.start(time_scale=20)
+        k01 = wire.K01Conn(HOST, pj.ports["k01"])
+        self.addCleanup(k01.close)
+        self.assertTrue(wait_for(lambda: len(pj.conns["k01"]) == 1))
+        pj.event("address", host="10.0.2.161")  # a test shortcut: nothing is dropped
+        self.assertEqual(len(pj.conns["k01"]), 1)
+        pj.event("address", host="10.0.2.161", down_s=1)  # the same address: no change of address, nothing dropped
+        self.assertEqual(len(pj.conns["k01"]), 1)
+        self.assertEqual(pj.count(kind="end", how="abandon"), 0)
+        pj.event("address", host="10.0.2.162", down_s=1)
+        self.assertTrue(wait_for(lambda: pj.count(kind="end", how="abandon") == 1))
+        try:
+            k01.write(b"k01sU008\r")
+            answer = k01.read(timeout=0.3)
+        except OSError:  # reset when the port wakes (PJ8): the old address is gone
+            answer = None
+        self.assertIn(answer, (None, b""), "an abandoned connection is never answered")
+        self.assertEqual(pj.count(kind="tx", server="k01"), 0)
+
+    def test_the_address_event_validates_before_it_moves_anything(self):
+        pj = self.start()
+        moved = []
+        pj.address_hook = lambda host, keep=(), dry_run=False: moved.append((host, keep, dry_run))
+        # An integer or a boolean is no address, though ipaddress would take 5 for 0.0.0.5 and True for 0.0.0.1
+        for args in ({"host": "a name"}, {"host": "10.0.2.161", "down_s": -1}, {"host": "10.0.2.161", "notify": 1},
+                     {"host": "10.0.2.161", "colour": "red"}, {"ports": "none"}, {"host": 5}, {"host": True},
+                     {"host": 2130706433}, {"host": 167772321}, {"host": ["10.0.2.161"]}):  # fmt: skip
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                pj.event("address", **args)
+        self.assertEqual((moved, pj.host), ([], None))
+
+    def test_the_bridges_refusal_comes_before_anything_moves(self):
+        # The hook's dry run refuses (a label that is no projector's, an address another projector holds): the
+        # listeners, the model and the open connections are as they were.
+        pj = self.start(time_scale=20)
+        ports = pj.ports
+
+        def hook(host, keep=(), dry_run=False):
+            if host == "192.0.2.99":
+                raise ValueError("%s is already routed to projector pj2" % host)
+
+        pj.address_hook = hook
+        before = pj.state()["host"]
+        with self.assertRaisesRegex(ValueError, "already routed"):
+            pj.event("address", host="192.0.2.99", ports={"pjlink": 0}, down_s=1)
+        self.assertEqual((pj.state()["host"], pj.host, pj.ports), (before, None, ports))
+        self.assertFalse([e for e in pj.entries(kind="control") if e["note"].startswith("address host")])
+        pj.event("address", host="192.0.2.98")
+        self.assertEqual(pj.state()["host"], "192.0.2.98")
+
+    def test_a_live_fake_is_refused_a_new_host_until_the_rebind_exists(self):
+        # A live fake's sockets stay bound to the address they have: the event would relabel the model, take the
+        # link down and send %2LKUP from the old address (as the live notification does), a check that sees the
+        # fake did not move. A host that is no move, and the listeners' ports, are still fine.
+        pj = self.start(live=True, time_scale=20)
+        moved = []
+        pj.address_hook = lambda host, keep=(), dry_run=False: moved.append((host, keep, dry_run))
+        with self.assertRaisesRegex(ValueError, "live fake.*cannot move.*alias rebind is not built"):
+            pj.event("address", host="10.0.2.161")
+        with self.assertRaises(ValueError):
+            pj.event("address", host="10.0.2.161", down_s=1, notify=True)
+        self.assertEqual((moved, pj.host, pj.state()["host"]), ([], None, "10.0.2.160"))
+        pj.event("address", host="10.0.2.160", down_s=0)  # no move
+        pj.event("address", ports={"pjlink": 0})
+        self.assertEqual(pj.state()["host"], "10.0.2.160")
+
+    def test_a_reset_puts_the_address_and_the_routes_back(self):
+        pj = self.start(time_scale=20)
+        moves = []
+        pj.address_hook = lambda host, keep=(), dry_run=False: moves.append((host, keep, dry_run))
+        pj.event("address", host="10.0.2.161")
+        pj.reset()
+        self.assertEqual((pj.host, pj.state()["host"]), (None, "10.0.2.160"))
+        self.assertEqual(
+            moves[2:],
+            [("10.0.2.160", (), True), ("10.0.2.160", (), False)],
+            "the routes move back to the address the run began at",
+        )
+        del moves[:]
+        pj.reset()
+        self.assertEqual(moves, [], "nothing moved, nothing to put back")
+        other = self.start(host="10.0.2.162", time_scale=20)  # a run with an address of its own
+        other.address_hook = lambda host, keep=(), dry_run=False: moves.append((host, keep, dry_run))
+        other.event("address", host="10.0.2.161", down_s=1)
+        del moves[:]
+        other.reset()
+        self.assertEqual((other.host, other.state()["host"]), ("10.0.2.162", "10.0.2.162"))
+        self.assertEqual(moves, [("10.0.2.162", (), True), ("10.0.2.162", (), False)])
+
+    def test_a_dual_homed_projectors_other_address_is_kept_when_it_moves_and_when_it_is_reset(self):
+        pj = self.start(host="10.0.2.160", also_at=("10.0.2.162",), time_scale=20)
+        self.assertEqual(pj.state()["hosts"], ["10.0.2.160", "10.0.2.162"])
+        moves = []
+        pj.address_hook = lambda host, keep=(), dry_run=False: moves.append((host, keep, dry_run))
+        pj.event("address", host="10.0.2.161")
+        self.assertEqual(moves, [("10.0.2.161", ("10.0.2.162",), True), ("10.0.2.161", ("10.0.2.162",), False)])
+        self.assertEqual(pj.state()["hosts"], ["10.0.2.161", "10.0.2.162"])
+        del moves[:]
+        pj.reset()
+        self.assertEqual(moves, [("10.0.2.160", ("10.0.2.162",), True), ("10.0.2.160", ("10.0.2.162",), False)])
+        self.assertEqual(pj.state()["hosts"], ["10.0.2.160", "10.0.2.162"])
+
+    def test_a_reset_the_bridge_would_refuse_changes_nothing(self):
+        pj = self.start(time_scale=20)
+        pj.event("address", host="10.0.2.161")
+        pj.set("volume", 7)
+
+        def hook(host, keep=(), dry_run=False):
+            if dry_run:
+                raise ValueError("%s is held by another projector" % host)
+
+        pj.address_hook = hook
+        with self.assertRaisesRegex(ValueError, "held by another projector"):
+            pj.reset()
+        self.assertEqual((pj.state()["host"], pj.state()["volume"]), ("10.0.2.161", 7), "the model was not replaced")
 
 
 if __name__ == "__main__":

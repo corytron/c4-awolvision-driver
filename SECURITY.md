@@ -39,10 +39,11 @@ the digest in it is enough to find the password offline.
 
 ## The threat model
 
-The v1 contract settles what the driver sends and accepts; this section is
-rewritten when it does. What is known already, from the research that set
-the project up and from read-only queries of the author's projector, is
-what the projector itself offers.
+The v1 contract and its amendments of 2026-12-03 settle what the driver
+sends and accepts, and this section follows them (the first release has not
+been cut and no build has met the real projector yet). What is known from
+the research that set the project up and from read-only queries of the
+author's projector is what the projector itself offers.
 
 ### The projector's own protection is the network's
 
@@ -77,6 +78,57 @@ So what someone on your network can do by talking to the projector directly
 is the projector's own threat model, not this driver's. If that matters to
 you, keep the projector on a network segment only the controller can reach.
 
+### Finding and following the address
+
+The driver can now **accept an address from the network**: the status message
+the projector sends when it joins the network (a datagram on UDP 4352) or the
+answer to a search the driver broadcasts on the controller's own segment. It
+uses one only like this ([`docs/address-follow-design.md`](docs/address-follow-design.md)
+has the full rules):
+
+- **Following.** The driver moves its projector's address (the one on the
+  Network tab) only to an address from which the projector itself announced
+  the stored MAC, only while the old address has stopped answering as that
+  projector, and only after it has read three standard identity strings at
+  the new address (no command, no key and no PJLink digest) and seen the
+  stored MAC in the controller's ARP table twice after the write. If that
+  check fails it moves the address back.
+- **Adopting.** A device that has never held an address takes the one
+  LTV-3500 Pro that answers, only when it is the project's only device of
+  this driver, only on controller software that has been checked, and
+  never an address another device of this driver uses. Several answers,
+  another model, a PJLink password or a second device make it offer and
+  never pick.
+- **The dealer wins.** An address changed under Connections ▸ Network is
+  never overwritten, clearing it stops the search for good, and the setting
+  **Find And Follow Address** Off removes the whole feature: no search, no
+  read, no change.
+- **Bounds.** A search is one broadcast on the controller's own /24, at most
+  one a minute and twelve an hour; at most three candidates are read at a
+  time and six checks of one address an hour; a candidate must be a private
+  address in the same /24; at most three follows an hour and six a day.
+
+**What this does not protect against, said plainly.** The checks identify
+the projector; they do not authenticate it, because its MAC address is
+announced in the clear (in every status message, search answer and ARP
+table). A host on the same network segment that can make the controller's ARP
+table show the projector's MAC at the host's own address, by setting its own
+interface's MAC or by poisoning ARP, passes every check and can steer the
+driver to itself, which a fixed address would not allow: it would then
+receive the driver's control lines (power, input and key commands, and a
+PJLink password's digest if one is set, which it could guess offline; the
+digest is sent only after the confirmation). A host that imitates an
+LTV-3500 Pro and answers a search while the real projector is in standby can
+be adopted by a device that has no address yet, and Last Action names the
+address and MAC at once. The setting **Find And Follow Address** `Off`, or a
+projector on a network segment only the controller can reach, removes the
+exposure; with more than one projector, switch every one on or type the
+address (the manual says so). The devices of this driver in one project may
+also send each other commands inside Director (sharing the one UDP port,
+off until it has been checked); they are Director-internal, as the next
+section explains, and a message can at worst make a device ask again or pass
+on a datagram, whose consequences still go through the same checks.
+
 ### What counts already
 
 - **The PJLink password**, once the driver supports one. A release build
@@ -91,11 +143,18 @@ you, keep the projector on a network segment only the controller can reach.
 - **What the driver talks to.** A release build is meant to talk to the
   projector the owner configured and nowhere else: its control ports, the
   Wake-on-LAN packets for its MAC address on the controller's own network
-  segment and, if the v1 contract keeps them, the projector's status
-  messages. Nothing goes to AWOL, to a cloud service or anywhere on the
-  internet. Once the v1 contract names the hosts, ports and messages, a way
-  to make a release build talk to anything else, or to open a port on the
-  controller that the contract does not name, counts.
+  segment, the projector's status messages (UDP 4352 on the controller) and,
+  while it looks for or follows the projector, one search broadcast on the
+  controller's own segment and three standard identity queries at each
+  address that answered (never a command or a digest). Nothing goes to AWOL,
+  to a cloud service or anywhere on the internet. A way to make a release
+  build talk to anything else, to open a port on the controller that the
+  contract does not name, or to send a command or a PJLink digest to an
+  address that has not been identified counts.
+- **The address on the Network tab.** The driver writes it only by the rules
+  above. A way to make it move the address without the checks, take an
+  address another device of this driver uses, overwrite an address the
+  dealer changed or cleared, or search without the limits counts.
 - **What the driver accepts from the network.** Anything on the local
   network can answer at the projector's address. What the driver takes in
   is to be bounded before it is used (lengths, characters, numbers) and

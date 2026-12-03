@@ -35,9 +35,25 @@ The format (§7.7; where the design leaves a detail open, the reading here is th
     wol           a magic packet for a MAC; expect verdict (no expect: whatever happens, for a lost packet).
     key (repeat), event (args), set (+ value), fault (+ server, params, count, match), clear (a kind or
     null), advance_s: as the control API (§6.2); advance_s is the `advance` event.
+    inject (+ from, from_port)
+                  a forged datagram (PU8): the controller's UDP 4352 hears the text from the host `from`; the
+                  projector takes no part. Heard (it appears in the notifications) only when the scenario has
+                  a notification address, as the 4352 listener is then kept.
     expect_state {dotted path: value}, expect_actions [...] and expect_notifications [...] (payloads, each since
     the previous step of its kind), expect_count {filter: {log field: value}, equals: n}.
-  Time: each wire step costs the fake time a client waits (a silent connect 1 s, no greeting 2 s, no end 2 s,
+  Amended 2026-12-03 (docs/fake-projector-design.md ID4, PW13, PU7, PU8; tests/spec/projector_scenarios_spec.lua
+runs the same words): a scenario may name `units` (other projectors on the same network: each {host, profile,
+start, set}; the scenario's own `set` is the main projector's, at 10.0.2.160) and `also_at` (more addresses the
+main projector answers at: a dual-homed unit). A wire step (pjlink, pjlink_lines, pjlink_hold, k01, k01_writes,
+udp) may name a `host` (default the main projector's current address): the unit that answers at that address
+takes it, and an address nobody holds is silent (a connect that times out, a datagram that is lost); a udp step
+may be a `broadcast`, which reaches every unit once per address it answers at (a search to a broadcast address
+a filtered network never delivers, udp.srch_filtered); a `unit` (1 the main projector, 2 the first of `units`,
+...) aims event, set, key, fault, clear and expect_state at another projector. A search reply that comes later
+than the udp step's 0.2 s window is heard later: it appears among the notifications. Only the main projector's
+actions and log are counted.
+
+Time: each wire step costs the fake time a client waits (a silent connect 1 s, no greeting 2 s, no end 2 s,
   no 4660 reply 1 s); key, event, set, fault, clear and release are followed by a 30 ms settle in every runner.
 
 Placeholders only: projector 10.0.2.160, controller 10.0.2.10, MAC 00:00:5e:00:53:01 (another unit :02),
@@ -48,6 +64,7 @@ Run: python3 -m unittest discover -s tools/tests -p test_fakepj_scenarios.py -v
 """
 
 import concurrent.futures
+import contextlib
 import hashlib
 import json
 import os
@@ -55,8 +72,10 @@ import re
 import select
 import socket
 import sys
+import threading
 import time
 import unittest
+from unittest import mock
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(TOOLS)
@@ -85,7 +104,9 @@ else:
 PASSWORD = "TEST-PASSWORD-NOT-REAL"
 WRONG_PASSWORD = PASSWORD[::-1]  # a wrong one: the placeholder reversed (no other password is written)
 CONTROLLER = "10.0.2.10"
+MAIN_HOST = "10.0.2.160"  # the main projector's address (the unit-less default of a `host`)
 SEARCH_SOURCE_PORT = 50000  # the model run's stand-in for the controller's ephemeral port
+UDP_PORT = 4352  # the controller's port a search reply goes to (08 R2.4), and where notifications arrive
 LOOPBACK = "127.0.0.1"
 
 CONNECT_S = 1.0
@@ -95,32 +116,46 @@ K01_S = 1.0
 UDP_S = 0.2
 SETTLE_S = 0.03
 
-PROFILES = ("ltv3500pro", "fixed", "other_model", "other_line")
+PROFILES = ("ltv3500pro", "fixed", "other_model", "other_line", "other_brand", "imitator")
 LEVELS = ("model", "server")
 STARTS = ("on", "standby", "off")
-SCENARIO_KEYS = {"id", "rules", "profile", "level", "start", "set", "steps", "note"}
+SCENARIO_KEYS = {"id", "rules", "profile", "level", "start", "set", "steps", "note", "units", "also_at"}
+UNIT_KEYS = {"host", "profile", "start", "set"}
 # Each step: its action key, the other keys it may carry, the keys its expect may carry.
 STEPS = {
-    "pjlink": ({"auth", "expect"}, {"connect", "greeting", "greeting_seed", "reply", "end"}),
-    "pjlink_lines": ({"auth", "same_write", "expect"}, {"connect", "greeting", "greeting_seed", "replies", "end"}),
-    "pjlink_hold": ({"expect"}, {"connect", "greeting", "greeting_seed"}),
+    "pjlink": ({"auth", "host", "expect"}, {"connect", "greeting", "greeting_seed", "reply", "end"}),
+    "pjlink_lines": (
+        {"auth", "same_write", "host", "expect"},
+        {"connect", "greeting", "greeting_seed", "replies", "end"},
+    ),
+    "pjlink_hold": ({"host", "expect"}, {"connect", "greeting", "greeting_seed"}),
     "release": (set(), set()),
-    "k01": ({"conn", "expect"}, {"reply"}),
-    "k01_writes": ({"conn", "gap_ms", "expect"}, {"reply"}),
-    "udp": ({"expect"}, {"datagrams"}),
+    "k01": ({"conn", "host", "expect"}, {"reply"}),
+    "k01_writes": ({"conn", "gap_ms", "host", "expect"}, {"reply"}),
+    "udp": ({"host", "broadcast", "expect"}, {"datagrams"}),
     "wol": ({"expect"}, {"verdict"}),
-    "key": ({"repeat"}, set()),
-    "event": ({"args"}, set()),
-    "set": ({"value"}, set()),
-    "fault": ({"server", "params", "count", "match"}, set()),
-    "clear": (set(), set()),
+    "key": ({"repeat", "unit"}, set()),
+    "event": ({"args", "unit"}, set()),
+    "set": ({"value", "unit"}, set()),
+    "fault": ({"server", "params", "count", "match", "unit"}, set()),
+    "clear": ({"unit"}, set()),
     "advance_s": (set(), set()),
-    "expect_state": (set(), set()),
+    "inject": ({"from", "from_port"}, set()),
+    "expect_state": ({"unit"}, set()),
     "expect_actions": (set(), set()),
     "expect_notifications": (set(), set()),
     "expect_count": (set(), set()),
 }
 SERVER_ONLY_STEPS = {"pjlink_hold", "release"}
+WIRE_STEPS = {
+    "pjlink",
+    "pjlink_lines",
+    "pjlink_hold",
+    "k01",
+    "k01_writes",
+    "udp",
+    "wol",
+}  # the client waits on the fake
 MODEL_FAULTS = {"boot_hang", "slow_boot", "ui_busy"}  # §5: the faults the model takes
 FAULTS = MODEL_FAULTS | {
     "holder", "wedged", "greeting_delay", "reply_delay", "lose_reply", "reset_mid_reply", "boot_silent", "hung",
@@ -184,7 +219,7 @@ def parse_value(token, as_string=False):
     return json.loads(token)
 
 
-EXCLUDED_ROWS = re.compile(r"(timing|k01_queries|identity|k01_table|volume)\b")
+EXCLUDED_ROWS = re.compile(r"(timing|k01_queries|identity|k01_table|volume\.(?:max|step))\b")
 
 
 def design_table(text=None):
@@ -389,29 +424,31 @@ class Runner:
     def step(self, step):
         kind = action_kind(step)
         expect = step.get("expect") or {}
+        host = step.get("host")
         if kind == "pjlink":
-            got = self.pjlink([to_bytes(step["pjlink"])], False, step.get("auth", "none"))
+            got = self.pjlink([to_bytes(step["pjlink"])], False, step.get("auth", "none"), host)
             return self.compare_exchange(expect, got)
         if kind == "pjlink_lines":
             got = self.pjlink([to_bytes(x) for x in step["pjlink_lines"]], step.get("same_write", False),
-                              step.get("auth", "none"))  # fmt: skip
+                              step.get("auth", "none"), host)  # fmt: skip
             return self.compare_exchange(expect, got)
         if kind == "pjlink_hold":
-            return self.compare_exchange(expect, self.hold(step["pjlink_hold"]))
+            return self.compare_exchange(expect, self.hold(step["pjlink_hold"], host))
         if kind == "release":
             self.release(step["release"])
         elif kind in ("k01", "k01_writes"):
             writes = [step["k01"]] if kind == "k01" else step["k01_writes"]
             want = expect.get("reply", _MISSING)
             got = self.k01(step.get("conn", "a"), [to_bytes(w) for w in writes], step.get("gap_ms", 0),
-                           None if want is _MISSING else to_bytes(want))  # fmt: skip
+                           None if want is _MISSING else to_bytes(want), host)  # fmt: skip
             got = to_text(got)
             if want is not _MISSING and got != want:
                 return ["reply: expected %s, got %s" % (show(want), show(got))]
             return []
         elif kind == "udp":
             want = expect.get("datagrams")
-            got = [to_text(d) for d in self.udp(to_bytes(step["udp"]), len(want or ()))]
+            got = [to_text(d) for d in self.udp(to_bytes(step["udp"]), len(want or ()), host,
+                                                step.get("broadcast") is True)]  # fmt: skip
             if want is not None and sorted(got) != sorted(want):
                 return ["datagrams: expected %s, got %s" % (show(want), show(got))]
             return []
@@ -424,7 +461,7 @@ class Runner:
             self.advance(float(step["advance_s"]))
             return []
         elif kind == "expect_state":
-            state = self.state()
+            state = self.state(step.get("unit"))
             out = []
             for path, want in step["expect_state"].items():
                 got = lookup(state, path)
@@ -474,28 +511,61 @@ class Runner:
 
 class ModelRunner(Runner):
     """The scenario on model.Projector with a ManualClock: this runner plays the servers' part (port modes,
-    the line reader, the client's waits) exactly as the format above says."""
+    the line reader, the client's waits) exactly as the format above says. The main projector and each of the
+    scenario's `units` share one clock; a connect or datagram goes to the unit that answers at the address named."""
 
     def __init__(self, scenario):
         super().__init__(scenario)
         self.clock = model.ManualClock()
         self.p = model.Projector(scenario["profile"], self.clock, start=scenario["start"],
-                                 overrides=dict(scenario.get("set") or {}) or None)  # fmt: skip
+                                 overrides=dict(scenario.get("set") or {}) or None,
+                                 host=MAIN_HOST, also_at=tuple(scenario.get("also_at") or ()))  # fmt: skip
+        self.units = [self.p]
+        for number, unit in enumerate(scenario.get("units") or (), 2):
+            self.units.append(
+                model.Projector(unit.get("profile", scenario["profile"]), self.clock, pj_id="pj%d" % number,
+                                start=unit.get("start", scenario["start"]),
+                                overrides=dict(unit.get("set") or {}) or None, host=unit["host"])
+            )  # fmt: skip
         self.k01_conns = {}
+        self.pending = []  # [(due fake s, payload bytes)]: datagrams a unit will deliver to this runner's sockets
+        self.window = None  # a udp step's datagrams while it collects
         self.seen_seq = self._last_seq()
 
     def _last_seq(self):
         seqs = [getattr(a, "seq", 0) for a in self.p.actions]
         return max(seqs) if seqs else 0
 
+    def unit_for(self, host):
+        """The unit that answers at `host` (the first, when two claim it), or None: silent."""
+        want = host or self.p.host
+        for unit in self.units:
+            if want in unit.hosts:
+                return unit
+        return None
+
+    def deliver_due(self):
+        now = self.clock.now()
+        due = [item for item in self.pending if item[0] <= now]
+        if due:
+            self.pending = [item for item in self.pending if item[0] > now]
+            for _when, payload in sorted(due, key=lambda item: item[0]):
+                if self.window is not None:
+                    self.window.append(payload)  # bytes: the udp step compares texts itself
+                else:
+                    self.notes.append(to_text(payload))
+
     def drain(self):
-        for _dest, payload in self.p.take_outbox() or ():
-            self.notes.append(to_text(payload))
+        for unit in self.units:
+            for _dest, payload in unit.take_outbox() or ():
+                self.notes.append(to_text(payload))
+        self.deliver_due()
 
     def wait(self, s):
         if s > 0:
             self.clock.advance(s)
-        self.p.sync()
+        for unit in self.units:
+            unit.sync()
         self.drain()
 
     def settle(self):
@@ -503,10 +573,14 @@ class ModelRunner(Runner):
 
     def advance(self, s):
         self.p.event("advance", s=s)
-        self.drain()
+        self.wait(0)
 
-    def pjlink(self, lines_, same_write, how):
-        mode = self.p.ports()["pjlink"]
+    def pjlink(self, lines_, same_write, how, host=None):
+        unit = self.unit_for(host)
+        if unit is None:  # an address nobody holds
+            self.wait(CONNECT_S)
+            return {"connect": "silent"}
+        mode = unit.ports()["pjlink"]
         if mode == "refused":
             return {"connect": "refused"}
         if mode == "silent":
@@ -516,7 +590,7 @@ class ModelRunner(Runner):
             self.wait(GREETING_S)
             return {"connect": "ok", "greeting": None, "reply": None, "end": "open"}
         conn = Conn()
-        greeting = self.p.pjlink_greeting(conn)
+        greeting = unit.pjlink_greeting(conn)
         self.drain()
         prefix = b""
         if greeting.seed and how in ("good", "bad"):
@@ -533,7 +607,7 @@ class ModelRunner(Runner):
                 self.wait(COLLECT_S)
                 end = "open"
                 break
-            result = self.p.pjlink_line(conn, line, greeting.seed)
+            result = unit.pjlink_line(conn, line, greeting.seed)
             self.drain()
             if result.delay_s and result.delay_s > COLLECT_S:
                 self.wait(COLLECT_S)  # the reply comes after the client gave up
@@ -557,14 +631,18 @@ class ModelRunner(Runner):
                 break
         return {"connect": "ok", "greeting": to_text(greeting.data), "reply": to_text(stream) or None, "end": end}
 
-    def hold(self, name):
+    def hold(self, name, host=None):
         raise ScenarioFailure("pjlink_hold is a server-level step")
 
     def release(self, name):
         raise ScenarioFailure("release is a server-level step")
 
-    def k01(self, name, writes, gap_ms, want):
-        mode = self.p.ports()["k01"]
+    def k01(self, name, writes, gap_ms, want, host=None):
+        unit = self.unit_for(host)
+        if unit is None:
+            self.wait(CONNECT_S)
+            return None
+        mode = unit.ports()["k01"]
         if name not in self.k01_conns:
             if mode == "silent":
                 self.wait(CONNECT_S)
@@ -580,7 +658,7 @@ class ModelRunner(Runner):
         for i, chunk in enumerate(writes):
             if i:
                 self.wait(gap_ms / 1000.0)
-            result = self.p.k01_chunk(conn, chunk)
+            result = unit.k01_chunk(conn, chunk)
             self.drain()
             delay = result.delay_s or 0
             if result.reply and delay <= K01_S:
@@ -588,16 +666,37 @@ class ModelRunner(Runner):
         self.wait(K01_S if not reply else 0)
         return reply or None
 
-    def udp(self, data, expected):
-        if self.p.ports()["udp"] != "serve":
-            return []
+    def udp(self, data, expected, host=None, broadcast=False):
+        """The datagram to the unit at `host`, or (a broadcast) to every unit once per address it answers at,
+        from this runner's search port; what comes back within UDP_S (a reply with a delay lands later: it is
+        a notification then, as in the Lua runner). The window ends early once `expected` replies are in."""
         src = (CONTROLLER, SEARCH_SOURCE_PORT)
-        out = []
-        for dest, payload, _delay in self.p.udp_in(data, src) or ():
-            if tuple(dest)[1] == src[1] or self.listen_4352:
-                out.append(payload)
+        if broadcast:
+            targets = [unit for unit in self.units for _ in unit.hosts]
+        else:
+            unit = self.unit_for(host)
+            targets = [] if unit is None else [unit]
+        self.window = []
+        for unit in targets:
+            if unit.ports()["udp"] != "serve":
+                continue
+            for dest, payload, delay in unit.udp_in(data, src, broadcast=broadcast) or ():
+                port = tuple(dest)[1]
+                if port == SEARCH_SOURCE_PORT or (port == UDP_PORT and self.listen_4352):
+                    self.pending.append((self.clock.now() + (delay or 0.0), payload))
         self.drain()
-        return out
+        end = self.clock.now() + UDP_S
+        while not (expected and len(self.window) >= expected):
+            now = self.clock.now()
+            due = [when for when, _ in self.pending if when <= end]
+            step = (min(due) if due else end) - now
+            if step <= 0 and not due:
+                break
+            self.wait(max(step, 0.0))
+            if self.clock.now() >= end:
+                break
+        got, self.window = self.window, None
+        return got
 
     def wol(self, mac, wanted):
         if self.p.state()["power"] == "mains_off":
@@ -606,22 +705,30 @@ class ModelRunner(Runner):
         self.drain()
         return result.verdict
 
+    def target(self, step):
+        number = step.get("unit")
+        return self.p if number is None else self.units[number - 1]
+
     def control(self, kind, step):
+        unit = self.target(step)
         if kind == "key":
             for _ in range(int(step.get("repeat") or 1)):
-                self.p.key(step["key"])
+                unit.key(step["key"])
         elif kind == "event":
-            self.p.event(step["event"], **(step.get("args") or {}))
+            unit.event(step["event"], **(step.get("args") or {}))
         elif kind == "set":
-            self.p.set(step["set"], step["value"])
+            unit.set(step["set"], step["value"])
         elif kind == "fault":
-            self.p.model_fault(step["fault"], **(step.get("params") or {}))
+            unit.model_fault(step["fault"], **(step.get("params") or {}))
         elif kind == "clear":
-            self.p.clear_model_fault(step["clear"])
-        self.drain()
+            unit.clear_model_fault(step["clear"])
+        elif kind == "inject":  # PU8: heard only where the runner holds UDP 4352
+            if self.listen_4352:
+                self.notes.append(step["inject"])
+        self.wait(0)
 
-    def state(self):
-        return self.p.state()
+    def state(self, unit=None):
+        return (self.p if unit is None else self.units[unit - 1]).state()
 
     def actions_since(self):
         new = [a for a in self.p.actions if getattr(a, "seq", 0) > self.seen_seq]
@@ -639,6 +746,41 @@ class ModelRunner(Runner):
         return sum(1 for a in self.p.actions if str(a) == filt["action"])
 
 
+class StepClock:
+    """The servers' clock in a scenario run: real time, but only while the runner is waiting on the projector (a
+    wire step, a settle, a wait for a notification); between those it stands still. So `advance_s 4.9` and a check
+    of the state mean 4.9 s, as in the model run and the Lua runner, and not 4.9 s plus the real time the runner
+    spent reading sockets. Used as the `monotonic` of a model.ScaledClock at time scale 1."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._paused_at = time.monotonic()
+        self._frozen = 0.0  # the real seconds the clock stood still
+
+    def monotonic(self):
+        with self._lock:
+            return (time.monotonic() if self._paused_at is None else self._paused_at) - self._frozen
+
+    def resume(self):
+        with self._lock:
+            if self._paused_at is not None:
+                self._frozen += time.monotonic() - self._paused_at
+                self._paused_at = None
+
+    def pause(self):
+        with self._lock:
+            if self._paused_at is None:
+                self._paused_at = time.monotonic()
+
+    @contextlib.contextmanager
+    def running(self):
+        self.resume()
+        try:
+            yield
+        finally:
+            self.pause()
+
+
 class ServerRunner(Runner):
     """The scenario on server.ProjectorServer over real loopback sockets at time scale 1, through wire's clients.
     The notification address, when the scenario has one, is this runner's own UDP socket (§7.7), which also
@@ -647,18 +789,45 @@ class ServerRunner(Runner):
     def __init__(self, scenario):
         super().__init__(scenario)
         self.socks = []
+        self.stepclock = StepClock()
+        self.clock = model.ScaledClock(1.0, monotonic=self.stepclock.monotonic)  # one clock for every unit
         self.notify_sock = self._udp_socket() if self.listen_4352 else None
         self.search_sock = self._udp_socket()
-        options = {"set": dict(scenario.get("set") or {}), "start": scenario["start"], "time_scale": 1.0}
-        if options["set"].pop("settings.notify_ip", None):
-            options["notify"] = (LOOPBACK, self.notify_sock.getsockname()[1])
-        if self.notify_sock is not None:
-            options["search_reply_port"] = self.notify_sock.getsockname()[1]
-        self.pj = server.start(scenario["profile"], **options)
+        self.pj = self._start(scenario, scenario["profile"], 1, MAIN_HOST, tuple(scenario.get("also_at") or ()))
+        self.units = [self.pj]
+        for number, unit in enumerate(scenario.get("units") or (), 2):
+            self.units.append(
+                self._start(
+                    {"set": unit.get("set"), "start": unit.get("start", scenario["start"])},
+                    unit.get("profile", scenario["profile"]),
+                    number,
+                    unit["host"],
+                    (),
+                )
+            )
         self.ports = self.pj.ports
         self.holds = {}
         self.k01_conns = {}
         self.seen_seq = self._last_seq()
+
+    def _start(self, scenario, profile, number, host, also_at):
+        options = {"set": dict(scenario.get("set") or {}), "start": scenario["start"], "time_scale": 1.0,
+                   "pj_id": "pj%d" % number, "host": host, "also_at": also_at, "clock": self.clock}  # fmt: skip
+        if options["set"].pop("settings.notify_ip", None):
+            options["notify"] = (LOOPBACK, self.notify_sock.getsockname()[1])
+        if self.notify_sock is not None:
+            options["search_reply_port"] = self.notify_sock.getsockname()[1]
+        started = server.start(profile, **options)
+        self.started = getattr(self, "started", []) + [started]
+        return started
+
+    def unit_for(self, host):
+        """The unit that answers at `host` (the first, when two claim it), or None: silent."""
+        want = host or self.pj.get("host")
+        for unit in self.units:
+            if want in unit.get("hosts"):
+                return unit
+        return None
 
     def _udp_socket(self):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -676,7 +845,8 @@ class ServerRunner(Runner):
         for conn in self.k01_conns.values():
             conn.close()
         try:
-            self.pj.stop()
+            for started in getattr(self, "started", ()):
+                started.stop()
         finally:
             for sock in self.socks:
                 sock.close()
@@ -697,14 +867,25 @@ class ServerRunner(Runner):
         if self.notify_sock is not None:
             self.notes += [to_text(d) for d in self._read(self.notify_sock, 0)]
 
+    def step(self, step):
+        if action_kind(step) in WIRE_STEPS:
+            with self.stepclock.running():
+                return super().step(step)
+        return super().step(step)
+
     def settle(self):
-        time.sleep(SETTLE_S)
+        with self.stepclock.running():
+            time.sleep(SETTLE_S)
 
     def advance(self, s):
         self.pj.event("advance", s=s)
 
-    def pjlink(self, lines_, same_write, how):
+    def pjlink(self, lines_, same_write, how, host=None):
         self.drain()
+        unit = self.unit_for(host)
+        if unit is None:  # an address nobody holds: a connect that times out
+            time.sleep(CONNECT_S)
+            return {"connect": "silent"}
         options = {"connect_timeout": CONNECT_S, "greeting_timeout": GREETING_S, "reply_timeout": COLLECT_S}
         if how == "good":
             options["password"] = PASSWORD
@@ -712,19 +893,24 @@ class ServerRunner(Runner):
             options["password"] = WRONG_PASSWORD
         if len(lines_) > 1:
             options.update(then_send=lines_[1], same_write=same_write)
-        t = wire.pjlink_exchange(LOOPBACK, self.ports["pjlink"], lines_[0], **options)
+        t = wire.pjlink_exchange(LOOPBACK, unit.ports["pjlink"], lines_[0], **options)
 
         def raw(field):
             return None if t.get(field) is None else to_text(wire.unescape(t[field]))
 
         return {"connect": t["connect"], "greeting": raw("greeting"), "reply": raw("reply"), "end": t.get("end")}
 
-    def hold(self, name):
+    def hold(self, name, host=None):
         got = {"connect": None, "greeting": None}
+        unit = self.unit_for(host)
+        if unit is None:
+            time.sleep(CONNECT_S)
+            got["connect"] = "silent"
+            return got
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(CONNECT_S)
         try:
-            sock.connect((LOOPBACK, self.ports["pjlink"]))
+            sock.connect((LOOPBACK, unit.ports["pjlink"]))
         except ConnectionRefusedError:
             sock.close()
             got["connect"] = "refused"
@@ -758,11 +944,15 @@ class ServerRunner(Runner):
         if sock is not None:
             sock.close()
 
-    def k01(self, name, writes, gap_ms, want):
+    def k01(self, name, writes, gap_ms, want, host=None):
         conn = self.k01_conns.get(name)
         if conn is None:
+            unit = self.unit_for(host)
+            if unit is None:
+                time.sleep(CONNECT_S)
+                return None
             try:
-                conn = wire.K01Conn(LOOPBACK, self.ports["k01"], timeout=CONNECT_S)
+                conn = wire.K01Conn(LOOPBACK, unit.ports["k01"], timeout=CONNECT_S)
             except OSError:
                 return None
             self.k01_conns[name] = conn
@@ -779,9 +969,19 @@ class ServerRunner(Runner):
             self.k01_conns.pop(name, None)
         return got or None
 
-    def udp(self, data, expected):
+    def udp(self, data, expected, host=None, broadcast=False):
         self.drain()
-        self.search_sock.sendto(data, (LOOPBACK, self.ports["udp"]))
+        source = self.search_sock.getsockname()
+        if broadcast:
+            # A broadcast cannot reach a loopback socket: it is handed to each unit once per address it answers at,
+            # through the one door the socket bridge uses (the filtered network never delivers a search).
+            for unit in self.units:
+                for _ in unit.get("hosts"):
+                    unit.udp_datagram(data, source, broadcast=True)
+        else:
+            unit = self.unit_for(host)
+            if unit is not None:
+                self.search_sock.sendto(data, (LOOPBACK, unit.ports["udp"]))
         socks = [s for s in (self.search_sock, self.notify_sock) if s is not None]
         got, deadline = [], time.monotonic() + UDP_S
         while True:
@@ -805,24 +1005,32 @@ class ServerRunner(Runner):
             time.sleep(0.005)
         return None
 
+    def target(self, step):
+        number = step.get("unit")
+        return self.pj if number is None else self.units[number - 1]
+
     def control(self, kind, step):
+        unit = self.target(step)
         if kind == "key":
-            self.pj.key(step["key"], repeat=int(step.get("repeat") or 1))
+            unit.key(step["key"], repeat=int(step.get("repeat") or 1))
         elif kind == "event":
-            self.pj.event(step["event"], **(step.get("args") or {}))
+            unit.event(step["event"], **(step.get("args") or {}))
         elif kind == "set":
             if step["set"] == "settings.notify_ip" and step["value"]:
-                self.pj.set_notify((LOOPBACK, self.notify_sock.getsockname()[1]))
+                unit.set_notify((LOOPBACK, self.notify_sock.getsockname()[1]))
             else:
-                self.pj.set(step["set"], step["value"])
+                unit.set(step["set"], step["value"])
         elif kind == "fault":
-            self.pj.fault(step["fault"], server=step.get("server"), count=step.get("count"),
-                          match=step.get("match"), **(step.get("params") or {}))  # fmt: skip
+            unit.fault(step["fault"], server=step.get("server"), count=step.get("count"),
+                       match=step.get("match"), **(step.get("params") or {}))  # fmt: skip
         elif kind == "clear":
-            self.pj.clear_faults(step["clear"])
+            unit.clear_faults(step["clear"])
+        elif kind == "inject":  # PU8: heard only where the runner holds UDP 4352
+            if self.notify_sock is not None:
+                self.notes.append(step["inject"])
 
-    def state(self):
-        return self.pj.state()
+    def state(self, unit=None):
+        return (self.pj if unit is None else self.units[unit - 1]).state()
 
     def actions_since(self):
         new = self.pj.actions(since=self.seen_seq)
@@ -833,13 +1041,17 @@ class ServerRunner(Runner):
 
     def notifications_since(self, expected):
         socks = [s for s in (self.notify_sock, self.search_sock) if s is not None]
-        deadline = time.monotonic() + 0.2
-        while len(self.notes) < expected and time.monotonic() < deadline:
-            ready, _, _ = select.select(socks, [], [], max(0.0, deadline - time.monotonic()))
-            for sock in ready:
-                self.notes.append(to_text(sock.recvfrom(65535)[0]))
         for sock in socks:
-            self.notes += [to_text(d) for d in self._read(sock, 0.05)]
+            self.notes += [to_text(d) for d in self._read(sock, 0.02)]
+        if len(self.notes) < expected:  # wait for the rest, the fake time running as the Lua runner's pump does
+            with self.stepclock.running():
+                deadline = time.monotonic() + 0.2
+                while len(self.notes) < expected and time.monotonic() < deadline:
+                    ready, _, _ = select.select(socks, [], [], max(0.0, deadline - time.monotonic()))
+                    for sock in ready:
+                        self.notes.append(to_text(sock.recvfrom(65535)[0]))
+        for sock in socks:
+            self.notes += [to_text(d) for d in self._read(sock, 0.02)]
         got, self.notes = self.notes, []
         return got
 
@@ -904,20 +1116,48 @@ class TestScenarioFile(unittest.TestCase):
         for s in self.scenarios:
             with self.subTest(scenario=s["id"]):
                 self.assertLessEqual(set(s), SCENARIO_KEYS)
-                self.assertLessEqual(SCENARIO_KEYS - {"note"}, set(s))
+                self.assertLessEqual(SCENARIO_KEYS - {"note", "units", "also_at"}, set(s))
                 self.assertIn(s["profile"], PROFILES)
                 self.assertIn(s["level"], LEVELS)
                 self.assertIn(s["start"], STARTS)
                 self.assertIsInstance(s["set"], dict)
                 self.assertTrue(s["steps"])
+                self.check_network(s)
                 for step in s["steps"]:
                     self.check_step(s, step)
+
+    def check_network(self, s):
+        """`units` and `also_at` (2026-12-03): other projectors and further addresses of the main one."""
+        hosts = {MAIN_HOST}
+        for unit in s.get("units", []):
+            self.assertLessEqual(set(unit), UNIT_KEYS, unit)
+            self.assertIn("host", unit)
+            self.assertRegex(unit["host"], PLACEHOLDER_HOSTS)
+            self.assertNotIn(unit["host"], hosts, "two units at one address")
+            hosts.add(unit["host"])
+            self.assertIn(unit.get("profile", s["profile"]), PROFILES)
+            self.assertIn(unit.get("start", s["start"]), STARTS)
+            self.assertIsInstance(unit.get("set", {}), dict)
+        for host in s.get("also_at", []):
+            self.assertRegex(host, PLACEHOLDER_HOSTS)
+            self.assertNotIn(host, hosts, "a dual-homed address another unit holds")
+            hosts.add(host)
 
     def check_step(self, s, step):
         kind = action_kind(step)
         self.assertIsNotNone(kind, "a step needs exactly one action: %s" % show(step))
         extra, expects = STEPS[kind]
         self.assertLessEqual(set(step) - {kind}, extra, step)
+        if "host" in step:
+            self.assertRegex(step["host"], PLACEHOLDER_HOSTS, step)
+        if "unit" in step:
+            self.assertIn(step["unit"], range(1, 2 + len(s.get("units", []))), "a unit the scenario does not name")
+        if "broadcast" in step:
+            self.assertIs(step["broadcast"], True)
+            self.assertNotIn("host", step, "a broadcast goes to every unit")
+        if kind == "inject":
+            self.assertIsInstance(step["inject"], str)
+            self.assertRegex(step.get("from", ""), PLACEHOLDER_HOSTS, "a forged datagram names its sender")
         self.assertLessEqual(set(step.get("expect") or {}), expects, step)
         value = step[kind]
         if kind in ("pjlink", "k01", "udp"):
@@ -1063,6 +1303,31 @@ class TestDocumentParsers(unittest.TestCase):
         self.assertTrue(seed_shape("PJLINK 1 0A1B2C3D\r", "upper"))
         self.assertFalse(seed_shape("PJLINK 1 0a1b2c3d \r", "lower"))
         self.assertEqual(102, len(magic_packet("00:00:5e:00:53:01")))
+
+    def test_the_step_clock_runs_only_while_a_step_waits(self):
+        real = [100.0]
+        clock = StepClock()
+        with mock.patch.object(time, "monotonic", lambda: real[0]):
+            clock = StepClock()
+            first = clock.monotonic()
+            real[0] += 5  # the runner reads sockets: the fake does not age
+            self.assertEqual(clock.monotonic(), first)
+            with clock.running():
+                real[0] += 2
+                self.assertEqual(clock.monotonic(), first + 2)
+            real[0] += 9
+            self.assertEqual(clock.monotonic(), first + 2)
+            clock.resume()
+            clock.resume()  # idempotent
+            real[0] += 1
+            clock.pause()
+            clock.pause()
+            real[0] += 4
+            self.assertEqual(clock.monotonic(), first + 3)
+            scaled = model.ScaledClock(1.0, monotonic=clock.monotonic) if model else None
+            if scaled is not None:
+                scaled.advance(4.9)
+                self.assertAlmostEqual(scaled.now(), 4.9)  # an advance is all that moves it between steps
 
     def test_same_keeps_booleans_apart_from_numbers(self):
         self.assertFalse(same(True, 1))

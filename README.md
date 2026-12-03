@@ -12,10 +12,12 @@
 
 > **Not ready for use: there is no release yet, so do not install anything
 > from this repository.** The project was set up on 2026-12-02. The research
-> on how the projector is controlled is done; the design that follows it,
-> and the hardware tests it needs, are not, and no build of this driver
-> controls a projector yet. This page says what the driver is meant to do;
-> [`docs/status.md`](docs/status.md) says where it stands.
+> on how the projector is controlled and the design contract for version 1
+> are done, and the driver is written and passes its tests against an
+> imitation of the projector; the hardware and Composer tests that settle
+> what the imitation could not are not run, and no build of this driver has
+> controlled a real projector. This page says what the driver is meant to
+> do; [`docs/status.md`](docs/status.md) says where it stands.
 
 A Control4 DriverWorks driver for the AWOL Vision LTV-3500 Pro
 ultra-short-throw laser projector, working over the projector's own local
@@ -53,12 +55,14 @@ knows whether it did.
 
 | Driver | Package | What it is in Control4 |
 | --- | --- | --- |
-| **AWOL Vision LTV-3500 Pro** | `awol_projector.c4z` | Today a skeleton: it shows its Driver Version and controls nothing. In v1, the projector as a Control4 display (the `tv` or the `projector` proxy; the choice is made once, before the first release, and can never change). |
+| **AWOL Vision LTV-3500 Pro** | `awol_projector.c4z` | The projector as a Control4 display: built against a fake projector, not yet installed anywhere. It uses the `tv` proxy unless a Composer check shows the `projector` proxy is better; the choice is made once, before the first install, and can never change. |
 
 ### What it is meant to do (v1)
 
-The details, and every name below, are settled by the v1 design contract;
-until then this is the plan, not the description of a driver.
+The details, and every name below, are in the v1 design contract
+([`docs/v1-design.md`](docs/v1-design.md)); some of it waits for hardware
+checks, and until they have run this is what the driver is built to do, not
+what it has been seen to do.
 
 - **Power that lands.** On by Wake-on-LAN, then waiting until the
   projector's control port answers, then the input; off by the projector's
@@ -66,16 +70,26 @@ until then this is the plan, not the description of a driver.
   starts or shuts down, Control4 shows it, and commands sent meanwhile wait
   or are refused with a reason.
 - **One command at a time, each confirmed.** Every command waits for the
-  projector's own answer and is retried once; the driver shows whether a
-  command landed.
-- **Inputs**, the projector's menu keys, blanking the picture and the
-  picture mode, as Control4 commands and in programming.
+  projector's own answer; a command counts as landed only when a read of
+  the projector shows it, one that sets a value is repeated only after a
+  read disagrees, and a key press or a toggle is never repeated. The driver
+  shows whether a command landed.
+- **Inputs**, the projector's menu keys and blanking the picture, as
+  Control4 commands and in programming. No picture presets: nothing on the
+  projector can confirm them.
+- **Timing for the chain.** Two dealer settings, a delay before Control4 is
+  told the projector is on and a delay before its input is switched, and a
+  row that shows when each stage of a power-on happened.
+- **The address.** The driver finds the projector's address when a device is
+  added and follows the projector when it moves, as long as it can check
+  that it is the same projector; an address typed in Composer always wins.
 - **Live state.** What the projector reports by itself, plus a light poll;
   readable status properties in Composer; events, conditions and variables
   for programming.
-- **Lifecycle.** The projector offline, at a new address, protected by a
-  PJLink password, or reset by a firmware update (with its network control
-  switched off again): detected and said plainly in Composer.
+- **Lifecycle.** The projector offline, protected by a PJLink password, or
+  reset by a firmware update (with its network control switched off again):
+  detected and said plainly in Composer. At a new address it is found and
+  followed, with a click where the driver cannot be sure.
 - **Local only.** The driver talks to the projector over your own network,
   never through a cloud service, so Control4 keeps working with the
   internet down.
@@ -87,8 +101,8 @@ Control4's to orchestrate, and nothing relies on HDMI CEC.
 
 ## Status and compatibility
 
-The driver does not run anywhere yet. [`docs/status.md`](docs/status.md) is
-the one-page current state: what the house runs (today AWOL's own driver),
+The driver does not run on a controller or a projector yet.
+[`docs/status.md`](docs/status.md) is the one-page current state: what the house runs (today AWOL's own driver),
 what this repository has built, and what is open. Every open item is an
 [issue](https://github.com/corytron/c4-awolvision-driver/issues); what each
 release changed will be in the [changelog](CHANGELOG.md).
@@ -97,16 +111,19 @@ release changed will be in the [changelog](CHANGELOG.md).
 
 Expected, to be confirmed by the v1 contract and by testing:
 
-- A Control4 controller on OS 3.x or 4.x, and Composer Pro. The driver will
-  declare a minimum OS version and justify it; the skeleton declares 3.3.0
-  as a stand-in. The author's controller runs OS 3.4.3.
+- A Control4 controller on OS 3.x or 4.x, and Composer Pro. The driver
+  declares OS 3.3.0 as its minimum and checks it at run time, and uses only
+  documented calls; it has been tested on no 4.x controller yet. The
+  author's controller runs OS 3.4.3.
 - An AWOL Vision LTV-3500 Pro, preferably on wired Ethernet, with PJLink and
   Wake-on-LAN switched on in its settings. Which firmware versions work is
   settled by testing; the author's projector runs build 20250506. Other AWOL
   models are not planned for v1.
 - The projector on the same network segment as the controller (the
-  Wake-on-LAN packet does not cross a router) and at a fixed IPv4 address
-  (a DHCP reservation in your router).
+  Wake-on-LAN packet does not cross a router). A DHCP reservation for it in
+  your router is recommended and no longer required: the driver finds the
+  projector and follows it to a new address, on controller software that has
+  been checked, and an address you type in Composer always wins.
 - No internet access and no AWOL account.
 
 ### Limits
@@ -114,9 +131,10 @@ Expected, to be confirmed by the v1 contract and by testing:
 Expected for v1:
 
 - One projector per driver device.
-- No volume in the author's house, where an AV receiver owns the audio; the
-  projector's own volume is offered only where its speakers are the room's
-  audio.
+- No volume level or mute state: nothing on the projector reads them back.
+  Volume steps and mute are built, but declared only if the hardware checks
+  say they are safe for a room; the author's AV receiver owns the audio in
+  his house.
 - The projector's Android side (apps, the home screen) is not controlled
   beyond a home key.
 - A personal project, offered as is: there is no support obligation, and
@@ -185,15 +203,16 @@ go back (before 1.0, to AWOL's own driver), and how to report with the
 
 Not yet: there is no release. When there is, the driver's **Documentation**
 tab in Composer
-([`src/awol_projector/www/documentation.html`](src/awol_projector/www/documentation.html),
-which today says that the driver is not ready) will be the owner's manual. A
-few rules already hold, as they do for the author's other drivers:
+([`src/awol_projector/www/documentation.html`](src/awol_projector/www/documentation.html))
+is the owner's manual. It is written and carries `PENDING` markers for what
+the hardware checks have not settled; it says that builds before 1.0 are
+tests. A few rules already hold, as they do for the author's other drivers:
 
 - Install and update through **Driver > Add or Update Driver or Agent...**.
 - This driver and AWOL's own are separate drivers: installing one never
-  changes the other. Moving a house from AWOL's driver will follow a written
-  procedure; until it exists, leave AWOL's driver and its programming as
-  they are.
+  changes the other. The manual has a written procedure for moving a house
+  from AWOL's driver, step by step with the way back; until there is a
+  release, leave AWOL's driver and its programming as they are.
 
 ### Updating
 
@@ -212,12 +231,13 @@ effect at once.
 ## Use it
 
 Nothing to use yet. How the projector appears on Navigators and in
-programming follows from the proxy the v1 contract picks; the
-[plan above](#what-it-is-meant-to-do-v1) says what it is meant to offer.
+programming follows from the proxy a Composer check settles before the first
+install; the [plan above](#what-it-is-meant-to-do-v1) says what it is meant
+to offer.
 
 ## Documentation
 
-- **In Composer.** The device's Documentation tab will be the full owner's
+- **In Composer.** The device's Documentation tab is the full owner's
   manual (`src/awol_projector/www/documentation.html`); it ends with the full
   list of releases.
 - **[`CHANGELOG.md`](CHANGELOG.md)**: every release and what it changed.
@@ -230,8 +250,9 @@ programming follows from the proxy the v1 contract picks; the
 
 ### Troubleshooting
 
-There is nothing to troubleshoot yet; the manual will have a chapter on it.
-Questions go to
+The manual's Troubleshooting chapter lists every Status and Attention text
+the driver can show and what to do about it; nothing has been seen on a real
+projector yet. Questions go to
 [Discussions](https://github.com/corytron/c4-awolvision-driver/discussions).
 
 ### Reporting a problem
@@ -296,16 +317,18 @@ their tools.
 src/common/          the author's shared Lua modules (log, num, dispatch; devloop for development
                      builds only), staged into the package as common/; build.sh adds
                      build_version.lua, and the dev key to a development build
-src/awol_projector/  the driver: driver.lua, driver.xml, www/ (its Documentation tab); a skeleton
-                     until the v1 contract
-tests/               busted specs (spec/), the fake DriverWorks runtime (helpers/), and invented
-                     projector answers (fixtures/) once the driver talks to a projector
+src/awol_projector/  the driver: driver.lua, driver.xml, projector/ (its modules), www/ (its
+                     Documentation tab and icons)
+tests/               busted specs (spec/), the fake DriverWorks runtime and fake projector
+                     (helpers/), and invented projector answers (fixtures/)
 tools/               build.sh; check.sh (every check, as CI runs it) and setup-checks.sh (its
                      tools, the Python ones hash-pinned in requirements-checks.txt); parallel.py
                      (luacheck, busted and the Python tests on every core); lua_limits.py;
                      deploy.py (the house: release download and verification, the deployment
                      record, the brief) and serve_install.py; changelog.py; check_links.py and
-                     check_doc_tabs.py; the dev loop (devserver.py, devctl.py); the GitHub
+                     check_doc_tabs.py; the dev loop (devserver.py, devctl.py); the fake
+                     projector (fakepj.py), the hardware session's checks (hwcheck.py) and the
+                     Composer probe drivers (probes/); make_icons.py (the device icon); the GitHub
                      tooling (labels_sync.py, code_scanning_issue.py, gh-discussion.py); the unit
                      tests of the Python tools in tests/; the Windows session's Composer
                      automation (composer/)

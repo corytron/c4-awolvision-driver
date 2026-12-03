@@ -104,6 +104,70 @@ M.AUDIO_FRAME = false
 M.REPORT_DELAY_MAX_S = 120 -- Power On Delay (s); pending PTK1
 M.INPUT_DELAY_MAX_S = 60 -- Input Switch Delay (s); pending PTK2
 
+-- Power-on timing (docs/power-timing-design.md; v1 V37 to V45). Readiness by
+-- evidence is built and off; the power-on input profile; the hold of the
+-- proxy ON lives in power_hold.lua and reads the two delay properties.
+M.TVAPP_EVIDENCE = false -- pending PTH2
+M.TVAPP_CONFIRMS = 2
+M.INPUT_AFTER_READY_MS = 1000 -- pending PTH2
+M.INPUT_TRIES_ON = 12
+M.INPUT_WINDOW_ON_MS = 60000 -- from the first set
+M.INPUT_RETRY_GAP_MS = 5000 -- pending PTH2
+M.INPUT_HOLD_MS = 3000 -- 0 = off; pending PTH2
+
+-- Address finding and following (docs/address-follow-design.md; v1 V46 to
+-- V50). Every automatic act is off until K3, K8 and AFK1 have run.
+M.ADDRESS_ADOPT = false -- pending K3, K8, AFK1
+M.ADDRESS_FOLLOW = false -- pending K3, K8, AFK1
+M.MEASURED_OS = {} -- { "3.4.3" } after K3b on both probe shapes
+M.SHARE_UDP = false -- pending AFK1
+M.REVERT_MS = 0 -- at most 30000 if K3e shows a revert
+M.WRITE_SURVIVES = true -- pending K3
+-- true only if K3d shows the cycle write, clear, write works (AF12); else a failed adoption keeps the address
+M.ADOPT_UNDO_CLEARS = false
+M.DISCOVER_LADDER_MS = { 5000, 60000, 120000, 300000, 600000 }
+M.DISCOVER_REPEAT_MS = 900000
+M.SEARCH_WINDOW_MS = 5000
+M.FOLLOW_WAKE_SEARCH_MS = { 30000, 100000 }
+M.FOLLOW_SEARCH_GAP_MS = 60000
+M.SEARCHES_PER_HOUR = 12
+M.LKUP_ANY_PER_MIN = 6
+M.SUBNET_PREFIX = 24
+M.ADOPT_MODELS = { "LTV-3500Pro" }
+M.VERIFY_MS = 120000
+M.VERIFY_RETRY_MS = { 10000, 30000, 90000 }
+M.VERIFY_PER_HOUR = 6 -- windows
+M.CANDIDATES_MAX = 3
+M.LISTED_MAX = 8
+M.ARP_LAG_MS = 1000 -- 1.5 times K3b's lag; above 4000 means no automatic move
+M.CONFIRM_MS = 10000
+M.CONFIRM_READS_MS = { 0, 1000, 3000, 6000 }
+M.WRITE_READBACK_MS = 2000
+M.REJECT_MS = 600000
+M.OFFER_MS = 600000
+M.CANDIDATE_KEEP_MS = 120000
+M.SETTLE_MAX_MS = 30000
+M.SETTLE_POLL_MS = 250 -- how often the queue looks at address:settling() while a state-changing job is parked
+M.QUIET_MAX_MS = 10000
+M.EDIT_SETTLE_MS = 2000
+M.SYNC_MS = 30000
+M.ADDRESS_HISTORY_MAX = 10
+M.FOLLOW_MAX_PER_HOUR = 3
+M.FOLLOW_MAX_PER_DAY = 6
+M.FORWARD_PER_MIN = 60
+M.WHO_WAIT_MS = 3000
+M.SUB_REFRESH_MS = 300000
+M.HUB_RETRY_MS = { 2000, 10000, 60000 }
+
+-- Audio (docs/av-compliance-review.md section 5; v1 V51 to V53), dormant
+-- while AUDIO_FRAME is false.
+M.AUDIO_DISCRETE_MUTE = true -- false if K19 picks toggle only
+M.VOL_REPEAT_MS = 250 -- proposed; H30 sets it, never below 200
+M.VOL_BURST_MS = 1000 -- proposed; above the slider's default 750 ms
+M.VOL_HOLD_MAX_MS = 2000 -- provisional
+M.VOL_HOLD_MAX_STEPS = 8 -- provisional
+M.K01_AUDIO_COUNTS_TOWARD_MUTE = false
+
 -- Routes, by op. `servers` lists the servers to try, the first usable one
 -- first; a later one is tried only when nothing was written on an earlier
 -- one. `kind` says how the op may be repeated:
@@ -124,6 +188,13 @@ M.ROUTES = {
 	key = { kind = "key", servers = { "pjlink", "k01" }, except = { home = { "pjlink" } } },
 	identity_read = { kind = "query", servers = { "pjlink" } },
 	probe = { kind = "probe", servers = { "k01" } },
+	-- The audio frame's routes (V52, av-compliance section 5.5), served like any other; used only while
+	-- AUDIO_FRAME is true. A mute is `%1AVMT 21` or `%1AVMT 20` over PJLink, read back with `AVMT ?`; the mute key
+	-- and a volume step are 4660 frames (`k01sU009`, `k01sP201`, `k01sP200`), never PJLink: `SVOL` never replies.
+	mute_set = { kind = "absolute", servers = { "pjlink" } },
+	mute_read = { kind = "query", servers = { "pjlink" } },
+	mute_key = { kind = "toggle", servers = { "k01" } },
+	vol_step = { kind = "key", servers = { "k01" } },
 }
 
 return M

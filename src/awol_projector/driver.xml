@@ -120,16 +120,14 @@
 		<!-- Section 3.6 (free to change later): set-up actions, each with a
 		     unique sort_order (sort_order is 3.3.0). XML 30_actions/_10-action.md;
 		     the command is what ExecuteCommand's LUA_ACTION carries
-		     (projector/actions.lua). Use This Address is DORMANT here: its
-		     handler (ac:use_this_address, section 4.17) lands with the address
-		     feature, and until then common/dispatch.lua answers a click with
-		     one debug line, "no command handler for UseThisAddress", which is
-		     no error and makes no record (a silence AC1 forbids of a live
-		     action: so no build of this frame is installed before pull request
-		     2, V55 and V67). Pull request 2 gives it its row in
-		     projector/actions.lua, its RUN entry and its handler together;
+		     (projector/actions.lua). Use This Address has its row in
+		     projector/actions.lua, its RUN entry and its handler together
+		     (ac:use_this_address, projector/actions_address.lua, section 4.17);
 		     tests/spec/ledger_spec.lua fails an actions.lua row that has no
-		     RUN entry. -->
+		     RUN entry. The click writes the Network page's address from an
+		     offer, whatever the address flags say (AF14); only the automatic
+		     writes wait for ADDRESS_ADOPT, ADDRESS_FOLLOW and a measured
+		     controller. -->
 		<actions>
 			<action>
 				<name>Test Connection</name>
@@ -377,9 +375,11 @@
 			     _45-maximum.md, _35-default.md): whole seconds, read once when
 			     a Control4 ON is received, no property handler. Their ranges
 			     are frozen at the first install and stay open until the
-			     settling pull request. The three writable rows are DORMANT
-			     here: the Lua that reads them is the power-timing and address
-			     features'. -->
+			     settling pull request. The three writable rows are read by
+			     the driver: the two delays when an ON is received (driver.lua
+			     build_control, projector/delays.lua) and Find And Follow
+			     Address by the address module (its property handler in
+			     driver.lua tells the module the switch moved). -->
 			<!-- PENDING K3 (and K16, AFK1; V46): the tooltip below says what the
 			     driver does only once the address flags (ADDRESS_ADOPT,
 			     ADDRESS_FOLLOW, MEASURED_OS) are on, and they ship off until K3,

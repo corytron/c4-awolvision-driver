@@ -14,6 +14,19 @@
 local MAC_UP, MAC = "00:00:5E:00:53:01", "00:00:5e:00:53:01"
 local MAC2 = "00:00:5e:00:53:02"
 
+-- 4660 prefixes no frame is built with (V23, 08 R1.2). The `P` family is the absolute volume, a stub that
+-- never replies (08 R1.2, R1.5): every `k01sP` prefix a value can start with but the two steps' own (V52).
+local NEVER_SHAPES = {
+	"k01sA", "k01sB00A", "k01sB044", "k01sB004", "k01sB000", "k01sB010", "k01sB002", "k01sB012",
+	"k01sB003", "k01sB005", "k01sB006", "k01sB007", "k01sB017", "k01sB008", "k01sB009", "k01sB00B",
+	"k01sB01B", "k01sU005", "k01sQ", "k01sM", "k01sH", "k01sC", "k01sD", "k01sE",
+	"k01sF", "k01sG", "k01sT", "k01s[", "k01s_", "k01s\\", "k01s]", "k01s^",
+	"k01sP0", "k01sP1",
+}
+for d = 2, 9 do NEVER_SHAPES[#NEVER_SHAPES + 1] = "k01sP20" .. d end -- P202 to P209
+for d = 1, 9 do NEVER_SHAPES[#NEVER_SHAPES + 1] = "k01sP2" .. d end -- P21x to P29x
+for d = 3, 9 do NEVER_SHAPES[#NEVER_SHAPES + 1] = "k01sP" .. d end -- P3xx to P9xx
+
 return {
 	-- §5.2: every line pjlink.line() can build, byte for byte.
 	lines = {
@@ -25,6 +38,8 @@ return {
 		{ name = "INPT_Q", bytes = "%1INPT ?\r", src = "§5.2; 08 R2.2" },
 		{ name = "AVMT_SET", param = "11", bytes = "%1AVMT 11\r", src = "§5.2: laser off; 08 R2.2" },
 		{ name = "AVMT_SET", param = "10", bytes = "%1AVMT 10\r", src = "§5.2: laser on; 08 R2.2" },
+		{ name = "AVMT_MUTE", param = "21", bytes = "%1AVMT 21\r", src = "§5.2, V52: audio mute; 08 R2.2" },
+		{ name = "AVMT_MUTE", param = "20", bytes = "%1AVMT 20\r", src = "§5.2, V52: audio unmute; 08 R2.2" },
 		{ name = "AVMT_Q", bytes = "%1AVMT ?\r", src = "§5.2; 08 R2.2, R2.3" },
 		{ name = "RCNC", param = "0", bytes = "%2RCNC 0\r", src = "§5.2: up; 08 R2.2" },
 		{ name = "RCNC", param = "1", bytes = "%2RCNC 1\r", src = "§5.2: down" },
@@ -51,6 +66,8 @@ return {
 		{ name = "INPT_SET", param = 34, bytes = "%1INPT 34\r" },
 		{ name = "AVMT_SET", param = 11, bytes = "%1AVMT 11\r" },
 		{ name = "AVMT_SET", param = 10, bytes = "%1AVMT 10\r" },
+		{ name = "AVMT_MUTE", param = 21, bytes = "%1AVMT 21\r" },
+		{ name = "AVMT_MUTE", param = 20, bytes = "%1AVMT 20\r" },
 		{ name = "RCNC", param = 0, bytes = "%2RCNC 0\r" },
 		{ name = "RCNC", param = 8, bytes = "%2RCNC 8\r" },
 		{ name = "RCNC", param = 5.0, bytes = "%2RCNC 5\r" },
@@ -89,12 +106,28 @@ return {
 		{ name = "INPT_SET", param = 31.5, why = "outside §3.4" },
 		{ name = "INPT_SET", why = "no input" },
 		{ name = "INPT_Q", param = "31", why = "a query takes no parameter" },
-		{ name = "AVMT_SET", param = "21", why = "audio mute (V15)" },
-		{ name = "AVMT_SET", param = "20", why = "audio unmute (V15)" },
-		{ name = "AVMT_SET", param = "31", why = "laser off and mute (V15)" },
-		{ name = "AVMT_SET", param = "30", why = "laser on and unmute (V15)" },
+		{ name = "AVMT_SET", param = "21", why = "the mute is AVMT_MUTE's, not the blank's (V52)" },
+		{ name = "AVMT_SET", param = "20", why = "the unmute is AVMT_MUTE's, not the blank's (V52)" },
+		{ name = "AVMT_SET", param = "31", why = "laser off and mute: never built (V23)" },
+		{ name = "AVMT_SET", param = "30", why = "laser on and unmute: never built (V23)" },
 		{ name = "AVMT_SET", param = "12", why = "undescribed" },
 		{ name = "AVMT_SET", param = true, why = "not a code" },
+		{ name = "AVMT_MUTE", param = "11", why = "the laser blank is AVMT_SET's, not the mute's (V52)" },
+		{ name = "AVMT_MUTE", param = "10", why = "the laser blank is AVMT_SET's, not the mute's (V52)" },
+		{ name = "AVMT_MUTE", param = "31", why = "blanks the picture as well: never built (V23)" },
+		{ name = "AVMT_MUTE", param = "30", why = "blanks the picture as well: never built (V23)" },
+		{ name = "AVMT_MUTE", param = "22", why = "undescribed" },
+		{ name = "AVMT_MUTE", param = "2", why = "not a code" },
+		{ name = "AVMT_MUTE", param = "211", why = "not a code" },
+		{ name = "AVMT_MUTE", param = " 21", why = "not a code" },
+		{ name = "AVMT_MUTE", param = "21\r", why = "not a code" },
+		{ name = "AVMT_MUTE", param = 22, why = "undescribed" },
+		{ name = "AVMT_MUTE", param = 21.5, why = "not a code" },
+		{ name = "AVMT_MUTE", param = true, why = "not a code" },
+		{ name = "AVMT_MUTE", why = "no code" },
+		{ name = "AVMT_Q", param = "21", why = "a query takes no parameter" },
+		{ name = "AVMT_UNMUTE", param = "20", why = "not a name" },
+		{ name = "AVMT_MUTE_ON", why = "not a name" },
 		{ name = "RCNC", param = "9", why = "answers ERR2 (08 R2.2)" },
 		{ name = "RCNC", param = 9, why = "answers ERR2" },
 		{ name = "RCNC", param = -1, why = "no key" },
@@ -136,8 +169,12 @@ return {
 		{ bytes = "%1INPT 35\r", why = "outside §3.4", v23 = true },
 		{ bytes = "%1INPT 30\r", why = "outside §3.4", v23 = true },
 		{ bytes = "%2INPT 3A\r", why = "outside §3.4", v23 = true },
-		{ bytes = "%1AVMT 21\r", why = "audio mute", v23 = true },
-		{ bytes = "%1AVMT 30\r", why = "laser on and unmute", v23 = true },
+		{ bytes = "%1AVMT 31\r", why = "laser off and mute (V23)", v23 = true },
+		{ bytes = "%1AVMT 30\r", why = "laser on and unmute (V23)", v23 = true },
+		{ bytes = "%1AVMT 22\r", why = "undescribed", v23 = true },
+		{ bytes = "%1AVMT 2\r", why = "not a code", v23 = true },
+		{ bytes = "%1AVMT 210\r", why = "not a code", v23 = true },
+		{ bytes = "%1AVMT 21 \r", why = "a space after the code", v23 = true },
 		{ bytes = "%2RCNC 9\r", why = "ERR2", v23 = true },
 		{ bytes = "%2RCNC 45\r", why = "character 7 only", v23 = true },
 		{ bytes = "1NAME ?\r", why = "no % (08 R2.1)", v23 = true },
@@ -378,7 +415,8 @@ return {
 	},
 
 	k01 = {
-		-- §5.3: every frame k01.frame() can build, byte for byte, with the fake's id, match and ack.
+		-- §5.3: every frame k01.frame() can build, byte for byte, with the fake's id (`fake`, where it
+		-- differs from the driver's), match and ack.
 		frames = {
 			{ id = "power_off", bytes = "k01s`000\r", kind = "toggle", ack = "before", src = "08 R1.2 Power_Off" },
 			{ id = "input_hdmi1", bytes = "k01sB014\r", kind = "absolute", ack = "after", src = "08 R1.2" },
@@ -393,14 +431,21 @@ return {
 			{ id = "key_menu", bytes = "k01sU006\r", kind = "key", ack = "after", src = "08 R1.2" },
 			{ id = "key_back", bytes = "k01sU007\r", kind = "key", ack = "after", src = "08 R1.2" },
 			{ id = "key_settings", bytes = "k01sU008\r", kind = "key", ack = "after", src = "08 R1.2" },
+			-- V52, audio frame only (dormant until the gate); the fake names them volume_up, volume_down and key_mute.
+			{ id = "vol_up", fake = "volume_up", bytes = "k01sP201\r", kind = "key", ack = "after",
+				src = "08 R1.2: Android key 24; V52" },
+			{ id = "vol_down", fake = "volume_down", bytes = "k01sP200\r", kind = "key", ack = "after",
+				src = "08 R1.2: Android key 25; V52" },
+			{ id = "mute_key", fake = "key_mute", bytes = "k01sU009\r", kind = "toggle", ack = "after",
+				src = "08 R1.2: the volume-mute key; V52" },
 		},
 		-- V23's 4660 rows, by the names a caller might use (the fake's ids among them).
 		refused = {
 			"key202_a", "key202_b", "key202", "hdtv_power_stby", "hdtv_power_on", "power_on", "power_toggle",
 			"input_android", "input_hdmi4", "input_hdmi", "input_atv", "input_dtv", "input_s_video1",
 			"input_s_video2", "input_ypbpr", "input_dvi", "input_vga", "input_ops1", "input_ops2", "input_usb",
-			"input_dp", "input_sdi1", "input_sdi2", "key_input", "key_mute", "key_home", "key_ok", "key_exit",
-			"key_setting", "volume_up", "volume_down", "volume_set", "volume", "mute_on", "mute_off", "mute",
+			"input_dp", "input_sdi1", "input_sdi2", "key_input", "key_home", "key_ok", "key_exit",
+			"key_setting", "volume_set", "volume", "mute_on", "mute_off", "mute", "vol_set", "vol", "vol_up_2", "mute_toggle",
 			"picture_mode_0", "picture_mode_1", "picture_mode_2", "picture_mode_3", "picture_mode_4",
 			"picture_mode_5", "picture_mode_6", "picture_mode_7", "picture_mode_8", "picture_mode_9",
 			"picture_mode", "picture_size_0", "color_mode_0", "sdr_mode", "hdr_mode", "sound_mode", "contrast",
@@ -408,6 +453,9 @@ return {
 			"srs_on", "srs_off", "bass", "treble", "balance", "power_status", "input_source", "get_power_status",
 			"get_input_source", "get_volume", "get_mute", "get_mac_addr", "get_device_name", "get_temperature",
 		},
+		-- The fake's own ids of the three audio rows: the driver's ids are vol_up, vol_down and mute_key
+		-- (V52), so these names, which a caller might carry over from the fake, are not frames.
+		fake_names = { "volume_up", "volume_down", "key_mute" },
 		-- The lock, restore-defaults, language, clock and setup-wizard functions, by name only.
 		settings = {
 			"lock", "unlock", "remote_enable", "remote_disable", "remote_lock", "button_lock", "button_unlock",
@@ -416,17 +464,16 @@ return {
 			"clock_month", "clock_day", "clock_hour", "clock_minute", "clock_second", "set_clock",
 			"setup_wizard", "setup_wizard_on", "setup_wizard_off", "wizard",
 		},
-		-- Starts of 4660 frames V23 forbids (08 R1.2): no built frame starts with one of them.
-		never_shapes = {
-			"k01sA", "k01sB00A", "k01sB044", "k01sB004", "k01sB000", "k01sB010", "k01sB002", "k01sB012",
-			"k01sB003", "k01sB005", "k01sB006", "k01sB007", "k01sB017", "k01sB008", "k01sB009", "k01sB00B",
-			"k01sB01B", "k01sU005", "k01sU009", "k01sP", "k01sQ", "k01sM", "k01sH", "k01sC", "k01sD", "k01sE",
-			"k01sF", "k01sG", "k01sT", "k01s[", "k01s_", "k01s\\", "k01s]", "k01s^",
-		},
+		-- Starts of 4660 frames V23 forbids (08 R1.2): no built frame starts with one of them. The `P`
+		-- stubs are every value but the two steps (P200, P201; V52), listed in NEVER_SHAPES above.
+		never_shapes = NEVER_SHAPES,
 		-- Bytes k01.check() refuses.
 		unsafe_bytes = {
-			"k01sA000\r", "k01sA001\r", "k01sB00A\r", "k01sB044\r", "k01sB004\r", "k01sU005\r", "k01sU009\r",
-			"k01sP200\r", "k01sP201\r", "k01sP050\r", "k01sQ001\r", "k01sQ000\r", "k01sM@00\r", "k01sM000\r",
+			"k01sA000\r", "k01sA001\r", "k01sB00A\r", "k01sB044\r", "k01sB004\r", "k01sU005\r",
+			"k01sP050\r", "k01sP000\r", "k01sP100\r", "k01sP199\r", "k01sP202\r", "k01sP210\r", "k01sP999\r",
+			"k01sP20\r", "k01sP2001\r", "k01sp201\r", "k01sU010\r", "k01sU00:\r", "k01sU009\r\n", "k01sU009",
+			"k01sP201\r\n", "k01sP201\rk01sP201\r", "k01sP201 \r", " k01sP200\r", "k01sQ001\r", "k01sQ000\r",
+			"k01sM@00\r", "k01sM000\r",
 			"k01sH000\r", "k01sC050\r", "k01sT001\r", "k01s[000\r", "k01s_050\r", "k01s\\005\r", "k01s]005\r",
 			"k01s^001\r", "k01sU004\r\n", "k01sU004", "k01sU004\rk01sU004\r", "K01sU004\r", "k01SU004\r",
 			"k01sU0041\r", " k01sU004\r", "",

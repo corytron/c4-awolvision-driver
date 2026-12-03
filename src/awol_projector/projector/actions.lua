@@ -1,26 +1,46 @@
 -- Composer actions (docs/v1-design.md, section 3.6) and programming commands
 -- (section 3.10), registered in common/dispatch.lua (section 4.17).
 --
--- Test Connection and Find Projector only read; Use This Projector and Use
--- Previous Projector change only the driver's own identity. A programming
--- command goes through the same modules as the proxy (AV A2): Picture Blank
--- to picture:blank, Send Key to keys:press, which end in their own outcome
--- record; a parameter outside the command's LIST ends here, refused. Every
--- action and command ends in exactly one outcome (AC1).
+-- Test Connection and Find Projector only read; Use This Address changes only the address on the Network
+-- page, and only after reading the offered projector again (address-follow AF14); Use This Projector and Use
+-- Previous Projector change only the driver's own identity. A programming command goes through the same
+-- modules as the proxy (AV A2): Picture Blank to picture:blank, Send Key to keys:press, which end in their own
+-- outcome record; a parameter outside the command's LIST ends here, refused. Every action and command ends in
+-- exactly one outcome (AC1), a second click on one that is still running included.
+--
+-- Find Projector, the ACKN code and Use This Address are in projector/actions_address.lua (V61), which
+-- install()s its methods into this object.
 --
 --   local ac = actions.new({ log, now, epoch, timer, transport, queue, identity, listener, power,
 --                            picture, keys, surface, texts, on_outcome, address = fn() -> host | nil,
+--                            config = <projector.config> (optional: Find Projector's window and cap and Use
+--                            This Address's cap follow its SEARCH_WINDOW_MS, VERIFY_MS, WHO_WAIT_MS,
+--                            QUIET_MAX_MS and WRITE_READBACK_MS),
+--                            finder = <projector.finder> | fn() -> it | nil,
+--                            address_object = <projector.address> | fn() -> it | nil,
 --                            pjlink = <projector.pjlink>, evidence = <transport.evidence> })
 --   ac:register(dispatch)   ac:ackn(ip, mac)   ac:stop()
+--
+--   finder and address_object are late-bound (the build order has cycles, as power's address_object is): the
+--   object itself, or a function that returns it, or nil while it is not built. The methods this file calls on
+--   them are fd:window(done, opts), fd:heard(item), fd:evaluate(done), fd:list(all), fd:more(), fd:offer(),
+--   ad:use_this(done) and ad:proven().
+--
+-- Methods (the handlers of RUN and COMMAND_RUN, also callable by specs): ac:test_connection(),
+-- ac:find_projector(), ac:use_this_address(), ac:use_this(), ac:use_previous(), ac:picture_blank(params),
+-- ac:send_key(params).
+
+local address_actions = require("projector.actions_address")
 
 local M = {}
 
--- Section 3.6 (free to change later).
+-- Section 3.6 (free to change later; Use This Address is order 2 since 2026-12-03, V46).
 M.ACTIONS = {
 	{ order = 0, name = "Test Connection", command = "TestConnection" },
 	{ order = 1, name = "Find Projector", command = "FindProjector" },
-	{ order = 2, name = "Use This Projector", command = "UseThisProjector" },
-	{ order = 3, name = "Use Previous Projector", command = "UsePreviousProjector" },
+	{ order = 2, name = "Use This Address", command = "UseThisAddress" },
+	{ order = 3, name = "Use This Projector", command = "UseThisProjector" },
+	{ order = 4, name = "Use Previous Projector", command = "UsePreviousProjector" },
 }
 
 -- Section 3.10 (names, parameters and LIST items final; Send Key's items
@@ -37,7 +57,9 @@ M.KEY_IDS = {
 	Menu = "menu", Settings = "settings", Home = "home",
 }
 
-M.FIND_MS = 5000 -- Find Projector collects answers this long (section 3.6)
+M.FIND_MS = address_actions.FIND_MS -- Find Projector collects answers this long (section 3.6)
+M.FIND_MAX_MS = address_actions.FIND_MAX_MS -- and always reports by then, whatever is still being read
+M.USE_MAX_MS = address_actions.USE_MAX_MS -- Use This Address always reports by then
 M.TEST_MAX_MS = 30000 -- Test Connection always reports by then, whatever did not answer
 M.CHECK_MAX_MS = 8000 -- the identity check's answer is awaited this long
 
@@ -70,11 +92,15 @@ function M.new(ctx)
 		texts = ctx.texts or require("projector.texts"),
 		on_outcome = ctx.on_outcome,
 		address = ctx.address,
+		config = ctx.config,
+		finder = ctx.finder,
+		address_object = ctx.address_object,
 		pjlink = ctx.pjlink,
 		evidence = ctx.evidence,
 		timers = {},
 		test = nil,
 		find = nil,
+		use = nil,
 		stopped = false,
 	}, Actions)
 	return self
@@ -102,6 +128,25 @@ local function call(self, obj, name, ...)
 	return try(self, name, obj and obj[name], obj, ...)
 end
 
+-- A late-bound collaborator (finder, address_object): the object, or fn() -> object | nil.
+local function obj(self, name)
+	local o = self[name]
+	if type(o) == "function" then
+		local ok, value = try(self, name, o)
+		o = ok and value or nil
+	end
+	return type(o) == "table" and o or nil
+end
+
+-- A method of a late-bound object that may not exist yet (a dormant module): nothing happens when it does not.
+local function optional(self, name, method, ...)
+	local o = obj(self, name)
+	if o == nil or type(o[method]) ~= "function" then
+		return false
+	end
+	return call(self, o, method, ...)
+end
+
 local function outcome(self, record)
 	record.at = record.at or self.epoch()
 	record.from = record.from or "action"
@@ -112,34 +157,46 @@ local function outcome(self, record)
 	end
 end
 
+-- self.timers is the set of the handles still waiting: one that fired or was cancelled is dropped, so the
+-- set never grows with the clicks of the life of the driver.
 local function later(self, ms, fn)
 	if type(self.timer) ~= "function" then
 		self.log.error("actions: no timer")
 		return nil
 	end
-	local ok, handle = try(self, "timer", self.timer, ms, function()
+	local handle, fired = nil, false
+	local ok, h = try(self, "timer", self.timer, ms, function()
+		fired = true
+		if handle ~= nil then
+			self.timers[handle] = nil
+		end
 		if not self.stopped then
 			fn()
 		end
 	end)
-	if ok and handle then
-		self.timers[#self.timers + 1] = handle
+	handle = ok and h or nil
+	if handle ~= nil and not fired then
+		self.timers[handle] = true
 	end
-	return ok and handle or nil
+	return handle
 end
 
-local function cancel(handle)
-	if handle and type(handle.cancel) == "function" then
+local function cancel(self, handle)
+	if handle == nil then
+		return
+	end
+	self.timers[handle] = nil
+	if type(handle.cancel) == "function" then
 		pcall(handle.cancel, handle)
 	end
 end
 
 function Actions:stop()
 	self.stopped = true
-	for _, handle in ipairs(self.timers) do
-		cancel(handle)
+	for handle in pairs(self.timers) do
+		cancel(self, handle)
 	end
-	self.timers, self.test, self.find = {}, nil, nil
+	self.timers, self.test, self.find, self.use = {}, nil, nil, nil
 end
 
 local function evidence_of(self, result)
@@ -180,7 +237,9 @@ local function submit(self, job, done)
 	local function once(result)
 		if not fired then
 			fired = true
-			done(result)
+			if not self.stopped then
+				done(result)
+			end
 		end
 	end
 	job.prio, job.changes_state = "user", false
@@ -213,7 +272,7 @@ local function finish_test(self, test)
 	end
 	test.finished = true
 	self.test = nil
-	cancel(test.cap)
+	cancel(self, test.cap)
 	local d = test.detail
 	local all = d.pjlink.seen == "answer" and d.k01.seen == "answer"
 	outcome(self, { cmd = "action", what = "Test Connection", result = all and "landed" or "failed",
@@ -241,11 +300,11 @@ local function test_identity(self, test)
 		done("unknown")
 	end)
 	local ok = call(self, id, "check", function(verdict)
-		cancel(test.check)
+		cancel(self, test.check)
 		done(verdict or "unknown")
 	end)
 	if not ok then
-		cancel(test.check)
+		cancel(self, test.check)
 		done("unknown")
 	end
 end
@@ -311,76 +370,14 @@ function Actions:test_connection()
 	end)
 end
 
--- Find Projector ------------------------------------------------------------------
-
-local function ip_key(ip)
-	local a, b, c, d = tostring(ip):match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
-	if not a then
-		return tostring(ip)
-	end
-	return string.format("%03d.%03d.%03d.%03d", a, b, c, d)
-end
-
-local function finish_find(self, find)
-	if self.find ~= find then
-		return
-	end
-	self.find = nil
-	local ok, mine = call(self, self.identity, "mac")
-	mine = ok and mine and tostring(mine):lower() or nil
-	local list = {}
-	for _, item in ipairs(find.list) do
-		list[#list + 1] = { ip = item.ip, mac = item.mac, this = mine ~= nil and item.mac == mine }
-	end
-	table.sort(list, function(x, y)
-		return ip_key(x.ip) < ip_key(y.ip)
-	end)
-	call(self, self.surface, "row", "Found Projectors", self.texts.found(list, M.FIND_MS))
-	outcome(self, { cmd = "action", what = "Find Projector", result = "landed",
-		detail = { count = #list, window_ms = M.FIND_MS }, ms = M.FIND_MS })
-end
-
-function Actions:find_projector()
-	if self.find then
-		return outcome(self, { cmd = "action", what = "Find Projector", result = "refused", reason = "searching" })
-	end
-	local ok, status = call(self, self.listener, "status")
-	if not ok or type(status) ~= "table" or not status.bound then
-		return outcome(self, { cmd = "action", what = "Find Projector", result = "refused", reason = "not_listening" })
-	end
-	local find = { list = {}, seen = {} }
-	self.find = find
-	local sent, result, why = call(self, self.listener, "search")
-	if not sent or result == false then
-		self.find = nil
-		self.log.warn("actions: Find Projector: %s", tostring(why))
-		return outcome(self, { cmd = "action", what = "Find Projector", result = "failed", reason = "search_failed" })
-	end
-	find.timer = later(self, M.FIND_MS, function()
-		finish_find(self, find)
-	end)
-end
-
--- An ACKN from the listener (its on_ackn): collected while a search runs.
-function Actions:ackn(ip, mac)
-	local find = self.find
-	if self.stopped or not find or ip == nil or mac == nil then
-		return
-	end
-	mac = tostring(mac):lower()
-	local key = tostring(ip) .. " " .. mac
-	if not find.seen[key] then
-		find.seen[key] = true
-		find.list[#find.list + 1] = { ip = tostring(ip), mac = mac }
-	end
-end
-
 -- Use This Projector, Use Previous Projector ----------------------------------------
 
 -- identity:accept_current() and identity:use_previous() answer info | nil, why
 -- (info = { mac, previous }); the record names the MAC now in use and the one
 -- before. A refusal's text comes from a reason key, never from why's wording:
--- another AWOL line when identity:info() says so, else empty_reason.
+-- another AWOL line when identity:info() says so, else empty_reason. Use This Projector is the dealer's own
+-- acceptance of the projector at the address, so the address module is told it is relied on (ad:proven(),
+-- AF4: an adopted MAC the dealer accepted is not forgotten when another address is typed).
 local function use(self, what, method, empty_reason)
 	local id = self.identity
 	local _, before = call(self, id, "mac")
@@ -398,6 +395,9 @@ local function use(self, what, method, empty_reason)
 	end
 	local was = type(info) == "table" and info.previous or before
 	outcome(self, { cmd = "action", what = what, result = "landed", detail = { mac = after, was = was } })
+	if what == "Use This Projector" then
+		optional(self, "address_object", "proven")
+	end
 	-- The hold may be gone: the power machine reads again (it only reads).
 	call(self, self.power, "hint", "identity")
 end
@@ -465,6 +465,10 @@ function Actions:send_key(params)
 	end
 end
 
+-- Find Projector, the ACKN code and Use This Address live in projector/actions_address.lua (V61).
+address_actions.install(Actions, { call = call, try = try, outcome = outcome, later = later, cancel = cancel,
+	obj = obj, address = address })
+
 -- Registration -------------------------------------------------------------------
 
 local function dispatch_key(name)
@@ -474,6 +478,7 @@ end
 local RUN = {
 	TestConnection = Actions.test_connection,
 	FindProjector = Actions.find_projector,
+	UseThisAddress = Actions.use_this_address,
 	UseThisProjector = Actions.use_this,
 	UsePreviousProjector = Actions.use_previous,
 }

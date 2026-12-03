@@ -20,6 +20,14 @@ whose step numbers they cite. No v1 build has been installed yet, and the
 house runs AWOL's own driver until the cutover (composer-checklist section
 H).
 
+**Amended 2026-12-03** for the amendments of the contract (power-on timing
+#24, address finding and following #25, audio built dormant #26, the device
+icon #27): five actions, the pending rows of the frame, two dev-loop passes
+(power-on timing and the address), the controller-OS pass for the address
+features and the samples the cutover adds for the timing rule. Where the
+checks of the amended contract and this file differ, the contract's section
+11.5 wins.
+
 Two rules hold for every pass on the house (`CLAUDE.md`): nothing that needs
 more than about a minute of waiting blocks a build (the projector's boot and
 shutdown are designed around, not waited out; questions only time answers
@@ -49,10 +57,10 @@ as it found it.
   module, and no release `driver.xml` a `DEV-ONLY` block (`tools/build.sh`
   refuses to package a release stage that still has one). Each dev package
   has the dev loop, carries the dev key as `common/devkey.lua` and is
-  written 0600. A release build shows the four actions of the v1 contract
+  written 0600. A release build shows the five actions of the v1 contract
   (`unzip -p build/awol_projector.c4z driver.xml | grep -c '<action>'` is
-  4: Test Connection, Find Projector, Use This Projector, Use Previous
-  Projector).
+  5: Test Connection, Find Projector, Use This Address, Use This Projector,
+  Use Previous Projector).
   `build/manifest.json` names the build, the commit, `"dev": false` or
   `true`, and each package's checksum and size. Afterwards run
   `tools/build.sh` once more, so that no dev package stays in `build/`.
@@ -88,16 +96,27 @@ that adds to the frame:
    check, or left out where adding it later is allowed, in one pull request
    that also sets `projector/config.lua` from the hardware session (section
    6.4) and the off path (section 6.6): the proxy (K12), connection 6001's
-   ports (K1), the audio connections and the eARC output (K13), the `Send
-   Key` items (G1), the Navigator transports (K12 and G1), the `Power Off
-   Method` property (H7), the input codes (H23).
+   ports (K1), the audio connections and the eARC output 4001 (K13, K20; a
+   connection can never be removed after the first install), the audio
+   frame and its capabilities (H30, H31, K19, K13), the `Send Key` items
+   (G1), the Navigator transports (K12 and G1), the Navigator icon set
+   (K17), the `Power Off Method` property (H7), the input codes (H23), the
+   `Power On Delay (s)` property (PTK1: shipped, replaced by `Powered On
+   Delay (s)` or withheld) and the `Input Switch Delay (s)` property or its
+   native element (PTK2), both ranges re-confirmed, the readiness and input
+   constants (PTH2 and PTH3) and the address features' flags and measured
+   controller software (K3, K8, K16, AFK1). No build of the real driver is
+   installed before this pull request (v1 V55): the probes measure the
+   frame, and the first device is created under the settled frame with the
+   icon pair already declared.
 2. The Documentation tab carries no stale `PENDING` marker: `grep -n
    'PENDING' src/awol_projector/www/documentation.html` lists only markers
    whose check is still open, and a release (not a beta) has none. Each
    settled marker's text was made true to its check's result, and so were
    the `## Unreleased` lines of [`CHANGELOG.md`](../CHANGELOG.md) that
    depend on it (the off path, the 30-second guard after a Director
-   start).
+   start, the two delays and the Sequencing paragraph of the manual, the
+   address features, and a line for audio if the gate passed).
 3. A build that changes `<capabilities>` is deployed with `tools/deploy.py
    start --note` naming the reboot, and the changelog says so for dealers.
 
@@ -164,10 +183,32 @@ log as the evidence:
    state-changing in the fake's log; `Last Action` `<hh:mm> Updated to
    build <N>; projector …`.
 9. **No error line** in the log through the whole session.
-10. **Ending.** `MAC Address Override` cleared (or Use Previous Projector),
-    the address cleared, `WOL_PORTS` back to its default; then a release
-    build ends the dev loop, and `deploy.py record` says what was
-    installed.
+10. **Power-on timing** (v1 PTA1 to PTA7, composer-checklist steps 39 to
+    41). `Power On Delay (s)` 15 through `tools/devctl.py set`, a source pick
+    with the fake off: `Status` names the time Control4 is told, `Power
+    State`, `IS_ON` and Powered On do not wait, `Last Action` ends `(…;
+    Control4 told after the 15 s Power On Delay)`, `Power-On Timing` lists
+    the stages; Room Off 7 s after the first answer ends the power-on off
+    and no late `ON` is sent. With the fake's late TV app and lost input
+    sets (its `input.from_android` `ignored`) the power-on lands by repeats
+    no closer than 5 s inside the window, and no set goes out when the fresh
+    read already shows the input.
+11. **The address** (v1 section 11.4; address-follow section 13.7;
+    composer-checklist steps 43 to 47). `MAC Address Override` set to the
+    fake's MAC first, then the address features turned on through the Lua
+    command window: an empty device adopts the fake; the fake's `address`
+    event moves it to the VM's alias and the device follows (`Last Action`
+    `Followed the projector from … to … (MAC …:53:01)`, no Powered Off, no
+    Attention); an address changed by hand is not overwritten when the fake
+    moves again; a cleared address stays empty (`none (stopped)`); the
+    switch `Find And Follow Address` `Off` stops every search; two devices
+    share the port when the hub is on. The real projector answers a search
+    too: with the override set it is never adopted, and the room is free.
+12. **Ending.** `MAC Address Override` cleared (or Use Previous Projector),
+    the address cleared, `WOL_PORTS` back to its default and the address
+    features off again; the scratch device deleted (it never becomes the
+    house device, v1 V55); then a release build ends the dev loop, and
+    `deploy.py record` says what was installed.
 
 ## 2. Release build on the house (Windows session, Composer)
 
@@ -186,9 +227,11 @@ tested. Read:
    value through the release install).
 2. The Properties page: no development-only rows (those between the
    `DEV-ONLY` markers of `driver.xml`, `Dev Server` among them); the rows of
-   composer-checklist step 7, in that order; after an update, `MAC Address`
+   composer-checklist step 7, in that order (`Find And Follow Address`,
+   `Power On Delay (s)`, `Input Switch Delay (s)` and `Power-On Timing` after
+   `Inputs`); after an update, `MAC Address`
    still the learned one and `Projector Address` unchanged.
-3. The Actions tab: the four actions of section 0, in that order.
+3. The Actions tab: the five actions of section 0, in that order.
 4. The Documentation tab opens, shows the manual and ends with the
    changelog.
 5. The Lua tab of the device during the install: no `[ERROR]` line.
@@ -215,6 +258,10 @@ With the room free:
    driver switches nothing back.
 4. The receiver's sources and volume still work as before (composer-checklist
    step 20): the projector driver does not take them over.
+5. The two delays and the timing row on the real chain (composer-checklist
+   steps 39 to 41): `Power On Delay (s)` 15 shows the time Control4 is told
+   and nothing else waits; the cutover's three cycles' `Power-On Timing`
+   rows go into the issue as extra samples of PTH2's rule (v1 V41).
 
 ## 4. After a projector firmware update
 
@@ -261,8 +308,14 @@ Once per new controller OS version, before a build is called good on it:
    the `OnError` codes), K9 (a driver can listen on UDP 4352 and a datagram
    arrives), K15 (MD5 among the controller's digests) and K16 (Wake-on-LAN
    and the PJLink search reach the VM).
-3. Sections 1 to 3 on the new OS.
-4. The OS version and the result go into the build's issue and
+3. K3b and K3d (a driver's `SetBindingAddress` on an addressed and on an
+   empty binding, and whether `GetDeviceMAC` follows the write) on both
+   probe shapes, `awol_probe_net` and `awol_probe_tv`: only then is the new
+   OS version added to `MEASURED_OS` (a one-line change, address-follow
+   AF24). Until then the driver on that OS searches and offers, and moves
+   the address only on a click.
+4. Sections 1 to 3 on the new OS.
+5. The OS version and the result go into the build's issue and
    [`status.md`](status.md).
 
 A build passes when every line reads as expected; anything else becomes an

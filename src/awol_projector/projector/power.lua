@@ -1,21 +1,37 @@
--- The power state machine and its sequences (docs/v1-design.md §4.8, §6.1, §6.5, §6.6;
--- decisions V8, V9, V10, V20, V21, V31; docs/edge-cases-projector.md P1 to P16). The state, the
--- intents and the entry points are here; the wake, the off, the evidence and the polling are in
--- projector/power_seq.lua, which extends this object.
+-- The power state machine and its sequences (docs/v1-design.md §4.8, §6.1, §6.5, §6.6, §4.20, §4.21;
+-- decisions V8, V9, V10, V20, V21, V31, V33, V38 to V43, V47; docs/edge-cases-projector.md P1 to P18;
+-- docs/power-timing-design.md; docs/address-follow-design.md AF26, AF27). The state, the intents and the
+-- entry points are here; the wake, the off and the polling are in projector/power_seq.lua, the evidence
+-- (what a result says, readiness, the stage recorder) in power_evidence.lua, the hold of the proxy ON and
+-- the hooks of the address module in power_hold.lua; all extend this object.
 --
 --   local pw = power.new(ctx)
 --   -- ctx: now, epoch, timer, log, config, queue, transport, wol, identity, inputs, picture, store,
 --   --      address = fn() -> host | nil,
---   --      on_state = fn(new, old, why), on_outcome = fn(record)
+--   --      on_state = fn(new, old, why), on_outcome = fn(record),
+--   --      delays = { report_ms = fn() -> ms, input_ms = fn() -> ms }   the dealer's two delays (delays.lua over
+--   --               the properties), read when an On is received or resumed and kept in its intent; none: 0,
+--   --      on_timing = fn(list, kind, at_epoch, info)   the Power-On Timing row's data, at each stage reached,
+--   --      address_object = fn() -> the address module | nil   late-bound; nil while it is dormant (every call to it
+--   --               is nil-safe: outage, when_settled, wake_started, wake_ended, proven, verified),
+--   --      readiness = a double of projector/readiness.lua (specs only; default: the module)
 --   pw:request_on({ input = binding | nil, from = "proxy" | "programming" | "resume" })
 --   pw:request_off({ from = "proxy" | "programming" })
 --   pw:note(result)    every exchange result (the queue's on_result), whoever sent it
---   pw:hint(kind)      "datagram" | "address" | "identity" | "password"
+--   pw:hint(kind, how) "datagram" | "address" | "identity" | "password"; ("address", "follow") is a confirmed
+--                      follow or its undo: the same projector, every state kept (V47); ("address") is a dealer's
+--                      edit or a clear: UNKNOWN
 --   pw:start(dit)      late init: reads only; resumes awol.intent after "DIT_UPDATING"
 --   pw:stop()
 --   pw:state() -> { observed, desired, since, intent = { kind, input, deadline, started } | nil, outside,
---                   word, since_epoch, will_wake, wake_failed_at, off_path }
+--                   word, since_epoch, will_wake, wake_failed_at, off_path,
+--                   report_at = epoch the proxy ON will go | nil, reported = told == "ON",
+--                   stages = readiness:list(), stage_kind = "wake" | "first_answer" | nil }
 --   pw:ready() -> observed == "ON"
+--   pw:takes_input() -> bool   observed ON and no `on` intent whose input step has not finished (PT12: a
+--                              SET_INPUT folds into such an On; proxy.lua asks this in place of ready())
+--   pw:probe_now(done) -> true | false, why   one read of the bound address for the address module's G11;
+--                              done(evidence, result) once, evidence = transport.evidence's word
 --
 -- The projector cannot say whether it is on (V10): PJLink's POWR ? always answers 1 and 4660 has
 -- no query (08 R1.1, R2.2). Power truth is reachability: a reply line is an "answer", an accepted
@@ -26,7 +42,11 @@
 -- on_state(new, old, why): new and old are the internal names of §6.1 (M.WORDS gives the Composer
 -- words). why = { reason, proxy = "ON" | "OFF" | nil, events = { §3.7 ids }, outside = bool,
 -- start = bool, dit }. why.proxy is what §6.5 says to tell the proxy now; it is never the same
--- twice in a row (the first one after pw:start always goes). why.events are the power events of
+-- twice in a row (the first one after pw:start always goes), and for a boot a Control4 ON caused it is
+-- held for the Power On Delay: then the call comes later with new == old and why = { reason =
+-- "report_released", proxy = "ON", events = {} }, or { reason = "report_cancelled", events = {} } when a
+-- Control4 OFF cancels the hold at receipt (a cancel by a state change is that change's own call).
+-- why.events are the power events of
 -- §3.7 due at this change (1 Powered On, 2 Powered Off, 3 and 4 the outside ones); at the first
 -- settled state after a start (why.start) or an address change they follow awol.seen (EC L12,
 -- L14). Called with new == old only when something Status shows changed (why.reason
@@ -37,8 +57,12 @@
 -- with from = "outside" for changes made outside Control4 (reason "outside", "found_on",
 -- "found_off"). A command folded into a running one of the same kind (EC R1) shares its record.
 -- record.reason, for texts.REASONS:
---   on   landed: ready (woken), already_on · accepted: input_not_confirmed · failed: no_answer,
---        input_failed, turned_off_again, not_answering, window, wake_not_sent · refused: no_mac,
+--   on   landed: ready (woken), already_on, with detail.report_s (whole seconds of the Power On Delay) once the
+--        proxy was told after it, whichever came last, the release or the input (a landed record waits for the
+--        release; accepted and failed end at once) · accepted:
+--        input_not_confirmed · failed: no_answer, input_failed, input_reverted (the hold read saw another
+--        input, nothing sent again; detail.reverted), turned_off_again, not_answering, window,
+--        wake_not_sent · refused: no_mac,
 --        no_address, identity_held, startup_guard (no event: a rule), unknown_input,
 --        projector_off, dropped_at_start, expired · superseded: superseded_by_off
 --   off  landed: silence, already_off, stayed_off · failed: still_answering, refusing,
@@ -52,6 +76,8 @@
 -- than by reading; fights a change made outside Control4 (EP rule 11).
 
 local seq = require("projector.power_seq")
+local evidence = require("projector.power_evidence")
+local hold = require("projector.power_hold")
 local transport = require("projector.transport")
 
 local M = {}
@@ -65,12 +91,6 @@ M.WORDS = {
 M.EVENT = seq.EVENT
 local EV = M.EVENT
 
--- awol.seen.power for each observed state (§3.11); UNKNOWN writes nothing. "on" means last seen
--- ready: BOOTING persists "off", so Powered On still fires when a boot interrupted by an update or a
--- Director restart completes (§6.1).
-local SEEN = { ON = "on", BOOTING = "off", SHUTTING_DOWN = "on", OFF = "off", WAKING = "off",
-	UNREACHABLE = "unreachable" }
-
 -- The closed list of the record reasons this machine emits (§4.8; the header above lists them by
 -- command and result): texts.REASONS has a phrase for each.
 M.REASONS = {}
@@ -78,22 +98,27 @@ for key in ([[ready already_on input_not_confirmed no_answer input_failed turned
 	window wake_not_sent no_mac no_address identity_held startup_guard unknown_input projector_off
 	dropped_at_start expired superseded_by_off silence already_off stayed_off still_answering refusing
 	path_unusable no_fresh_answer never_ready not_sent superseded_by_on outside found_on
-	found_off]]):gmatch("%S+") do
+	found_off input_reverted]]):gmatch("%S+") do
 	M.REASONS[key] = true
 end
 
 
 local P = {}
 P.__index = P
-seq.install(P)   -- the wake, the off, the evidence and the polling
+seq.install(P)        -- the wake, the off and the polling
+evidence.install(P)   -- what an exchange result says, the readiness facts and the stage recorder
+hold.install(P)       -- the report hold, takes_input, probe_now and the hooks of the address module
 
-local TIMERS = { "poll", "settle", "boot", "wake", "deadline", "offwin", "hold" }
+local TIMERS = { "poll", "settle", "boot", "wake", "deadline", "offwin", "offhold", "report" }
 
 function M.new(ctx)
 	local self = setmetatable({ ctx = ctx, cfg = ctx.config, log = ctx.log }, P)
 	self.obs, self.since, self.since_epoch = "UNKNOWN", ctx.now(), self:epoch()
 	self.timers, self.tokens, self.waiters = {}, {}, {}
 	self.started, self.stopped, self.announced = false, false, false
+	self.poll_gen = 0
+	self.readiness = ctx.readiness or require("projector.readiness")   -- §4.20 (pure; a double may be passed)
+	self.stages = self.readiness.stages()
 	self:forget()
 	self.classify = transport.evidence   -- §4.1
 	return self
@@ -185,24 +210,6 @@ function P:kind_of(op)
 	return route and route.kind or nil
 end
 
--- What is known of the projector since the last confirmed silence.
-function P:forget()
-	self.first_up, self.quiet, self.confirmed, self.refused_since = nil, nil, false, nil
-	self.last_answer, self.last_pj_answer, self.last_up = nil, nil, nil
-	self.k01_up, self.pj_refused, self.strings_done, self.alt = false, false, false, false
-end
-
-function P:fresh()
-	return self.last_answer ~= nil and self:now() - self.last_answer <= self.cfg.FRESH_READ_MS
-end
-
--- Ready (§6.1): BOOT_SETTLE_MS since the first up and a PJLink answer since then, or, while PJLink
--- cannot be used (§6.2), the 4660 link up.
-function P:ready_now()
-	if self.first_up and self.last_pj_answer and self.last_pj_answer >= self.first_up then return true end
-	return self.k01_up and not self:usable("pjlink", "input_read")
-end
-
 -- State, records, persistence ---------------------------------------------------------------
 
 function P:set_state(new, why)
@@ -211,9 +218,22 @@ function P:set_state(new, why)
 	why = why or {}
 	why.events = why.events or {}
 	self.obs, self.since, self.since_epoch = new, self:now(), self:epoch()
+	-- V38: the hold is decided before what Control4 is told. A boot a Control4 ON caused holds the proxy ON
+	-- for the dealer's delay; the observed state leaving BOOTING and ON cancels a hold, never sends it late.
+	if new == "BOOTING" then
+		local ms = self:hold_wanted(old, self.intent)
+		if ms then self:hold_arm(ms) end
+	elseif new ~= "ON" and self.hold then
+		self:hold_cancel("the observed state is " .. new)
+	end
 	local tell = (new == "BOOTING" or new == "ON") and "ON" or (new == "OFF" and "OFF") or nil
+	-- the boot is over when the projector is off, unknown, not answering or being woken again: SHUTTING_DOWN is
+	-- not the end of it (an Off the projector ignores comes back to ON, and Control4 is still not told ON, TR2)
+	if new == "OFF" or new == "UNKNOWN" or new == "UNREACHABLE" or new == "WAKING" then self.tell_blocked = nil end
+	if tell == "ON" and (self.hold or self.tell_blocked) then tell = nil end   -- held, or cancelled: never late
 	if tell and tell ~= self.told then
 		self.told, why.proxy = tell, tell
+		if tell == "ON" then self:stage_mark("told") end
 	end
 	local r = self.resolve
 	if r and (new == "ON" or new == "OFF" or new == "UNREACHABLE") then
@@ -232,31 +252,6 @@ function P:refresh(reason)
 	self:try("on_state", self.ctx.on_state, self.obs, self.obs, { reason = reason, events = {} })
 end
 
-function P:persist_seen()
-	local p = SEEN[self.obs]
-	if not p or not self.ctx.store then return end
-	local seen = self:obj("store", "get", "awol.seen")
-	seen = type(seen) == "table" and seen or {}
-	if seen.power == p then return end
-	seen.power, seen.at = p, self:epoch()
-	self:obj("store", "put", "awol.seen", seen)
-end
-
-function P:bump_wake(field)
-	local w = self:obj("store", "get", "awol.wake_seen")
-	w = type(w) == "table" and w or {}
-	w[field] = (tonumber(w[field]) or 0) + 1
-	if field == "ok" then w.last_ok = self:epoch() end
-	self:obj("store", "put", "awol.wake_seen", w)
-	return w
-end
-
-function P:persist_intent(it)
-	local secs = math.ceil((it.deadline - it.started) / 1000)
-	self:obj("store", "put", "awol.intent", { kind = "on", input = tonumber(it.input), received = it.received,
-		deadline = it.received + secs })
-end
-
 function P:record(it, result, reason, detail, event)
 	local now = self:now()
 	self:try("on_outcome", self.ctx.on_outcome, { cmd = it.kind == "off" and "off" or "on", what = it.what,
@@ -266,11 +261,20 @@ end
 
 -- Intents -----------------------------------------------------------------------------------
 
+-- An ON's span: both windows, the dealer's two delays (read now, once: PE2), the input step's margin and
+-- window and the hold read (§10.4); an Off's is LATE_ADOPT_MS.
 function P:new_intent(kind, opts, row)
 	local c, now = self.cfg, self:now()
-	local span = kind == "off" and c.LATE_ADOPT_MS or (c.WAKE_WINDOW_MS + c.BOOT_WINDOW_MS + c.INPUT_WINDOW_MS)
-	return { kind = kind, input = opts.input, what = row and row.name or nil, from = opts.from or "proxy",
-		started = now, received = self:epoch(), deadline = now + span }
+	local it = { kind = kind, input = opts.input, what = row and row.name or nil, from = opts.from or "proxy",
+		started = now, received = self:epoch() }
+	local span = c.LATE_ADOPT_MS
+	if kind == "on" then
+		it.report_ms, it.input_ms = self:read_delays()
+		span = c.WAKE_WINDOW_MS + c.BOOT_WINDOW_MS + it.report_ms + c.INPUT_AFTER_READY_MS + it.input_ms
+			+ c.INPUT_WINDOW_ON_MS + c.INPUT_HOLD_MS
+	end
+	it.deadline = now + span
+	return it
 end
 
 function P:begin_intent(it)
@@ -284,7 +288,8 @@ function P:end_intent(result, reason, detail, event)
 	local it = self.intent
 	if not it then return end
 	self.intent = nil
-	for _, name in ipairs({ "deadline", "wake", "offwin", "hold" }) do self:disarm(name) end
+	-- not "report": the hold belongs to the boot, not to the intent (power-timing §10.3)
+	for _, name in ipairs({ "deadline", "wake", "offwin", "offhold" }) do self:disarm(name) end
 	if it.kind == "on" then self:obj("store", "delete", "awol.intent") end
 	self.log.info("power: %s %s (%s)", it.kind, result, tostring(reason))
 	self:record(it, result, reason, detail, event)
@@ -314,12 +319,17 @@ function P:request_on(opts)
 	local target = (cur and cur.kind == "on" and cur) or self.next
 	if target then   -- duplicates fold (EC R1)
 		if row then target.input, target.what = opts.input, row.name end
+		-- landed and waiting for the release (PE9), then another input asked: the step runs again, as a new On would
+		if row and target == cur and cur.landed_wait then
+			cur.landed_wait, cur.applying, cur.step_done = nil, nil, nil
+		end
 		self:persist_intent(target)
 		self.log.info("power: On folded into the running On")
 		if target == cur and self.obs == "ON" and row and not cur.applying then self:apply_on() end
 		return
 	end
 	local it = self:new_intent("on", opts, row)
+	self.tell_blocked = nil   -- a new command: the proxy is told ON at ready as v1 does, the last command wins
 	if self.obs == "BOOTING" then self.outside = false end
 	if cur then   -- an Off runs: the last command wins
 		if cur.written or cur.job then
@@ -344,6 +354,7 @@ function P:request_off(opts)
 	if self.stopped then return end
 	opts = type(opts) == "table" and opts or {}
 	self.desired = "off"
+	self:hold_cancel("a Control4 OFF was received", true)   -- at receipt, not at ready (PE5)
 	if self.next then
 		local nx = self.next
 		self.next = nil
@@ -361,11 +372,11 @@ function P:request_off(opts)
 		self.intent = nil
 		self:disarm("wake")
 		if self.obs == "WAKING" then
-			self:obj("wol", "stop", "superseded by Off")
+			self:wake_over("superseded by Off")
 			it.guard = true   -- if the projector comes up within LATE_ADOPT_MS: the off once ready (EC R6, R8)
 			self:set_state("OFF", { reason = "wake_stopped" })
 		end
-		if cur.applying then self:obj("inputs", "cancel", "superseded by Off") end
+		if cur.applying then self:inputs_cancel(cur, "superseded by Off") end
 		self:obj("store", "delete", "awol.intent")
 		self:record(cur, "superseded", "superseded_by_off")
 	elseif self.obs == "OFF" then
@@ -382,6 +393,7 @@ function P:drive()
 	if not it or self.stopped or not self.started then return end
 	local obs = self.obs
 	if not self:address() then
+		if it.applying then self:inputs_cancel(it, "no address") end
 		return self:end_intent("refused", "no_address", nil, it.kind == "off" and EV.OFF_FAILED or EV.ON_FAILED)
 	end
 	if it.kind == "off" then
@@ -406,10 +418,10 @@ function P:intent_deadline()
 			nil, EV.OFF_FAILED)
 	end
 	if self.obs == "WAKING" then
-		self:obj("wol", "stop", "the On's deadline passed")
+		self:wake_over("the On's deadline passed")
 		self:set_state("OFF", { reason = "wake_failed" })
 	end
-	if it.applying then self:obj("inputs", "cancel", "the On's deadline passed") end
+	if it.applying then self:inputs_cancel(it, "the On's deadline passed") end
 	self:end_intent("failed", "window", nil, EV.ON_FAILED)
 end
 
@@ -436,9 +448,11 @@ function P:start(dit)
 			local row = saved.input and self:obj("inputs", "want", saved.input) or nil
 			local now = self:now()
 			self.desired = "on"
+			local report_ms, input_ms = self:read_delays()   -- PE2, PE7: read when the On is resumed
 			self:begin_intent({ kind = "on", input = saved.input, what = row and row.name or nil, from = "resume",
 				started = now - (now_e - saved.received) * 1000, received = saved.received,
-				deadline = now + (saved.deadline - now_e) * 1000, no_wake = saved.kind == "input" })
+				deadline = now + (saved.deadline - now_e) * 1000, no_wake = saved.kind == "input",
+				report_ms = report_ms, input_ms = input_ms })
 			self.log.info("power: resuming the On received before the update")
 		else   -- dropped after a Director start, or past its deadline (EC T3)
 			self:obj("store", "delete", "awol.intent")
@@ -452,46 +466,32 @@ function P:start(dit)
 		changes_state = false })
 end
 
-function P:hint(kind)
+function P:hint(kind, how)
 	if self.stopped or not self.started then return end
-	if kind == "address" then return self:address_changed() end
+	if kind == "address" then
+		if how == "follow" then return self:address_followed() end   -- V47: the same projector, the state is kept
+		return self:address_changed()
+	end
 	if kind == "identity" then return self:drive() end
 	self:poll_soon()
-end
-
-function P:address_changed()
-	self:obj("identity", "reset")
-	self:forget()
-	local before = SEEN[self.obs] or (self.resolve and self.resolve.before)
-	if not self:address() then
-		self:obj("wol", "stop", "no address")
-		if self.intent then self:drive() end
-		self.resolve = { before = before, start = false }
-		self:set_state("UNKNOWN", { reason = "no_address" })
-		return self:disarm("poll")
-	end
-	if self.obs ~= "WAKING" and self.obs ~= "SHUTTING_DOWN" then
-		self.resolve = { before = before, start = false }
-		self:set_state("UNKNOWN", { reason = "address" })
-	end
-	self:poll_now()
 end
 
 function P:stop()
 	if self.stopped then return end
 	self.stopped = true
 	for _, name in ipairs(TIMERS) do self:disarm(name) end
-	self:obj("wol", "stop", "the driver stopped")
+	self.hold = nil
+	self:wake_over("the driver stopped")
 end
 
 function P:state()
 	local it = self.intent
-	return {
+	return self:state_extras({
 		observed = self.obs, desired = self.desired, since = self.since, since_epoch = self.since_epoch,
 		word = M.WORDS[self.obs], outside = self.outside, will_wake = self.next ~= nil,
 		wake_failed_at = self.wake_failed_at, off_path = self.cfg.POWER_OFF_PATH,
 		intent = it and { kind = it.kind, input = it.input, deadline = it.deadline, started = it.started } or nil,
-	}
+	})
 end
 
 function P:ready()

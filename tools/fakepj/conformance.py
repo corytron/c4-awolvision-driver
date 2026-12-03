@@ -7,8 +7,9 @@ docs/fake-projector-design.md §8. `tools/fakepj.py conform ...` forwards here (
   record --target real --host ADDRESS --out PATH [--only C2,C3] [--budget 120] [--pace-ms 250]
          [--greeting-wait 35] [--confirm ADDRESS]
       Prints what it will send, where and for how long (every line, every port, the limits), then stops
-      unless --confirm repeats the address. Confirmed, it runs §8.2's probes C2 to C13 in that order (C1,
-      the greeting, and C14, the timings, come from them) and writes the redacted transcript to PATH.
+      unless --confirm repeats the address. Confirmed, it runs §8.2's probes C2 to C13, with AFC1 after C12, in
+      that order (C1, the greeting, and C14, the timings, come from them) and writes the redacted transcript to
+      PATH.
   record --target fake [--profile ltv3500pro] [--seed REAL.json] --out PATH [--only ...] [--budget ...]
       The same probes against the Python fake (tools/fakepj/server.py), started on loopback ports the
       system picks and stopped at the end. --seed first gives the fake the state a real transcript shows
@@ -20,7 +21,8 @@ docs/fake-projector-design.md §8. `tools/fakepj.py conform ...` forwards here (
 What may be sent, and how, is tools/fakepj/safety.py: a closed allow-list checked for the whole plan
 before any socket exists and again before each exchange; one exchange at a time, paced, within a budget
 of seconds and of exchanges; nothing to TCP 4660 but the frames with a recorded source (none today, so
-C13 only connects, watches and closes); one UDP datagram, the unicast PJLink search; no Wake-on-LAN.
+C13 only connects, watches and closes); the PJLink search over UDP, once unicast (C12) and once broadcast
+(AFC1); no Wake-on-LAN.
 The house rule on TCP 4352 (CLAUDE.md): each connection reads the greeting, sends its one line at once,
 reads the reply and is closed when the projector closes it or after a short silence; C10 sends its
 second line after the reply and C11 its two lines in one write, as the probes themselves.
@@ -31,6 +33,20 @@ replies, which wire.udp_exchange does not. They bind one local address, never th
 system routes to the projector (read from a UDP socket connected to it, which sends nothing), 127.0.0.1 for
 the fake. The search reply comes back unicast to UDP 4352 of that address (08 R2.4); when that port is
 taken there, the transcript says the listener was unavailable.
+
+AFC1 (address-follow-design.md §13.6, read-only): after C12, the same search datagram `%2SRCH` sent once to the
+broadcast address of the projector's /24 (a.b.c.255 of --host's own a.b.c: no other destination exists, §13.6 says
+the subnet's broadcast and the driver searches the /24, AF20), with this VM listening on UDP 4352, for
+broadcast_wait_s (12 s): every datagram that comes back is recorded (the projector's own with its source port, the
+port it went to, its delay and its MAC's letter case; any other device's counted and its payload kept redacted, never
+its address). It changes nothing and reaches every
+PJLink device on the segment, each of which answers as a read; it tests the projector's reply to a broadcast sent
+from this VM, not the controller's `C4:SendBroadcast` (v1's K16). The guard that admits it is `Guard` below: the
+datagram must be one of safety.SEARCH_DATAGRAMS and the destination the directed broadcast of the /24 the target
+is on (safety.py's own check, which has no broadcast, still admits the datagram on UDP 4352 and does the pacing, the
+budget and the one-at-a-time rule). A send that fails (no route to the /24, an output firewall) is recorded in the
+entry ("broadcast: error: ENETUNREACH") and the run goes on: it never loses the transcript. Against the fake the
+datagram goes unicast to the fake's UDP port (a loopback fake has no broadcast address), recorded as simulated.
 
 Transcript (JSON): {format, version, meta, exchanges, summary}. Each exchange: id (C3.2), probe, channel,
 line (the allow-listed writes), sent, connect, t_connect_ms, greeting, t_greeting_ms, reply, t_reply_ms,
@@ -48,6 +64,7 @@ import argparse
 import contextlib
 import dataclasses
 import datetime
+import ipaddress
 import json
 import os
 import re
@@ -114,12 +131,16 @@ PROBES = (
     ("C10", "pjlink", ((b"%1POWR ?\r", b"%1NAME ?\r"),)),
     ("C11", "pjlink", ((b"%1NAME ?\r%1INF1 ?\r",),)),
     ("C12", "udp", ((b"%2SRCH\r",),)),
+    ("AFC1", "broadcast", ((b"%2SRCH\r",),)),  # address-follow §13.6: C12's datagram, once, to the /24's broadcast
     ("C13", "k01", ((),)),  # its writes: c13_writes()
 )
+BROADCAST_CHANNEL = "broadcast"
+# Where each channel's exchanges go on the projector; AFC1's port is C12's.
+CHANNEL_PORTS = dict(safety.PORTS, **{BROADCAST_CHANNEL: safety.SEARCH_PORT})
 # §8.2 C13's line, whose first bytes start no frame. It is sent only once safety.K01_FRAMES lists it with a
 # recorded source; until then C13 connects, watches 2 s, checks the connection is open and closes.
 C13_LINE = b"ZZZZZZZZ\r"
-PROBE_IDS = ("C1",) + tuple(p[0] for p in PROBES) + ("C14",)
+PROBE_IDS = ("C1",) + tuple(p[0] for p in PROBES) + ("C14",)  # C1 to C14 and AFC1
 PJLINK_PROBES = frozenset(p[0] for p in PROBES if p[1] == "pjlink")
 
 # The probe-to-switch map: the rules (§1 to §4) and the profile switches and keys (§1.7, §1.8) a difference
@@ -144,6 +165,10 @@ BEARS_ON = {
     "C10": (("PJ5", "PJ6"), ("pjlink.sessions", "pjlink.session_idle_s")),
     "C11": (("PJ5", "PJ6"), ("pjlink.sessions",)),
     "C12": (("PU1", "PU2"), ("udp.srch_reply_to", "udp.srch_delay_ms", "udp.mac_case")),
+    "AFC1": (
+        ("PU1", "PU2", "F11"),
+        ("udp.srch_reply_to", "udp.srch_delay_ms", "udp.mac_case", "udp.srch_filtered"),
+    ),
     "C13": (("K1", "K2", "K5"), ("k01.enabled", "k01.idle_timeout_s")),
     "C14": (("PJ7",), ("timing.reply_ms",)),
 }
@@ -170,6 +195,7 @@ FIELD_BEARS_ON = {
 FIELDS = {
     "pjlink": ("sent", "connect", "greeting", "reply", "end"),
     "udp": ("sent", "replies"),
+    "broadcast": ("sent", "replies"),
     "k01": ("sent", "connect", "greeting", "reply", "end"),
 }
 END_CLASS_PROBES = frozenset({"C10"})  # PJ5: FIN or RST, whichever the race gives; compared as "closed"
@@ -184,6 +210,8 @@ VALUE_RE = re.compile(r"(?i)(?:^|(?<=[\r\n]))([^\r\n=]{0,2}(INPT|NAME|AVMT|IRES)
 SOURCE_BY_INPT = {"31": "hdmi1", "32": "hdmi2", "33": "hdmi3", "34": "av"}
 
 SECTION = "§8"
+MAX_OTHERS = 64  # AFC1: other devices' datagrams kept in detail
+PJLINK_DATAGRAM_RE = re.compile(rb"^%[12][A-Z]{4}=[ -~]*[\r\n]*$")  # a PJLink reply or notification, plain text
 
 
 class Exchange(NamedTuple):
@@ -210,6 +238,7 @@ class Options:
     connect_timeout_s: float = 2.0
     reply_wait_s: float = 2.0  # silence after the last byte before the client closes
     udp_wait_s: float = 3.0
+    broadcast_wait_s: float = None  # AFC1: how long the replies are collected (default: real 12 s, fake 3 s)
     k01_watch_s: float = 2.0
     held_s: float = 5.0  # a slower greeting: "PJLink held by another client" (UNIT 00)
     listen_port: int = safety.SEARCH_PORT  # C12's listener; None: no listener
@@ -221,6 +250,8 @@ class Options:
             self.pace_s = safety.MIN_PACE_S if real else 0.0
         if self.greeting_wait_s is None:
             self.greeting_wait_s = 35.0 if real else 5.0
+        if self.broadcast_wait_s is None:
+            self.broadcast_wait_s = 12.0 if real else 3.0
         if not real and self.profile is None:
             self.profile = "ltv3500pro"
 
@@ -234,13 +265,13 @@ def c13_writes():
 
 
 def parse_only(text):
-    """--only's probe ids (C1 to C14), or None for every probe; ValueError for an unknown one."""
+    """--only's probe ids (C1 to C14 and AFC1), or None for every probe; ValueError for an unknown one."""
     if not text:
         return None
     ids = tuple(part.strip().upper() for part in re.split(r"[,\s]+", text) if part.strip())
     unknown = [p for p in ids if p not in PROBE_IDS]
     if unknown:
-        raise ValueError("--only: unknown probe %s (C1 to C14)" % ", ".join(unknown))
+        raise ValueError("--only: unknown probe %s (C1 to C14 and AFC1)" % ", ".join(unknown))
     return ids
 
 
@@ -256,8 +287,72 @@ def plan(only=None):
         if probe == "C13":
             scripts = (c13_writes(),)
         for n, writes in enumerate(scripts, 1):
-            exchanges.append(Exchange("%s.%d" % (probe, n), probe, channel, safety.PORTS[channel], tuple(writes)))
+            exchanges.append(Exchange("%s.%d" % (probe, n), probe, channel, CHANNEL_PORTS[channel], tuple(writes)))
     return exchanges
+
+
+def check_exchange(channel, port, writes):
+    """safety.check_exchange, which also knows AFC1's channel: the datagram of a broadcast exchange must be on
+    safety's list of datagrams (C12's search, nothing else), to UDP 4352, and never a magic packet."""
+    if channel == BROADCAST_CHANNEL:
+        writes = tuple(writes)
+        if len(writes) != 1:
+            raise safety.Refused("UDP broadcast: one datagram per exchange")
+        safety.check_exchange("udp", port, writes)
+        return
+    safety.check_exchange(channel, port, writes)
+
+
+def check_broadcast_address(address, host=None):
+    """The normalised destination of AFC1's datagram: a private network's directed broadcast (an IPv4 literal
+    ending in .255 on a private network), never the limited broadcast 255.255.255.255, a loopback or multicast
+    address, or a host's own. With `host` it must also be the broadcast of that host's own /24 (the first three
+    octets the same), so the one datagram that is not unicast stays on the projector's segment. safety.Refused
+    otherwise."""
+    try:
+        parsed = ipaddress.IPv4Address(address)
+    except (TypeError, ValueError):
+        raise safety.Refused("broadcast %r: an IPv4 address, written out" % (address,)) from None
+    if (
+        not isinstance(address, str)
+        or parsed.is_loopback
+        or parsed.is_unspecified
+        or parsed.is_multicast
+        or parsed == ipaddress.IPv4Address("255.255.255.255")
+        or not parsed.is_private
+        or not str(parsed).endswith(".255")
+    ):
+        raise safety.Refused(
+            "broadcast %s: AFC1 goes to a private network's directed broadcast address (a.b.c.255), never to the "
+            "limited broadcast, a loopback address or one host" % parsed
+        )
+    if host is not None:
+        try:
+            network = str(ipaddress.IPv4Address(host)).rsplit(".", 1)[0]
+        except (TypeError, ValueError):
+            raise safety.Refused("broadcast %s: the host %r is not an IPv4 address" % (parsed, host)) from None
+        if str(parsed).rsplit(".", 1)[0] != network:
+            raise safety.Refused(
+                "broadcast %s is not the broadcast address of the /24 of %s: AFC1 stays on the projector's own segment"
+                % (parsed, host)
+            )
+    return str(parsed)
+
+
+def directed_broadcast(host):
+    """The broadcast address of the /24 that holds `host` (a.b.c.255), the one the driver searches (AF20)."""
+    return check_broadcast_address(str(ipaddress.IPv4Address(host)).rsplit(".", 1)[0] + ".255", host)
+
+
+class Guard(safety.Guard):
+    """safety.Guard that also admits AFC1's broadcast exchange: its datagram is checked here (check_exchange),
+    the rest, the one-at-a-time rule, the pacing and the budget, is safety's, run as for C12's datagram."""
+
+    def exchange(self, channel, port, writes):
+        if channel == BROADCAST_CHANNEL:
+            check_exchange(channel, port, writes)
+            return super().exchange("udp", port, writes)
+        return super().exchange(channel, port, writes)
 
 
 def check_plan(exchanges):
@@ -266,7 +361,7 @@ def check_plan(exchanges):
         raise safety.Refused("%d exchanges: at most %d in one run" % (len(exchanges), safety.MAX_EXCHANGES))
     for exchange in exchanges:
         try:
-            safety.check_exchange(exchange.channel, exchange.port, exchange.writes)
+            check_exchange(exchange.channel, exchange.port, exchange.writes)
         except safety.Refused as refusal:
             raise safety.Refused("%s: %s" % (exchange.id, refusal)) from None
 
@@ -284,6 +379,8 @@ def longest_s(opts, exchanges):
             one = opts.connect_timeout_s + opts.greeting_wait_s + silences * opts.reply_wait_s
         elif ex.channel == "udp":
             one = opts.udp_wait_s
+        elif ex.channel == BROADCAST_CHANNEL:
+            one = opts.broadcast_wait_s
         else:
             one = opts.connect_timeout_s + opts.k01_watch_s * (1 + bool(ex.writes))
         worst = max(worst, one)
@@ -292,7 +389,7 @@ def longest_s(opts, exchanges):
 
 def describe(opts, host, exchanges):
     """What a real run will do, where and for how long (printed before anything is sent)."""
-    by = {"pjlink": [], "udp": [], "k01": []}
+    by = {"pjlink": [], "udp": [], "k01": [], BROADCAST_CHANNEL: []}
     for ex in exchanges:
         by[ex.channel].append(ex)
     out = ["Read-only conformance probes of the projector at %s (docs/fake-projector-design.md %s):" % (host, SECTION)]
@@ -312,12 +409,23 @@ def describe(opts, host, exchanges):
             " collected for %g s, %s."
             % (safety.SEARCH_PORT, safety.escape(by["udp"][0].writes[0]), opts.udp_wait_s, listen)
         )
+    for ex in by[BROADCAST_CHANNEL]:
+        where = directed_broadcast(host)
+        out.append(
+            "  UDP %d, AFC1: the same search %s once, as a BROADCAST to %s, from a port the system picks; every"
+            " PJLink device on this segment may answer (a read); replies collected for %g s on this VM's UDP %d."
+            " Other devices' answers are counted and their payloads kept redacted, never their addresses."
+            % (safety.SEARCH_PORT, safety.escape(ex.writes[0]), where, opts.broadcast_wait_s, safety.SEARCH_PORT)
+        )
     for ex in by["k01"]:
         sent = "nothing sent" if not ex.writes else "sends %s" % line_text(ex.writes)
         out.append(
             "  TCP %d: one connection, %s, watched %g s, then closed." % (safety.K01_PORT, sent, opts.k01_watch_s)
         )
-    out.append("  Never: Wake-on-LAN, a broadcast, any other datagram, any line outside the allow-list (safety.py).")
+    out.append(
+        "  Never: Wake-on-LAN, any datagram but that one search (the unicast one and AFC1's broadcast), any line"
+        " outside the allow-list (safety.py)."
+    )
     out.append(
         "  At least %d ms between exchanges; no exchange starts after %g s or after %d exchanges; at most about"
         " %d s in all (seconds if nothing holds the PJLink port)."
@@ -352,11 +460,14 @@ class Net:
     those are.
     """
 
-    def __init__(self, host, ports, *, local, listen_port, wire=None):
+    def __init__(self, host, ports, *, local, listen_port, wire=None, broadcast_to=None):
         self.host = host
         self.ports = dict(ports)
         self.local = safety.check_bind_address(local)
         self.listen_port = listen_port
+        # AFC1's destination (real): checked here whoever makes the Net, against this host's /24; None: unicast to
+        # the host, as simulated
+        self.broadcast_to = None if broadcast_to is None else check_broadcast_address(broadcast_to, host)
         self._wire = wire
 
     @property
@@ -370,6 +481,8 @@ class Net:
             return self.pjlink(exchange.writes, opts)
         if exchange.channel == "udp":
             return self.search(exchange.writes[0], opts)
+        if exchange.channel == BROADCAST_CHANNEL:
+            return self.search(exchange.writes[0], opts, broadcast=True)
         return self.k01(exchange.writes, opts)
 
     def pjlink(self, writes, opts):
@@ -396,15 +509,34 @@ class Net:
             result[key] = safety.unescape(t[key]) if isinstance(t.get(key), str) else t.get(key)
         return result
 
-    def search(self, data, opts):
+    def search(self, data, opts, broadcast=False):
         """C12: the datagram from a port the system picks on the local address; replies to it and to the
         listener on that address's UDP 4352 (where 08 R2.4's reply goes), timed. A listener port already
-        taken there is "unavailable", never a reason to bind anything wider."""
+        taken there is "unavailable", never a reason to bind anything wider.
+
+        AFC1 (`broadcast`): the same datagram to broadcast_to, the /24's directed broadcast, collecting for
+        opts.broadcast_wait_s: the projector's replies are kept as C12's are; every other device's is counted
+        and, when it is a PJLink notification or reply, kept redacted (others_detail), never its address. With
+        no broadcast_to (the fake: loopback has no broadcast address) the datagram goes unicast to the target's
+        UDP port, and the entry says so (broadcast: simulated)."""
         result = {"sent": b"", "replies": [], "others": 0, "listener": "off"}
+        wait_s = opts.udp_wait_s
+        target = (self.host, self.ports["udp"])
+        if broadcast:
+            wait_s = opts.broadcast_wait_s
+            result["others_detail"] = []
+            result["broadcast"] = "directed" if self.broadcast_to else "simulated"
+            if self.broadcast_to:
+                target = (self.broadcast_to, safety.SEARCH_PORT)
         sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         listener = None
         try:
-            sender.bind((self.local, 0))
+            try:
+                if broadcast and self.broadcast_to:
+                    sender.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                sender.bind((self.local, 0))
+            except OSError as error:
+                return self._not_sent(result, error, broadcast)
             if self.listen_port is not None:
                 listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 try:
@@ -415,9 +547,12 @@ class Net:
                     listener = None
                     result["listener"] = "unavailable: %s" % safety.errno_name(error)
             start = time.monotonic()
-            sender.sendto(data, (self.host, self.ports["udp"]))
+            try:
+                sender.sendto(data, target)
+            except OSError as error:  # no route to the /24 (ENETUNREACH), an output firewall (EPERM), EACCES
+                return self._not_sent(result, error, broadcast)
             result["sent"] = data
-            deadline = start + opts.udp_wait_s
+            deadline = start + wait_s
             sockets = [s for s in (sender, listener) if s is not None]
             while True:
                 left = deadline - time.monotonic()
@@ -431,6 +566,15 @@ class Net:
                         continue
                     if source[0] != self.host:
                         result["others"] += 1  # another device: counted, its address never kept
+                        if broadcast and len(result["others_detail"]) < MAX_OTHERS:
+                            result["others_detail"].append(
+                                {
+                                    "via": "source" if sock is sender else str(safety.SEARCH_PORT),
+                                    "data": payload if PJLINK_DATAGRAM_RE.match(payload) else None,
+                                    "length": len(payload),
+                                    "t_ms": _ms(start),
+                                }
+                            )
                         continue
                     result["replies"].append(
                         {
@@ -445,6 +589,29 @@ class Net:
             if listener is not None:
                 listener.close()
         return result
+
+    @staticmethod
+    def _not_sent(result, error, broadcast):
+        """The entry of a datagram the system would not send: nothing was sent, no reply is waited for, and the
+        run goes on to its other probes with the error recorded (AFC1's `broadcast` says it, the note says it for
+        C12 too). A broadcast fails far more often than a unicast: no route to the /24, an output firewall."""
+        reason = "error: %s" % safety.errno_name(error)
+        result["sent"] = b""
+        result["note"] = "the datagram was not sent (%s)" % reason
+        if broadcast:
+            result["broadcast"] = reason
+        return result
+
+    @staticmethod
+    def failed(exchange, error):
+        """What a probe that raised an OSError shows (any Net's, run() asks): no bytes, the error named, the same
+        shape as the entry of a datagram that would not go."""
+        raw = {"sent": b"", "replies": [], "others": 0, "listener": "not tried"}
+        if exchange.channel == BROADCAST_CHANNEL:
+            return Net._not_sent(raw, error, True)
+        raw["note"] = "the exchange failed (error: %s)" % safety.errno_name(error)
+        raw["connect"] = "error: %s" % safety.errno_name(error) if exchange.channel != "udp" else None
+        return raw
 
     def k01(self, writes, opts):
         """C13: connect, take whatever comes for k01_watch_s, send the writes (none today), the same, close."""
@@ -513,12 +680,13 @@ def local_address_for(host):
 
 def make_real_net(host, opts):
     """The projector's own ports at host, bound on the local address routed to it; nothing on the command
-    line changes either."""
+    line changes either. AFC1's destination is the /24's directed broadcast."""
     return Net(
         host,
         {"pjlink": safety.PJLINK_PORT, "k01": safety.K01_PORT, "udp": safety.SEARCH_PORT},
         local=local_address_for(host),
         listen_port=opts.listen_port,
+        broadcast_to=directed_broadcast(host),
     )
 
 
@@ -560,7 +728,7 @@ def make_entry(exchange, raw, redactor, opts):
             entry["note"] = "PJLink held by another client: the greeting came after %d ms" % wait
         elif entry["connect"] == "ok" and entry["greeting"] is None:
             entry["note"] = "closed (%s) before a greeting" % entry["end"]
-    if exchange.channel == "udp":
+    if exchange.channel in ("udp", BROADCAST_CHANNEL):
         replies = [
             {"via": r["via"], "from": r["from"], "data": redactor.data(r["data"]), "t_ms": r["t_ms"]}
             for r in raw.get("replies", [])
@@ -572,6 +740,17 @@ def make_entry(exchange, raw, redactor, opts):
             listener=raw.get("listener"),
             others=raw.get("others", 0),
         )
+        if exchange.channel == BROADCAST_CHANNEL:
+            entry["broadcast"] = raw.get("broadcast")
+            entry["others_detail"] = [
+                {
+                    "via": other["via"],
+                    "data": redactor.data(other["data"]) if other["data"] is not None else None,
+                    "length": other["length"],
+                    "t_ms": other["t_ms"],
+                }
+                for other in raw.get("others_detail", [])
+            ]
     return entry
 
 
@@ -593,7 +772,10 @@ def run(exchanges, net, guard, redactor, opts, log=None):
             continue
         try:
             with guard.exchange(exchange.channel, exchange.port, exchange.writes):
-                raw = net.run(exchange, opts)
+                try:
+                    raw = net.run(exchange, opts)
+                except OSError as error:  # no route, a firewall: this probe's entry, never the whole transcript
+                    raw = Net.failed(exchange, error)
         except safety.BudgetSpent as spent:
             stopped = "budget: %s" % spent
             skipped.append(exchange.id)
@@ -639,6 +821,28 @@ def summarise(entries, skipped, stopped, run_notes):
     held = [{"id": e["id"], "note": e.get("note")} for e in pjlink if e.get("held")]
     if held:
         notes.append("PJLink held by another client in %d exchanges (UNIT 00; pause the other driver, H4)" % len(held))
+    for entry in entries:
+        if entry["channel"] == BROADCAST_CHANNEL:
+            listener = entry.get("listener")
+            notes.append(
+                "AFC1: %d reply(ies) from the projector, %d from other devices (%s); listener on UDP %d: %s"
+                % (
+                    len(entry["replies"]),
+                    entry.get("others", 0),
+                    entry.get("broadcast"),
+                    safety.SEARCH_PORT,
+                    listener,
+                )
+            )
+            if str(entry.get("broadcast")).startswith("error"):
+                notes.append("AFC1 sent nothing (%s): no reply says nothing about the projector" % entry["broadcast"])
+            elif listener != "ok":
+                notes.append(
+                    "AFC1 warning: this VM's UDP %d listener was %s, so a reply the projector sends to port %d could "
+                    "not be heard (something else may hold the port, the live fake or the dev loop): no reply here "
+                    "does not mean the projector ignored the broadcast"
+                    % (safety.SEARCH_PORT, listener, safety.SEARCH_PORT)
+                )
     notes += run_notes
     if stopped:
         notes.append("stopped: %s" % stopped)
@@ -756,7 +960,7 @@ def record(opts, *, net_factory=None, fake_factory=None, clock=time.monotonic, s
         else:
             host = None
         seed_doc = load_transcript(opts.seed) if opts.seed else None
-        guard = safety.Guard(
+        guard = Guard(
             pace_s=opts.pace_s, budget_s=opts.budget_s, max_exchanges=len(exchanges), clock=clock, sleep=sleep
         )
     except safety.Refused as refusal:
@@ -884,7 +1088,7 @@ def _view(entry, field, exact, case_blind, drop_listener):
         if case_blind:
             rows = [(v, f, d.lower() if isinstance(d, str) else d) for v, f, d in rows]
         return rows
-    if case_blind and entry.get("channel") == "udp" and isinstance(value, str):
+    if case_blind and entry.get("channel") in ("udp", BROADCAST_CHANNEL) and isinstance(value, str):
         return value.lower()
     return value
 
@@ -935,7 +1139,7 @@ def compare(a, b):
             )
             continue
         drop_listener = False
-        if x.get("channel") == "udp" and (x.get("listener") != "ok" or y.get("listener") != "ok"):
+        if x.get("channel") in ("udp", BROADCAST_CHANNEL) and (x.get("listener") != "ok" or y.get("listener") != "ok"):
             drop_listener = True
             notes.append(
                 "%s: this VM's UDP %d listener was %s / %s: only the replies to the sender compared"
@@ -1091,7 +1295,7 @@ def build_parser():
     rec.add_argument("--host", help="real: the projector's IPv4 address (never loopback)")
     rec.add_argument("--confirm", metavar="ADDRESS", help="real: the same address again, to run after reading the plan")
     rec.add_argument("--out", required=True, help="the transcript to write (inside the repository: under build/)")
-    rec.add_argument("--only", help="probes to run, as C2,C3 (C1 to C14)")
+    rec.add_argument("--only", help="probes to run, as C2,C3 (C1 to C14, AFC1)")
     rec.add_argument("--budget", type=float, default=120.0, help="seconds after which no probe starts (120)")
     rec.add_argument("--pace-ms", type=float, help="ms between two exchanges (real: 250, at least 250; fake: 0)")
     rec.add_argument("--greeting-wait", type=float, help="seconds to wait for a greeting (real: 35; fake: 5)")

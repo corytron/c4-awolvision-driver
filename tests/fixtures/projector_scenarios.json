@@ -1620,5 +1620,291 @@
     {"pjlink": "%1POWR 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
     {"expect_count": {"filter": {"action": "power:shutdown"}, "equals": 1}},
     {"expect_state": {"power": "shutting_down"}}
+  ]},
+  {"id": "SC-AD-001", "rules": ["PW13", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.udp.lkup_on_address_change": true}, "note": "address-change-lkup (v1 §11.1): the link is down for down_s, then the unit is a network-up at its new address: %2LKUP= only (%2POWR=1 was sent by this process already). The notification comes from the new address; the old one is silent.", "steps": [
+    {"event": "address", "args": {"host": "10.0.2.161", "down_s": 5}},
+    {"expect_state": {"host": "10.0.2.161", "hosts": ["10.0.2.161"], "ports.pjlink": "silent", "ports.k01": "silent", "ports.udp": "silent"}},
+    {"advance_s": 4.9},
+    {"expect_notifications": []},
+    {"expect_state": {"ports.pjlink": "silent"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"ports.pjlink": "serve", "ports.k01": "serve", "ports.udp": "serve"}},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.161", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.160", "expect": {"connect": "silent"}}
+  ]},
+  {"id": "SC-AD-002", "rules": ["PW13", "PU2", "ID4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "address-change-silent-old (v1 §11.1): after the move the old address answers nothing (connect and datagram), the new one answers both.", "steps": [
+    {"event": "address", "args": {"host": "10.0.2.161", "down_s": 2}},
+    {"advance_s": 3},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.160", "expect": {"connect": "silent"}},
+    {"udp": "%2SRCH\r", "host": "10.0.2.160", "expect": {"datagrams": []}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.161", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"udp": "%2SRCH\r", "host": "10.0.2.161", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}}
+  ]},
+  {"id": "SC-AD-003", "rules": ["PW13", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.udp.lkup_on_address_change": false}, "note": "udp.lkup_on_address_change off (ASSUMED until AFH1): an IP change with the link kept up is no connectivity change: no network-up, no notification; the unit simply answers at the new address.", "steps": [
+    {"event": "address", "args": {"host": "10.0.2.161", "down_s": 2}},
+    {"advance_s": 5},
+    {"expect_notifications": []},
+    {"expect_state": {"host": "10.0.2.161", "ports.pjlink": "serve"}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.161", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.160", "expect": {"connect": "silent"}}
+  ]},
+  {"id": "SC-AD-004", "rules": ["PW13", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "notify false: the move and the outage happen and nothing is sent; the next move, with the default, notifies again.", "steps": [
+    {"event": "address", "args": {"host": "10.0.2.161", "down_s": 1, "notify": false}},
+    {"advance_s": 3},
+    {"expect_notifications": []},
+    {"expect_state": {"host": "10.0.2.161", "ports.pjlink": "serve"}},
+    {"event": "address", "args": {"host": "10.0.2.162", "down_s": 1}},
+    {"advance_s": 2},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]},
+    {"expect_state": {"host": "10.0.2.162"}}
+  ]},
+  {"id": "SC-AD-005", "rules": ["PW13", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "flapping (v1 §11.1): every move is its own network-up, so the controller hears %2LKUP= each time.", "steps": [
+    {"event": "address", "args": {"host": "10.0.2.161", "down_s": 1}},
+    {"advance_s": 1.5},
+    {"event": "address", "args": {"host": "10.0.2.160", "down_s": 1}},
+    {"advance_s": 1.5},
+    {"event": "address", "args": {"host": "10.0.2.162", "down_s": 1}},
+    {"advance_s": 1.5},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r", "%2LKUP=00:00:5E:00:53:01\r", "%2LKUP=00:00:5E:00:53:01\r"]},
+    {"expect_state": {"host": "10.0.2.162", "hosts": ["10.0.2.162"]}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.162", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.161", "expect": {"connect": "silent"}}
+  ]},
+  {"id": "SC-AD-006", "rules": ["PW13"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "With only a host the move is instant and silent (the test shortcut the event always was).", "steps": [
+    {"event": "address", "args": {"host": "10.0.2.161"}},
+    {"expect_state": {"host": "10.0.2.161", "ports.pjlink": "serve"}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.160", "expect": {"connect": "silent"}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.161", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"advance_s": 20},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-AD-007", "rules": ["PW13", "PW4", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "The unit moved while in standby: its network-up comes with its next boot, from the new address (FW2, FW30).", "steps": [
+    {"event": "address", "args": {"host": "10.0.2.161"}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.161", "expect": {"connect": "silent"}},
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.161", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.160", "expect": {"connect": "silent"}}
+  ]},
+  {"id": "SC-AD-008", "rules": ["PW13", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.notify.powr_once_per_process": false}, "note": "Without the once-per-process rule the network-up sends %2POWR=1 as well, then %2LKUP=.", "steps": [
+    {"event": "address", "args": {"host": "10.0.2.161", "down_s": 0}},
+    {"advance_s": 1},
+    {"expect_notifications": ["%2POWR=1\r", "%2LKUP=00:00:5E:00:53:01\r"]}
+  ]},
+  {"id": "SC-AD-009", "rules": ["PU2", "PU7", "ID4"], "profile": "other_brand", "level": "model", "start": "on", "set": {"switches.udp.srch_delay_ms": [300, 1000]}, "note": "other-brand-search (v1 §11.1): a standard Class 2 projector answers CLSS 2 and a search with its MAC (lower case, a CR, to the sender's port) after a random delay within its range. The twins draw from different generators, so only the bound is asserted: the range starts at 300 ms, so the 200 ms window after the search is empty whatever either draws, and the reply is in by 1 s.", "steps": [
+    {"pjlink": "%1CLSS ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1CLSS=2\r", "end": "open"}},
+    {"pjlink": "%2CLSS ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2CLSS=2\r", "end": "open"}},
+    {"expect_state": {"identity.mac": "00:00:5e:00:53:02", "ports.k01": "refused"}},
+    {"udp": "%2SRCH\r", "expect": {"datagrams": []}},
+    {"advance_s": 1.1},
+    {"expect_notifications": ["%2ACKN=00:00:5e:00:53:02\r"]}
+  ]},
+  {"id": "SC-AD-010", "rules": ["PU2", "PU7"], "profile": "other_brand", "level": "model", "start": "on", "set": {"switches.udp.srch_delay_ms": [300, 300]}, "note": "A pair with equal ends is a fixed delay: nothing within the 200 ms window, the reply 300 ms after the search.", "steps": [
+    {"udp": "%2SRCH\r", "expect": {"datagrams": []}},
+    {"advance_s": 0.15},
+    {"expect_notifications": ["%2ACKN=00:00:5e:00:53:02\r"]}
+  ]},
+  {"id": "SC-AD-011", "rules": ["PU7", "PU2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.udp.srch_filtered": true}, "note": "search-filtered (v1 §11.1): a network that filters broadcasts: the unicast search is answered, the broadcast one never arrives.", "steps": [
+    {"udp": "%2SRCH\r", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}},
+    {"udp": "%2SRCH\r", "broadcast": true, "expect": {"datagrams": []}},
+    {"expect_count": {"filter": {"action": "notify:%2LKUP=00:00:5E:00:53:01"}, "equals": 0}}
+  ]},
+  {"id": "SC-AD-012", "rules": ["PU7", "PU2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.udp.srch_filtered": false}, "note": "Without the filter a broadcast search is answered like a unicast one.", "steps": [
+    {"udp": "%2SRCH\r", "broadcast": true, "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}}
+  ]},
+  {"id": "SC-AD-013", "rules": ["ID4", "PU2", "PU7"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "units": [{"host": "10.0.2.161", "set": {"identity.mac": "00:00:5e:00:53:02"}}], "note": "search-two-units (v1 §11.1): a broadcast search reaches both projectors, each answers with its own MAC; a unicast search only the unit at that address.", "steps": [
+    {"udp": "%2SRCH\r", "broadcast": true, "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01", "%2ACKN=00:00:5E:00:53:02"]}},
+    {"udp": "%2SRCH\r", "host": "10.0.2.161", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:02"]}},
+    {"udp": "%2SRCH\r", "host": "10.0.2.160", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}},
+    {"udp": "%2SRCH\r", "host": "10.0.2.162", "expect": {"datagrams": []}},
+    {"pjlink": "%1INF2 ?\r", "host": "10.0.2.161", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INF2=LTV-3500Pro\r", "end": "fin"}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.162", "expect": {"connect": "silent"}}
+  ]},
+  {"id": "SC-AD-014", "rules": ["ID4", "PU2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "also_at": ["10.0.2.161"], "note": "dual-homed (v1 §11.1): one model and one wired MAC answering at two addresses; the search reply from each carries the wired MAC, and a broadcast is heard once per address.", "steps": [
+    {"expect_state": {"host": "10.0.2.160", "hosts": ["10.0.2.160", "10.0.2.161"]}},
+    {"pjlink": "%1INF2 ?\r", "host": "10.0.2.161", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INF2=LTV-3500Pro\r", "end": "fin"}},
+    {"pjlink": "%1INF2 ?\r", "host": "10.0.2.160", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INF2=LTV-3500Pro\r", "end": "fin"}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.162", "expect": {"connect": "silent"}},
+    {"udp": "%2SRCH\r", "host": "10.0.2.161", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}},
+    {"udp": "%2SRCH\r", "host": "10.0.2.160", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}},
+    {"udp": "%2SRCH\r", "broadcast": true, "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01", "%2ACKN=00:00:5E:00:53:01"]}}
+  ]},
+  {"id": "SC-AD-015", "rules": ["PU8"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "forged-lkup (v1 §11.1): a datagram from any host reaches the controller's UDP 4352; the projector takes no part (no notification of its own, no state change).", "steps": [
+    {"inject": "%2LKUP=00:00:5E:00:53:01\r", "from": "10.0.2.162"},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]},
+    {"inject": "%2ACKN=00:00:5E:00:53:01", "from": "10.0.2.162", "from_port": 40001},
+    {"expect_notifications": ["%2ACKN=00:00:5E:00:53:01"]},
+    {"expect_count": {"filter": {"action": "notify:%2LKUP=00:00:5E:00:53:01"}, "equals": 0}},
+    {"expect_state": {"host": "10.0.2.160", "power": "on"}}
+  ]},
+  {"id": "SC-AD-016", "rules": ["ID4", "PU2", "PJ16"], "profile": "imitator", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "An imitator (DS21) passes for an LTV on PJLink and the search, with its own MAC, and has no 4660 app.", "steps": [
+    {"pjlink": "%1CLSS ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1CLSS=CLASS2\r", "end": "fin"}},
+    {"pjlink": "%1INF2 ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INF2=LTV-3500Pro\r", "end": "fin"}},
+    {"expect_state": {"identity.mac": "00:00:5e:00:53:02", "ports.k01": "refused"}},
+    {"udp": "%2SRCH\r", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:02"]}},
+    {"k01": "k01sU000\r", "expect": {"reply": null}}
+  ]},
+  {"id": "SC-AD-017", "rules": ["ID4", "PW13", "PU2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "units": [{"host": "10.0.2.161", "set": {"identity.mac": "00:00:5e:00:53:02"}}], "note": "stale-arp (v1 §11.1), the projector's side: one unit moves away and another takes its old address. A read there reaches the other unit with another MAC while the controller's ARP table may still show the first (the Lua runtime's live entry keeps its MAC, fake.arp). The address that nobody holds stays silent.", "steps": [
+    {"event": "address", "args": {"host": "10.0.2.162"}},
+    {"event": "address", "args": {"host": "10.0.2.160"}, "unit": 2},
+    {"expect_state": {"host": "10.0.2.162"}},
+    {"expect_state": {"host": "10.0.2.160"}, "unit": 2},
+    {"udp": "%2SRCH\r", "host": "10.0.2.160", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:02"]}},
+    {"udp": "%2SRCH\r", "host": "10.0.2.162", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}},
+    {"udp": "%2SRCH\r", "host": "10.0.2.161", "expect": {"datagrams": []}},
+    {"pjlink": "%1POWR ?\r", "host": "10.0.2.161", "expect": {"connect": "silent"}}
+  ]},
+  {"id": "SC-AD-018", "rules": ["PW13", "PW11", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "A link bounce during an address change's quiet outage: connectivity_change replaces the outage and is nobody's address change, so its network-up notifies although the address event asked for no notification; the first outage's end is not a second network-up.", "steps": [
+    {"event": "address", "args": {"host": "10.0.2.161", "down_s": 3, "notify": false}},
+    {"advance_s": 1},
+    {"event": "connectivity_change", "args": {"down_s": 1}},
+    {"expect_state": {"ports.pjlink": "silent"}},
+    {"advance_s": 0.9},
+    {"expect_notifications": []},
+    {"advance_s": 0.2},
+    {"expect_state": {"ports.pjlink": "serve"}},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]},
+    {"advance_s": 10},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-PT-001", "rules": ["PW6", "AV1", "PJ18"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"timing.resume.picture_s": 12, "switches.input.from_android": "ignored"}, "note": "A boot with a late picture and sets lost (v1 §11.1): the port answers from 4 s but the TV app is not in front until 12 s, a set sent before is dropped, one sent after lands.", "steps": [
+    {"key": "power"},
+    {"advance_s": 4.5},
+    {"expect_state": {"power": "booting", "foreground": "boot", "ports.pjlink": "serve"}},
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"expect_state": {"source": "hdmi1", "foreground": "boot"}},
+    {"advance_s": 8},
+    {"expect_state": {"power": "on", "foreground": "livetv"}},
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"expect_state": {"source": "hdmi2"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=32\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PT-002", "rules": ["PW6", "AV2"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.default_source": "home"}, "note": "default_source = home (v1 §11.1): the boot ends on the home screen, so INPT ? answers ERR3 for good; a set brings LiveTV back.", "steps": [
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "foreground": "home"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=ERR3\r", "end": "fin"}},
+    {"advance_s": 30},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=ERR3\r", "end": "fin"}},
+    {"pjlink": "%1INPT 31\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"expect_state": {"foreground": "livetv"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=31\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PT-003", "rules": ["PW6", "AV8", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.notify_ip": "10.0.2.10", "settings.default_source": "hdmi3"}, "note": "default_source = another input (v1 §11.1): at the picture the source changes to HDMI 3 and the controller is told, after the network-up.", "steps": [
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "foreground": "livetv", "source": "hdmi3"}},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r", "%2INPT=33\r"]},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=33\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PT-004", "rules": ["PJ18", "PW6"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"switches.input.boot_stale_source": true, "switches.input.from_android": "ignored"}, "note": "boot_stale_source (v1 §11.1) with the evidence on: the stored source's code answers during the boot while the set is still lost, the failure that would end the wait early; once the picture is up the loop recovers and the same set lands.", "steps": [
+    {"key": "power"},
+    {"advance_s": 4.5},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=31\r", "end": "fin"}},
+    {"pjlink": "%1INPT 33\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"expect_state": {"source": "hdmi1", "foreground": "boot"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=31\r", "end": "fin"}},
+    {"advance_s": 1},
+    {"expect_state": {"foreground": "livetv"}},
+    {"pjlink": "%1INPT 33\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=33\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PT-005", "rules": ["PJ18", "PW6"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"switches.input.boot_stale_source": false, "switches.input.from_android": "ignored"}, "note": "Without the switch the same boot answers ERR3 until the picture, which is what lets the driver wait.", "steps": [
+    {"key": "power"},
+    {"advance_s": 4.5},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=ERR3\r", "end": "fin"}},
+    {"advance_s": 1},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=31\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PT-006", "rules": ["AV2", "AV1"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "A foreground event within 3 s of a landing (v1 §11.1): a hold read sees it; INPT ? answers ERR3 and the stored source stays.", "steps": [
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 2},
+    {"event": "foreground", "args": {"app": "example"}},
+    {"expect_state": {"foreground": "app", "source": "hdmi2"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=ERR3\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PT-007", "rules": ["AV1"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "A hold read agreeing (v1 §11.1): after the set lands, three reads two seconds apart all answer the same and cause no action.", "steps": [
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 2},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=32\r", "end": "fin"}},
+    {"advance_s": 2},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=32\r", "end": "fin"}},
+    {"advance_s": 2},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=32\r", "end": "fin"}},
+    {"expect_actions": ["source:hdmi2"]}
+  ]},
+  {"id": "SC-AU-001", "rules": ["AV9", "AV5", "AV4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.mute.shared": true}, "note": "The remote's mute key and AVMT as one state (v1 §11.1, the default): AVMT 20 unmutes what the key muted.", "steps": [
+    {"key": "mute"},
+    {"expect_state": {"muted": true, "muted_key": true, "muted_avmt": true}},
+    {"pjlink": "%1AVMT 20\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"expect_state": {"muted": false, "muted_key": false, "muted_avmt": false, "avmt_stored": "20"}},
+    {"expect_actions": ["key:mute", "mute:on", "mute:off", "avmt_store:20"]}
+  ]},
+  {"id": "SC-AU-002", "rules": ["AV9", "AV5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.mute.shared": false}, "note": "The key and AVMT as two states (v1 §11.1): the sound is muted while either is, and AVMT 20 does not touch the key's mute.", "steps": [
+    {"key": "mute"},
+    {"expect_state": {"muted": true, "muted_key": true, "muted_avmt": false}},
+    {"pjlink": "%1AVMT 20\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"expect_state": {"muted": true, "muted_key": true, "muted_avmt": false}},
+    {"pjlink": "%1AVMT 21\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"expect_state": {"muted": true, "muted_key": true, "muted_avmt": true}},
+    {"key": "mute"},
+    {"expect_state": {"muted": true, "muted_key": false, "muted_avmt": true}},
+    {"pjlink": "%1AVMT 20\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"expect_state": {"muted": false, "muted_key": false, "muted_avmt": false}}
+  ]},
+  {"id": "SC-AU-003", "rules": ["AV9", "AV3"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.avmt10.unmutes": true}, "note": "AVMT 10 also unmutes (v1 §11.1, H31), and only a mute that is there.", "steps": [
+    {"pjlink": "%1AVMT 21\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"pjlink": "%1AVMT 10\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"expect_state": {"muted": false, "laser": true, "avmt_stored": "10"}},
+    {"expect_actions": ["mute:on", "avmt_store:21", "laser:on", "mute:off", "avmt_store:10"]},
+    {"pjlink": "%1AVMT 10\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"expect_actions": ["laser:on", "avmt_store:10"]}
+  ]},
+  {"id": "SC-AU-004", "rules": ["AV9", "AV3"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.avmt10.unmutes": false}, "note": "The default: AVMT 10 lights the laser and leaves the mute alone.", "steps": [
+    {"pjlink": "%1AVMT 21\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"pjlink": "%1AVMT 10\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"expect_state": {"muted": true, "laser": true, "avmt_stored": "10"}}
+  ]},
+  {"id": "SC-AU-005", "rules": ["AV9", "AV5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.volume.reachable_while_muted": false}, "note": "A volume step while muted does nothing (v1 §11.1, H30); after the unmute it works.", "steps": [
+    {"key": "vol_up"},
+    {"expect_state": {"volume": 21}},
+    {"key": "mute"},
+    {"key": "vol_up"},
+    {"pjlink": "%2SVOL 1\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"expect_state": {"volume": 21, "muted": true}},
+    {"key": "mute"},
+    {"key": "vol_up"},
+    {"expect_state": {"volume": 22, "muted": false}}
+  ]},
+  {"id": "SC-AU-006", "rules": ["AV9", "AV5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.volume.reachable_while_muted": true}, "note": "The default: a volume step works while muted.", "steps": [
+    {"key": "mute"},
+    {"key": "vol_up"},
+    {"expect_state": {"volume": 21, "muted": true}}
+  ]},
+  {"id": "SC-AU-007", "rules": ["AV9", "AV5", "K6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.ack_volume": false}, "note": "The volume steps of 4660 are not acknowledged (v1 §11.1, H30); the step happens, and the next frame is acknowledged as usual.", "steps": [
+    {"k01": "k01sP201\r", "expect": {"reply": null}},
+    {"expect_state": {"volume": 21}},
+    {"k01": "k01sP200\r", "expect": {"reply": null}},
+    {"expect_state": {"volume": 20}},
+    {"k01": "k01sU008\r", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-AU-008", "rules": ["AV9", "AV5", "K6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.ack_volume": true}, "note": "The default: each volume step is acknowledged.", "steps": [
+    {"k01": "k01sP201\r", "expect": {"reply": "k01y\r"}},
+    {"expect_state": {"volume": 21}}
+  ]},
+  {"id": "SC-AU-009", "rules": ["AV9", "AV3", "AV4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "A mute and a blank interleaved (v1 §11.1): AVMT keeps one stored value, the laser and the mute are separate states, and AVMT ? says what the last set was.", "steps": [
+    {"pjlink": "%1AVMT 21\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"expect_state": {"muted": true, "laser": true, "avmt_stored": "21"}},
+    {"pjlink": "%1AVMT 11\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"expect_state": {"muted": true, "laser": false, "avmt_stored": "11"}},
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=11\r", "end": "fin"}},
+    {"pjlink": "%1AVMT 20\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"expect_state": {"muted": false, "laser": false, "avmt_stored": "20"}},
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=20\r", "end": "fin"}},
+    {"pjlink": "%1AVMT 10\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"expect_state": {"muted": false, "laser": true, "avmt_stored": "10"}}
   ]}
 ]}

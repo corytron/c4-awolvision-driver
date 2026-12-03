@@ -5,8 +5,22 @@
 -- docs/fake-projector-design.md §7.6). The same core cases as
 -- tests/spec/complaint_spec.lua: a start that only reads, an input, a key, a
 -- laser blank, an off, a wake with its input read back, and a round of the
--- held PJLink thread. Run by tools/e2e_projector.sh (never by busted or CI):
+-- held PJLink thread. Amended 2026-12-03 (docs/v1-design.md §12.2, row P18): a wake
+-- with a late TV app and lost sets that lands by repeats (PTA4), and, over real
+-- TCP and UDP through the same bridge, the driver's own finder, address module and
+-- follower (not the stand-ins of bridge_selftest.lua, which stays the bridge's
+-- proof) doing an adoption (a broadcast search, the three reads, the write of the
+-- Network page) and a follow after the fake's `address` event (its %2LKUP from the
+-- new address, the reads, the write, the ARP confirmation). The flags that ship
+-- dormant (ADDRESS_ADOPT, ADDRESS_FOLLOW, MEASURED_OS) are switched on only in the
+-- worlds that test them. Run by tools/e2e_projector.sh (never by busted or CI):
 -- loopback only, fake time at the fake's --time-scale.
+--
+-- Settings, read by tools/e2e_projector.sh (see its header): the fake is one
+-- ltv3500pro at 10.0.2.160, the address the script routes to it; the moved
+-- address 10.0.2.161 is routed by the checks that need it.
+-- e2e:fake --pj ltv3500pro,id=pj1,host=10.0.2.160,pjlink=0,k01=0,udp=0,wol=0
+-- e2e:routes 10.0.2.160=pj1
 --
 -- Environment (set by tools/e2e_projector.sh):
 --   E2E_STATE_DIR   the running fake's state directory (its server.json)
@@ -26,6 +40,7 @@ local config = require("projector.config")
 
 local DRIVER = "awol_projector"
 local HOST = "10.0.2.160"         -- the placeholder projector (docs/scaffold-design.md)
+local MOVED = "10.0.2.161"        -- where the fake moves to
 local PROXY, NET = 5001, 6001
 local STATE_DIR = os.getenv("E2E_STATE_DIR") or "build/fakepj"
 local HHMM = "^%d%d:%d%d "
@@ -101,11 +116,21 @@ local real_time, real_date = os.time, os.date
 local World = {}
 World.__index = World
 
-local function world(power)
-	local w = setmetatable({ actions = {}, proxy = {} }, World)
+-- opts.armed: the address feature on, as on a controller whose software K3 measured (AF24), the controller's
+-- ARP table following the bound address; opts.no_address: the device is added with no address on its page (the
+-- adoption's start); opts.standby_at_start is not needed: power does that.
+local function world(power, opts)
+	opts = opts or {}
+	local w = setmetatable({ actions = {}, proxy = {}, writes = {} }, World)
 	log.sink = function() end
 	w.env, w.c4 = fake.load_driver(DRIVER, {})
 	local c4 = w.c4
+	if opts.armed then
+		local frame = require("projector.config")   -- the table the driver just loaded
+		frame.ADDRESS_ADOPT, frame.ADDRESS_FOLLOW, frame.MEASURED_OS = true, true, { "3.4.3" }
+		c4.os_version = "3.4.3"
+		c4.arp_mode = "tracks"
+	end
 	local t0 = c4.now_ms
 	rawset(os, "time", function(t)
 		if t ~= nil then return real_time(t) end
@@ -114,7 +139,17 @@ local function world(power)
 	rawset(os, "date", function(fmt, t)
 		return real_date(fmt or "%c", t == nil and os.time() or t)
 	end)
-	local update, send = c4.UpdateProperty, c4.SendToProxy
+	w.events = {}
+	local fire = c4.FireEventByID
+	c4.FireEventByID = function(me, id, ...)
+		w.events[#w.events + 1] = tonumber(id)
+		return fire(me, id, ...)
+	end
+	local update, send, set_binding = c4.UpdateProperty, c4.SendToProxy, c4.SetBindingAddress
+	c4.SetBindingAddress = function(me, binding, address)
+		w.writes[#w.writes + 1] = { binding = binding, address = address, at = c4.now_ms }
+		return set_binding(me, binding, address)
+	end
 	c4.UpdateProperty = function(me, name, value)
 		if name == "Last Action" then w.actions[#w.actions + 1] = tostring(value) end
 		return update(me, name, value)
@@ -125,7 +160,7 @@ local function world(power)
 	end
 	w.T = real_net.new({ state_dir = STATE_DIR, trace = trace, c4 = c4 })
 	local pj = w.T:control_get("projectors").projectors[1]
-	w.mac = pj.mac
+	w.mac, w.pj_id = pj.mac, pj.id
 	w.T:control("reset", {})
 	if power and power ~= "on" then w.T:control("set", { path = "power", value = power }) end
 	w.T:route(HOST, pj.id, "fake")
@@ -134,12 +169,17 @@ local function world(power)
 	fake.as(w.env, w.env.OnDriverInit, "DIT_ADDING")
 	fake.as(w.env, w.env.OnDriverLateInit, "DIT_ADDING")
 	w.start_seq = w:mark("start")
-	fake.identify_network(w.env, NET, HOST, w.mac)
+	if opts.armed then   -- the controller's ARP table: who answers at which address
+		fake.arp(HOST, w.mac)
+		fake.arp(MOVED, w.mac)
+	end
+	if not opts.no_address then fake.identify_network(w.env, NET, HOST, w.mac) end
 	return w
 end
 
 function World:close()
 	self.T:uninstall(fake)
+	fake.arp_flush()
 	self.T:close()
 	rawset(os, "time", real_time)
 	rawset(os, "date", real_date)
@@ -207,6 +247,15 @@ function World:changes(seq)
 		end
 	end
 	return out
+end
+
+-- How many times the driver fired event `id` (§3.7's ids) from the Nth firing on.
+function World:fired(id, from)
+	local n = 0
+	for i = (from or 0) + 1, #self.events do
+		if self.events[i] == id then n = n + 1 end
+	end
+	return n
 end
 
 function World:notified(from, cmd)
@@ -355,6 +404,144 @@ check("with PJLink held, an input goes through 4660 within 5 s, accepted, not co
 	w:close()
 	if not ok then error(err, 0) end
 end)
+
+
+-- Amended 2026-12-03 (row P18) --------------------------------------------------------
+
+check("a wake with a late TV app and lost sets lands by repeats, each after a disagreeing read (PTA4)", function()
+	local w = world("on")
+	local ok, err = pcall(function()
+		w:settle("On")
+		w.T:control("key", { key = "power" })
+		w:settle("Off", 300000)
+		w.T:control("set", { path = "timing.resume.picture_s", value = 25 })   -- the TV app is late
+		w.T:control("set", { path = "switches.input.from_android", value = "ignored" })   -- a set meets only Android
+		local seq, from = w:mark("press"), #w.actions
+		w:send("ON")
+		w:send("SET_INPUT", { INPUT = "1001" })
+		local text = w:outcome(from, "On", ON_WINDOW + 60000)
+		w:run(function() return false end, SETTLE)
+		expect(text:find(HHMM .. "On: landed in %d+ s %(HDMI 2 confirmed%)$"), "Last Action ", text)
+		local sets = {}
+		for _, e in ipairs(w.T:control_get("log", { kind = "rx", server = "pjlink", since = seq, n = 1000 }).entries) do
+			if e.cmd == "INPT 32" then sets[#sets + 1] = e end
+		end
+		expect(#sets >= 2, #sets, " set(s): the lost one was never repeated")
+		expect(#sets <= config.INPUT_TRIES_ON, #sets, " sets, over the cap")
+		for i = 2, #sets do
+			local gap = sets[i].t_ms - sets[i - 1].t_ms
+			expect(gap >= config.INPUT_RETRY_GAP_MS - 50, "a repeat ", gap, " ms after the previous set")
+		end
+		expect(sets[#sets].t_ms - sets[1].t_ms <= config.INPUT_WINDOW_ON_MS, "a set after the window")
+		local boots = w:count({ kind = "exec", action = "power:resume", since = seq })
+		expect(boots == 1, boots, " boots")
+		expect(w:state("source") == "hdmi2", "source ", tostring(w:state("source")))
+		expect(w:fired(1) == 1, "Powered On ", w:fired(1), " times")
+		expect(w:fired(5) == 0, "Power On Failed")
+		expect(#w:notified(0, "ON") >= 1, "no proxy ON")
+	end)
+	w:close()
+	if not ok then error(err, 0) end
+end)
+
+check("an adoption: a broadcast search, three reads and one write of the page, nothing to the projector (AFA1, AFA4)",
+	function()
+		local w = world("on", { armed = true, no_address = true })
+		local ok, err = pcall(function()
+			local seq = w:mark("added")
+			local done = w:run(function() return #w.writes > 0 end, 180000)
+			expect(done, "never adopted; Status ", tostring(w.env.Properties["Status"]))
+			expect(#w.writes == 1 and w.writes[1].binding == NET and w.writes[1].address == HOST, "the write: ", #w.writes,
+				" write(s), first ", tostring(w.writes[1] and w.writes[1].address))
+			expect(w:run(function() return w.env.Properties["Power State"] == "On" end, 120000), "never On at the new address")
+			w:run(function() return false end, 60000)
+			expect(w.env.Properties["Projector Address"] == HOST, "row ", tostring(w.env.Properties["Projector Address"]))
+			expect(tostring(w.env.Properties["Last Action"]):find("Found the projector at " .. HOST, 1, true), "Last Action ",
+				tostring(w.env.Properties["Last Action"]))
+			expect(w:count({ kind = "datagram_in", bytes = "%2SRCH\\r", since = seq }) == 1, "searches: ",
+				w:count({ kind = "datagram_in", bytes = "%2SRCH\\r", since = seq }))
+			-- the first three lines of PJLink are the three reads of a candidate, one per connection, with no digest
+			local lines = w.T:control_get("log", { kind = "rx", server = "pjlink", since = seq, n = 1000 }).entries
+			local reads = { "CLSS ?", "SVER ?", "INF2 ?" }
+			for i, want in ipairs(reads) do
+				expect(lines[i] and lines[i].cmd == want, "read ", i, " is ", tostring(lines[i] and lines[i].cmd), ", not ", want)
+				expect(not tostring(lines[i].bytes):find("<digest", 1, true), "a digest in a read at a candidate")
+			end
+			local changes = w:changes(seq)
+			expect(#changes == 0, "an adoption changed the projector: ", table.concat(changes, ", "))
+			expect(#w.c4.calls_to("NetConnect") == 0, "a NetConnect after the write (AF-D1)")
+			expect(#w:notified(0, "ON") == 1, #w:notified(0, "ON"), " proxy ON")
+		end)
+		w:close()
+		if not ok then error(err, 0) end
+	end)
+
+check("a follow after the fake's address event: its %2LKUP, three reads, the write and the ARP check (AFA2, AFA6)",
+	function()
+		local w = world("on", { armed = true })
+		local ok, err = pcall(function()
+			w:settle("On")
+			w:run(function() return false end, 40000)
+			local seq, said, fired = w:mark("move"), #w.proxy, #w.events
+			w.T:move_projector(w.pj_id, MOVED, { down_s = 3 })
+			fake.arp(HOST, nil)
+			local lkup_at = w.c4.now_ms
+			local done = w:run(function()
+				return #w.writes > 0
+					and tostring(w.env.Properties["Last Action"]):find("Followed the projector from", 1, true) ~= nil
+			end, 120000)
+			expect(done, "never followed; Status ", tostring(w.env.Properties["Status"]), ", Last Action ",
+				tostring(w.env.Properties["Last Action"]))
+			expect(#w.writes == 1 and w.writes[1].address == MOVED, "the write: ", #w.writes, " write(s)")
+			expect(w.c4.now_ms - lkup_at <= 3000 + config.CONFIRM_MS + config.SETTLE_MAX_MS, "followed ", w.c4.now_ms - lkup_at,
+				" ms after the move")
+			expect(w.env.Properties["Projector Address"] == MOVED, "row ", tostring(w.env.Properties["Projector Address"]))
+			expect(tostring(w.env.Properties["Last Action"]):find("(MAC \226\128\166:53:01)", 1, true), "Last Action ",
+				tostring(w.env.Properties["Last Action"]))
+			w:run(function() return false end, 30000)
+			-- AFA6: no Attention, no power event, no told ON or OFF
+			expect(w.env.Properties["Attention"] == "None", "Attention ", tostring(w.env.Properties["Attention"]))
+			for _, id in ipairs({ 1, 2, 3, 4, 9 }) do expect(w:fired(id, fired) == 0, "event ", id, " fired") end
+			expect(#w:notified(said, "ON") == 0 and #w:notified(said, "OFF") == 0, "a power notification")
+			expect(w.env.Properties["Power State"] == "On", "Power State ", tostring(w.env.Properties["Power State"]))
+			-- AFA4: the follow changed nothing on the projector, and a command lands at the new address
+			expect(#w:changes(seq) == 0, "a follow changed the projector: ", table.concat(w:changes(seq), ", "))
+			local key, keyfrom = w:mark("key"), #w.actions
+			w:send("UP")
+			local text = w:outcome(keyfrom, "Key Up", KEY_WINDOW)
+			expect(text:find(HHMM .. "Key Up: accepted$"), "Last Action ", text)
+			expect(w:count({ kind = "exec", action = "key:up", since = key }) == 1, "the key was not injected once")
+		end)
+		w:close()
+		if not ok then error(err, 0) end
+	end)
+
+check("the wake of FW2: moved in standby, a Control4 ON wakes it at its new address and follows inside the sequence",
+	function()
+		local w = world("on", { armed = true })
+		local ok, err = pcall(function()
+			w:settle("On")
+			w.T:control("key", { key = "power" })
+			w:settle("Off", 300000)
+			w:run(function() return false end, 20000)
+			w.T:move_projector(w.pj_id, MOVED, {})   -- instant and silent: it moved in standby
+			fake.arp(HOST, nil)
+			local seq, from = w:mark("press"), #w.actions
+			w:send("ON")
+			w:send("SET_INPUT", { INPUT = "1001" })
+			local text = w:outcome(from, "On", ON_WINDOW)
+			w:run(function() return false end, SETTLE)
+			expect(text:find(HHMM .. "On: landed in %d+ s %(HDMI 2 confirmed%)$"), "Last Action ", text)
+			expect(#w.writes == 1 and w.writes[1].address == MOVED, "the write: ", #w.writes, " write(s)")
+			local boots = w:count({ kind = "exec", action = "power:resume", since = seq })
+			expect(boots == 1, boots, " boots")
+			expect(w:state("power") == "on" and w:state("source") == "hdmi2", "the projector is not on HDMI 2")
+			expect(w:fired(5) == 0, "Power On Failed")
+			expect(#w:notified(0, "ON") >= 1, "no proxy ON")
+		end)
+		w:close()
+		if not ok then error(err, 0) end
+	end)
 
 print(string.format("e2e: %d passed, %d failed, %d skipped", counts.pass, counts.fail, counts.skip))
 os.exit(counts.fail == 0 and 0 or 1)

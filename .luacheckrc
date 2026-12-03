@@ -26,7 +26,9 @@ files["src/awol_projector/driver.lua"] = {
 		"OnDriverInit", "OnDriverLateInit", "OnDriverDestroyed", "OnDriverRemovedFromProject",
 		"ExecuteCommand", "OnPropertyChanged", "ReceivedFromProxy", "OnBindingChanged", "OnBindingValidate",
 		"OnSystemEvent", "TestCondition", "ReceivedFromNetwork", "OnNetworkBindingChanged", "OnWatchedVariableChanged",
-		"OnConnectionStatusChanged",
+		"OnConnectionStatusChanged", "OnServerDataIn",
+		-- the one global a dev build adds (driver.lua, "Dev loop"): the Lua command window arms the address module
+		"AwolDevAddressFlags",
 	},
 }
 

@@ -1,8 +1,9 @@
 <devicedata>
 	<!-- AWOL probe: network (awol_probe_net.c4z), a throwaway package for the
-	     controller checks K1, K2, K3, K8, K9, K14, K15 and K16 of
-	     docs/v1-design.md section 11.5 and docs/edge-cases-control4.md
-	     section 12; tools/probes/README.md is the runbook. It is not the real
+	     controller checks K1, K2, K3 (a to g, and the parked f), K8, K9 (a to
+	     c), K14, K15 and K16 of docs/v1-design.md section 11.5,
+	     docs/edge-cases-control4.md section 12 and docs/address-follow-design.md
+	     section 13; tools/probes/README.md is the runbook. It is not the real
 	     driver (src/awol_projector), lives outside src/ so tools/build.sh and
 	     the Release workflow never see it, and is packed by
 	     tools/probes/build.sh. Its file, <name>, <model> and proxy name are its
@@ -17,8 +18,8 @@
 	<manufacturer>AWOL probe</manufacturer>
 	<name>AWOL probe: network (delete after the session)</name>
 	<model>AWOL probe: network checks K1 K2 K3 K8 K9 K14 K15 K16</model>
-	<created>12/02/2026 12:00 PM</created>
-	<modified>12/02/2026 12:00 PM</modified>
+	<created>12/03/2026 12:00 PM</created>
+	<modified>12/03/2026 12:00 PM</modified>
 	<!-- tools/probes/build.sh stamps <version> (minutes since 2026-01-01 UTC)
 	     and <modified> through dp3 [XML 15_common_xml/_25-version.md]. -->
 	<version>1</version>
@@ -55,14 +56,16 @@
 				<readonly>true</readonly>
 				<tooltip>K9: whether this probe holds UDP 4352 on the controller</tooltip>
 			</property>
-			<!-- K3: the address the action "K3 Set Address" writes into 6001 with
-			     C4:SetBindingAddress. Nothing connects to it by itself. -->
+			<!-- K3: the address the actions "K3 Set Address", "K3 Set Address +
+			     Connect" and, for K3f, "K3f Create Dynamic Binding" and "K3f
+			     Set Dynamic Address" write with C4:SetBindingAddress. Nothing
+			     connects to it by itself. -->
 			<property>
 				<name>K3 New Address</name>
 				<default></default>
 				<type>STRING</type>
 				<readonly>false</readonly>
-				<tooltip>K3 only: an IPv4 address for "K3 Set Address" (the Windows VM's, say); empty refuses the action</tooltip>
+				<tooltip>K3 only: an IPv4 address for the K3 write actions (the VM's, the Windows VM's or an address no host holds); empty refuses them</tooltip>
 			</property>
 		</properties>
 		<!-- Every action reaches ExecuteCommand as LUA_ACTION with its <command>
@@ -117,59 +120,94 @@
 				<sort_order>8</sort_order>
 			</action>
 			<action>
+				<name>K3 Clear Address</name>
+				<command>K3_CLEAR_ADDRESS</command>
+				<sort_order>9</sort_order>
+			</action>
+			<action>
+				<name>K3 Read Address</name>
+				<command>K3_READ</command>
+				<sort_order>10</sort_order>
+			</action>
+			<action>
+				<name>K3 Set Address + Connect</name>
+				<command>K3_SET_CONNECT</command>
+				<sort_order>11</sort_order>
+			</action>
+			<action>
+				<name>K3f Create Dynamic Binding</name>
+				<command>K3F_CREATE</command>
+				<sort_order>12</sort_order>
+			</action>
+			<action>
+				<name>K3f Set Dynamic Address</name>
+				<command>K3F_SET</command>
+				<sort_order>13</sort_order>
+			</action>
+			<action>
+				<name>K3f Remove Dynamic Binding</name>
+				<command>K3F_REMOVE</command>
+				<sort_order>14</sort_order>
+			</action>
+			<action>
 				<name>K8 List Network Connections</name>
 				<command>K8_LIST</command>
-				<sort_order>9</sort_order>
+				<sort_order>15</sort_order>
 			</action>
 			<action>
 				<name>K9 Bind UDP 4352</name>
 				<command>K9_BIND</command>
-				<sort_order>10</sort_order>
+				<sort_order>16</sort_order>
+			</action>
+			<action>
+				<name>K9b Release And Rebind</name>
+				<command>K9B_REBIND</command>
+				<sort_order>17</sort_order>
 			</action>
 			<action>
 				<name>K9 Release UDP 4352</name>
 				<command>K9_RELEASE</command>
-				<sort_order>11</sort_order>
+				<sort_order>18</sort_order>
 			</action>
 			<action>
 				<name>K14 Close inside OnRead (ReadUntil with a function)</name>
 				<command>K14_CLOSE_IN_READ</command>
-				<sort_order>12</sort_order>
+				<sort_order>19</sort_order>
 			</action>
 			<action>
 				<name>K14 Two Writes 1 s Apart</name>
 				<command>K14_TWO_WRITES</command>
-				<sort_order>13</sort_order>
+				<sort_order>20</sort_order>
 			</action>
 			<action>
 				<name>K14 Refused Port (4361)</name>
 				<command>K14_REFUSED</command>
-				<sort_order>14</sort_order>
+				<sort_order>21</sort_order>
 			</action>
 			<action>
 				<name>K14 Silent Port (4362), cancel at 3 s</name>
 				<command>K14_SILENT</command>
-				<sort_order>15</sort_order>
+				<sort_order>22</sort_order>
 			</action>
 			<action>
 				<name>K14 Silent Port (4362), wait 45 s</name>
 				<command>K14_SILENT_LONG</command>
-				<sort_order>16</sort_order>
+				<sort_order>23</sort_order>
 			</action>
 			<action>
 				<name>K15 Digests and MD5</name>
 				<command>K15_MD5</command>
-				<sort_order>17</sort_order>
+				<sort_order>24</sort_order>
 			</action>
 			<action>
 				<name>K16 Wake-on-LAN to port 8096</name>
 				<command>K16_WOL</command>
-				<sort_order>18</sort_order>
+				<sort_order>25</sort_order>
 			</action>
 			<action>
 				<name>K16 Broadcast SRCH to port 4352</name>
 				<command>K16_SRCH</command>
-				<sort_order>19</sort_order>
+				<sort_order>26</sort_order>
 			</action>
 		</actions>
 	</config>

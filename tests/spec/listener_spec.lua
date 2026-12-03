@@ -59,28 +59,48 @@ local function new_clock()
 	return clock
 end
 
--- The listener over spec doubles of §4.14's ctx.
+-- The listener over spec doubles of §4.14's ctx. opts: address, mac, bind, config, armed, subscribed, and the
+-- optional ctx functions of the hub: forward (true), role (a table { role, hub }), retry_ms (a function).
 local function new_rig(opts)
 	opts = opts or {}
 	local r = {
 		clock = new_clock(), log = new_log(), creates = {}, destroys = {}, broadcasts = {},
-		hints = {}, ackns = {}, statuses = {}, address = opts.address or HOST, mac = opts.mac,
+		hints = {}, ackns = {}, ackn_full = {}, statuses = {}, candidates = {}, forwards = {}, events = {},
+		address = (opts.address ~= false) and (opts.address or HOST) or nil,    -- address = false: none
+		mac = opts.mac, armed = opts.armed, subscribed = opts.subscribed,
+		role = opts.role, broadcast_ok = true,
 		bind = opts.bind or function() return true end,
 	}
-	r.l = listener.new({
+	local ctx = {
 		log = r.log, timer = r.clock.timer, now = r.clock.now, config = opts.config or config,
 		create = function(port, delim, udp)
 			r.creates[#r.creates + 1] = { port, delim, udp }
 			return r.bind(#r.creates)
 		end,
 		destroy = function(port) r.destroys[#r.destroys + 1] = port end,
-		broadcast = function(payload, port) r.broadcasts[#r.broadcasts + 1] = { payload, port } end,
+		broadcast = function(payload, port)
+			if not r.broadcast_ok then error("the broadcast failed") end
+			r.broadcasts[#r.broadcasts + 1] = { payload, port }
+		end,
 		address = function() return r.address end,
 		mac = function() return r.mac end,
 		on_hint = function(dg) r.hints[#r.hints + 1] = dg end,
-		on_ackn = function(ip, mac) r.ackns[#r.ackns + 1] = { ip, mac } end,
+		on_ackn = function(ip, mac, port, at)
+			r.ackns[#r.ackns + 1] = { ip, mac }
+			r.ackn_full[#r.ackn_full + 1] = { ip, mac, port, at }
+		end,
 		on_status = function(s) r.statuses[#r.statuses + 1] = s end,
-	})
+		armed = function() return r.armed end,
+		on_candidate = function(c) r.candidates[#r.candidates + 1] = c end,
+		subscribed = function() return r.subscribed end,
+	}
+	if opts.forward then
+		ctx.forward = function(item, ip, port) r.forwards[#r.forwards + 1] = { item, ip, port } end
+	end
+	if opts.role then ctx.role = function() return r.role[1], r.role[2] end end
+	if opts.retry_ms then ctx.retry_ms = opts.retry_ms end
+	r.l = listener.new(ctx)
+	r.l:watch(function(event) r.events[#r.events + 1] = event end)
 	return r
 end
 
@@ -231,6 +251,443 @@ describe("projector.listener", function()
 		failed.clock.advance(config.LISTEN_RETRY_MS * 2)
 		assert.equal(1, #failed.creates, "the retry is cancelled")
 		assert.same({}, failed.destroys, "the port it never held is left alone")
+	end)
+
+	describe("candidates for the address module (V46, address-follow §6.1, §7.1)", function()
+		local MAC3_UPPER, MAC3 = "00:00:5E:00:53:03", "00:00:5e:00:53:03"
+
+		it("hands an LKUP or ACKN from an unknown address to an armed device, as a candidate and not as a hint",
+			function()
+			local r = new_rig({ armed = true, address = false })
+			r.l:start()
+			r.l:data_in(1, "%2LKUP=" .. MAC2_UPPER .. "\r", HOST2, 41000)
+			r.l:data_in(1, "%2ACKN=" .. MAC3_UPPER, HOST, 4352)
+			assert.same({}, r.hints, "a datagram of a projector this device does not know is never a hint")
+			assert.equal(2, #r.candidates)
+			local c = r.candidates[1]
+			assert.same({ "LKUP", MAC2_UPPER:lower(), HOST2, 41000 }, { c.cmd, c.mac, c.ip, c.port })
+			assert.same({ HOST2, "lkup", r.clock.ms }, { c.address, c.source, c.at }, "the candidate's own fields too")
+			assert.same({ "ackn", HOST, MAC3 }, { r.candidates[2].source, r.candidates[2].address, r.candidates[2].mac })
+			assert.equal(2, r.l:status().candidates)
+			assert.same({ { HOST, MAC3, 4352, r.clock.ms } }, r.ackn_full, "every ACKN also reaches on_ackn, port and time too")
+		end)
+
+		it("hands nothing to a device that is not armed, and never a POWR or INPT", function()
+			local r = new_rig({ armed = false, address = HOST, mac = MAC })
+			r.l:start()
+			r.l:data_in(1, "%2LKUP=" .. MAC2_UPPER .. "\r", HOST2, 41000)
+			r.l:data_in(1, "%2ACKN=" .. MAC2_UPPER, HOST2, 4352)
+			assert.same({}, r.candidates)
+			r.armed = true
+			r.l:data_in(1, "%2POWR=1\r%2INPT=32\r", HOST2, 41000)
+			assert.same({}, r.candidates, "only an LKUP or ACKN carries a MAC")
+			assert.equal(4, r.l:status().dropped, "and every item was dropped")
+		end)
+
+		it("raises nothing when the optional functions of the ctx are absent", function()
+			local bare = listener.new({ log = new_log(), timer = new_clock().timer, now = function() return 0 end,
+				config = config })
+			bare:start()
+			assert.is_false(bare:status().bound, "no create function: nothing bound, nothing raised")
+			assert.same({ false, "not listening" }, { bare:search("finder") })
+			bare:data_in(1, "%2LKUP=" .. MAC_UPPER .. "\r", HOST, 41000)
+			bare:stop()
+		end)
+
+		it("keeps at most LKUP_ANY_PER_MIN candidates of an unknown MAC a minute", function()
+			local r = new_rig({ armed = true, address = false })
+			r.l:start()
+			for i = 1, config.LKUP_ANY_PER_MIN + 4 do
+				r.l:data_in(1, string.format("%%2LKUP=00:00:5E:00:53:%02X\r", 16 + i), "198.51.100." .. (10 + i), 41000)
+				r.clock.advance(1000)
+			end
+			assert.equal(config.LKUP_ANY_PER_MIN, #r.candidates)
+			assert.equal(4, r.l:status().limited)
+			r.clock.advance(60000)
+			r.l:data_in(1, "%2LKUP=" .. MAC2_UPPER .. "\r", HOST2, 41000)
+			assert.equal(config.LKUP_ANY_PER_MIN + 1, #r.candidates, "the minute slides")
+		end)
+
+		it("makes the projector at another address a hint and a candidate (T1), within HINTS_PER_MIN", function()
+			local r = new_rig({ armed = false, address = HOST, mac = MAC })
+			r.l:start()
+			r.l:data_in(1, "%2LKUP=" .. MAC_UPPER .. "\r", HOST2, 41000)
+			assert.same({ "LKUP" }, cmds(r.hints))
+			assert.equal(1, #r.candidates)
+			assert.same({ HOST2, MAC, "lkup" }, { r.candidates[1].address, r.candidates[1].mac, r.candidates[1].source })
+			r.l:data_in(1, "%2ACKN=" .. MAC_UPPER, HOST2, 4352)
+			assert.same({ "ackn" }, { r.candidates[2].source }, "a search reply too")
+			for i = 1, config.HINTS_PER_MIN + 3 do
+				r.l:data_in(1, "%2LKUP=" .. MAC_UPPER .. "\r", HOST2, 41000 + i)
+			end
+			assert.equal(config.HINTS_PER_MIN, #r.hints, "the same cap as every hint")
+			assert.equal(config.HINTS_PER_MIN, #r.candidates, "and no candidate beyond it")
+		end)
+
+		it("makes nothing a candidate that comes from the bound address or carries another MAC while not armed",
+			function()
+			local r = new_rig({ armed = false, address = HOST, mac = MAC })
+			r.l:start()
+			r.l:data_in(1, "%2LKUP=" .. MAC_UPPER .. "\r", HOST, 41000)     -- the bound address, the MAC in use
+			r.l:data_in(1, "%2ACKN=" .. MAC2_UPPER, HOST, 4352)             -- the bound address, another MAC
+			r.l:data_in(1, "%2INPT=32\r", HOST, 41000)
+			assert.same({ "LKUP", "ACKN", "INPT" }, cmds(r.hints), "all are hints")
+			assert.same({}, r.candidates, "none is a candidate")
+		end)
+	end)
+
+	describe("the hub's side: forwarding and receiving (V49, address-follow §8)", function()
+		it("gives every parsed item to forward while it holds the socket and SHARE_UDP is true", function()
+			local r = new_rig({ forward = true, mac = MAC, config = with({ SHARE_UDP = true }) })
+			r.l:start()
+			r.l:data_in(1, "%2LKUP=" .. MAC2_UPPER .. "\r%2INPT=33\r", HOST2, 41000)
+			r.l:data_in(1, "%2ACKN=" .. MAC_UPPER, HOST, 4352)
+			assert.equal(3, #r.forwards)
+			local first = r.forwards[1]
+			assert.same({ "LKUP", MAC2, HOST2, 41000 }, { first[1].cmd, first[1].mac, first[2], first[3] })
+			assert.same({ "INPT", "33" }, { r.forwards[2][1].cmd, r.forwards[2][1].value })
+			assert.same({ "ACKN", MAC }, { r.forwards[3][1].cmd, r.forwards[3][1].mac })
+			assert.same({ "ACKN" }, cmds(r.hints), "its own acceptance ran too: only the ACKN from the bound address")
+		end)
+
+		it("forwards nothing with SHARE_UDP false, without the socket, or without a forward function", function()
+			local off = new_rig({ forward = true })
+			off.l:start()
+			off.l:data_in(1, "%2INPT=33\r", HOST, 41000)
+			assert.same({}, off.forwards, "SHARE_UDP is false by default")
+			local held = new_rig({ forward = true, config = with({ SHARE_UDP = true }),
+				bind = function() return false, "in use" end })
+			held.l:start()
+			held.l:data_in(1, "%2INPT=33\r", HOST, 41000)
+			assert.same({}, held.forwards, "a device that does not hold the socket hears nothing it could forward")
+			local bare = new_rig({ config = with({ SHARE_UDP = true }) })
+			bare.l:start()
+			bare.l:data_in(1, "%2INPT=33\r", HOST, 41000)
+			assert.equal(1, #bare.hints)
+		end)
+
+		it("runs the same acceptance on an item the hub forwarded, and never forwards it again", function()
+			local r = new_rig({ forward = true, mac = MAC, config = with({ SHARE_UDP = true }),
+				bind = function() return false, "in use" end, armed = false })
+			r.l:start()
+			assert.is_true(r.l:forwarded({ cmd = "INPT", value = "32" }, HOST, 41000))
+			assert.is_true(r.l:forwarded({ cmd = "LKUP", value = MAC_UPPER, mac = MAC_UPPER }, HOST2, "41001"))
+			assert.is_true(r.l:forwarded({ cmd = "ACKN", value = MAC2_UPPER, mac = MAC2_UPPER }, HOST2, 4352))
+			assert.same({ "INPT", "LKUP" }, cmds(r.hints), "from the bound address, or carrying the MAC in use")
+			assert.same({ HOST2, MAC }, { r.hints[2].ip, r.hints[2].mac })
+			assert.equal(41001, r.hints[2].port, "a port that came as text is a number again")
+			assert.same({ { HOST2, MAC2 } }, r.ackns, "an ACKN reaches on_ackn however it arrived")
+			assert.equal(1, #r.candidates, "the LKUP carrying the MAC in use is a candidate")
+			assert.same({}, r.forwards, "a forwarded item is never forwarded again")
+			assert.equal(3, r.l:status().forwarded)
+		end)
+
+		it("refuses what is no item: a bad command, no sender, an LKUP or ACKN without a MAC", function()
+			local r = new_rig({ mac = MAC })
+			r.l:start()
+			assert.is_false(r.l:forwarded(nil, HOST, 1))
+			assert.is_false(r.l:forwarded({ cmd = "SRCH" }, HOST, 1))
+			assert.is_false(r.l:forwarded({ cmd = "INPT" }, nil, 1))
+			assert.is_false(r.l:forwarded({ cmd = "LKUP", mac = "nonsense" }, HOST, 1))
+			assert.is_false(r.l:forwarded({ cmd = "ACKN" }, HOST, 1))
+			assert.same({}, r.hints)
+			r.l:stop()
+			assert.is_false(r.l:forwarded({ cmd = "INPT", value = "31" }, HOST, 1))
+		end)
+
+		it("is receiving when it holds the socket, or (SHARE_UDP true) a hub confirmed its subscription", function()
+			local sub = new_rig({ config = with({ SHARE_UDP = true }), subscribed = true,
+				bind = function() return false, "in use" end })
+			sub.l:start()
+			local s = sub.l:status()
+			assert.same({ false, true }, { s.bound, s.receiving }, "a subscriber: not bound, but it can hear")
+			assert.equal("in use", s.err, "the bind error stays for the log and Control Ports")
+			assert.same({ "subscriber", nil }, { s.role, s.hub }, "without a hub object the role is read from the state")
+			sub.subscribed = false
+			assert.is_false(sub.l:status().receiving, "the refresh was not confirmed")
+			local off = new_rig({ subscribed = true, bind = function() return false, "in use" end })
+			off.l:start()
+			assert.is_false(off.l:status().receiving, "SHARE_UDP false: receiving equals bound")
+			local own = new_rig({})
+			own.l:start()
+			assert.same({ true, true }, { own.l:status().bound, own.l:status().receiving })
+		end)
+
+		it("searches while it is only receiving, because the hub forwards the replies", function()
+			local sub = new_rig({ config = with({ SHARE_UDP = true }), subscribed = true,
+				bind = function() return false, "in use" end })
+			sub.l:start()
+			assert.is_true(sub.l:search("finder"))
+			assert.same({ { "%2SRCH\r", 4352 } }, sub.broadcasts)
+			sub.subscribed = false
+			sub.clock.advance(120000)
+			assert.same({ false, "not listening" }, { sub.l:search("finder") }, "no reply could be heard (N8)")
+		end)
+
+		it("says its role and hub from the hub object, and tells on_status when they change", function()
+			local r = new_rig({ config = with({ SHARE_UDP = true }), role = { "subscriber", 1204 }, subscribed = true,
+				bind = function() return false, "in use" end })
+			r.l:start()
+			local s = r.l:status()
+			assert.same({ "subscriber", 1204 }, { s.role, s.hub })
+			local told = #r.statuses
+			r.l:refresh()
+			assert.equal(told, #r.statuses, "nothing changed: nobody is told")
+			r.role = { "none", nil }
+			r.subscribed = false
+			r.l:refresh()
+			assert.equal(told + 1, #r.statuses)
+			assert.same({ "none", false }, { r.statuses[#r.statuses].role, r.statuses[#r.statuses].receiving })
+			assert.equal("changed", r.events[#r.events], "the watchers hear it too")
+		end)
+
+		it("falls back to role none when SHARE_UDP is false and hub when it holds the socket with it true", function()
+			local off = new_rig({})
+			off.l:start()
+			assert.same({ "none", nil }, { off.l:status().role, off.l:status().hub })
+			local on = new_rig({ config = with({ SHARE_UDP = true }) })
+			on.l:start()
+			assert.equal("hub", on.l:status().role)
+		end)
+	end)
+
+	describe("binding again: retry_ms, rebind and release (V49, address-follow §8.2)", function()
+		local steps = function(n) return ({ 2000, 10000, 60000 })[n] end
+
+		it("retries at the hub's schedule, then at LISTEN_RETRY_MS, and starts it over after a bind", function()
+			local failing = true
+			local r = new_rig({ retry_ms = steps, bind = function()
+				if failing then return false, "in use" end
+				return true
+			end })
+			r.l:start()
+			assert.equal(r.clock.ms + 2000, r.l:status().retry_at)
+			assert.is_true(r.log.has("trying again in 2 s"))
+			r.clock.advance(2000)
+			assert.equal(r.clock.ms + 10000, r.l:status().retry_at)
+			r.clock.advance(10000)
+			assert.equal(r.clock.ms + 60000, r.l:status().retry_at)
+			assert.is_true(r.log.has("trying again in 1 min"))
+			r.clock.advance(60000)
+			assert.equal(r.clock.ms + config.LISTEN_RETRY_MS, r.l:status().retry_at, "past the schedule: the hourly retry")
+			failing = false
+			r.clock.advance(config.LISTEN_RETRY_MS)
+			assert.is_true(r.l:status().bound)
+			assert.same({ "failed", "failed", "failed", "failed", "bound" }, r.events)
+		end)
+
+		it("falls back to LISTEN_RETRY_MS when the schedule answers nothing usable", function()
+			for _, bad in ipairs({ function() return nil end, function() return 0 end, function() return "soon" end,
+				function() error("boom") end }) do
+				local r = new_rig({ retry_ms = bad, bind = function() return false, "in use" end })
+				r.l:start()
+				assert.equal(r.clock.ms + config.LISTEN_RETRY_MS, r.l:status().retry_at)
+			end
+		end)
+
+		it("rebinds at once, cancels the pending retry and starts the schedule over", function()
+			local ok = false
+			local r = new_rig({ retry_ms = steps, bind = function()
+				if ok then return true end
+				return false, "in use"
+			end })
+			r.l:start()
+			r.clock.advance(2000)
+			assert.equal(r.clock.ms + 10000, r.l:status().retry_at)
+			assert.same({ false, "in use" }, { r.l:rebind() })
+			assert.equal(r.clock.ms + 2000, r.l:status().retry_at, "the schedule starts over: 2 s again")
+			assert.equal(3, #r.creates)
+			r.clock.advance(1999)
+			assert.equal(3, #r.creates, "one timer, not two")
+			ok = true
+			assert.is_true(r.l:rebind())
+			assert.is_true(r.l:status().bound)
+			assert.is_nil(r.l:status().retry_at)
+			r.clock.advance(120000)
+			assert.equal(4, #r.creates, "the cancelled retry never fires and never rebinds a bound socket")
+			assert.is_true(r.l:rebind(), "already bound: nothing to do")
+			assert.equal(4, #r.creates)
+		end)
+
+		it("rebinds nothing when stopped or switched off", function()
+			local off = new_rig({ config = with({ LISTEN_UDP = false }) })
+			off.l:start()
+			assert.same({ false, "switched off" }, { off.l:rebind() })
+			local r = new_rig({})
+			r.l:start()
+			r.l:stop()
+			assert.same({ false, "stopped" }, { r.l:rebind() })
+			assert.same({ false, "stopped" }, { r.l:search("click") })
+		end)
+
+		it("gives the socket up for a hub with a lower id, retries nothing, and binds again only on rebind", function()
+			local r = new_rig({ retry_ms = steps })
+			assert.is_false(r.l:release(), "nothing held, nothing to give")
+			r.l:start()
+			assert.is_true(r.l:release())
+			assert.same({ 4352 }, r.destroys)
+			local s = r.l:status()
+			assert.same({ false, false }, { s.bound, s.receiving })
+			assert.is_nil(s.err)
+			assert.is_nil(s.retry_at)
+			r.clock.advance(10 * config.LISTEN_RETRY_MS)
+			assert.equal(1, #r.creates, "no retry after a release: the socket is the hub's now")
+			assert.same({ "bound", "released" }, r.events)
+			assert.is_true(r.l:rebind())
+			assert.is_true(r.l:status().bound)
+			r.l:stop()
+			assert.same({ 4352, 4352 }, r.destroys)
+		end)
+
+		it("tells a watcher about every attempt, and survives a watcher that raises", function()
+			local r = new_rig({ bind = function() return false, "in use" end })
+			r.l:watch(function() error("boom") end)
+			r.l:start()
+			r.clock.advance(config.LISTEN_RETRY_MS)
+			assert.same({ "failed", "failed" }, r.events, "the second attempt changed nothing and is still an event")
+			assert.equal(1, #r.statuses, "on_status only when something changed")
+			assert.is_true(r.log.has("a watcher failed"))
+		end)
+	end)
+
+	describe("search(owner): the one place that keeps the gap and the hourly cap (AF11)", function()
+		local GAP, CAP, HOUR = config.FOLLOW_SEARCH_GAP_MS, config.SEARCHES_PER_HOUR, listener.HOUR_MS
+
+		-- search()'s answer without its third value.
+		local function ask(r, owner)
+			local ok, why = r.l:search(owner)
+			return { ok, why }
+		end
+
+		it("refuses a non-click search inside the gap, whoever asked, and says when it may go", function()
+			local r = new_rig({})
+			r.l:start()
+			assert.is_true(r.l:search("finder"))
+			local sent_at = r.clock.ms
+			assert.same({ false, "gap", sent_at + GAP }, { r.l:search("address") })
+			assert.same({ false, "gap" }, ask(r, "identity"))
+			assert.equal(1, #r.broadcasts)
+			assert.equal(2, r.l:status().refused)
+			r.clock.advance(GAP - 1)
+			assert.same({ false, "gap" }, ask(r, "identity"))
+			r.clock.advance(1)
+			assert.is_true(r.l:search("identity"))
+			assert.equal(2, #r.broadcasts)
+		end)
+
+		it("takes a search with no owner for a non-click, so a caller that forgets is capped, not free", function()
+			local r = new_rig({})
+			r.l:start()
+			assert.is_true(r.l:search())
+			assert.same({ false, "gap" }, ask(r, nil))
+			assert.same({ false, "gap" }, ask(r, ""))
+			assert.same({ false, "gap" }, ask(r, 42))
+		end)
+
+		it("lets a click through the gap, and counts it", function()
+			local r = new_rig({})
+			r.l:start()
+			assert.is_true(r.l:search("address"))
+			assert.is_true(r.l:search("click"))
+			assert.is_true(r.l:search({ owner = "finder", click = true }))
+			assert.is_true(r.l:search("find_projector"))
+			assert.equal(4, #r.broadcasts)
+			assert.equal(4, r.l:status().searches)
+			assert.same({ false, "gap" }, ask(r, "finder"), "a click does not reset the gap: the address search set it")
+			assert.same({ false, "gap" }, ask(r, { owner = "finder", click = false }))
+			r.clock.advance(GAP)
+			assert.is_true(r.l:search("finder"))
+		end)
+
+		it("gives a click no gap of its own either: the automatic ones wait for the last of their own", function()
+			local r = new_rig({})
+			r.l:start()
+			assert.is_true(r.l:search("click"))
+			assert.is_true(r.l:search("address"), "a click is not a non-click search: it opened no gap")
+			assert.same({ false, "gap" }, ask(r, "address"))
+		end)
+
+		it("refuses the search after SEARCHES_PER_HOUR in an hour, the clicks counting toward it", function()
+			local r = new_rig({})
+			r.l:start()
+			local t0 = r.clock.ms
+			for _ = 1, CAP - 2 do
+				assert.is_true(r.l:search("finder"))
+				r.clock.advance(GAP)
+			end
+			r.clock.advance(-GAP)                     -- the last gap is the one the clicks do not need
+			assert.is_true(r.l:search("click"))
+			assert.is_true(r.l:search("click"))
+			r.clock.advance(GAP)
+			assert.equal(CAP, r.l:status().searches)
+			assert.same({ false, "hour", t0 + HOUR }, { r.l:search("address") })
+			assert.same({ false, "hour" }, ask(r, "identity"))
+			assert.is_true(r.l:search("click"), "a click is never refused: the dealer is looking")
+			local free = r.l:status().search_next
+			assert.equal(t0 + GAP + HOUR, free, "the second search is the one that leaves the hour next")
+			r.clock.advance(free - r.clock.ms - 1)
+			assert.same({ false, "hour" }, ask(r, "address"))
+			r.clock.advance(1)
+			assert.is_true(r.l:search("address"), "the hour slides")
+		end)
+
+		it("names the limit whose end it reports when both hold: the later of the two", function()
+			local r = new_rig({})
+			r.l:start()
+			local t0 = r.clock.ms
+			for _ = 1, CAP do
+				assert.is_true(r.l:search("finder"))
+				r.clock.advance(GAP)
+			end
+			-- one second before the last search's gap ends: the gap is nearly over, the hour ends in about 48 minutes
+			r.clock.advance(-GAP)
+			local last = r.clock.ms
+			r.clock.advance(GAP - 1000)
+			assert.same({ false, "hour", t0 + HOUR }, { r.l:search("address") }, "not 'gap': a caller would say a minute")
+			assert.is_true(t0 + HOUR > last + GAP + 40 * 60000)
+			-- and the other way round: the hour is full of clicks that leave it first, the last automatic one is recent
+			local q = new_rig({})
+			q.l:start()
+			local u0 = q.clock.ms
+			for _ = 1, CAP - 1 do assert.is_true(q.l:search("click")) end
+			q.clock.advance(HOUR - 30000)
+			assert.is_true(q.l:search("address"))
+			local gap_ends = q.clock.ms + GAP
+			q.clock.advance(20000)
+			assert.same({ false, "gap", gap_ends }, { q.l:search("address") })
+			assert.is_true(u0 + HOUR < gap_ends, "the hour frees first: the gap is the later limit")
+		end)
+
+		it("does not count a search that was not sent, and sends nothing while it cannot hear", function()
+			local r = new_rig({})
+			r.l:start()
+			r.broadcast_ok = false
+			assert.same({ false, "the broadcast failed" }, ask(r, "finder"))
+			r.broadcast_ok = true
+			assert.is_true(r.l:search("finder"), "a failed broadcast opened no gap")
+			assert.equal(1, r.l:status().searches)
+			local deaf = new_rig({ bind = function() return false, "in use" end })
+			deaf.l:start()
+			assert.same({ false, "not listening" }, ask(deaf, "click"))
+			assert.same({ false, "not listening" }, ask(deaf, "finder"))
+			assert.equal(0, deaf.l:status().searches)
+			assert.equal(0, deaf.l:status().refused, "not listening is not a refusal of the cap")
+		end)
+
+		it("reports its counters and the next time a non-click search may go", function()
+			local r = new_rig({})
+			r.l:start()
+			assert.is_nil(r.l:status().search_next)
+			assert.is_true(r.l:search("identity"))
+			local s = r.l:status()
+			assert.same({ r.clock.ms, 1, r.clock.ms + GAP, 0 }, { s.searched, s.searches, s.search_next, s.refused })
+			r.l:search("finder")
+			r.l:search("finder")
+			assert.equal(2, r.l:status().refused)
+			r.clock.advance(HOUR + 1)
+			s = r.l:status()
+			assert.same({ 0, nil }, { s.searches, s.search_next })
+		end)
 	end)
 
 	describe("through the fake runtime and the fake projector", function()
