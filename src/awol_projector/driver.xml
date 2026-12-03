@@ -1,0 +1,68 @@
+<devicedata>
+	<copyright>Copyright 2026 Cory Fair. Licensed under the Apache License, Version 2.0 (see LICENSE). Not affiliated with AWOL Vision or Snap One.</copyright>
+	<!-- Name, model and creator say "community" and name this repository, so
+	     Composer's driver search never shows this driver as AWOL's own (whose
+	     driver.xml reads manufacturer AWOL, name "AWOL Projector", creator
+	     Innovo: docs/research/02-existing-drivers-teardown.md). -->
+	<creator>c4-awolvision-driver</creator>
+	<manufacturer>AWOL Vision</manufacturer>
+	<name>AWOL Vision LTV-3500 Pro (community)</name>
+	<model>LTV-3500 Pro (community driver, local network)</model>
+	<created>12/02/2026 12:00 PM</created>
+	<modified>12/02/2026 12:00 PM</modified>
+	<!-- tools/build.sh stamps the git commit count here in the staged copy. -->
+	<version>1</version>
+	<control>lua_gen</control>
+	<controlmethod>IP</controlmethod>
+	<driver>DriverWorks</driver>
+	<!-- The scaffold: a combo driver, its own UI in Composer and no Control4
+	     proxy [verified: Fundamentals 5_important_concepts_and_terminology/
+	     _2.5-COMBODRIVER.md: the combo element and a proxy entry naming the
+	     driver itself]. The research recommends the tv proxy over the projector
+	     proxy (docs/research/05-control4-side.md, section 1.2), but a released
+	     driver can never change its proxy, so the choice waits for a check of
+	     both in Composer and on a Navigator, and the design contract that
+	     follows it. No icons, connections, capabilities, actions or events yet. -->
+	<combo>true</combo>
+	<!-- 3.3.0 is a stand-in, the floor of the owner's Hue and Modern Forms
+	     drivers; the design contract replaces it with the minimum it picks and
+	     justifies. The element is documented as a top-level devicedata tag
+	     giving the minimum OS for an automatic driver update [verified:
+	     Fundamentals 14_updating_released_drivers/_1-UPDATINGRELEASEDDRIVERS.md];
+	     what it does for a manual install is not documented. -->
+	<minimum_os_version>3.3.0</minimum_os_version>
+	<config>
+		<script jit="1" file="driver.lua"/>
+		<documentation file="www/documentation.html"/>
+		<properties>
+			<property>
+				<name>Driver Version</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Debug Mode</name>
+				<type>LIST</type>
+				<items>
+					<item>Off</item>
+					<item>On</item>
+				</items>
+				<default>Off</default>
+				<readonly>false</readonly>
+			</property>
+			<!-- DEV-ONLY BEGIN: tools/build.sh strips this block from release
+				 builds (docs/dev-loop.md); development builds keep it. -->
+			<property>
+				<name>Dev Server</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+			</property>
+			<!-- DEV-ONLY END -->
+		</properties>
+	</config>
+	<proxies>
+		<proxy name="AWOL Vision LTV-3500 Pro (community)">awol_projector</proxy>
+	</proxies>
+</devicedata>
