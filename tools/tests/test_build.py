@@ -141,7 +141,7 @@ def driver_sources(driver):
     return {
         "src/%s/driver.xml" % driver: DRIVER_XML,
         # Prose may name the markers' word; only a marker fails the build.
-        "src/%s/driver.lua" % driver: "-- driver; Dev Server is a DEV-ONLY row of driver.xml\n" + LOCK,
+        "src/%s/driver.lua" % driver: "-- driver; Dev Server is a development-only row of driver.xml\n" + LOCK,
         "src/%s/projector/net.lua" % driver: "return {}\n",
         "src/%s/projector/devcmds.lua" % driver: "-- development commands\n",
         "src/%s/www/documentation.html" % driver: MANUAL,
@@ -328,6 +328,14 @@ class ReleaseBuildTest(BuildCase):
                     out + err,
                 )
                 self.assertFalse(os.path.exists(self.package()))
+
+    def test_the_bare_word_dev_only_in_lua_fails_the_build_as_the_release_workflow_does(self):
+        # The Release workflow refuses the word anywhere in a packaged .lua file, comments included (v1.0-beta.1's
+        # first run failed on a comment that CI had let through).
+        self.write("src/%s/projector/net.lua" % DRIVER, "-- a DEV-ONLY row of driver.xml\nreturn {}\n")
+        code, out, err = self.build()
+        self.assertEqual(code, 1)
+        self.assertIn("carries a DEV-ONLY marker", out + err)
 
     def test_the_lock_passes_and_every_call_that_opens_the_window_fails(self):
         passes = (

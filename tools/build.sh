@@ -343,7 +343,8 @@ for name in sorted(set(packed) & set(staged)):
     if kind == "release" and name.endswith((".lua", ".xml")):
         if OPENS_WINDOW.search(data):
             problems.append("%s opens the Lua command window (AllowExecute(true) or gIsDevelopmentVersionOfDriver)" % name)
-        if MARKER.search(data):
+        if MARKER.search(data) or (name.endswith(".lua") and b"DEV-ONLY" in data):
+            # The Release workflow refuses the bare word in a .lua file, comments included: so does this.
             problems.append("%s carries a DEV-ONLY marker" % name)
 # The require closure: a literal require("x.y") of a packaged .lua names a file of the package. Comments are
 # not code (a block comment, then each line's --), and a require whose argument is not a literal (the driver's
