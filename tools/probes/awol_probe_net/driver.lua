@@ -1,25 +1,32 @@
 -- AWOL probe: network (awol_probe_net.c4z), a throwaway package for the
--- controller checks K1, K2, K3, K8, K9, K14, K15 and K16 of
--- docs/v1-design.md section 11.5 (their steps: docs/edge-cases-control4.md
--- section 12; how the Windows session runs each: tools/probes/README.md). It
+-- controller checks K1, K2, K3 (a to g and the parked f), K8, K9 (a to c), K14,
+-- K15 and K16 of docs/v1-design.md section 11.5 (their steps:
+-- docs/edge-cases-control4.md section 12 and docs/address-follow-design.md
+-- section 13; how the Windows session runs each: tools/probes/README.md). It
 -- is never the real driver (src/awol_projector) and never released:
 -- tools/probes/build.sh packs it into build/probes/.
 --
 -- What it keeps, whatever is clicked:
--- - It never contacts the projector. An action that sends a packet takes its
---   target from the device's own network binding 6001, which the session
---   points at this VM's listener, and refuses while 6001 has no address. On
---   TCP 4352 it goes past the greeting only when the greeting is the VM
---   listener's marker line. Should a PJLink server greet instead (6001 aimed
---   at the projector by mistake), it sends the one read line the house rule
---   on 4352 asks for (open, one line, read, close: %1CLSS ?) and stops.
---   Wake-on-LAN goes to the documentation MAC 00:00:5e:00:53:01.
+-- - It sends nothing to the projector's own address. An action that sends a
+--   packet takes its target from the device's own network binding 6001, which
+--   the session points at this VM's listener, and refuses while 6001 has no
+--   address. The only packets that can reach the projector are K16's
+--   click-gated %2SRCH broadcast (a read it answers, sent to the whole
+--   subnet) and, if 6001 is aimed at the projector by mistake, one read line:
+--   on TCP 4352 it goes past the greeting only when the greeting is the VM
+--   listener's marker line, and should a PJLink server greet instead it sends
+--   the one read line the house rule on 4352 asks for (open, one line, read,
+--   close: %1CLSS ?) and stops.
+--   Wake-on-LAN goes to the documentation MAC 00:00:5e:00:53:01. K3g's
+--   one-shot connect is made on TCP 4660, the port the VM listener accepts on
+--   and never answers, and nothing is written to it: aimed at the projector
+--   by mistake, 6001 would meet a connection that sends it nothing.
 -- - Nothing runs by itself: adding, starting and updating the device only
 --   log; every experiment is an action someone clicks, one at a time, each
 --   with a deadline under a minute.
 -- - Nothing persists (no PersistSetValue, no PersistData). OnDriverDestroyed
 --   and OnDriverRemovedFromProject cancel every timer, close every socket,
---   NetDisconnect 6001 if route A used it and destroy the UDP 4352 server.
+--   NetDisconnect 6001 if route A or K3g used it and destroy the UDP 4352 server.
 -- - Private data: MAC-like text is cut to its last two octets in every line
 --   (docs/v1-design.md 4.1, Logs), the documentation range excepted.
 --   Addresses are printed as they are, marked "(6001)" or "(controller)";
@@ -48,6 +55,10 @@
 
 local TAG = "[AWOL probe net]"
 local NET = 6001 -- driver.xml's static connection: TCP 4352 and 4660, every flag False
+local DYN = 6900 -- K3f's dynamic binding (CreateNetworkConnection), in the network range 6000 to 6999
+local K3_OFFSETS = { 0, 500, 1000, 2000, 3000, 6000 } -- address-follow 13.1, K3b: ms after a write
+local K3F_OFFSETS = { 0, 1000, 3000 } -- K3f: GetDeviceMAC(6900) at 0, 1 and 3 s
+local REBIND_GAPS_MS = { 0, 250, 500, 1000, 2000 } -- K9b: when to try CreateServer again after DestroyServer
 local PJLINK_PORT, UDP_PORT = 4352, 4352
 local REFUSED_PORT, SILENT_PORT = 4361, 4362 -- on the VM: nothing listens; SYNs dropped (README)
 local WOL_PORT = 8096 -- the VM listener's Wake-on-LAN port (9 and 7 need a privilege there)
@@ -259,7 +270,7 @@ end
 local current = nil -- the running experiment
 local clients = {} -- every TCP client of this life not yet closed
 local routed = nil -- the running route A experiment, for the network callbacks
-local netconnect_used = false -- route A called NetConnect on 6001 in this life
+local netconnect_port = nil -- the port route A (4352) or K3g (4660) called NetConnect on in this life
 local udp = { bound = false, count = 0 }
 
 local function ms_in(e)
@@ -290,8 +301,9 @@ end
 
 -- [32_serial_network_device/_24-NetDisconnect.md]
 local function net_disconnect(e, why)
-	e.route.disconnected = true
-	step(e, "NetDisconnect(6001, 4352) " .. why .. ": " .. outcome(call(C4, "NetDisconnect", NET, PJLINK_PORT)))
+	local port = e.route.port
+	e.route.disconnected, e.route.disconnected_at = true, now()
+	step(e, "NetDisconnect(6001, " .. port .. ") " .. why .. ": " .. outcome(call(C4, "NetDisconnect", NET, port)))
 end
 
 -- Ends an experiment once: done stops its handlers at once (a Close below may
@@ -589,12 +601,13 @@ local function route_a_line(e, line)
 	end
 end
 
-local function route_a(variant)
-	local e = begin(variant == "inside" and "K2-route-A-inside" or "K2-route-A-timer", EXCHANGE_MS)
+local function route_a(variant, name)
+	local e = begin(name or (variant == "inside" and "K2-route-A-inside" or "K2-route-A-timer"), EXCHANGE_MS)
 	if not e then
 		return
 	end
-	e.route, routed, netconnect_used = { variant = variant, state = "connecting", buf = "" }, e, true
+	e.route, routed, netconnect_port = { variant = variant, state = "connecting", buf = "", port = PJLINK_PORT }, e,
+		PJLINK_PORT
 	local ok, err = call(C4, "NetConnect", NET, PJLINK_PORT)
 	step(e, "NetConnect(6001, 4352): " .. outcome(ok, err))
 	if not ok then
@@ -620,20 +633,171 @@ local function is_ipv4(text)
 	return #parts == 4
 end
 
--- K3: the driver's own address write [32_serial_network_device/_16-SetBindingAddress.md:
--- static connections too; NetConnect is recommended after it, and not made here].
-local function set_address()
+-- K3: the driver's own address write on 6001 and on a dynamic binding, read back
+-- over time. GetBindingAddress and GetDeviceMAC [32_serial_network_device/_7-GetDeviceMAC.md:
+-- the controller's ARP table, nil when absent] are read at each offset after
+-- a write, one line each and one line in Last Result.
+local K3 = { dynamic = false }
+
+function K3.mac(id)
+	local ok, mac = call(C4, "GetDeviceMAC", id)
+	return ok and (mac ~= nil and tostring(mac) or "nil") or ("error " .. tostring(mac))
+end
+
+function K3.address(id)
+	local ok, address = call(C4, "GetBindingAddress", id)
+	return (ok and type(address) == "string" and address ~= "") and address or nil
+end
+
+function K3.sample(label, id, offsets, summary)
+	local series = {}
+	for _, offset in ipairs(offsets) do
+		local function read()
+			local address, mac = tostring(K3.address(id)), K3.mac(id)
+			say("%s +%d ms: GetBindingAddress(%d) %s; GetDeviceMAC(%d) %s", label, offset, id, address, id, mac)
+			series[#series + 1] = string.format("%.1fs %s/%s", offset / 1000, address, mac)
+			if offset == offsets[#offsets] then
+				report(summary .. "; reads " .. table.concat(series, "  "))
+			end
+		end
+		if offset == 0 then
+			read()
+		else
+			after(offset, read)
+		end
+	end
+end
+
+-- The new address from the property; nil, with the refusal reported, when it is not one.
+function K3.new_address(what)
 	local new = tostring(Properties["K3 New Address"] or ""):match("^%s*(.-)%s*$")
 	if not is_ipv4(new) then
-		return report("K3 refused: K3 New Address is not an IPv4 address (" .. (new == "" and "empty" or new) .. ")")
+		report(what .. " refused: K3 New Address is not an IPv4 address (" .. (new == "" and "empty" or new) .. ")")
+		return nil
+	end
+	return new
+end
+
+-- [32_serial_network_device/_16-SetBindingAddress.md: static connections too;
+-- NetConnect is recommended after it, and not made here (K3b), or made once (K3g)]
+function K3.set(with_connect)
+	local new = K3.new_address(with_connect and "K3g" or "K3")
+	if not new then
+		return false
 	end
 	local before = tostring(bound_address())
-	say("K3 SetBindingAddress(6001, %s) %s; 6001 was %s and reads %s at once", new,
-		outcome(call(C4, "SetBindingAddress", NET, new)), before, tostring(bound_address()))
-	after(1000, function()
-		report("K3 6001 was " .. before .. ", set to " .. new .. ", reads " .. tostring(bound_address())
-			.. " a second later; read Connections > Network")
+	local label = with_connect and "K3g-set" or "K3-set"
+	say("%s SetBindingAddress(%d, %s) %s; 6001 was %s", label, NET, new, outcome(call(C4, "SetBindingAddress", NET, new)),
+		before)
+	K3.sample(label, NET, K3_OFFSETS, string.format("%s 6001 was %s, wrote %s", label, before, new))
+	return true
+end
+
+-- K3d: SetBindingAddress(6001, "") clears the binding.
+function K3.clear()
+	local before = tostring(bound_address())
+	say('K3-clear SetBindingAddress(%d, "") %s; 6001 was %s', NET, outcome(call(C4, "SetBindingAddress", NET, "")), before)
+	K3.sample("K3-clear", NET, K3_OFFSETS, "K3-clear 6001 was " .. before .. ", cleared")
+end
+
+function K3.read()
+	report("K3 6001 reads " .. tostring(bound_address()) .. "; " .. mac_text())
+end
+
+-- K3g: what the omitted NetConnect costs [docs/address-follow-design.md 13.1]. The
+-- K3b write (its reads at 0, 0.5, 1, 2, 3 and 6 s go on underneath), then a
+-- one-shot NetConnect and NetDisconnect [32_serial_network_device/_23-NetConnect.md,
+-- _24-NetDisconnect.md] on TCP 4660, the second port 6001 declares: the VM
+-- listener accepts there, logs and sends nothing. Nothing is written to it,
+-- so a 6001 aimed at the projector by mistake would meet its K01 port with a
+-- connection that sends it nothing (4352, which wants a PJLink line, is not
+-- touched). What is read: the connect's status callbacks, GetDeviceMAC and the
+-- page, against K3b's. The disconnect comes 1 s after ONLINE, or at 5 s if
+-- no ONLINE came [_27-OnConnectionStatusChanged.md].
+local K3G_PORT, K3G_ONLINE_MS, K3G_HOLD_MS, K3G_TAIL_MS = 4660, 5000, 1000, 2500
+
+local function k3g_end(e)
+	e.cancel = after(K3G_TAIL_MS, function()
+		local r = e.route
+		finish(e, string.format("done; ONLINE %s; OFFLINE %s; %s; compare the page and the callbacks with K3b's",
+			r.online and ("+" .. r.online .. " ms") or "never seen",
+			r.offline and (r.offline .. " ms after the NetDisconnect") or "not seen", mac_text()))
 	end)
+end
+
+local function k3g_status(e, status)
+	local r = e.route
+	if status == "ONLINE" and r.state == "connecting" then
+		r.state, r.online = "online", ms_in(e)
+		cancel(e.cancel)
+		e.cancel = after(K3G_HOLD_MS, function()
+			net_disconnect(e, K3G_HOLD_MS .. " ms after ONLINE")
+			k3g_end(e)
+		end)
+	elseif status == "OFFLINE" and r.disconnected_at then
+		r.offline = math.floor(now() - r.disconnected_at)
+	end
+end
+
+function K3.set_connect()
+	if current then
+		return report("K3g refused: " .. current.name .. " is still running")
+	end
+	if not K3.set(true) then
+		return
+	end
+	local e = begin("K3g-connect", EXCHANGE_MS)
+	if not e then
+		return
+	end
+	e.route, routed, netconnect_port = { variant = "k3g", state = "connecting", port = K3G_PORT, status = k3g_status }, e,
+		K3G_PORT
+	local ok, err = call(C4, "NetConnect", NET, K3G_PORT)
+	step(e, "NetConnect(6001, " .. K3G_PORT .. "): " .. outcome(ok, err))
+	if not ok then
+		return finish(e, "NetConnect failed")
+	end
+	e.cancel = after(K3G_ONLINE_MS, function()
+		net_disconnect(e, "no ONLINE in " .. K3G_ONLINE_MS .. " ms")
+		k3g_end(e)
+	end)
+end
+
+-- K3f (parked): a dynamic binding [32_serial_network_device/_1-CreateNetworkConnection.md:
+-- no connection is made by it; 22_miscellaneous/_31-RemoveDynamicBinding.md].
+function K3.create_dynamic()
+	local new = K3.new_address("K3f")
+	if not new then
+		return
+	end
+	if K3.dynamic then
+		return report("K3f refused: the dynamic binding " .. DYN .. " exists already; remove it first")
+	end
+	local ok, err = call(C4, "CreateNetworkConnection", DYN, new)
+	K3.dynamic = ok
+	say("K3f CreateNetworkConnection(%d, %s) %s", DYN, new, outcome(ok, err))
+	K3.sample("K3f-create", DYN, K3F_OFFSETS, "K3f created " .. DYN .. " at " .. new)
+end
+
+function K3.set_dynamic()
+	if not K3.dynamic then
+		return report("K3f refused: no dynamic binding yet (K3f Create Dynamic Binding first)")
+	end
+	local new = K3.new_address("K3f")
+	if new then
+		local before = tostring(K3.address(DYN))
+		say("K3f SetBindingAddress(%d, %s) %s; it was %s", DYN, new, outcome(call(C4, "SetBindingAddress", DYN, new)),
+			before)
+		K3.sample("K3f-set", DYN, K3F_OFFSETS, string.format("K3f %d was %s, wrote %s", DYN, before, new))
+	end
+end
+
+function K3.remove_dynamic()
+	if not K3.dynamic then
+		return report("K3f: no dynamic binding to remove")
+	end
+	K3.dynamic = false
+	report("K3f RemoveDynamicBinding(" .. DYN .. ") " .. outcome(call(C4, "RemoveDynamicBinding", DYN)))
 end
 
 -- K8 [32_serial_network_device/_11-GetNetworkConnections.md, from 3.0.0;
@@ -686,6 +850,43 @@ local function udp_release()
 	local was = udp.bound
 	udp.bound = false
 	return outcome(call(C4, "DestroyServer", UDP_PORT)) .. (was and "" or " (this probe had not bound it)")
+end
+
+-- K9b: does DestroyServer free a UDP port at once? Release, then try CreateServer
+-- again at 0, 250, 500, 1000 and 2000 ms (the first success ends it, bound),
+-- the answer and PortInUse each time. The same question with a second device
+-- is the Windows session's two clicks (README); this one has no click latency.
+local function udp_rebind()
+	if not udp.bound then
+		return report("K9b refused: this probe does not hold UDP 4352 (K9 Bind first)")
+	end
+	local t0 = now()
+	say("K9b DestroyServer(4352) %s; %s", udp_release(), in_use())
+	local function try(index)
+		local gap = REBIND_GAPS_MS[index]
+		local function attempt()
+			local ok, done, err = call(C4, "CreateServer", UDP_PORT, "", true)
+			say("K9b +%d ms: CreateServer(4352, \"\", true) %s; %s", math.floor(now() - t0), outcome(ok, done, err), in_use())
+			if ok and done then
+				udp.bound, udp.count = true, 0
+				prop("UDP 4352 Listener", "bound at " .. clock(now()))
+				return report(string.format("K9b DestroyServer freed UDP 4352: CreateServer succeeded %d ms later",
+					math.floor(now() - t0)))
+			end
+			if index < #REBIND_GAPS_MS then
+				try(index + 1)
+			else
+				prop("UDP 4352 Listener", "not bound")
+				report("K9b DestroyServer did NOT free UDP 4352 within " .. REBIND_GAPS_MS[#REBIND_GAPS_MS] .. " ms")
+			end
+		end
+		if gap == 0 then
+			attempt()
+		else
+			after(gap - (index > 1 and REBIND_GAPS_MS[index - 1] or 0), attempt)
+		end
+	end
+	try(1)
 end
 
 -- K15 [6_encryption/_8-GetSupportedDigests.md, _9-Hash.md]; the vectors are
@@ -783,6 +984,8 @@ local function show_state()
 		outcome(call(C4, "GetBootID")))
 	say("state: 6001 address %s; %s; controller %s", tostring(bound_address()), mac_text(), tostring(controller_address()))
 	say("state: GetNetworkBindingsByDevice(0) %s", outcome(call(C4, "GetNetworkBindingsByDevice", 0)))
+	say("state: K3f dynamic binding %d %s", DYN,
+		K3.dynamic and ("exists, reads " .. tostring(K3.address(DYN))) or "not created")
 	say("state: experiment %s; UDP 4352 %s, %d datagram(s); %d timer(s), %d client(s) open; %d kept line(s)",
 		current and current.name or "none", udp.bound and "bound" or "not bound", udp.count, count(timers),
 		count(clients), #history)
@@ -808,9 +1011,18 @@ local ACTIONS = {
 	K2_STATUS_OFFLINE = function()
 		binding_status("offline")
 	end,
-	K3_SET_ADDRESS = set_address,
+	K3_SET_ADDRESS = function()
+		K3.set(false)
+	end,
+	K3_CLEAR_ADDRESS = K3.clear,
+	K3_READ = K3.read,
+	K3_SET_CONNECT = K3.set_connect,
+	K3F_CREATE = K3.create_dynamic,
+	K3F_SET = K3.set_dynamic,
+	K3F_REMOVE = K3.remove_dynamic,
 	K8_LIST = list_connections,
 	K9_BIND = udp_bind,
+	K9B_REBIND = udp_rebind,
 	K9_RELEASE = function()
 		local result = udp_release()
 		prop("UDP 4352 Listener", "not bound")
@@ -840,8 +1052,9 @@ local ACTIONS = {
 
 -- Releases everything this life holds; sends nothing to anyone.
 local function release(why)
-	say("%s: releasing %d timer(s), %d client(s)%s%s", why, count(timers), count(clients),
-		netconnect_used and ", NetDisconnect(6001, 4352)" or "", udp.bound and ", DestroyServer(4352)" or "")
+	say("%s: releasing %d timer(s), %d client(s)%s%s%s", why, count(timers), count(clients),
+		netconnect_port and (", NetDisconnect(6001, " .. netconnect_port .. ")") or "",
+		udp.bound and ", DestroyServer(4352)" or "", K3.dynamic and ", RemoveDynamicBinding(6900)" or "")
 	life = life + 1
 	for handle in pairs(timers) do
 		cancel(handle)
@@ -850,12 +1063,17 @@ local function release(why)
 		cl.closed, clients[cl] = true, nil
 		call(cl.obj, "Close", false)
 	end
-	if netconnect_used then
-		netconnect_used = false
-		call(C4, "NetDisconnect", NET, PJLINK_PORT)
+	if netconnect_port then
+		local port = netconnect_port
+		netconnect_port = nil
+		call(C4, "NetDisconnect", NET, port)
 	end
 	if udp.bound then
 		udp_release()
+	end
+	if K3.dynamic then
+		K3.dynamic = false
+		call(C4, "RemoveDynamicBinding", DYN)
 	end
 	current, routed = nil, nil
 end
@@ -932,11 +1150,17 @@ function OnBindingChanged(id, class, bound, other_device, other_binding)
 	end)
 end
 
--- K1, K3 [32_serial_network_device/_28-OnNetworkBindingChanged.md]
+-- K1, K3a [32_serial_network_device/_28-OnNetworkBindingChanged.md]: every callback
+-- with the reads made in it and the same reads 2 s later
 function OnNetworkBindingChanged(id, bound)
 	guarded("OnNetworkBindingChanged", function()
-		say("OnNetworkBindingChanged binding=%s bound=%s; 6001 reads %s", tostring(id), tostring(bound),
-			tostring(bound_address()))
+		local binding = tonumber(id) or NET
+		say("OnNetworkBindingChanged binding=%s bound=%s; %d reads %s, GetDeviceMAC %s", tostring(id), tostring(bound),
+			binding, tostring(K3.address(binding)), K3.mac(binding))
+		after(2000, function()
+			say("OnNetworkBindingChanged +2 s: GetBindingAddress(%d) %s; GetDeviceMAC %s", binding,
+				tostring(K3.address(binding)), K3.mac(binding))
+		end)
 	end)
 end
 
@@ -945,9 +1169,11 @@ function OnConnectionStatusChanged(id, port, status)
 	guarded("OnConnectionStatusChanged", function()
 		say("OnConnectionStatusChanged binding=%s port=%s status=%s", tostring(id), tostring(port), tostring(status))
 		local e = routed
-		if e and not e.done and tonumber(id) == NET and tonumber(port) == PJLINK_PORT then
+		if e and not e.done and tonumber(id) == NET and tonumber(port) == e.route.port then
 			step(e, "status " .. tostring(status))
-			if status == "ONLINE" and e.route.state == "connecting" then
+			if e.route.status then
+				e.route.status(e, status)
+			elseif status == "ONLINE" and e.route.state == "connecting" then
 				e.route.state = "greeting"
 			elseif status == "OFFLINE" and e.route.replied_at then
 				e.route.offline = math.floor(now() - e.route.replied_at)
@@ -963,10 +1189,13 @@ function ReceivedFromNetwork(id, port, data, from)
 		say('ReceivedFromNetwork binding=%s port=%s %d byte(s) "%s"%s', tostring(id), tostring(port), #data,
 			escape(data), from and (" from " .. mark(from)) or "")
 		local e = routed
-		if not e or e.done or tonumber(id) ~= NET or tonumber(port) ~= PJLINK_PORT then
+		if not e or e.done or tonumber(id) ~= NET or tonumber(port) ~= e.route.port then
 			return
 		end
 		local r = e.route
+		if r.variant == "k3g" then
+			return step(e, "a reply on 4660, where nothing was written: not read")
+		end
 		r.buf = r.buf .. data
 		while not e.done and r.state ~= "closing" and r.buf:find("[\r\n]") do
 			local at = r.buf:find("[\r\n]")

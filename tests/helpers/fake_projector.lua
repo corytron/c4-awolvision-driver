@@ -13,7 +13,9 @@
 --
 --   local fake_projector = require("helpers.fake_projector")
 --   local pj = fake_projector.new(opts)
---     opts.profile     "ltv3500pro" (default), "fixed", "other_model", "other_line"
+--     opts.profile     "ltv3500pro" (default), "fixed", "other_model", "other_line", "other_brand" (a
+--                      standard Class 2 projector of another brand), "imitator" (a host that passes for an
+--                      LTV, address-follow DS21)
 --     opts.set         dotted overrides on top of the profile (§1.8), e.g.
 --                      { ["settings.notify_ip"] = "10.0.2.10", ["switches.wol.from_off"] = true };
 --                      fake_projector.NULL stands for JSON null
@@ -24,16 +26,29 @@
 --     opts.id          the log's `pj`, "pj1"
 --     opts.fixture     the fixture's path, or its decoded table (specs of the loader)
 --     opts.wol_ports   the Wake-on-LAN ports, { 9, 7, 8096 } (the bridge's routes, §7.6)
+--     opts.also_at     a dual-homed projector (address-follow DS18, FW13, FW25, FM6): { [host] = { arp_mac =
+--                      "..." } }, further addresses the one unit answers at; arp_mac is the MAC the
+--                      controller's ARP table learns there (default the wired MAC, identity.mac), and the
+--                      search reply still reports the wired MAC
+--     opts.arp_mac     the primary address's ARP MAC (default identity.mac)
+--     opts.arp_standby true: the NIC answers ARP in standby and off too (default false, ASSUMED: H7)
+--     opts.seed        the seed of the search delay's range (udp.srch_delay_ms = [lo, hi]), a number
 --
 --   pj:attach(fake [, c4])   fake.set_net_transport(pj); the fake then runs on the clock of c4, by
 --                      default the runtime current then (_G.C4). Without it, pj runs on its own
 --                      clock, from 0, moved by pj:advance(ms) (a runner that drives the transport)
+--   pj:rebind(new_c4, old_c4)   the transport's optional method fake.restart calls: the unit attached to
+--                      the old runtime goes on, on the clock of the new one (net:rebind does it for every
+--                      unit); a spec need not call it
 --   pj:key(name [, repeat])  the remote (§1.6): power, up, down, left, right, ok, back, menu, settings,
 --                      home, input, vol_up, vol_down, mute, pick_hdmi1, pick_hdmi2, pick_hdmi3, pick_av
 --   pj:event(name [, args])  §1.6's events, args by name: mains_off, mains_on, firmware_update {sver,
 --                      reset}, factory_reset, connectivity_change {down_s}, signal {source, timing},
 --                      foreground {app}, replace_unit {mac, settings, <identity fields>}, address
---                      {host}, advance {s}
+--                      {host, down_s, notify} (PW13: with only a host the move is instant and silent; with
+--                      down_s or notify the link is down for down_s, default 0, and comes back at the new
+--                      host as a network-up whose notifications udp.lkup_on_address_change and notify
+--                      (default true) allow), advance {s}
 --   pj:set(path, value); pj:get(path)   §6.2's set (settings, AV fields, power as PW12, identity,
 --                      signal, switches.*, timing.*, k01_queries.*) and a dotted path of state()
 --   pj:profile(name [, set])   another profile in force (POST /profile), state kept
@@ -47,6 +62,16 @@
 --   pj:notifications([since]) -> the notification payloads sent (with their CR), oldest first
 --   pj:advance(ms); pj:now_ms(); pj:reset()
 --   pj:wol_in(data) -> verdict, reason (WL2, WL3: what one datagram to a Wake-on-LAN port does)
+--   pj:inject_datagram(from_host, data [, from_port])   a datagram from any host to the controller's UDP
+--                      4352, as a forged %2LKUP or %2ACKN arrives (PU8); the fake does not take part
+--   pj:answers_at(host) -> bool; pj:arp(host) -> the MAC the controller's ARP table would learn for that
+--                      address, nil when this unit does not answer there (off, standby, mains off, link
+--                      down); the optional transport method the fake runtime's ARP model asks (tests/
+--                      helpers/fake_c4.lua, fake.arp)
+--   fake_projector.network({ pj1, pj2, ... }) -> a transport over several projectors (ID4): connects and
+--                      datagrams go to the unit that answers at the host named, a broadcast reaches every
+--                      unit, a host no unit answers at stays silent; the same methods as one projector
+--                      (attach, advance, now_ms, next_due, take_due, tcp_*, udp_*, arp) and net:unit(i)
 --   fake_projector.md5_hex(text), fake_projector.magic_packet(mac), fake_projector.resolve(...)
 --
 -- The transport (§7.5), what the fake runtime's hook calls:
@@ -119,8 +144,11 @@ local SWITCHES = {
 	["pjlink.svol_reply"] = { "ok", "none" },
 	["pjlink.malformed_with_password"] = { "erra", "server_dies" },
 	["input.from_android"] = { "switches", "ignored" },
+	["input.boot_stale_source"] = { false, true },
 	["udp.srch_reply_to"] = { "source", "4352" },
-	["udp.srch_delay_ms"] = { 0, "number" },
+	["udp.srch_delay_ms"] = { 0, "number", "range" },
+	["udp.lkup_on_address_change"] = { true, false },
+	["udp.srch_filtered"] = { false, true },
 	["udp.mac_case"] = { "lower", "upper" },
 	["udp.ackn_terminator"] = { "\r", "" },
 	["udp.notify_from"] = { "ephemeral", "4352" },
@@ -138,6 +166,10 @@ local SWITCHES = {
 	["k01.idle_timeout_s"] = { NULL, "number" },
 	["k01.accept_pause_ms"] = { 0, "number" },
 	["k01.ack_before_effect"] = { false, true },
+	["k01.ack_volume"] = { true, false },
+	["mute.shared"] = { true, false },
+	["avmt10.unmutes"] = { false, true },
+	["volume.reachable_while_muted"] = { true, false },
 	["av.laser_after_source_change"] = { "keep", "on" },
 	["av.laser_after_resume"] = { "on", "keep" },
 	["volume.max"] = { 100, "number" },
@@ -411,10 +443,17 @@ function M.load_fixture(src)
 	return doc
 end
 
+-- "range": a pair { lo, hi } of numbers, 0 <= lo <= hi (a seeded random value between, per use).
+local function is_range(value)
+	return type(value) == "table" and value ~= NULL and #value == 2 and type(value[1]) == "number"
+		and type(value[2]) == "number" and value[1] >= 0 and value[1] <= value[2]
+end
+
 local function switch_ok(key, value)
 	for _, allowed in ipairs(SWITCHES[key]) do
 		if allowed == value then return true end
 		if (allowed == "number" or allowed == "string") and type(value) == allowed then return true end
+		if allowed == "range" and is_range(value) then return true end
 	end
 	return false
 end
@@ -553,6 +592,13 @@ function M.new(opts)
 	self.prof = M.resolve(self.fixture, opts.profile or "ltv3500pro", self.run_set)
 	self.pj_id = opts.id or "pj1"
 	self.host = opts.host or M.HOST
+	self.hosts = { [self.host] = { arp_mac = opts.arp_mac } }   -- every address the unit answers at (ID4)
+	for host, info in pairs(opts.also_at or {}) do
+		assert(type(host) == "string" and host ~= self.host, "fake_projector: also_at names other addresses")
+		self.hosts[host] = { arp_mac = type(info) == "table" and info.arp_mac or nil }
+	end
+	self.arp_standby = opts.arp_standby and true or false
+	self.srng = opts.seed or 0x9E3779B1   -- the search delay's range (udp.srch_delay_ms), deterministic
 	self.controller = opts.controller or M.CONTROLLER
 	self.wol_ports = {}
 	for _, port in ipairs(opts.wol_ports or M.WOL_PORTS) do self.wol_ports[port] = true end
@@ -591,8 +637,9 @@ function P:begin()
 	self.st = {
 		power = self.start_power, phase = nil, source = s.source, foreground = s.foreground, laser = s.laser,
 		avmt_stored = sw["pjlink.avmt_initial"], volume = s.volume, muted = s.muted,
-		picture_mode = s.picture_mode, sdr_mode = s.sdr_mode, hdr_mode = s.hdr_mode,
-		signal = copy(s.signal), settings = copy(prof.settings), identity = copy(prof.identity), keys = {},
+		muted_key = s.muted, muted_avmt = s.muted, picture_mode = s.picture_mode, sdr_mode = s.sdr_mode,
+		hdr_mode = s.hdr_mode, signal = copy(s.signal), settings = copy(prof.settings),
+		identity = copy(prof.identity), keys = {},
 	}
 	self.st.wol_armed = self:armed_at_start()
 	self:process_as_booted()
@@ -705,6 +752,19 @@ function P:attach(fake, c4)
 	self.c4 = c4
 	if fake ~= nil then fake.set_net_transport(self) end
 	return self
+end
+
+-- Director ended the runtime this unit is attached to and started the same device again (fake.restart,
+-- tests/helpers/fake_c4.lua): the unit goes on, on the clock of the new runtime, which starts where the
+-- old one's stopped (the gap having run through the old one's clock, which the transport followed). The
+-- optional transport method t:rebind(new_c4, old_c4); a unit attached to another runtime is left alone.
+-- The agenda runs through any time the new clock has gained, so a boot or a shutdown in progress goes on
+-- exactly as it would have and nothing reads a clock that no longer moves.
+function P:rebind(new_c4, old_c4)
+	assert(type(new_c4) == "table" and type(new_c4.now_ms) == "number", "fake_projector: rebind takes a fake runtime")
+	if self.c4 ~= old_c4 then return end
+	self.c4 = new_c4
+	self:sync(new_c4.now_ms, false)
 end
 
 -- Log and actions (§6.4, §6.5) -----------------------------------------------
@@ -825,9 +885,50 @@ function P:emit(conn, kind, data)
 	self:push({ at_ms = self.cur, kind = kind, id = conn.id, data = data })
 end
 
-function P:emit_datagram(port, data, from_port)
-	self:push({ at_ms = self.cur, kind = "datagram", port = port, data = data, from_host = self.host,
+function P:emit_datagram(port, data, from_port, from_host)
+	self:push({ at_ms = self.cur, kind = "datagram", port = port, data = data, from_host = from_host or self.host,
 		from_port = from_port })
+end
+
+-- PU8: a datagram from any host to the controller's UDP 4352, as a forged %2LKUP or %2ACKN arrives
+-- (address-follow FW14, DS21). The fake takes no part in it: nothing is logged but a control entry, no
+-- notification is counted, and the runtime hears it if (and only if) it holds the port.
+function P:inject_datagram(from_host, data, from_port)
+	self:sync_now()
+	assert(type(from_host) == "string" and from_host ~= "", "fake_projector: inject_datagram(from_host, data)")
+	data = tostring(data)
+	self:log_entry({ server = "control", kind = "control", note = "inject from " .. from_host .. ": " .. escape(data) })
+	self:push({ at_ms = self.cur, kind = "datagram", port = M.UDP_PORT, data = data, from_host = from_host,
+		from_port = from_port or self:ephemeral("port") })
+	return true
+end
+
+-- ID4: every address the unit answers at, in order of the text.
+function P:host_list()
+	local out = {}
+	for host in pairs(self.hosts) do out[#out + 1] = host end
+	table.sort(out)
+	return out
+end
+
+function P:answers_at(host)
+	return self.hosts[host] ~= nil
+end
+
+-- What the controller's ARP table learns for an address of this unit (the fake runtime asks a transport
+-- that has this method, tests/helpers/fake_c4.lua): the wired MAC, or the address's own arp_mac, in lower
+-- case; nil when the unit does not answer ARP: switched off at the mains, in standby or off (unless
+-- opts.arp_standby: ASSUMED, H7 shows what the network card does there), updating, the link down, or not
+-- this unit's address.
+function P:arp(host)
+	local h = self.hosts[host]
+	if not h or self.link_down then return nil end
+	local st = self.st
+	local ph = st.phase
+	local up = st.power == "on" or (st.power == "booting" and ph ~= nil and ph.reached.network)
+		or (st.power == "shutting_down" and ph ~= nil and not ph.reached.ports_close)
+	if not up and not (self.arp_standby and (st.power == "standby" or st.power == "off")) then return nil end
+	return mac_text(h.arp_mac or st.identity.mac, "lower")
 end
 
 function P:next_due()
@@ -1194,13 +1295,34 @@ end
 
 function P:step_volume(direction, channel, conn)   -- AV5
 	local sw = self.prof.switches
+	if self.st.muted and not sw["volume.reachable_while_muted"] then   -- AV9: the step does nothing while muted
+		self:log_entry({ server = SERVER_OF[channel] or channel, kind = "control",
+			note = "ignored: a volume step while muted (volume.reachable_while_muted)" })
+		return
+	end
 	self.st.volume = math.max(0, math.min(sw["volume.max"], self.st.volume + direction * sw["volume.step"]))
 	self:act("volume:" .. string.format("%d", self.st.volume), channel, conn)
 end
 
-function P:set_muted(muted, channel, conn)
-	self.st.muted = muted
+-- AV9: with mute.shared the key and AVMT are one state; without it each has its own and the sound is
+-- muted while either is. `via` is "key" (the remote, 4660) or "avmt" (PJLink AVMT 2x and 3x).
+function P:set_muted(muted, channel, conn, via)
+	local st = self.st
+	if self.prof.switches["mute.shared"] then
+		st.muted_key, st.muted_avmt = muted, muted
+	elseif via == "avmt" then
+		st.muted_avmt = muted
+	else
+		st.muted_key = muted
+	end
+	st.muted = st.muted_key or st.muted_avmt
 	self:act(muted and "mute:on" or "mute:off", channel, conn)
+end
+
+-- The mute key toggles its own state (the shared one with mute.shared).
+function P:toggle_mute(channel, conn)
+	local st = self.st
+	self:set_muted(not (self.prof.switches["mute.shared"] and st.muted or st.muted_key), channel, conn, "key")
 end
 
 function P:set_foreground(value, channel, conn)
@@ -1271,7 +1393,7 @@ function P:inject(key, channel, conn)
 	elseif key == "home" or key == "settings" then
 		self:set_foreground(key, channel, conn)
 	elseif key == "mute" then
-		self:set_muted(not st.muted, channel, conn)
+		self:toggle_mute(channel, conn)
 	elseif key == "vol_up" or key == "vol_down" then
 		self:step_volume(key == "vol_up" and 1 or -1, channel, conn)
 	end
@@ -1420,6 +1542,7 @@ function P:network_up(kind)
 		self:log_entry({ server = "model", kind = "transition", note = "PJLink service re-created" })
 	end
 	if not st.settings.pjlink or (kind == "resume" and not sw["notify.at_resume"]) then return end
+	if kind == "address" and self.addr_quiet then return end   -- PW13: the event asked for no notification
 	local proc = self.proc
 	local send_powr = not (sw["notify.powr_once_per_process"] and proc.powr_sent)
 	local send_lkup = sw["notify.lkup_each_network_up"] or not proc.lkup_sent
@@ -1447,20 +1570,23 @@ function P:picture(kind)
 end
 
 -- PW11: the link is back; a network-up when Android is up.
-function P:link_up()
+function P:link_up(kind)
 	self.link_down = false
 	local st = self.st
 	local ph = st.phase
 	local android = st.power == "on" or (st.power == "booting" and ph.reached.network)
 		or (st.power == "shutting_down" and not ph.reached.ports_close)
 	self:transition("link up")
-	if android then
-		self:network_up("link")
+	-- PW13: with udp.lkup_on_address_change off an address change is no connectivity change at all, so
+	-- the projector does nothing at its new address (no network-up, no restart of the service)
+	if android and (kind ~= "address" or self.prof.switches["udp.lkup_on_address_change"]) then
+		self:network_up(kind == "address" and "address" or "link")
 		if self.prof.switches["pjlink.restart_on_connectivity"] == "restart" then
 			self:drop_all("pjlink", "rst", "PJLink restarted at a connectivity change")
 			self:after(0, P.pj_kick)
 		end
 	end
+	self.addr_quiet = nil
 	self:apply_modes()
 end
 
@@ -1562,16 +1688,20 @@ function EVENTS.factory_reset(self)   -- PW10
 	end)
 end
 
-function EVENTS.connectivity_change(self, args)   -- PW11
-	local down_s = args.down_s or 2
+-- PW11, PW13: every port silent for down_s, then the link is back (a network-up when Android is up).
+function P:bounce_link(down_s, kind)
 	self.link_gen = self.link_gen + 1
 	local gen = self.link_gen
 	self.link_down = true
 	self:log_entry({ server = "model", kind = "transition", note = "link down for " .. down_s .. " s" })
 	self:apply_modes()
 	self:after(down_s * 1000, function(s)
-		if s.link_gen == gen then s:link_up() end
+		if s.link_gen == gen then s:link_up(kind) end
 	end)
+end
+
+function EVENTS.connectivity_change(self, args)   -- PW11
+	self:bounce_link(args.down_s or 2, "link")
 end
 
 function EVENTS.signal(self, args)   -- AV7
@@ -1603,8 +1733,31 @@ function EVENTS.replace_unit(self, args)   -- ID3
 	self:apply_modes()
 end
 
-function EVENTS.address(self, args)   -- §6.2: the projector answers at its new address
-	if args.host then self.host = args.host end
+-- PW13. The address changes: the unit answers at args.host from now on and not at the old address. With
+-- only a host the move is instant and silent (a test shortcut, as v1's). With down_s or notify the link
+-- is down for down_s (default 0), connections open to the old address are abandoned, and at the new
+-- address the unit comes back as a network-up: %2POWR=1 only the first time of a process
+-- (notify.powr_once_per_process) and %2LKUP=<mac> (notify.lkup_each_network_up), from the new host, unless
+-- udp.lkup_on_address_change is off (an IP change is then no connectivity change) or args.notify is false.
+function EVENTS.address(self, args)
+	local host = args.host
+	if host == nil then return end
+	local old = self.host
+	local full = args.down_s ~= nil or args.notify ~= nil
+	if host ~= old then
+		self.hosts[old] = nil
+		self.host = host
+		self.hosts[host] = self.hosts[host] or {}
+		if full then
+			self:drop_all("pjlink", "abandon", "address moved")
+			self:drop_all("k01", "abandon", "address moved")
+		end
+		self:log_entry({ server = "model", kind = "transition", note = "address " .. old .. " -> " .. host })
+	end
+	if full then
+		self.addr_quiet = args.notify == false
+		self:bounce_link(args.down_s or 0, "address")
+	end
 end
 
 function EVENTS.advance(self, args)
@@ -1645,6 +1798,7 @@ function P:set(path, value)
 	elseif AV_FIELDS[path] then
 		if type(value) ~= AV_FIELDS[path] then error("fake_projector: " .. path .. " takes a " .. AV_FIELDS[path], 0) end
 		st[path] = value
+		if path == "muted" then st.muted_key, st.muted_avmt = value, value end
 	else
 		error("fake_projector: cannot set " .. tostring(path), 0)
 	end
@@ -1681,6 +1835,7 @@ function P:state()
 	return {
 		power = st.power, phase = phase, ports = copy(self.modes), source = st.source, foreground = st.foreground,
 		laser = st.laser, avmt_stored = st.avmt_stored, volume = st.volume, muted = st.muted,
+		muted_key = st.muted_key, muted_avmt = st.muted_avmt, host = self.host, hosts = self:host_list(),
 		picture_mode = st.picture_mode, sdr_mode = st.sdr_mode, hdr_mode = st.hdr_mode, signal = copy(st.signal),
 		settings = settings, wol_armed = st.wol_armed, identity = copy(st.identity), keys = copy(st.keys),
 		profile = self.prof.name, switches = plain(self.prof.switches), clock_s = (self:clock() - self.t0) / 1000,
@@ -1716,7 +1871,7 @@ end
 function P:tcp_connect(h)
 	self:sync_now()
 	assert(type(h) == "table" and h.id ~= nil and h.host and h.port, "fake_projector: tcp_connect({id, host, port})")
-	if h.host ~= self.host then return true end
+	if not self.hosts[h.host] then return true end
 	local server = (tonumber(h.port) == M.PJLINK_PORT and "pjlink") or (tonumber(h.port) == M.K01_PORT and "k01") or nil
 	local conn = { id = h.id, server = server, inbuf = "", rbuf = "", gen = 0,
 		peer = self.controller .. ":" .. self:ephemeral("peer") }
@@ -1799,11 +1954,22 @@ function P:udp_send(host, port, data, opts)
 	opts = opts or {}
 	port = tonumber(port)
 	data = tostring(data)
-	local reaches = host == self.host or opts.broadcast or host == "255.255.255.255"
-		or (tostring(host):match("^(%d+%.%d+%.%d+)%.255$") == self.host:match("^(%d+%.%d+%.%d+)%."))
-	if not reaches then return true end
+	local prefix = tostring(host):match("^(%d+%.%d+%.%d+)%.255$")
+	local broadcast = opts.broadcast or host == "255.255.255.255" or prefix ~= nil
+	local reached = {}   -- the unit's addresses the datagram arrives at (a dual-homed unit hears a broadcast twice)
+	for _, h in ipairs(self:host_list()) do
+		if host == h or host == "255.255.255.255" or opts.broadcast
+			or (prefix and prefix == h:match("^(%d+%.%d+%.%d+)%.")) then
+			reached[#reached + 1] = h
+		end
+	end
+	if #reached == 0 then return true end
 	if self.wol_ports[port] then return true, self:wol_in(data) end
-	if port == M.UDP_PORT then self:udp_in(data, opts) end
+	if port == M.UDP_PORT then
+		-- PU7: a network that filters broadcasts: a broadcast to 4352 never arrives, a unicast one does
+		if broadcast and self.prof.switches["udp.srch_filtered"] then return true end
+		for _, h in ipairs(reached) do self:udp_in(data, opts, h) end
+	end
 	return true
 end
 
@@ -1822,7 +1988,16 @@ end
 
 -- UDP 4352 (PU1 to PU3, 08 R2.4) ----------------------------------------------------
 
-function P:udp_in(data, opts)
+-- PU2, PU7: the search reply's delay: udp.srch_delay_ms, a number or a [lo, hi] pair (a seeded random
+-- value between, a standard projector's 0 to 10 s).
+function P:search_delay()
+	local d = self.prof.switches["udp.srch_delay_ms"]
+	if type(d) ~= "table" then return d end
+	self.srng = (self.srng * 1103515245 + 12345) % TWO32
+	return d[1] + math.floor(self.srng / TWO32 * (d[2] - d[1] + 1))
+end
+
+function P:udp_in(data, opts, via)
 	local sw = self.prof.switches
 	local id = "u" .. self:ephemeral("u")
 	local src_port = opts.source_port or M.UDP_PORT
@@ -1833,11 +2008,11 @@ function P:udp_in(data, opts)
 	if not answering or not search then return end
 	local reply = "%2ACKN=" .. self:mac_text() .. sw["udp.ackn_terminator"]
 	local to = sw["udp.srch_reply_to"] == "4352" and M.UDP_PORT or src_port
-	self:after(sw["udp.srch_delay_ms"], function(s)
+	self:after(self:search_delay(), function(s)
 		local drop = s:udp_drop("ackn")
 		s:log_entry({ server = "udp", conn = id, peer = s.controller .. ":" .. to, kind = "datagram_out",
 			bytes = escape(reply), fault = fault_mark(drop), note = drop and "ackn dropped" or "ackn" })
-		if not drop then s:emit_datagram(to, reply, M.UDP_PORT) end
+		if not drop then s:emit_datagram(to, reply, M.UDP_PORT, via) end
 	end)
 end
 
@@ -2290,6 +2465,11 @@ function PJ.INPT(self, c)
 	local fw = self:fw()
 	local st = self.st
 	if (fw and last_char(c) == "?") or (not fw and c.param == "?") then
+		-- PJ18: input.boot_stale_source answers the stored source's code while a boot has not reached
+		-- the picture (the foreground is still `boot`) instead of ERR3
+		if st.foreground == "boot" and self.prof.switches["input.boot_stale_source"] then
+			return SOURCE_CODE[st.source] or "0"
+		end
 		if st.foreground ~= "livetv" then return "ERR3" end
 		return SOURCE_CODE[st.source] or "0"
 	end
@@ -2321,7 +2501,12 @@ function PJ.AVMT(self, c)
 		self:act(st.laser and "laser:on" or "laser:off", "pjlink", conn)
 	end
 	if code:sub(1, 1) == "2" or code:sub(1, 1) == "3" then
-		self:set_muted(code:sub(2, 2) == "1", "pjlink", conn)
+		self:set_muted(code:sub(2, 2) == "1", "pjlink", conn, "avmt")
+	elseif code == "10" and self.prof.switches["avmt10.unmutes"] then   -- AV9: AVMT 10 also unmutes
+		local shared = self.prof.switches["mute.shared"]
+		if (shared and st.muted) or (not shared and st.muted_avmt) then
+			self:set_muted(false, "pjlink", conn, "avmt")
+		end
 	end
 	st.avmt_stored = code
 	self:act("avmt_store:" .. code, "pjlink", conn)
@@ -2586,6 +2771,9 @@ function P:k01_chunk(chunk, conn)
 	elseif ack == "none" then
 		reply = nil   -- 08 R1.2: stubs, rows without a handler, key 202
 	end
+	if (id == "volume_up" or id == "volume_down") and not sw["k01.ack_volume"] then
+		reply = nil   -- AV9: the volume steps are not acknowledged
+	end
 	local r = { reply = reply, row = id, verdict = "ok", delay = base, order = early and "reply_first" or "act_first" }
 	if action == "none" then
 		return r   -- an empty stub or no handler (08 R1.2)
@@ -2736,6 +2924,134 @@ function P:holder_round_end(conn, ended)
 		h.gap = false
 		if s.holder == h then s:holder_connect() end
 	end)
+end
+
+-- Several projectors on one network (ID4) -------------------------------------------------------------
+
+-- fake_projector.network({ pj1, pj2, ... }): one transport over several projectors, so that the runtime
+-- (or a scenario runner) talks to a small LAN: a connect goes to the unit that answers at the address it
+-- names (the first one, when two claim it), a datagram to that address reaches that unit, a broadcast
+-- reaches every unit (each answers for itself, a dual-homed unit once per address), and an address no
+-- unit answers at stays silent, as the socket bridge's unrouted hosts do. A UDP listener of the runtime
+-- is every unit's. The units keep their own state, log and faults: drive a unit through the object
+-- net:unit(i). Attached to a runtime, every unit runs on its clock; alone, each on its own, moved
+-- together by net:advance(ms).
+local N = {}
+N.__index = N
+
+function M.network(list)
+	assert(type(list) == "table" and #list >= 1, "fake_projector.network({ pj1, pj2, ... })")
+	local self = setmetatable({ members = {}, owner = {}, listeners = {} }, N)
+	for i, pj in ipairs(list) do
+		self.members[i] = pj
+		pj.network = self
+	end
+	return self
+end
+
+function N:unit(i)
+	return self.members[i]
+end
+
+function N:attach(fake, c4)
+	c4 = c4 or rawget(_G, "C4")
+	for _, pj in ipairs(self.members) do pj:attach(nil, c4) end
+	if fake ~= nil then fake.set_net_transport(self) end
+	return self
+end
+
+-- The runtime the members were attached to was restarted: every member follows (P:rebind).
+function N:rebind(new_c4, old_c4)
+	for _, pj in ipairs(self.members) do pj:rebind(new_c4, old_c4) end
+end
+
+function N:now_ms()
+	return self.members[1]:now_ms()
+end
+
+function N:advance(ms)
+	if self.members[1].c4 then return self.members[1].c4.advance(ms) end
+	for _, pj in ipairs(self.members) do pj:advance(ms) end
+end
+
+function N:tcp_connect(h)
+	assert(type(h) == "table" and h.id ~= nil and h.host and h.port, "fake_projector: tcp_connect({id, host, port})")
+	for _, pj in ipairs(self.members) do
+		if pj:answers_at(h.host) then
+			self.owner[h.id] = pj
+			return pj:tcp_connect(h)
+		end
+	end
+	return true   -- no unit there: silent
+end
+
+function N:tcp_send(id, data)
+	local pj = self.owner[id]
+	if not pj then return nil, "not connected" end
+	return pj:tcp_send(id, data)
+end
+
+function N:tcp_close(id)
+	local pj = self.owner[id]
+	self.owner[id] = nil
+	if pj then return pj:tcp_close(id) end
+	return true
+end
+
+function N:udp_send(host, port, data, opts)
+	local verdict, first
+	for _, pj in ipairs(self.members) do
+		local _, v = pj:udp_send(host, port, data, opts)
+		first = first or v
+		if v == "woke" then verdict = v end
+	end
+	return true, verdict or first
+end
+
+function N:udp_listen(port)
+	if self.listeners[port] then return nil, "port " .. tostring(port) .. " is in use" end
+	self.listeners[port] = true
+	for _, pj in ipairs(self.members) do pj:udp_listen(port) end
+	return true
+end
+
+function N:udp_unlisten(port)
+	self.listeners[port] = nil
+	for _, pj in ipairs(self.members) do pj:udp_unlisten(port) end
+	return true
+end
+
+function N:arp(host)
+	for _, pj in ipairs(self.members) do
+		local mac = pj:arp(host)
+		if mac then return mac end
+	end
+	return nil
+end
+
+function N:next_due()
+	local best
+	for _, pj in ipairs(self.members) do
+		local d = pj:next_due()
+		if d and (best == nil or d < best) then best = d end
+	end
+	return best
+end
+
+function N:take_due(now_ms)
+	local out = {}
+	for i, pj in ipairs(self.members) do
+		for _, ev in ipairs(pj:take_due(now_ms)) do
+			ev.unit = i
+			out[#out + 1] = ev
+		end
+	end
+	table.sort(out, function(a, b)
+		if a.at_ms ~= b.at_ms then return a.at_ms < b.at_ms end
+		return a.unit < b.unit
+	end)
+	for _, ev in ipairs(out) do ev.unit = nil end
+	return out
 end
 
 return M

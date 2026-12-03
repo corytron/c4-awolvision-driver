@@ -1,0 +1,300 @@
+<devicedata>
+	<!-- AWOL probe: AV switch (awol_probe_avswitch.c4z), a throwaway package for
+	     the Composer check PTK1 of docs/power-timing-design.md section 10.9 and
+	     docs/v1-design.md section 11.5; tools/probes/README.md is the runbook. It
+	     is the other device on the room's path: an avswitch-proxy device that
+	     only LOGS every command Director sends it, with timestamps, and never
+	     answers, so PTK1 can tell whether Director sends the path's other
+	     devices their commands without waiting for the display's ON, and
+	     whether a Room Off at N/2 reaches them (docs/edge-cases-control4.md F16
+	     measured an avswitch device this way on this controller, OS 3.4.3).
+
+	     It runs the base display probe's driver.lua (tools/probes/awol_probe_tv/
+	     driver.lua, copied into its package by tools/probes/build.sh): the
+	     properties and actions that driver.lua offers beyond the six below are
+	     simply absent here. Its frame follows the avswitch of the Hue Sync Box
+	     driver that runs on this controller (four HDMI inputs, one HDMI output,
+	     their audio, class AVSWITCH on the proxy binding), without the UI buttons.
+	     It is not the real driver (src/awol_projector), lives outside src/ so
+	     tools/build.sh and the Release workflow never see it, and is packed by
+	     tools/probes/build.sh.
+
+	     Doc paths below are relative to ~/c4-tools/reference/, each under
+	     source/includes: XML = docs-driverworks-xml, FUND =
+	     docs-driverworks-fundamentals, API = docs-driverworks-api, PP =
+	     docs-driverworks-proxyprotocol. Paraphrased, never quoted. -->
+	<copyright>Copyright 2026 Cory Fair. Licensed under the Apache License, Version 2.0 (see LICENSE). Not affiliated with AWOL Vision or Snap One.</copyright>
+	<creator>c4-awolvision-driver</creator>
+	<manufacturer>AWOL probe</manufacturer>
+	<name>AWOL probe: AV switch (delete after the session)</name>
+	<model>AWOL probe: AV switch, logs commands, check PTK1</model>
+	<created>12/03/2026 12:00 PM</created>
+	<modified>12/03/2026 12:00 PM</modified>
+	<!-- tools/probes/build.sh stamps <version> and <modified> through dp3
+	     [XML 15_common_xml/_25-version.md]. -->
+	<version>1</version>
+	<control>lua_gen</control>
+	<controlmethod>IP</controlmethod>
+	<driver>DriverWorks</driver>
+	<composer_categories>
+		<category>Audio/Video</category>
+	</composer_categories>
+	<minimum_os_version>3.3.0</minimum_os_version>
+	<config>
+		<script jit="1" file="driver.lua"/>
+		<properties>
+			<property>
+				<name>Probe</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+				<tooltip>Which probe this is, its proxy, its frame, its version and its checks; delete it after the session</tooltip>
+			</property>
+			<property>
+				<name>Last Result</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+				<tooltip>One line on the last action: what it did and what came back</tooltip>
+			</property>
+		</properties>
+		<actions>
+			<action>
+				<name>Print Log (in 5 s)</name>
+				<command>PRINT_LOG</command>
+				<sort_order>0</sort_order>
+			</action>
+			<action>
+				<name>Clear Log</name>
+				<command>CLEAR_LOG</command>
+				<sort_order>1</sort_order>
+			</action>
+			<action>
+				<name>Show State</name>
+				<command>SHOW_STATE</command>
+				<sort_order>2</sort_order>
+			</action>
+			<action>
+				<name>K4 Summarize Proxy Commands</name>
+				<command>K4_SUMMARY</command>
+				<sort_order>3</sort_order>
+			</action>
+			<action>
+				<name>K5 Watch Room Variables</name>
+				<command>K5_WATCH</command>
+				<sort_order>4</sort_order>
+			</action>
+			<action>
+				<name>K5 Stop Watching</name>
+				<command>K5_UNWATCH</command>
+				<sort_order>5</sort_order>
+			</action>
+		</actions>
+	</config>
+	<!-- The AV switch is the primary proxy [XML 15_common_xml/_31-proxies.md,
+	     _32-proxy.md; PP 8_audio_video_switch_proxy_commands/]. -->
+	<proxies>
+		<proxy proxybindingid="5001" primary="True" name="AWOL Probe AV Switch">avswitch</proxy>
+	</proxies>
+	<!-- The counts match the connections [PP 6_audio_video_switch_capabilities/];
+	     the switch carries audio and video together and converts nothing, has no
+	     volume, mute, tone or loudness and no signal sense, as the Hue Sync Box's
+	     does. can_switch and has_discrete_input_select are the receiver's and
+	     Snap One's AV switch defaults (PP 19_receiver_capabilities/_4-CANSWITCH.md),
+	     ASSUMED harmless on avswitch, as the Hue driver assumes. -->
+	<capabilities>
+		<video_consumer_count>4</video_consumer_count>
+		<video_provider_count>1</video_provider_count>
+		<audio_consumer_count>4</audio_consumer_count>
+		<audio_provider_count>1</audio_provider_count>
+		<can_switch>True</can_switch>
+		<has_discrete_input_select>True</has_discrete_input_select>
+		<can_switch_separately>False</can_switch_separately>
+		<requires_separate_switching>False</requires_separate_switching>
+		<can_upclass>False</can_upclass>
+		<can_downclass>False</can_downclass>
+		<has_discrete_volume_control>False</has_discrete_volume_control>
+		<has_up_down_volume_control>False</has_up_down_volume_control>
+		<has_discrete_mute_control>False</has_discrete_mute_control>
+		<has_toggle_mute_control>False</has_toggle_mute_control>
+		<has_discrete_bass_control>False</has_discrete_bass_control>
+		<has_up_down_bass_control>False</has_up_down_bass_control>
+		<has_discrete_treble_control>False</has_discrete_treble_control>
+		<has_up_down_treble_control>False</has_up_down_treble_control>
+		<has_discrete_balance_control>False</has_discrete_balance_control>
+		<has_up_down_balance_control>False</has_up_down_balance_control>
+		<has_discrete_loudness_control>False</has_discrete_loudness_control>
+		<has_audio_signal_sense>False</has_audio_signal_sense>
+		<has_video_signal_sense>False</has_video_signal_sense>
+	</capabilities>
+	<!-- Binding ids in their ranges: video in 1000 to 1099, video out 2000 to
+	     2999, audio in 3000 to 3099, audio out from 4000, proxies 5000 to 5999
+	     [FUND 11_connections/_1-OVERVIEW.md; PP 8.7_avswitch_proxy_events/_0-HEADER.md]. -->
+	<connections>
+		<connection>
+			<id>5001</id>
+			<facing>6</facing>
+			<connectionname>AWOL Probe AV Switch</connectionname>
+			<type>2</type>
+			<consumer>False</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>AVSWITCH</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>1000</id>
+			<facing>6</facing>
+			<connectionname>HDMI 1</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>1001</id>
+			<facing>6</facing>
+			<connectionname>HDMI 2</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>1002</id>
+			<facing>6</facing>
+			<connectionname>HDMI 3</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>1003</id>
+			<facing>6</facing>
+			<connectionname>HDMI 4</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>2000</id>
+			<facing>6</facing>
+			<connectionname>HDMI Out</connectionname>
+			<type>5</type>
+			<consumer>False</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>3000</id>
+			<facing>6</facing>
+			<connectionname>HDMI 1</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>3001</id>
+			<facing>6</facing>
+			<connectionname>HDMI 2</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>3002</id>
+			<facing>6</facing>
+			<connectionname>HDMI 3</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>3003</id>
+			<facing>6</facing>
+			<connectionname>HDMI 4</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>4000</id>
+			<facing>6</facing>
+			<connectionname>HDMI Out</connectionname>
+			<type>6</type>
+			<consumer>False</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+	</connections>
+</devicedata>

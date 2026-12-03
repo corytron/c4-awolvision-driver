@@ -8,6 +8,27 @@
 > fake does: every behaviour has a rule id (`PW3`, `PJ10`, `K4`, …) that
 > tests and scenarios cite, and `tools/tests/test_fakepj_scenarios.py` parses
 > those ids and the switch table of §1.7 from this file.
+>
+> **Amended 2026-12-03 (V63, agent P12 for the Lua side, P13 for the Python
+> side; `v1-design.md` §11.1, `address-follow-design.md` §12.7,
+> `power-timing-design.md` §10.8, `av-compliance-review.md` §5.5).** New
+> switches, two profiles, the `address` event with a link bounce and the
+> network-up it causes, several projectors on one network, a dual-homed unit,
+> forged datagrams, the audio switches, the fake runtime's address, ARP,
+> UDP-port and message switches, new scenario facets, and G9 retired. The
+> names below are the contract between the two twins: a spelling is never
+> changed on one side. What is **Lua-only** says so (ARP and the runtime's
+> Director behaviour: loopback cannot show them, §1.9). New rules:
+> PW13, AV9, ID4, PU7, PU8, PJ18.
+>
+> **Second pass, 2026-12-03 (the reviewer's findings on the Lua side).**
+> `fake.restart` hands an attached transport to the new runtime (the optional
+> `t:rebind`), keeps the messages `fake.delay` still owes, lets a gap pass for
+> the other runtimes and empties the ARP table after a power loss; a
+> string-valued runtime switch raises on a spelling it does not know; a write
+> or an edit in the gap of a `false_then_true` callback stands; a `memory_only`
+> write into a binding that held no address reverts to none; SC-AD-009's range
+> starts at 300 ms (§7.5 has each).
 
 The projector serves the house while the driver is written, and most of the
 time no packet may reach it. So the project has **a fake LTV-3500 Pro on the
@@ -39,7 +60,7 @@ runtime's business (`tests/helpers/fake_c4.lua`), never this fake's.
    machine (`tools/fakepj/model.py`) and a Lua fake for busted
    (`tests/helpers/fake_projector.lua`) implement the same rules, read the same
    profiles and 4660 table (`tests/fixtures/fake_projector.json`) and pass the
-   same 192 scenarios (`tests/fixtures/projector_scenarios.json`).
+   same 228 scenarios (`tests/fixtures/projector_scenarios.json`).
 2. **Faithful by construction where the kernel can do it.** The Python PJLink
    server is really one thread with a real listen backlog; the 4660 server
    really matches each `recv` of up to 100 bytes; the line reader really reads
@@ -101,10 +122,13 @@ Every modelled behaviour carries one mark:
 | `SC` | [`scaffold-design.md`](scaffold-design.md) §2 (ports and placeholders) |
 
 Checks named below: **H1 to H20** are `EC` §9's hardware checks; **H21 to
-H25** and **K13 to K16** are `V1` §11.5's; **C1 to C14** are this design's
-read-only conformance probes (§8.2); **G1 to G9** the state-changing checks
-this design adds (§8.3); **R1 to R3** the research that needed no projector,
-done in `08` (§8.4).
+H25**, **H30**, **H31**, **PTH1 to PTH3**, **AFH1**, **AFC1** and **K13 to K16**
+are `V1` §11.5's; **C1 to C14** are this design's read-only conformance probes
+(§8.2); **G1 to G8** the state-changing checks this design adds (§8.3; **G9 is
+retired**: the volume path is the 4660 step, H30); **R1 to R3** the research
+that needed no projector, done in `08` (§8.4). Three more keys name the 2026-12-03
+contracts: `PT` (`power-timing-design.md`), `AF` (`address-follow-design.md`) and
+`AR` (`av-compliance-review.md`).
 
 Placeholders only (`SC` §2.2): projector 10.0.2.160 (moved: 10.0.2.161),
 controller 10.0.2.10, VM 192.0.2.7, MAC `00:00:5e:00:53:01` (a second unit
@@ -128,7 +152,9 @@ imitated and not redistributed (`03 §12.1`).
 | `foreground` | `livetv`, `home` (the Android home screen), `settings`, `app`; `boot` while a boot has not reached `picture_s` | `livetv` | AV2, PW6 |
 | `laser` | true (lit), false (blanked) | true | AV3 |
 | `avmt_stored` | text: what `AVMT ?` answers | `pjlink.avmt_initial` | AV4 |
-| `volume`, `muted` | 0 to `volume.max`; bool | 20, false | AV5 |
+| `volume`, `muted` | 0 to `volume.max`; bool (the sound is muted: the key's mute or AVMT's) | 20, false | AV5, AV9 |
+| `muted_key`, `muted_avmt` | bool each: the remote's and 4660's mute, and PJLink's `AVMT 2x`/`3x`; with `mute.shared` they are always equal to `muted` | false, false | AV9 |
+| `host`, `hosts` | the projector's own address (what a connect or datagram must name to reach it); every address it answers at (a dual-homed unit has two), sorted. **New keys of `state()`** | the run's address (10.0.2.160) | PW13, ID4 |
 | `picture_mode`, `sdr_mode`, `hdr_mode` | integers | 0, 0, 0 | AV6 |
 | `signal` | per source: the timing text, or `""` for none | `hdmi1`: `3840 2160`, others `""` | AV7 |
 | `settings` | `pjlink`, `password`, `wol`, `notify_ip`, `notify_port`, `name`, `default_source` | profile `settings` | §1.4 |
@@ -137,7 +163,8 @@ imitated and not redistributed (`03 §12.1`).
 | `keys` | every Android key injected, in order, with its channel (`remote`, `pjlink`, `k01`) | [] | §1.6 |
 
 `state()` (both fakes) returns these keys with `settings.password` replaced by
-`settings.password_set` (bool), plus `profile`, `switches` and `clock_s`.
+`settings.password_set` (bool), plus `profile`, `switches` and `clock_s` (and,
+since 2026-12-03, `host`, `hosts`, `muted_key` and `muted_avmt`).
 Scenarios and tests address them by dotted path (`settings.pjlink`,
 `ports.k01`, `switches.wol.from_off`, `keys.0.key`).
 
@@ -242,6 +269,26 @@ Rules:
 - **PW12 Direct jump.** The control API's `set power <state>` (`on`,
   `standby`, `off`, `mains_off`) changes `power` with no timeline and no
   notification, for test setup; logged as `control`.
+- **PW13 Address change** (event `address`, args `host`, `down_s`, `notify`;
+  2026-12-03, `AF` FW1, FW2, FW23, FW30, AFH1). The projector answers at
+  `host` from now on and not at the old address: a connect or a datagram to the
+  old address gets nothing (a `silent` connect). With **only `host`** the move
+  is instant and silent: a test shortcut, as the event always was. With
+  **`down_s` or `notify`** (a number of seconds, default 0; a boolean, default
+  true) it is a change of IP address the way a DHCP renewal or a static address
+  makes one: the link is down for `down_s` (every port `silent`, as PW11),
+  connections open to the old address are abandoned (an RST at the next wake,
+  PJ8), and at the new address the unit comes back as a network-up
+  (PW6, PW11): Wake-on-LAN re-armed, a dead PJLink service created again, and
+  the notifications of PU5 **from the new address**: `%2POWR=1` only the first
+  time of the process (`notify.powr_once_per_process`) and `%2LKUP=<mac>`
+  (`notify.lkup_each_network_up`). With **`udp.lkup_on_address_change` false**
+  an IP change is no connectivity change at all: no network-up, no
+  notification, no restart of the service; with `notify` false the move and
+  the outage happen and nothing is sent. The event may repeat (a flapping
+  address): every move is its own network-up. ASSUMED: whether an IP change
+  with the link kept up sends `%2LKUP` (AFH1, C12b settles the switch's
+  default).
 
 ### 1.3 Source, foreground and picture
 
@@ -293,10 +340,27 @@ Rules:
   (`3840 2160` on `hdmi1` at start); `""` means no signal. Event `signal`
   (`source`, `timing`). With a signal the reply is `w h` (FW 08 R2.2);
   without one, or with another screen in front, the firmware answers the TV
-  banner's video-information text, which is UNKNOWN (H19): the fake answers
+  banner's video-information text, which is UNKNOWN (PTH3, step C13b, required: H19
+  is that step now, V44): the fake answers
   `pjlink.ires_unavailable`, a placeholder (`ERR3`).
 - **AV8** Every change of LiveTV's source, by any channel, the remote or a
   boot's power-on source, is a notification `%2INPT=3x` (PU5).
+- **AV9 Mute states and the audio switches** (2026-12-03, `AR` §5.5; H30, H31
+  settle them, all ASSUMED until then). Whether the 4660 mute key (`U009`, the
+  remote's `mute`) and PJLink's `AVMT 21`/`20` are one state or two is unknown:
+  **`mute.shared`** (default true: one, as AV5 first modelled it) or false: the
+  key toggles `muted_key`, `AVMT 2x`/`3x` sets `muted_avmt`, and the sound is
+  muted (`muted`) while either is, so `AVMT 20` leaves a key mute standing. Each
+  change still logs `mute:on` or `mute:off` (the state that changed, with its
+  channel). **`avmt10.unmutes`** (default false: `AVMT 10` leaves the mute
+  alone): true makes `AVMT 10` also clear the AVMT mute (the shared one with
+  `mute.shared`), logging `mute:off` only when there was a mute to clear.
+  **`volume.reachable_while_muted`** (default true): false makes a volume step
+  (the remote's keys, 4660's `P201`/`P200`, PJLink's `SVOL`) do nothing while the
+  sound is muted, and a `control` entry says so. **`k01.ack_volume`** (default
+  true): false leaves 4660's two volume-step frames unacknowledged (the step
+  still happens; every other frame keeps its acknowledgement). Nothing reads
+  the volume back (AV5).
 
 ### 1.4 Settings
 
@@ -358,6 +422,26 @@ Rules:
 - **ID3 Another unit at the address** (event `replace_unit`: `mac`, default
   `00:00:5e:00:53:02`; any `identity.*`; `settings` = `factory` (default) or
   `same`). The new unit's process counts as booted (§1.1). EC A2, A3.
+- **ID4 Several units, several addresses** (2026-12-03, `AF` DS4, DS6, DS11,
+  DS18, DS21, FW13, FW20, FW25, MD1, MD8). Four constructs, none of them a
+  switch: a **network** of several projectors (`fake_projector.network`, Lua;
+  a fleet on the Python side, `§7.4`), each its own model, address, MAC and
+  log, reached by the address a connect or datagram names, a broadcast
+  reaching all of them and an address nobody holds staying `silent`; a
+  **dual-homed** unit (one model, one wired MAC, two addresses: it answers
+  TCP and UDP at both, reports the wired MAC in every search reply and
+  `%2LKUP`, and a broadcast reaches both interfaces, so it answers twice,
+  once from each address); the profiles **`other_brand`** (a standard Class 2
+  projector: `fixed`'s PJLink with `CLSS ?` = `2`, other strings, no 4660 app,
+  and a search reply after a seeded random 0 to 10 s, `udp.srch_delay_ms` =
+  `[0, 10000]`: a number is one fixed delay, a pair is drawn per search from
+  a generator that a seed fixes) and **`imitator`** (a host that passes for
+  an LTV: the `ltv3500pro` strings and PJLink, its own MAC `…:53:02`, no 4660
+  app); and the **ARP** each address gives the controller (Lua only: the MAC
+  it learns from a connect; the wired one or the address's own, nothing
+  while the unit is off, in standby, updating, at the mains off or with the
+  link down). The scenario file reaches the first of these through its
+  `units` key and the steps `host`, `broadcast`, `unit` and `inject` (§7.7).
 
 ### 1.6 Remote keys and house events
 
@@ -423,14 +507,17 @@ added are marked "new in 08".
 | `pjlink.close_on_eof` | false [true] | FW (08 R2.1) | — |
 | `pjlink.seed_case` | `lower` [`upper`] | FW (08 R2.1) | 08 R2; H14 |
 | `pjlink.auth_timeout_s` | null [30] | FW: the 30 s timer starts only once a line arrived, so it never fires (08 R2.1) | 08 R2 |
-| `pjlink.ires_unavailable` | `ERR3` | a placeholder: the firmware answers the banner's text, UNKNOWN (08 R2.2) | H19 |
+| `pjlink.ires_unavailable` | `ERR3` | a placeholder: the firmware answers the banner's text, UNKNOWN (08 R2.2) | PTH3 (C13b, required: it is H19, V44) |
 | `pjlink.restart_on_connectivity` | `noop` [`restart`] | FW (08 R3.4) | 08 R3; H11 |
 | `pjlink.rcnc_terminator` | CR CR [CR] | FW, new in 08: an `RCNC` reply ends in two CRs (08 R2.2) | 08 R2; G1 |
 | `pjlink.svol_reply` | `none` [`ok`] | FW, new in 08: `SVOL` never replies (08 R2.2) | 08 R2 |
 | `pjlink.malformed_with_password` | `server_dies` [`erra`] | FW, new in 08: with a password set, a line with no `%` kills the PJLink thread (08 R2.1; PJ10); never sent to the unit | 08 R2 |
 | `input.from_android` | `switches` [`ignored`] | ASSUMED | H15, G2 |
+| `input.boot_stale_source` | false [true] | ASSUMED, new 2026-12-03 (PJ18: `INPT ?` answers the stored source's code during a boot) | PTH2 (C8 to C10b, C13) |
 | `udp.srch_reply_to` | `4352` [`source`] | FW (08 R2.4); the Python fake also takes `notify_port`, the notification port standing in for 4352 on loopback in tests | 08 R2; C12 |
-| `udp.srch_delay_ms` | 0 | FW (08 R2.4) | 08 R2 |
+| `udp.srch_delay_ms` | 0 | FW (08 R2.4); a number, or a `[lo, hi]` pair of milliseconds for `other_brand` (PU7: a seeded random delay per search, standard projectors' 0 to 10 s) | 08 R2 |
+| `udp.lkup_on_address_change` | true [false] | ASSUMED, new 2026-12-03 (PW13: whether an IP change with the link kept up is a connectivity change that sends `%2LKUP=`, `AF` F12) | AFH1 (C12b) |
+| `udp.srch_filtered` | false [true] | ASSUMED, new 2026-12-03 (PU7: a network that filters broadcasts, `AF` FM1) | AFC1 (B3) and the dealer's network |
 | `udp.mac_case` | `upper` [`lower`] | FW (08 R2.4) | 08 R2; C12 |
 | `udp.ackn_terminator` | none [CR] | FW, new in 08: the search reply has no terminator (08 R2.4) | 08 R2; C12 |
 | `udp.notify_from` | `ephemeral` [`4352`] | FW: a new socket per notification (08 R2.4) | 08 R2; G7 |
@@ -448,11 +535,15 @@ added are marked "new in 08".
 | `k01.idle_timeout_s` | null | FW (08 R3.3) | 08 R3; H21 |
 | `k01.accept_pause_ms` | 100 [0] | FW, new in 08: the accept loop sleeps 100 ms after each connection (08 R3.3; K2) | 08 R3; H21 |
 | `k01.ack_before_effect` | true [false] | FW, new in 08: keys, volume steps, inputs and `power_off` ACK before their effect (08 R3.2; K6) | 08 R3 |
+| `k01.ack_volume` | true [false] | FW for the table's ACK, ASSUMED for the unit's acknowledgement of the new frames, new 2026-12-03 (AV9) | H30 (C5a) |
+| `mute.shared` | true [false] | ASSUMED, new 2026-12-03 (AV9: the 4660 mute key and `AVMT 21` are one state, or two) | H31 (C5b) |
+| `avmt10.unmutes` | false [true] | ASSUMED, new 2026-12-03 (AV9: `AVMT 10` also clears a mute) | H31 (C5b) |
+| `volume.reachable_while_muted` | true [false] | ASSUMED, new 2026-12-03 (AV9: a volume step while the sound is muted) | H30 (C5a) |
 | `k01_queries.<name>.frame` | null, `"source": "R1"` | FW: no frame exists in build 20250506 (08 R1.1; §3.4) | 08 R1 |
 | `k01_queries.<name>.reply` | `power`: `Now ON` + LF; others null | FW (08 R1.1): unreachable either way | 08 R1 |
 | `av.laser_after_source_change` | `keep` [`on`] | ASSUMED | G4 |
 | `av.laser_after_resume` | `on` [`keep`] | ASSUMED | H16 |
-| `volume.max`, `volume.step` | 100, 1 | FW for the range (08 R1.5); one index a step ASSUMED | 08 R1; G9 is moot (no volume in v1) |
+| `volume.max`, `volume.step` | 100, 1 | FW for the range (08 R1.5); one index a step ASSUMED | 08 R1; H30 (C5a): G9 is retired, the volume path is the 4660 step |
 
 ### 1.8 Profiles and the fixture file
 
@@ -489,7 +580,10 @@ added are marked "new in 08".
     },
     "fixed":       {"base": "ltv3500pro", "set": {"switches.pjlink.sessions": "kept", "...": "§2.5"}},
     "other_model": {"base": "ltv3500pro", "set": {"identity.inf2": "LTV-2500"}},
-    "other_line":  {"base": "fixed", "set": {"identity.inf2": "Aetherion", "switches.k01.enabled": false}}
+    "other_line":  {"base": "fixed", "set": {"identity.inf2": "Aetherion", "switches.k01.enabled": false}},
+    "other_brand": {"base": "fixed", "set": {"identity.mac": "00:00:5e:00:53:02", "identity.inf1": "OTHERBRAND",
+                    "identity.inf2": "OB-1000", "switches.k01.enabled": false, "switches.udp.srch_delay_ms": [0, 10000]}},
+    "imitator":    {"base": "ltv3500pro", "set": {"identity.mac": "00:00:5e:00:53:02", "switches.k01.enabled": false}}
   },
   "k01_table": ["§3.2, one object a row"]
 }
@@ -513,7 +607,13 @@ added are marked "new in 08".
   PJLink, SPEC, §2.5, so the driver's detection of the connection model is
   tested both ways); `other_model` (a sibling sharing the firmware image, FW
   04 §1.1: a different model string); `other_line` (another AWOL firmware
-  line: `fixed`'s PJLink, no 4660; REPORTED 03 §9.1; for EC A4's refusal).
+  line: `fixed`'s PJLink, no 4660; REPORTED 03 §9.1; for EC A4's refusal);
+  `other_brand` (a standard PJLink Class 2 projector of another maker: `fixed`'s
+  specification PJLink, `CLSS ?` = `2`, its own strings and MAC `…:53:02`, no
+  4660 app, a search reply after a random 0 to 10 s; SPEC `03` §7.1, `AF` F14,
+  DS8) and `imitator` (a host that passes for an LTV-3500 Pro with the MAC
+  `…:53:02`, no 4660 app; `AF` DS21). ID4. The scenario file's `profile`
+  takes both names.
 - The factory settings are not a profile; they are what ST7 applies.
 
 ### 1.9 Not modelled
@@ -521,8 +621,10 @@ added are marked "new in 08".
 IR and the remote's own radio; HDMI-CEC; ADB on 5555 (the driver must not use
 it, 04 §3); the 4660 app's other sockets (UDP 55954, a UDP sender, the
 registration client, 04 §2.2, 08 R3.4); Wi-Fi, its MAC and WoWLAN (the house
-is wired; EC A6 parks it); ping and ARP (loopback cannot show them; the
-bridge's routes stand in, §7.6); the meaning of the picture presets; lamp or
+is wired; EC A6 parks it); ping (loopback cannot show it); ARP in the Python
+fake (loopback cannot show it; the bridge's routes stand in, §7.6), while the
+Lua side models it: what the controller's ARP table learns for each address of
+a unit, through the fake runtime (§7.5, ID4); the meaning of the picture presets; lamp or
 laser hours (no command anywhere, 00).
 
 4660 rows the firmware acts on that the table leaves out, because the driver
@@ -674,6 +776,14 @@ start and is never retried (08 R3.4, rare).
   before the switch). `RCNC` injects its key and waits for the injection
   (`timing.key_inject_ms`, more under `ui_busy`), then replies (FW:
   synchronous injection, 08 R2.2). Every other command acts, then replies.
+- **PJ18 `INPT ?` during a boot** (2026-12-03, `PT` §10.8, PTH2): while a boot has
+  not reached `picture_s` (the foreground is `boot`) and the port already
+  serves, `INPT ?` answers `ERR3` (PW6). With **`input.boot_stale_source`**
+  (default false, ASSUMED: PTH2 decides) it answers the code of the stored
+  source instead, from the first answer of the boot: the failure that would make
+  an evidence rule declare the projector ready too early while sets are still
+  lost (`input.from_android` = `ignored`, which drops a set while the foreground
+  is not LiveTV, `boot` included). After `picture_s` it answers as always.
 
 The commands in `ltv3500pro` (every reply ends in CR, `RCNC`'s in two;
 "close" means close with nothing sent; `c` is the request's class character):
@@ -761,6 +871,22 @@ still `POWR 0` = PW3, and the 4660 switches stay `ltv3500pro`'s.
   - never `%2POWR=0` and never `%2ERST` (FW: not in the code).
 - **PU6** The model queues notifications; the server sends them as they fall
   due, within a tick (§7.1). The `udp_drop` fault loses them.
+- **PU7 Search delay and the filtered network** (2026-12-03, `AF` FM1, F14).
+  `udp.srch_delay_ms` is a number of milliseconds (0 on this firmware) or a pair
+  `[lo, hi]`, a delay drawn per search between the two from a seeded generator
+  (`other_brand`'s standard 0 to 10 s). **`udp.srch_filtered`** (default false):
+  a *broadcast* datagram to UDP 4352 (the subnet's broadcast or
+  255.255.255.255) never arrives, as on a network that filters broadcasts
+  (FM1); a unicast datagram to the unit's address arrives as before, and a
+  magic packet (WL) is not affected. A filtered datagram leaves no trace in the
+  log: the projector never saw it.
+- **PU8 Forged datagrams** (2026-12-03, `AF` FW14, DS21; Lua
+  `pj:inject_datagram(from_host, data [, from_port])`, Python control route
+  `POST /inject`). A datagram from any host reaches the controller's UDP 4352
+  as if that host had sent it (a forged `%2LKUP=` or `%2ACKN=`); the fake takes
+  no part: it counts no notification, changes no state and logs one `control`
+  entry, and nothing is delivered unless the runner or the runtime listens on
+  4352.
 
 ---
 
@@ -997,7 +1123,8 @@ that process's).
 | `GET /count` | `pj`, `kind`, `server`, `cmd`, `frame`, `action`, `since` | `{"count": n}` |
 | `GET /actions` | `pj`, `since` | `{"actions": [{seq, t_ms, channel, conn, action}]}` |
 | `POST /key` | `{pj, key, repeat}` (at most 100) | `{ok, state}` |
-| `POST /event` | `{pj, name, args}` | `{ok, state}`; `address` with `args.host` moves the bridge's routes to that address (§7.6), with `args.ports` moves the listeners |
+| `POST /event` | `{pj, name, args}` | `{ok, state}`; `address` with `args.host` moves the bridge's routes to that address (§7.6), with `args.ports` moves the listeners; `args.down_s` and `args.notify` make it PW13's change of IP address (link down, a network-up from the new address) |
+| `POST /inject` | `{pj, from, data, from_port}` | `{ok}`: PU8's forged datagram, `data` text (`\r`-escaped as the scenario file does), delivered to the 4352 listener a client holds, as if from the host `from` (the bridge's label, never a real address) |
 | `POST /set` | `{pj, path, value}` | `{ok}`; settings, AV fields, `power` (PW12), `identity.*`, `signal.*`, and the profile paths `switches.*`, `timing.*`, `k01_queries.*` |
 | `POST /profile` | `{pj, name, set}` | `{ok, profile, switches}`: another profile, or switches patched, the state kept |
 | `POST /fault` | `{pj, kind, server, count, match, params}` | `{ok, fault: {id, ...}}` |
@@ -1024,6 +1151,7 @@ serve [--pj SPEC]... [--live] [--bind ADDRESS] [--control-port 8095] [--state-di
     Wake-on-LAN 8096 unless SPEC gives ports (0: any free one). --wol-port gives the Wake-on-LAN
     ports of every projector whose SPEC has none.
 state [--pj ID] [--path DOTTED]          key NAME [--pj ID] [--repeat N]
+inject FROM DATA [--from-port N] [--pj ID]   (PU8: a forged datagram to the controller's 4352)
 set PATH VALUE [--pj ID]                 event NAME [KEY=VALUE]... [--pj ID]
 fault KIND [KEY=VALUE]... [--server S] [--count N] [--match M] [--pj ID]
 fault clear [KIND] [--pj ID]             profile [NAME] [--set SWITCH=VALUE]... [--pj ID]
@@ -1223,7 +1351,8 @@ with server.start(profile="ltv3500pro", set={"switches.wol.from_off": True},
   `.clear_faults(kind=None)` (also `.clear`), `.set_profile(name=None,
   set=None)`, `.reset()`, `.move(ports)`, `.set_notify(target)`,
   `.count(**filters)`, `.entries(**filters)`, `.actions(since=None)`,
-  `.mark(label)`, `.t_ms()`, `.applied_ports()` (what each TCP port shows now,
+  `.mark(label)`, `.inject(from_host, data, from_port=None)` (PU8's forged
+  datagram), `.t_ms()`, `.applied_ports()` (what each TCP port shows now,
   after faults and the silent fallback), `.control(**options)` (the HTTP
   control on a free port, stopped with the server). `Fleet([...])` runs several
   projectors with one log, from servers or dicts of their options.
@@ -1277,6 +1406,12 @@ t:udp_listen(port)          -- returns true or nil, err (one listener per port)
 t:udp_unlisten(port)
 t:next_due()                -- fake ms of the next event it holds, or nil
 t:take_due(now_ms)          -- the events with at_ms <= now_ms, in order
+t:arp(host)                 -- optional: the MAC the controller's ARP table would learn for that address,
+                            -- nil when nobody answers there (the Lua fake projector and network have it)
+t:rebind(new_c4, old_c4)    -- optional: fake.restart ended the runtime old_c4 and started the same device as
+                            -- new_c4 (the clock carries on from old_c4's, plus the gap): a transport that read
+                            -- old_c4's clock reads new_c4's from now on, and runs through the gap; one attached
+                            -- to another runtime does nothing (the Lua fake projector and network have it)
 -- events: {at_ms, kind = "connected" | "refused" | "timeout" | "data" | "closed" | "reset" | "datagram",
 --          id, data, port, from_host, from_port}
 ```
@@ -1303,6 +1438,31 @@ and port: a connect gets no callback and never reaches the transport),
 `c4.tcp_errors` (what `OnError` and `OnDisconnect` report), `c4.digests`,
 `c4.controller_address`, `c4.net_connect_timeout_ms`.
 
+**The runtime's additions of 2026-12-03** (`tests/helpers/fake_c4.lua`, agent
+P12; `V1` §11.1; `AF` §12.7; Lua only, and per harness run: `fake.install_c4`
+and `fake.load_driver` start a run with every one of them at its default, the
+controller's UDP table empty). Each is a switch, with the Composer check that
+settles it, or a helper; where the SDK says nothing the fake says `[assumed]`
+in its comments.
+
+| Name | What it is | Default |
+| --- | --- | --- |
+| `c4.binding_write` | what `C4:SetBindingAddress` does (K3b, K3c, K3d): `"sticks"`, `"memory_only"` (read back, but the project file keeps the old one, or none when the binding held none: `fake.restart` brings it back; `fake.network_page(env, binding)` is the project's), `"ignored"`, `fake.late(ms)` | `"sticks"` |
+| `c4.binding_write_callback` | whether the driver's own write raises `OnNetworkBindingChanged` (K3a, K3b): `"never"`, `"once"`, `"false_then_true"` (false with the address read as empty, then true `c4.binding_callback_gap_ms` later, default 100; `c4.binding_transient_empty = false` keeps the address readable), `fake.late(ms)`. Always by the next `c4.advance`, never inside the call. **A write or a dealer's edit in the gap stands**: the true callback then only reports the address that stands and puts the old one back only if nothing wrote one meanwhile (the follower's "react to the unaddressed callback" path of K3a); a `memory_only` write in the gap keeps the dealer's address as the project's | `"never"` |
+| `c4.binding_edit_callback` | the same for a dealer's edit (`fake.identify_network`): `"once"` (inside the call, as v1's specs expect), `"none"`, `"false_then_true"`, `fake.late(ms)` | `"once"` |
+| `c4.binding_write_unaddressed` | a write into a binding with no address (K3d): `"takes"`, `"ignored"` | `"takes"` |
+| `c4.binding_clear_empty` | a write of `""` or nil (K3d, `AF` F2): `"empty_string"` (reads `""`), `"nil"` (reads nil), `"ignored"`, `"cycle_ignored"` (cleared, the next write does nothing), `"cycle_inherits"` (cleared, the next write brings back the old address) | `"empty_string"` |
+| `c4.composer_revert` | Composer's stale copy (K3e): ms after each driver write the old address comes back, as a dealer's edit; `c4.composer_revert_times` bounds it, `c4.composer_reverts` counts | off |
+| `fake.arp(address, mac [, {cached, ttl_ms}])`, `fake.arp_flush([address])`, `fake.arp_table()`, `fake.arp_ttl_ms` | ARP **by address** (K3b): a host answers at `address` (nil: nobody), the controller learns it by a connect, `NetConnect` or unicast datagram to that address and forgets it `fake.arp_ttl_ms` later (60 s) unless traffic refreshes it; a live entry keeps its MAC when another host takes the address; a transport's optional `arp(host)` method answers for a host nothing declared | no host declared |
+| `c4.arp_mode` | what `C4:GetDeviceMAC(binding)` answers (K3b): `"tracks"` (the binding's current address, in the table), `fake.lags(ms)` (the previous address's for that long after a change), `"stale"` (the address the device was identified at, for ever), `"device_keyed"` (`c4.device_macs[binding]`, one static value: v1's), `"nil"` (never an entry) | unset: `"device_keyed"` until the first `fake.arp` of the run, then `"tracks"` |
+| UDP servers | one controller-wide table with or without a transport: a second bind on a taken port fails with a text; `fake.udp_reuse` = `true`/`"all"`, `"first"`, `"last"` (or `c4.udp_reuse` for one runtime's binds) lets it succeed and says which holder a datagram reaches (K9a); `DestroyServer` frees one holder | no reuse |
+| `fake.run(ms)`, `fake.delay(ms)` | time and messages (AFK1): `fake.run` moves every loaded runtime's clock together, in time order, and pumps `SendToDevice` as messages fall due; `fake.delay(ms)` makes a message due `ms` after the send (and a binding callback `ms` late); `c4.next_due_in()` is the milliseconds to a runtime's next due thing | `fake.pump()` delivers all |
+| `fake.lose_messages(rule)`, `fake.drop_empty_params(on)` | `true`, a count, a function or `{ COMMAND = true }` swallows messages (in `c4.lost`, still in `c4.sent`); empty values dropped unless `allowEmpty`, as the SDK says Director does (AFK1a) | none lost, values kept |
+| `c4.enumeration`, `c4.enumeration_omit`, `c4.by_c4i_shape`, `fake.add_device(file [, {name, room_id, id}])` | enumeration (K8): `GetDevices` and `GetDevicesByC4iName` answer `"ok"`, `"nil"`, `"empty"` or raise (`"fail"`); a set of ids left out; ids as keys or `"values"`; either suffix names a file; a device the project holds with no runtime (ids 1201 up) keeps its protocol-keyed `proxies` shape beside the own device's | `"ok"` |
+| `c4.os_version` | the same field as `c4.director_version`, what `GetVersionInfo` answers (K3's `MEASURED_OS`, `AF` AF24) | `"3.4.2.746094"` |
+| `fake.restart(env [, {how, gap_ms, dit, properties, init}])` | Director ends one runtime (`"director"`, `"update"`, `"power"`) and starts the same device with the properties (`properties` overrides some, only declared ones, refused before anything is torn down), `c4.persist`, files, device id, clock, **project-file** binding addresses and these switches; connections, servers and timers of the old one are closed; `OnDriverInit` and `OnDriverLateInit` follow unless `init = false`. **The messages** the old runtime had queued are delivered at a Director or update restart; those `fake.delay` still holds back stay owed and arrive when due (a BYE from `OnDriverDestroyed` included); after `"power"` none arrive. **The gap** (`gap_ms`) passes for the other loaded runtimes too (they run through it, firing timers and taking what the transport holds, so every clock stays in step) and for an attached transport, which the optional `t:rebind` hands to the new runtime: the fake projector then reads the new runtime's clock, runs through the gap and moves the new runtime when advanced. **`"power"` also empties the ARP table** (address-follow CT3); a spec need not call `fake.arp_flush()` | |
+| the string-valued switches (`c4.binding_write`, `binding_write_callback`, `binding_edit_callback`, `binding_write_unaddressed`, `binding_clear_empty`, `arp_mode`, `enumeration`, `c4.udp_reuse`, `fake.udp_reuse`) | a spelling the fake does not know **raises** at the assignment (where `fake.udp_reuse` is used, for that run-wide one), naming the valid values; `nil` is the default; a hyphen reads as an underscore (`"memory-only"`, `"false-then-true"`) and is read back in the underscore spelling; a table is `fake.late(ms)` (`binding_write`, the two callbacks) or `fake.lags(ms)` (`arp_mode`) and nothing else | |
+
 **The Lua fake** implements every rule of this document on that interface,
 with the same profiles, 4660 table, actions and log fields, on the runtime's
 clock (`attach`) or its own (`advance`):
@@ -1319,8 +1479,23 @@ pj:fault(kind [, opts]); pj:clear([kind]); pj:faults()
 pj:state(); pj:log(filter); pj:count(filter); pj:actions([since]); pj:mark(label)
 pj:notifications([since])   -- the notification payloads sent, with their CR
 pj:advance(ms); pj:now_ms(); pj:reset(); pj:wol_in(data)
+pj:rebind(new_c4, old_c4)   -- the transport's optional method; fake.restart calls it, a spec need not
 fake_projector.NULL, .md5_hex(text), .magic_packet(mac), .resolve(...)
 ```
+
+Added 2026-12-03: `opts.also_at` (`{ [host] = { arp_mac } }`: a dual-homed unit,
+ID4), `opts.arp_mac`, `opts.arp_standby` (the card answers ARP in standby and off:
+ASSUMED, H7 shows it; Lua only) and `opts.seed` (PU7's generator);
+`pj:inject_datagram(from_host, data [, from_port])` (PU8); `pj:answers_at(host)`
+and `pj:arp(host)` (the transport method the runtime's ARP model asks: the wired
+MAC, or the address's own, in lower case, while the unit is up); and
+**`fake_projector.network({ pj1, pj2, … })`**, one transport over several
+projectors (ID4): a connect goes to the unit that answers at the address it
+names (the first, if two claim it), a unicast datagram to that unit, a broadcast
+to every unit (a dual-homed unit hears it once per address), an address nobody
+holds stays `silent`, a UDP listener is every unit's, and the object has the
+projector's transport methods (`attach`, `advance`, `now_ms`, `next_due`,
+`take_due`, `tcp_*`, `udp_*`, `arp`) and `net:unit(i)`.
 
 A filter names log fields (§6.4) that must be equal, plus `since` (a seq) and
 `n` (the last n). A search reply goes to `controller` (port 4352 or the
@@ -1403,6 +1578,19 @@ nothing can leave the VM through it.
   so a search reply reaches the bridge only with `source` or through the
   notification port.
 
+**Amended 2026-12-03 (agent P13; the names are `V1` §11.1's, with this file's
+semantics).** The `address` event with `down_s` or `notify` runs PW13's link
+bounce and network-up and moves the unit's routes in every session; with only a
+host it is the instant, silent move it was. A projector may have a second address
+(a second loopback address as its label, no address literal in the files: ID4's
+dual-homed unit), several projectors share one session (`Fleet`), a broadcast
+datagram to 4352 is dropped when the projector has `udp.srch_filtered`, and
+`POST /inject` (PU8) delivers a forged datagram to a session's 4352 listener from
+a host label. ARP is not modelled here (loopback cannot show it, §1.9). The scenario
+runners implement §7.7's new facets (`units`, `also_at`, `host`, `broadcast`,
+`unit`, `inject`), and `tools/e2e_projector.sh` runs a follow and an adoption over
+real TCP and UDP in `bridge_selftest.lua`.
+
 `tests/helpers/real_net.lua` is the Lua side, a transport for §7.5's hook:
 `real_net.new({state_dir, curl = "curl", trace, scale, c4})` reads
 `server.json`, writes the token into a curl config file of mode 0600 in a
@@ -1436,9 +1624,9 @@ or in CI; `tools/check.sh --only e2e` runs them on the VM (§9.4).
 ### 7.7 Shared scenarios
 
 `tests/fixtures/projector_scenarios.json` turns the rules into steps both
-fakes must pass: 192 scenarios today (153 at level `model`, 39 at `server`;
-182 on `ltv3500pro`, 8 on `fixed`, one each on `other_model` and
-`other_line`).
+fakes must pass: 228 scenarios today (187 at level `model`, 41 at `server`;
+215 on `ltv3500pro`, 8 on `fixed`, two on `other_brand`, one each on
+`other_model`, `other_line` and `imitator`).
 
 ```json
 {"version": 1, "scenarios": [
@@ -1459,6 +1647,25 @@ fakes must pass: 192 scenarios today (153 at level `model`, 39 at `server`;
 Scenario fields: `id` (`SC-<AREA>-<nnn>`), `rules` (the rule ids it covers),
 `profile`, `set` (dotted overrides as in §1.8), `start`, `level`, `steps`,
 and an optional `note` (an ambiguity of the design, or where `08` changed it).
+**Added 2026-12-03 (ID4, PW13, PU7, PU8), the scenario vocabulary for several
+projectors and addresses; both runners implement it, the Lua one is
+`tests/spec/projector_scenarios_spec.lua`:**
+
+| Facet | Meaning |
+| --- | --- |
+| scenario key `units` | other projectors on the same network, each `{host, profile, start, set}` (profile and start default to the scenario's; the scenario's own `set` is the main projector's only, and a unit that must have another MAC sets `identity.mac` itself); the main projector is unit 1, the first of `units` unit 2; a unit that must notify names its notification address in its own `set` |
+| scenario key `also_at` | a list of further addresses the main projector answers at: a dual-homed unit |
+| step modifier `host` | on `pjlink`, `pjlink_lines`, `pjlink_hold`, `k01`, `k01_writes` and `udp`: the address the step's packets go to (default: the main projector's address **now**, which the event `address` changes). A projector answers only at its own addresses: a connect to another is `silent` (1 s), a datagram to it is lost |
+| step modifier `broadcast` | on `udp`: the datagram goes to the subnet's broadcast address, to every unit (a dual-homed unit hears it once per address and answers twice); the expected `datagrams` are the replies of all of them, compared as a multiset |
+| step modifier `unit` | on `event`, `set`, `key`, `fault`, `clear` and `expect_state`: aims the step at another projector (1 is the main one, the default) |
+| step `inject` (`from`, `from_port`) | PU8: a forged datagram, the value its data, delivered to the controller's UDP 4352 as if sent from the host `from`; it is collected like a notification (so the scenario has a notification address and an `expect_notifications` step follows), counted as none of the projector's, and not followed by a settle |
+| state keys `host`, `hosts`, `muted_key`, `muted_avmt` | new `expect_state` paths (§1.1) |
+| `expect_state` on a path whose value is a list | compared whole (`hosts`) |
+| event `address` args | `host`, and, for PW13's network-up, `down_s` and `notify` |
+
+The twins draw a random search delay (`udp.srch_delay_ms` = `[lo, hi]`) from
+different generators, so a scenario asserts only the bound (a reply by `hi`) or
+uses a pair with equal ends.
 
 | Step | Meaning |
 | --- | --- |
@@ -1621,7 +1828,7 @@ from `V1` §11.5: H21 to H25. Added by this design:
 | G6 | 4660 `k01sU008` alone (ACK), then `U008` and `U007` in one write (expect nothing), then `U008` in two writes 200 ms apart (expect nothing) | K3, K4, K6 | `k01sU007` |
 | G7 | the PJLink remote IP pointed at the VM (the owner's hands in the menu), then a standby and wake and one input change, capturing UDP on the VM | PU4, PU5, `notify.at_resume`, `notify.inpt_on_return` | the field set back |
 | G8 | 04 Q3: one connection kept idle 2 s while a second waits | PJ2, PJ3 (holds every other client out for 2 s) | nothing changes |
-| G9 | `%2SVOL 1` then `%2SVOL 0` (no reply expected) | `volume.step`; moot in v1, which has no volume (`V1` §11.5) | the second step |
+| ~~G9~~ | **retired 2026-12-03** (`V1` §11.5): it asked `%2SVOL 1` then `%2SVOL 0`, which PJLink never answers and `AR` §5 puts on the never-send list | `volume.step` is read by **H30** (step C5a) through the 4660 volume step, and H31 (C5b) reads the mute | — |
 
 `08` also leaves the laser "power light" command (`k01s_###`) unexplained;
 version 1 does not use it, and no check is planned for it.
@@ -1648,7 +1855,7 @@ to any device; nothing extracted committed):
   timeout or suspend handling in either server (§1.2, PW11).
 
 What `08` leaves UNKNOWN, with its check: whether key 202 does anything (G5);
-the `IRES` text without a signal (H19); whether a resume is a network change
+the `IRES` text without a signal (PTH3, step C13b: H19 is that step now); whether a resume is a network change
 and so sends `%2LKUP=` (H7, G7); whether the TV app broadcasts an input change
 on re-selecting a source or on returning to the front (G7, H15); the DLP and
 MCU fields of `SVER` (C3); what the ports show during a suspend (H7); whether
@@ -1686,10 +1893,15 @@ What the hardware session (`V1` §11.5) will set, by its steps:
 | the `holder` defaults (`hold_s` 30, `gap_s` 0.1) | UNIT | H4 (B1, B2) |
 | `identity.sver` (the DLP and MCU fields) | `V1.00.1A.20250506` | C3 (B3) |
 | R2's PJLink values (classes, terminators, case, parsing, the end of a second line), R2.4's search reply | FW | C1 to C12 (B3) |
-| `pjlink.ires_unavailable` | `ERR3` placeholder | H19 (optional, C14) |
+| `pjlink.ires_unavailable` | `ERR3` placeholder | **PTH3** (step C13b, required since V44: H19 is that step now, and the no-signal form is read there if PTH1 found the IRES read harmless) |
 | `wol.rearm_at_network_up` | true | H12 (optional, C14) |
 | ST1's `refused` | ASSUMED | H13 (optional, C14) |
 | `mains.after` | `off` | H10 (not in this session) |
+| `udp.lkup_on_address_change` | true | AFH1 (C12b, optional) |
+| `udp.srch_filtered` | false | AFC1 (B3, one broadcast search read-only) |
+| `input.boot_stale_source` | false | PTH2 (C8 to C10b, C13: `INPT ?` every 2 s through each boot) |
+| `mute.shared`, `avmt10.unmutes` | true, false | H31 (C5b) |
+| `volume.reachable_while_muted`, `k01.ack_volume`, `volume.step` | true, true, 1 | H30 (C5a); G9 is retired |
 | `pjlink.seed_case`, PJ10's password path (never the line with no `%`) | FW | H14 (not in this session) |
 
 ---
@@ -1722,6 +1934,7 @@ tests/helpers/fake_projector.lua      the Lua fake (§7.5)
 tests/helpers/fake_c4.lua             the fake runtime, with the network hook (§7.5)
 tests/helpers/real_net.lua            the bridge's Lua side (§7.6)
 tests/spec/fake_projector_spec.lua    the Lua fake and the hook
+tests/spec/fake_harness_spec.lua      the fake runtime itself, with the 2026-12-03 additions (§7.5)
 tests/spec/projector_scenarios_spec.lua
 tests/e2e/bridge_selftest.lua         the bridge's self-test
 tests/e2e/projector_e2e.lua           the driver's flows end to end (V1 §11.3)
@@ -1780,6 +1993,8 @@ without the owner's go-ahead.
 | **F4** scenarios | `tests/fixtures/projector_scenarios.json`; `tests/spec/projector_scenarios_spec.lua`; `tools/tests/test_fakepj_scenarios.py` |
 | **F5** Lua fake | `tests/helpers/fake_projector.lua`; `tests/helpers/fake_c4.lua` (the hook); `tests/spec/fake_projector_spec.lua` |
 | **F6** conformance | `tools/fakepj/conformance.py`, `safety.py`; `tools/tests/test_fakepj_conformance.py` |
+| **P12** (2026-12-03) | the Lua side of the amendments: `tests/helpers/fake_c4.lua`, `fake_projector.lua`; `tests/fixtures/fake_projector.json`, `projector_scenarios.json`; this file; `tests/spec/fake_projector_spec.lua`, `fake_harness_spec.lua`, `projector_scenarios_spec.lua` |
+| **P13** (2026-12-03) | the Python side of the same: `tools/fakepj/` (model, profiles, control, server, pjlink, k01, net, bridge, conformance), `tools/fakepj.py`, `tests/helpers/real_net.lua`, `tests/e2e/bridge_selftest.lua`, `tools/e2e_projector.sh`, every `tools/tests/test_fakepj_*.py`, with the names of this file |
 | Coordinator | this file; `tools/check.sh` (the `e2e` check), `.luacheckrc` (`tests/e2e`), `docs/README.md`, `CLAUDE.md`, `docs/status.md`; `tests/e2e/projector_e2e.lua` and the driver's use of the hook came with version 1 (`V1` §11, §12) |
 
 ### 9.3 Tests
@@ -1877,7 +2092,17 @@ every scenario against the Lua fake.
 **`fake_projector_spec.lua`**: the hook (record-only without a transport;
 asynchronous delivery, ordering against timers and Director's deliveries,
 `SendWOL`'s packet bytes, `CreateServer` UDP with one listener per port) and
-the Lua fake's rules by group.
+the Lua fake's rules by group; since 2026-12-03 also the new switches and their
+domains, the profiles `other_brand` and `imitator` (the seeded search delay), the
+`address` event in both of its forms and its network-up (PW13), the filtered
+network and forged datagrams (PU7, PU8), a dual-homed unit, the projector's ARP
+answer, several projectors on one network, `INPT ?` during a boot (PJ18) and the
+mute and volume switches (AV9). **`fake_harness_spec.lua`**: the fake runtime, and
+its 2026-12-03 additions switch by switch: the binding writes and callbacks (K3),
+`fake.restart`, ARP by address in every mode, the controller-wide UDP table and
+its reuse switch (K9), `fake.run`, `fake.delay`, message loss and empty
+parameters (AFK1), the enumeration switches, `fake.add_device` and the
+`c4.os_version` alias (K8).
 
 **`test_fakepj_conformance.py`**: two fakes of the same profile give no
 difference; `fixed` against `ltv3500pro` gives exactly the expected ones;

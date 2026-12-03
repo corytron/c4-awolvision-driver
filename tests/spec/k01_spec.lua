@@ -3,9 +3,11 @@
 -- projector's own table (tests/fixtures/fake_projector.json, k01_table) so the
 -- driver and the fake cannot drift. The never-send property is proven by
 -- trying: every id a broad enumeration can produce builds one of §5.3's
--- thirteen frames or nothing, and every V23 row is refused by its name. The
--- lock, restore-defaults, language, clock and setup-wizard functions are tried
--- by name only: their bytes appear nowhere in the repository.
+-- sixteen frames (thirteen of v1 and, V52, the two volume steps and the mute
+-- key, dormant until the audio gate) or nothing, and every V23 row is refused
+-- by its name. The lock, restore-defaults, language, clock and setup-wizard
+-- functions are tried by name only: their bytes appear nowhere in the
+-- repository.
 local k01 = require("projector.k01")
 local json = require("dkjson")
 local F = require("fixtures.pjlink_lines").k01
@@ -46,9 +48,9 @@ local function expected_set()
 end
 
 describe("projector.k01", function()
-	it("builds the thirteen frames of §5.3 byte for byte, the power key with 0x60", function()
+	it("builds the sixteen frames of §5.3 byte for byte, the power key with 0x60", function()
 		local _, n = expected_set()
-		assert.equal(13, n)
+		assert.equal(16, n)
 		for _, row in ipairs(F.frames) do assert.equal(row.bytes, k01.frame(row.id), row.id) end
 		assert.equal(0x60, k01.frame("power_off"):byte(5))
 	end)
@@ -59,13 +61,13 @@ describe("projector.k01", function()
 		assert.same(want, k01.ROWS)
 	end)
 
-	it("has no query rows: every kind is the power toggle, an input or a key", function()
+	it("has no query rows: every kind is a toggle (power, mute), an input or a key (the keys, the steps)", function()
 		local kinds = { toggle = 0, absolute = 0, key = 0 }
 		for id, row in pairs(k01.ROWS) do
 			assert.truthy(kinds[row.kind], id .. " is a " .. tostring(row.kind))
 			kinds[row.kind] = kinds[row.kind] + 1
 		end
-		assert.same({ toggle = 1, absolute = 4, key = 8 }, kinds)
+		assert.same({ toggle = 2, absolute = 4, key = 10 }, kinds)
 		-- 08 R1.1: no frame reaches a query in build 20250506, and the fake agrees.
 		local _, queries = fake_table()
 		for name, query in pairs(queries) do assert.is_nil(query.frame, "the fake has a frame for " .. name) end
@@ -74,18 +76,27 @@ describe("projector.k01", function()
 	it("sends each row as the fake projector's table has it", function()
 		local rows = fake_table()
 		for _, row in ipairs(F.frames) do
-			local fake = assert(rows[row.id], "the fake has no row " .. row.id)
+			local fake_id = row.fake or row.id
+			local fake = assert(rows[fake_id], "the fake has no row " .. fake_id)
 			assert.equal(fake.frame, k01.frame(row.id), row.id)
 			assert.equal("exact", fake.match, row.id)
 			assert.equal(row.ack, fake.ack, row.id)
 		end
 	end)
 
-	it("refuses every other row of the fake's table", function()
+	it("refuses every other row of the fake's table, and the fake's names of the three audio rows", function()
 		local rows = fake_table()
+		local covered = {}
+		for _, row in ipairs(F.frames) do covered[row.fake or row.id] = true end
+		for _, name in ipairs(F.fake_names) do
+			assert.truthy(covered[name], name)
+			-- the fake's ids are not the driver's: a caller that carries one over gets nothing
+			assert.is_nil(k01.ROWS[name], name)
+			assert.same({ nil, "never send" }, { k01.frame(name) })
+		end
 		local others = 0
 		for id, fake in pairs(rows) do
-			if not k01.ROWS[id] then
+			if not covered[id] then
 				others = others + 1
 				local got, why = k01.frame(id)
 				assert.is_nil(got, id)
@@ -154,15 +165,67 @@ describe("projector.k01", function()
 	it("cannot be widened by changing ROWS", function()
 		local saved = k01.ROWS.key_up
 		k01.ROWS.key202_a = { frame = "k01sA000\r", kind = "key" }
-		k01.ROWS.key_up = { frame = "k01sU009\r", kind = "key" }
+		k01.ROWS.key_up = { frame = "k01sU005\r", kind = "key" }
+		k01.ROWS.vol_set = { frame = "k01sP050\r", kind = "absolute" }
 		local ok, err = pcall(function()
 			assert.is_nil(k01.frame("key202_a"))
 			assert.equal("k01sU000\r", k01.frame("key_up"))
 			assert.is_nil(k01.allowed("k01sA000\r"))
+			assert.is_nil(k01.frame("vol_set"))
+			assert.is_nil(k01.allowed("k01sP050\r"))
+			assert.is_nil(k01.allowed("k01sU005\r"))
 		end)
 		k01.ROWS.key202_a = nil
+		k01.ROWS.vol_set = nil
 		k01.ROWS.key_up = saved
 		assert(ok, err)
+	end)
+
+	describe("the audio rows (V52)", function()
+		it("holds the two volume steps as keys and the mute key as a toggle", function()
+			assert.same({ frame = "k01sP201\r", kind = "key" }, k01.ROWS.vol_up)
+			assert.same({ frame = "k01sP200\r", kind = "key" }, k01.ROWS.vol_down)
+			assert.same({ frame = "k01sU009\r", kind = "toggle" }, k01.ROWS.mute_key)
+			assert.equal("vol_up", k01.allowed("k01sP201\r"))
+			assert.equal("vol_down", k01.allowed("k01sP200\r"))
+			assert.equal("mute_key", k01.allowed("k01sU009\r"))
+		end)
+
+		it("allows P200 and P201 and no other P value: the absolute volume is a stub that never replies", function()
+			for n = 0, 999 do
+				local bytes = string.format("k01sP%03d\r", n)
+				local ok = k01.check(bytes)
+				if n == 200 or n == 201 then
+					assert.is_true(ok, bytes)
+				else
+					assert.is_nil(ok, bytes)
+					assert.is_nil(k01.allowed(bytes), bytes)
+				end
+			end
+			-- Q001 and Q000 (the mute on and off stubs) stay refused
+			for _, bytes in ipairs({ "k01sQ001\r", "k01sQ000\r" }) do assert.is_nil(k01.check(bytes), bytes) end
+		end)
+
+		it("allows U009 beside U000 to U004 and U006 to U008, and not U005 (the input key) or beyond", function()
+			for n = 0, 15 do
+				local bytes = string.format("k01sU%03d\r", n)
+				local ok = k01.check(bytes)
+				if n == 5 or n > 9 then
+					assert.is_nil(ok, bytes)
+				else
+					assert.is_true(ok, bytes)
+				end
+			end
+		end)
+
+		it("writes each frame as one 9-byte write ending in one CR, with no LF", function()
+			for _, id in ipairs({ "vol_up", "vol_down", "mute_key" }) do
+				local bytes = k01.frame(id)
+				assert.equal(9, #bytes)
+				assert.equal(1, select(2, bytes:gsub("\r", "")))
+				assert.is_nil(bytes:find("\n", 1, true))
+			end
+		end)
 	end)
 
 	describe("check() and allowed()", function()

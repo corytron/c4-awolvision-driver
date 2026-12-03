@@ -123,6 +123,8 @@ M.MEASURED_OS = {} -- { "3.4.3" } after K3b on both probe shapes
 M.SHARE_UDP = false -- pending AFK1
 M.REVERT_MS = 0 -- at most 30000 if K3e shows a revert
 M.WRITE_SURVIVES = true -- pending K3
+-- true only if K3d shows the cycle write, clear, write works (AF12); else a failed adoption keeps the address
+M.ADOPT_UNDO_CLEARS = false
 M.DISCOVER_LADDER_MS = { 5000, 60000, 120000, 300000, 600000 }
 M.DISCOVER_REPEAT_MS = 900000
 M.SEARCH_WINDOW_MS = 5000
@@ -145,6 +147,7 @@ M.REJECT_MS = 600000
 M.OFFER_MS = 600000
 M.CANDIDATE_KEEP_MS = 120000
 M.SETTLE_MAX_MS = 30000
+M.SETTLE_POLL_MS = 250 -- how often the queue looks at address:settling() while a state-changing job is parked
 M.QUIET_MAX_MS = 10000
 M.EDIT_SETTLE_MS = 2000
 M.SYNC_MS = 30000
@@ -185,6 +188,13 @@ M.ROUTES = {
 	key = { kind = "key", servers = { "pjlink", "k01" }, except = { home = { "pjlink" } } },
 	identity_read = { kind = "query", servers = { "pjlink" } },
 	probe = { kind = "probe", servers = { "k01" } },
+	-- The audio frame's routes (V52, av-compliance section 5.5), served like any other; used only while
+	-- AUDIO_FRAME is true. A mute is `%1AVMT 21` or `%1AVMT 20` over PJLink, read back with `AVMT ?`; the mute key
+	-- and a volume step are 4660 frames (`k01sU009`, `k01sP201`, `k01sP200`), never PJLink: `SVOL` never replies.
+	mute_set = { kind = "absolute", servers = { "pjlink" } },
+	mute_read = { kind = "query", servers = { "pjlink" } },
+	mute_key = { kind = "toggle", servers = { "k01" } },
+	vol_step = { kind = "key", servers = { "k01" } },
 }
 
 return M

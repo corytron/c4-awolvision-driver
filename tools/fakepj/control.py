@@ -12,13 +12,21 @@ browser led there by DNS rebinding) is refused with 403. The token is never prin
   GET  /count    ?pj&kind&server&cmd&frame&action&since   {"count": n}
   GET  /actions  ?pj&since                           {"actions": [{seq, t_ms, channel, conn, action}]}
   POST /key      {pj, key, repeat}                   {ok, state}
-  POST /event    {pj, name, args}                    {ok, state}; `address` with args.host moves the bridge's routes,
-                                                     with args.ports the listeners
+  POST /event    {pj, name, args}                    {ok, state}; `address` takes {host, down_s, notify, ports}: host
+                                                     moves the bridge's routes to the new address, then the projector's
+                                                     link is down for down_s and it notifies from there; ports moves
+                                                     the listeners
   POST /set      {pj, path, value}                   {ok}
   POST /profile  {pj, name, set}                     {ok, profile, switches}
   POST /fault    {pj, kind, server, count, match, params}   {ok, fault: {id, ...}}
   POST /clear    {pj, kind}                          {ok, cleared: n}
   POST /wait     {pj, path, equals | in, timeout_s}  {ok, value, waited_s}; at most MAX_WAIT_S
+  POST /inject   {pj, from, data | data_b64, from_port, port, session}
+                                                     {ok, delivered}: a forged datagram (PU8), as if the host label
+                                                     `from` had sent `data` (text of one byte a character, CR as a
+                                                     real CR; or data_b64) to the driver's UDP `port` (default 4352)
+                                                     through the bridge; from_port defaults to 4352; session: one
+                                                     bridge session (default every one that listens on `port`)
   POST /mark     {label}                             {seq}
   POST /reset    {pj}                                {ok}
   POST /stop                                         {ok}
@@ -36,9 +44,15 @@ API:
 
 The fleet is tools/fakepj/server.py's Fleet (§7.4), or a ProjectorServer's fleet of one: the requests call its
 projectors' own methods (info, state, get, key, event, set, set_profile, fault, clear_faults, count, entries, actions,
-mark, reset, set_notify). ControlServer starts and stops the controller's bridge with itself.
+mark, reset, set_notify). ControlServer starts and stops the controller's bridge with itself. A controller
+that makes its own bridge also hands each projector the hooks the bridge needs: `address_hook` (the `address`
+event, and a reset, move the routes), `inject_hook` (a forged datagram) and `search_reply_port` (a search reply
+goes to the driver's UDP 4352 listener of the address the search went to, §7.6) unless the projector was given its
+own.
 """
 
+import base64
+import binascii
 import contextlib
 import hmac
 import http.client
@@ -105,7 +119,10 @@ class Controller:
     def __init__(self, fleet, *, bridge=None, on_stop=None):
         self.fleet = fleet
         self.on_stop = on_stop
+        own = bridge is None
         self.bridge = bridge if bridge is not None else self._make_bridge()
+        if own:
+            self._hook_servers()
 
     def _make_bridge(self):
         from . import bridge as bridge_mod
@@ -118,7 +135,21 @@ class Controller:
         server = self.find(pj)
         info = server.info()
         info["modes"] = server.applied_ports()  # what each TCP port shows now, for the bridge's other ports
+        with server.lock:
+            info["srch_filtered"] = bool(server.switch("udp.srch_filtered", False))  # FM1: no broadcast search
         return info
+
+    def _hook_servers(self):
+        """The `address` event moves the bridge's routes; a search reply finds the driver's 4352 listener."""
+        for server in self._servers():
+            server.address_hook = lambda host, keep=(), dry_run=False, server=server: self.bridge.move_host(
+                server.id, host, keep=keep, dry_run=dry_run
+            )
+            server.inject_hook = lambda from_host, data, port, from_port, session: self.bridge.inject(
+                from_host, data, port=port, from_port=from_port, session_id=session
+            )
+            if server.search_reply_port is None:
+                server.search_reply_port = self.bridge.search_reply_port
 
     def _bridge_notify(self, pj, target):
         self.find(pj).set_notify(target)
@@ -195,21 +226,34 @@ class Controller:
         if args is not None and not isinstance(args, dict):
             raise ValueError("an event's args are an object")
         args = dict(args or {})
-        host = None
-        if name == "address":
-            host, ports = args.get("host"), args.get("ports")
-            if host is None and ports is None:
-                raise ValueError("the address event takes host (the new address) and/or ports ({pjlink, k01, ...})")
-            if ports is not None and not isinstance(ports, dict):
-                raise ValueError("the address event's ports is an object {pjlink, k01, udp, wol}")
-            if host is not None and self.bridge is not None:
-                from . import bridge as bridge_mod
+        if name == "address" and args.get("host") is None and args.get("ports") is None:
+            raise ValueError("the address event takes host (the new address) and/or ports ({pjlink, k01, ...})")
+        # The server checks the arguments, moves the listeners and (through its address_hook) the bridge's routes.
+        return {"ok": True, "state": server.event(name, **args)}
 
-                host = bridge_mod.check_host(host)
-        state = server.event(name, **args)
-        if host is not None and self.bridge is not None:
-            self.bridge.move_host(server.id, host)
-        return {"ok": True, "state": state}
+    def inject(self, pj=None, from_host=None, data=None, data_b64=None, port=None, from_port=None, session=None):
+        """A forged datagram (address-follow DS21, FW14): the driver's UDP `port` hears `data` from `from_host`,
+        a host label that need not be any projector's (ProjectorServer.inject). It goes into the bridge's sessions
+        as an event; nothing is sent on a network."""
+        server = self.find(pj)
+        if self.bridge is None:
+            raise ValueError("no socket bridge in this run")
+        if (data is None) == (data_b64 is None):
+            raise ValueError("inject takes data (text, one byte a character) or data_b64, not both")
+        if data is not None:
+            if not isinstance(data, str):
+                raise ValueError("data is text")
+            try:
+                raw = data.encode("latin-1")
+            except UnicodeEncodeError:
+                raise ValueError("data is text of one byte a character (U+0000 to U+00FF); use data_b64") from None
+        else:
+            try:
+                raw = base64.b64decode(str(data_b64).encode("ascii"), validate=True)
+            except (binascii.Error, UnicodeEncodeError):
+                raise ValueError("data_b64 is not base64") from None
+        delivered = server.inject(from_host, raw, from_port, port=4352 if port is None else port, session=session)
+        return {"ok": True, "delivered": delivered}
 
     def set(self, pj=None, path=None, value=None):
         server = self.find(pj)
@@ -336,6 +380,16 @@ class Controller:
                         body["equals"] if "equals" in body else _MISSING,
                         body["in"] if "in" in body else _MISSING,
                         body.get("timeout_s"),
+                    )
+                if route == "/inject":
+                    return 200, self.inject(
+                        pj,
+                        body.get("from"),
+                        body.get("data"),
+                        body.get("data_b64"),
+                        body.get("port"),
+                        body.get("from_port"),
+                        body.get("session"),
                     )
                 if route == "/mark":
                     return 200, self.mark(body.get("label"))

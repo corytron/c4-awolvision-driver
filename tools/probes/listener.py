@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""The VM-side listener of the Composer probes' checks K1, K2, K14 and K16 (tools/probes/README.md, "The VM listener";
-docs/v1-design.md §11.5). The probes on the controller aim at it through their network binding 6001.
+"""The VM-side listener of the Composer probes' checks K1, K2, K3g, K9 (a to c), K14 and K16
+(tools/probes/README.md, "The VM listener"; docs/v1-design.md §11.5). The probes on the controller aim at it
+through their network binding 6001.
 
   listener.py serve --bind ADDRESS --log-dir DIR [--controller ADDRESS] [--idle SECONDS]
                     [--pjlink-port 4352] [--k01-port 4660] [--refused-port 4361] [--silent-port 4362]
@@ -11,7 +12,8 @@ serve listens until Ctrl-C (or SIGTERM), then closes every socket and logs a cou
   TCP 4352 (pjlink)  on accept, sends AWOL-PROBE-LISTENER + CR (the marker the probes check before writing); answers
                      every line it reads (ended by CR or LF; empty lines skipped) with AWOL-PROBE-REPLY <n> + CR, n
                      counting that connection's lines; never closes first
-  TCP 4660 (k01)     accepts and logs; sends nothing; never closes first
+  TCP 4660 (k01)     accepts and logs; sends nothing; never closes first (K1's connection to it, and K3g's one-shot
+                     NetConnect, which writes nothing: the listener sees an accept and a FIN and no line)
   TCP 4361 (refused) nothing listens there: checked once at start (a connect from this VM must be refused)
   TCP 4362 (silent)  listening with backlog 0 and its accept queue kept full by one connection the listener opens to
                      itself and never accepts, so Linux drops new SYNs and a client's connect gets no answer (the fake

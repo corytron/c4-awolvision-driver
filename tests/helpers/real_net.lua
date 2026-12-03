@@ -18,15 +18,46 @@
 --                     the fake's own --time-scale)
 --     opts.c4         the runtime whose clock it follows (default: the global
 --                     C4 at each call)
+--     opts.routes     the hosts to route at once, {host = pj} or
+--                     {host = {pj, kind}}; default the environment's
+--                     E2E_ROUTES (what a script's `-- e2e:routes` line asks
+--                     tools/e2e_projector.sh for: "HOST=PJ,HOST=PJ"); false
+--                     routes nothing
 --   T:route(host, pj, kind)   route a host: kind "fake" (default) maps its
 --                     TCP 4352 and 4660, UDP 4352 and UDP 9, 7 and 8096 to
---                     projector pj (nil: the only one); "silent", "refused"
+--                     projector pj (nil: the only one); "silent", "refused".
+--                     Several hosts may name one projector (dual-homed: it
+--                     answers at each, and a search is answered from the
+--                     address it went to)
+--   T:move_projector(pj, host, args)  the `address` event (§6.2, PW13):
+--                     projector pj moves to `host` and the old address goes
+--                     silent. With only a host the move is instant and
+--                     silent; with args.down_s or args.notify the link is
+--                     down for args.down_s (default 0) and the unit then
+--                     notifies from the new address (unless args.notify is
+--                     false, or the switch udp.lkup_on_address_change is
+--                     off: then nothing is sent); args.ports moves the
+--                     listeners. A host that is no projector's address
+--                     (broadcast, loopback) or another projector's is
+--                     refused, and a live fake cannot move (an error)
+--   T:inject_datagram(from_host, data, opts)  a forged datagram (§6.2
+--                     /inject, PU8): the driver's UDP opts.port (4352)
+--                     hears `data` from `from_host`, a host that need not be
+--                     routed; opts.from_port (4352), opts.pj, opts.session
+--                     returns how many sessions heard it
 --   T:install(fake)   fake.set_net_transport(T) when the runtime has the hook
 --                     (agent F5's); returns how. T:uninstall(fake) clears it
 --   T:run_until(pred, max_ms)  move the runtime's clock to each event's
 --                     at_ms, firing the timers due before it, then deliver the
 --                     event, until pred() holds (true) or max_ms of fake time
 --                     have passed (false)
+--   T:wait(ms)        let ms of the SESSION's time pass: the runtime's clock
+--                     runs on to the session's now plus ms, delivering what
+--                     comes. The runtime lags the session while nothing drives
+--                     it (a check that waits on real sockets, another runtime's
+--                     test), so a window counted in the runtime's own clock
+--                     (run_until(false, ms)) may end before an answer that was
+--                     sent at its start arrives; T:wait does not
 --   T.on_event        function(event): where events go when no hook is
 --                     installed (a harness that drives the transport itself)
 --   T:control(route, body), T:control_get(route, query)  the rest of the
@@ -172,7 +203,42 @@ function real_net.new(opts)
 	self.session = opened.session
 	self.scale = opened.scale or opts.scale or 1
 	self.horizon = opened.now_ms or 0
+	self:route_all(opts.routes)
 	return self
+end
+
+-- The routes of a session at its start: opts.routes (a table), or the
+-- environment's E2E_ROUTES ("HOST=PJ[:KIND],HOST=PJ"), or none.
+function real_net.parse_routes(text)
+	local routes = {}
+	for item in tostring(text or ""):gmatch("[^,%s]+") do
+		local host, pj, kind = item:match("^([%d%.]+)=([%w_%-]+):?(%a*)$")
+		assert(host, "real_net: a route is HOST=PJ or HOST=PJ:KIND, not " .. item)
+		routes[#routes + 1] = { host = host, pj = pj, kind = kind ~= "" and kind or "fake" }
+	end
+	return routes
+end
+
+function T:route_all(routes)
+	if routes == false then
+		return
+	end
+	local list = {}
+	if routes == nil then
+		list = real_net.parse_routes(os.getenv("E2E_ROUTES"))
+	else
+		for host, target in pairs(routes) do
+			if type(target) == "table" then
+				list[#list + 1] = { host = host, pj = target[1], kind = target[2] or "fake" }
+			else
+				list[#list + 1] = { host = host, pj = target, kind = "fake" }
+			end
+		end
+		table.sort(list, function(a, b) return a.host < b.host end)
+	end
+	for _, r in ipairs(list) do
+		self:route(r.host, r.pj, r.kind)
+	end
 end
 
 -- One request of the control API: `method` and `path` (/state, /bridge/poll),
@@ -265,6 +331,25 @@ end
 
 function T:route(host, pj, kind)
 	return self:call("route", { host = host, pj = pj, kind = kind or "fake" })
+end
+
+-- The `address` event: projector pj is now at `host` (the old address goes
+-- silent), and after args.down_s of fake time it notifies from there.
+function T:move_projector(pj, host, args)
+	local body = { host = host }
+	for k, v in pairs(args or {}) do
+		body[k] = v
+	end
+	return self:control("event", { pj = pj, name = "address", args = body })
+end
+
+-- A forged datagram: the driver's UDP port hears `data` from `from_host`.
+function T:inject_datagram(from_host, data, opts)
+	opts = opts or {}
+	local answer = self:control("inject", { pj = opts.pj, from = from_host,
+		data_b64 = real_net.b64encode(tostring(data)), port = opts.port, from_port = opts.from_port,
+		session = opts.session })
+	return answer.delivered
 end
 
 -- The clock ---------------------------------------------------------------
@@ -423,6 +508,14 @@ function T:deliver(ev)
 	if self.on_event then
 		self.on_event(ev)
 	end
+end
+
+function T:wait(ms)
+	local c4 = self:runtime()
+	self:poll(0)  -- the session's clock now, which the runtime may lag
+	local target = self.horizon + self:offset() + ms
+	return self:run_until(function() return c4.now_ms >= target end, math.max(ms, target - c4.now_ms)
+		+ real_net.STEP_MS)
 end
 
 function T:run_until(pred, max_ms)

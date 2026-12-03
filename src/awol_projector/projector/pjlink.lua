@@ -1,4 +1,4 @@
--- The PJLink codec (docs/v1-design.md §4.3, §5.2, V23): the exact bytes of
+-- The PJLink codec (docs/v1-design.md §4.3, §5.2, V23, V52): the exact bytes of
 -- every line the driver may send to TCP or UDP 4352, and the parsers for
 -- what the projector's PJLink server answers there. The driver speaks the
 -- PJLink protocol as this firmware implements it; the forms below are the
@@ -7,12 +7,21 @@
 -- specification's forms (docs/research/03-pjlink-wol.md, cited "03") where a
 -- firmware that follows it would differ.
 --
--- The safety property (V23): line() cannot build anything on the never-send
--- list, whatever it is given. It only looks bytes up in BUILT, where every
--- line is written out in full; nothing a caller passes is ever copied into a
--- line. LINES is a copy for reading: changing it changes nothing here. Every
--- line of BUILT must also pass check(), V23 stated as a rule on bytes, or this
--- module refuses to load.
+-- The safety property (V23, amended 2026-12-03 by V52): line() cannot build
+-- anything on the never-send list, whatever it is given. It only looks bytes
+-- up in BUILT, where every line is written out in full; nothing a caller
+-- passes is ever copied into a line. LINES is a copy for reading: changing it
+-- changes nothing here. Every line of BUILT must also pass check(), V23 stated
+-- as a rule on bytes, or this module refuses to load.
+--
+-- AVMT carries two families of codes, built under two names so that no caller
+-- of one can reach the other: AVMT_SET is the laser blank (11 off, 10 on;
+-- picture.lua) and AVMT_MUTE the audio mute (21 mute, 20 unmute; volume.lua,
+-- V52). The projector keeps one stored value for both (08 R2.2, R2.3), which is
+-- why avmt.lua lets one set-then-read sequence run at a time. The combined
+-- codes 31 and 30 blank the picture as well and are never built; nor is SVOL.
+-- Both families are built whatever AUDIO_FRAME says: nothing sends the mute
+-- lines until the audio modules are wired and the frame is true.
 --
 -- Pure: no C4 call, no state between calls.
 --
@@ -50,11 +59,17 @@ local BUILT = {
 		["34"] = "%1INPT 34\r",
 	},
 	INPT_Q = { [BARE] = "%1INPT ?\r" },
-	-- 08 R2.2: 11 laser off, 10 laser on. The 2x and 3x codes mute the audio and are not built
-	-- (V13, V15).
+	-- 08 R2.2: 11 laser off, 10 laser on (V13). The 3x codes blank and mute at once and are
+	-- not built (V23).
 	AVMT_SET = {
 		["11"] = "%1AVMT 11\r",
 		["10"] = "%1AVMT 10\r",
+	},
+	-- 08 R2.2: 21 audio mute, 20 audio unmute, replied OK before the action; the projector stores
+	-- the code (V52, av-compliance section 5.1). Audio frame only: nothing sends these before it.
+	AVMT_MUTE = {
+		["21"] = "%1AVMT 21\r",
+		["20"] = "%1AVMT 20\r",
 	},
 	AVMT_Q = { [BARE] = "%1AVMT ?\r" },
 	-- 08 R2.2: character 7 only, 0 to 8: up, down, left, right, dpad-centre, back, menu, settings,
@@ -87,7 +102,8 @@ local BUILT = {
 local SETS = {
 	POWR = { [" ?"] = true, [" 0"] = true }, -- 08 R2.2: the last character decides; never "1" (V8)
 	INPT = { [" ?"] = true, [" 31"] = true, [" 32"] = true, [" 33"] = true, [" 34"] = true }, -- §3.4
-	AVMT = { [" ?"] = true, [" 11"] = true, [" 10"] = true }, -- V13; the 2x and 3x codes mute (V15)
+	-- V13 (the blank: 11, 10) and V52 (the audio mute: 21, 20); the 3x codes blank the picture too
+	AVMT = { [" ?"] = true, [" 11"] = true, [" 10"] = true, [" 21"] = true, [" 20"] = true },
 	RCNC = {
 		[" 0"] = true, [" 1"] = true, [" 2"] = true, [" 3"] = true, [" 4"] = true,
 		[" 5"] = true, [" 6"] = true, [" 7"] = true, [" 8"] = true,

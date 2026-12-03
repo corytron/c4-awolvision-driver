@@ -139,8 +139,8 @@ class StateTests(unittest.TestCase):
             set(state),
             {
                 "power", "phase", "ports", "source", "foreground", "laser", "avmt_stored", "volume", "muted",
-                "picture_mode", "sdr_mode", "hdr_mode", "signal", "settings", "wol_armed", "identity", "keys",
-                "profile", "switches", "clock_s",
+                "muted_key", "muted_avmt", "host", "hosts", "picture_mode", "sdr_mode", "hdr_mode", "signal",
+                "settings", "wol_armed", "identity", "keys", "profile", "switches", "clock_s",
             },
         )  # fmt: skip
         self.assertEqual(
@@ -155,6 +155,8 @@ class StateTests(unittest.TestCase):
         self.assertEqual(state["ports"], SERVE)
         self.assertEqual((state["source"], state["foreground"], state["laser"]), ("hdmi1", "livetv", True))
         self.assertEqual((state["volume"], state["muted"], state["avmt_stored"]), (20, False, "11"))
+        self.assertEqual((state["muted_key"], state["muted_avmt"]), (False, False))
+        self.assertEqual((state["host"], state["hosts"]), ("10.0.2.160", ["10.0.2.160"]))  # ID4
         self.assertEqual(state["signal"]["hdmi1"], "3840 2160")
         self.assertEqual(state["profile"], "ltv3500pro")
         self.assertEqual(state["switches"]["k01.wildcard"], "prefix")
@@ -1597,6 +1599,331 @@ class EventTests(unittest.TestCase):
         self.assertEqual(p.event("address", host="10.0.2.161"), [])
         self.assertIn("10.0.2.161", p.history[-1]["note"])
         self.assertEqual(p.ports(), SERVE)
+
+
+class AddedSwitchTests(unittest.TestCase):
+    """The switches of 2026-12-03 (v1-design.md §11.1): PJ18, PU7, AV9, each with its default and its other value."""
+
+    def test_the_defaults_are_the_behaviour_that_was_modelled_before(self):
+        p, _ = make()
+        for name, value in {
+            "input.boot_stale_source": False,
+            "udp.lkup_on_address_change": True,
+            "udp.srch_filtered": False,
+            "mute.shared": True,
+            "avmt10.unmutes": False,
+            "volume.reachable_while_muted": True,
+            "k01.ack_volume": True,
+        }.items():
+            with self.subTest(switch=name):
+                self.assertIs(p.switches[name], value)
+        self.assertEqual(p.switches["udp.srch_delay_ms"], 0)
+
+    # PJ18 ---------------------------------------------------------------------------------------------------
+
+    def boot_to_the_network(self, overrides):
+        """A cold boot until PJLink serves and the foreground is still `boot`; the stored source is hdmi2."""
+        p, _ = make_set(dict(overrides, **{"settings.default_source": "hdmi3"}), start="off")
+        p.set("source", "hdmi2")
+        p.key("power")
+        advance(p, 45)  # accept_s: the server answers; picture_s is 30 s and passed: use a late picture instead
+        return p
+
+    def test_pj18_inpt_during_a_boot_is_err3_by_default_and_the_stored_source_with_the_switch(self):
+        for stale, want in ((False, b"%1INPT=ERR3\r"), (True, b"%1INPT=32\r")):
+            with self.subTest(stale=stale):
+                p, _ = make_set({"switches.input.boot_stale_source": stale, "timing.cold.picture_s": 60.0}, start="off")
+                p.set("source", "hdmi2")
+                p.key("power")
+                advance(p, 50)  # PJLink serves (accept_s 45), the picture comes at 60 s
+                self.assertEqual((p.power, p.foreground, p.ports()["pjlink"]), ("booting", "boot", "serve"))
+                self.assertEqual(reply(p, "%1INPT ?"), want)
+                self.assertEqual(reply(p, "%2INPT ?"), want.replace(b"%1", b"%2"))
+                advance(p, 15)  # after picture_s: as always
+                self.assertEqual(p.foreground, "livetv")
+                self.assertEqual(reply(p, "%1INPT ?"), b"%1INPT=32\r")
+
+    def test_pj18_the_stale_answer_is_not_for_other_foregrounds(self):
+        p, _ = make_set({"switches.input.boot_stale_source": True})
+        p.set("foreground", "home")
+        self.assertEqual(reply(p, "%1INPT ?"), b"%1INPT=ERR3\r")
+        p.set("foreground", "settings")
+        self.assertEqual(reply(p, "%1INPT ?"), b"%1INPT=ERR3\r")
+
+    # PU7 ----------------------------------------------------------------------------------------------------
+
+    def test_pu7_a_filtered_network_drops_a_broadcast_search_and_not_a_unicast_one(self):
+        p, _ = make_set({"switches.udp.srch_filtered": True})
+        seen = len(p.history)
+        self.assertEqual(p.udp_in(b"%2SRCH\r", ("127.0.0.1", 50123), broadcast=True), [])
+        self.assertEqual(len(p.history), seen, "it never arrived: no trace")
+        self.assertEqual(len(p.udp_in(b"%2SRCH\r", ("127.0.0.1", 50123))), 1)
+        self.assertEqual(len(p.udp_in(b"%2SRCH\r", ("127.0.0.1", 50123), broadcast=False)), 1)
+        p, _ = make()  # the default: a broadcast search is answered
+        self.assertEqual(len(p.udp_in(b"%2SRCH\r", ("127.0.0.1", 50123), broadcast=True)), 1)
+
+    def test_pu7_the_search_delay_is_a_number_or_a_seeded_range(self):
+        p, _ = make_set({"switches.udp.srch_delay_ms": 250})
+        self.assertEqual(p.udp_in(b"%2SRCH", ("127.0.0.1", 50123))[0][2], 0.25)
+        p, _ = make_set({"switches.udp.srch_delay_ms": [0, 10000]})
+        delays = [p.udp_in(b"%2SRCH", ("127.0.0.1", 50123))[0][2] for _ in range(40)]
+        self.assertTrue(all(0.0 <= d <= 10.0 for d in delays), delays)
+        self.assertGreater(len(set(delays)), 20, "a delay drawn per search")
+        self.assertGreater(max(delays) - min(delays), 3.0)
+        again, _ = make_set({"switches.udp.srch_delay_ms": [0, 10000]})
+        self.assertEqual(delays, [again.udp_in(b"%2SRCH", ("127.0.0.1", 50123))[0][2] for _ in range(40)], "seeded")
+        other, _ = (
+            model.Projector(
+                "ltv3500pro", model.ManualClock(), pj_id="pj2", overrides={"switches.udp.srch_delay_ms": [0, 10000]}
+            ),
+            None,
+        )
+        self.assertNotEqual(delays[:5], [other.udp_in(b"%2SRCH", ("127.0.0.1", 50123))[0][2] for _ in range(5)])
+        p, _ = make_set({"switches.udp.srch_delay_ms": [500, 500]})
+        self.assertEqual(p.udp_in(b"%2SRCH", ("127.0.0.1", 50123))[0][2], 0.5)
+
+    def test_pu7_the_standard_projectors_profile_replies_late_and_in_the_specifications_class(self):
+        p, _ = make(profile="other_brand")
+        self.assertEqual(p.switches["udp.srch_delay_ms"], [0, 10000])
+        self.assertEqual(reply(p, "%2CLSS ?"), b"%2CLSS=2\r")
+        self.assertEqual(p.identity["mac"], OTHER_MAC)
+        (_dest, data, delay) = p.udp_in(b"%2SRCH", ("127.0.0.1", 50123))[0]
+        self.assertEqual(data, b"%2ACKN=00:00:5e:00:53:02\r")  # `fixed`'s: lower case and a CR (PU2)
+        self.assertTrue(0 <= delay <= 10)
+
+    def test_id4_the_imitator_passes_for_an_ltv_with_its_own_mac(self):
+        p, _ = make(profile="imitator")
+        self.assertEqual(reply(p, "%1INF2 ?"), b"%1INF2=LTV-3500Pro\r")
+        self.assertEqual(reply(p, "%1CLSS ?"), b"%1CLSS=CLASS2\r")
+        self.assertEqual(p.udp_in(b"%2SRCH", ("127.0.0.1", 50123))[0][1], b"%2ACKN=00:00:5E:00:53:02")
+        self.assertEqual(
+            p.k01_chunk(Conn(), b"k01sU008\r").reply, b"k01y\r", "the table is the model's; k01.enabled is the server's"
+        )
+        self.assertFalse(p.switches["k01.enabled"])
+        self.assertEqual(p.ports()["k01"], "refused")
+
+    # AV9 ----------------------------------------------------------------------------------------------------
+
+    def test_av9_one_mute_state_by_default(self):
+        p, _ = make()
+        line(p, "%1AVMT 21")
+        self.assertEqual((p.muted, p.muted_key, p.muted_avmt), (True, True, True))
+        self.assertEqual(chunk(p, "k01sU009\r").reply, b"k01y\r")  # the key toggles the one state: off
+        self.assertEqual((p.muted, p.muted_key, p.muted_avmt), (False, False, False))
+        self.assertEqual(p.avmt_stored, "21", "AVMT ? still reads what was written (AV4)")
+        chunk(p, "k01sU009\r")
+        line(p, "%1AVMT 20")
+        self.assertEqual(p.muted, False)
+
+    def test_av9_two_mute_states_with_the_switch(self):
+        p, _ = make_set({"switches.mute.shared": False})
+        line(p, "%1AVMT 21")
+        self.assertEqual((p.muted, p.muted_key, p.muted_avmt), (True, False, True))
+        chunk(p, "k01sU009\r")  # the key's own state: now both
+        self.assertEqual((p.muted, p.muted_key, p.muted_avmt), (True, True, True))
+        line(p, "%1AVMT 20")  # AVMT's off: the key's mute stands
+        self.assertEqual((p.muted, p.muted_key, p.muted_avmt), (True, True, False))
+        chunk(p, "k01sU009\r")
+        self.assertEqual((p.muted, p.muted_key, p.muted_avmt), (False, False, False))
+        self.assertEqual(
+            [str(a) for a in p.actions if str(a).startswith("mute:")],
+            ["mute:on", "mute:on", "mute:off", "mute:off"],
+            "each change logs the state that changed",
+        )
+        p.set("muted", True)  # a control set mutes both
+        self.assertEqual((p.muted_key, p.muted_avmt), (True, True))
+        self.assertEqual(p.state()["muted_key"], True)
+
+    def test_av9_avmt_10_leaves_the_mute_alone_unless_the_switch_says_it_ends_it(self):
+        p, _ = make()
+        line(p, "%1AVMT 21")
+        line(p, "%1AVMT 10")
+        self.assertTrue(p.muted)
+        self.assertEqual((p.laser, p.avmt_stored), (True, "10"))
+        p, _ = make_set({"switches.avmt10.unmutes": True})
+        line(p, "%1AVMT 21")
+        line(p, "%1AVMT 10")
+        self.assertFalse(p.muted)
+        self.assertEqual([str(a) for a in p.actions if str(a).startswith("mute:")], ["mute:on", "mute:off"])
+        line(p, "%1AVMT 10")  # nothing to clear: no mute:off
+        self.assertEqual(len([a for a in p.actions if str(a) == "mute:off"]), 1)
+
+    def test_av9_avmt_10_clears_the_avmt_side_only_when_the_mute_states_are_two(self):
+        p, _ = make_set({"switches.avmt10.unmutes": True, "switches.mute.shared": False})
+        chunk(p, "k01sU009\r")  # the key mutes
+        line(p, "%1AVMT 21")
+        line(p, "%1AVMT 10")
+        self.assertEqual((p.muted_key, p.muted_avmt, p.muted), (True, False, True))
+
+    def test_av9_a_volume_step_while_muted(self):
+        for reachable in (True, False):
+            with self.subTest(reachable=reachable):
+                p, _ = make_set({"switches.volume.reachable_while_muted": reachable})
+                line(p, "%1AVMT 21")
+                self.assertEqual(chunk(p, "k01sP201\r").reply, b"k01y\r")
+                key = p.key("vol_up")
+                line(p, "%2SVOL 1")
+                steps = [str(a) for a in p.actions if str(a).startswith("volume:")]
+                self.assertEqual(p.volume, 23 if reachable else 20)
+                self.assertEqual(len(steps), 3 if reachable else 0)
+                self.assertEqual(len(key), 2 if reachable else 1, "the key press itself is still an action")
+                if not reachable:
+                    ignored = [h for h in p.history if "volume.reachable_while_muted" in (h["note"] or "")]
+                    self.assertTrue(ignored)
+                    self.assertEqual({h["what"] for h in ignored}, {"control"}, "AV9: a control entry")
+                line(p, "%1AVMT 20")
+                p.key("vol_up")
+                self.assertEqual(p.volume, 24 if reachable else 21, "unmuted: a step counts again")
+
+    def test_av9_the_acknowledgement_of_the_volume_steps(self):
+        p, _ = make()
+        self.assertEqual(chunk(p, "k01sP201\r").reply, b"k01y\r")
+        p, _ = make_set({"switches.k01.ack_volume": False})
+        for frame, volume in (("k01sP201\r", 21), ("k01sP200\r", 20)):
+            result = chunk(p, frame)
+            self.assertIsNone(result.reply, frame)
+            self.assertEqual((result.verdict, p.volume), ("ok", volume), "the step still happens")
+        self.assertEqual(chunk(p, "k01sU008\r").reply, b"k01y\r", "every other frame keeps its acknowledgement")
+        self.assertEqual(chunk(p, "k01sU009\r").reply, b"k01y\r")
+        self.assertEqual(chunk(p, "k01sP050\r").reply, None, "08's stub: nothing, whatever the switch")
+
+
+class AddressEventTests(unittest.TestCase):
+    """PW13: the `address` event (docs/fake-projector-design.md; address-follow FW1, FW2, FW23, FW30, AFH1)."""
+
+    LKUP = ("%2LKUP=" + MAC_UPPER + "\r").encode()
+    NEW = "10.0.2.161"
+
+    def test_a_host_alone_is_an_instant_silent_move(self):
+        p, _ = make_set(NOTIFY)
+        self.assertEqual((p.host, p.hosts), ("10.0.2.160", ["10.0.2.160"]))
+        self.assertEqual(p.event("address", host=self.NEW), [])
+        self.assertEqual((p.host, p.hosts), (self.NEW, [self.NEW]))
+        self.assertEqual(p.state()["host"], self.NEW)
+        self.assertEqual(p.ports(), SERVE, "no outage")
+        advance(p, 10)
+        self.assertEqual(payloads(p), [], "no notification")
+
+    def test_ports_alone_is_recorded_only(self):
+        p, _ = make_set(NOTIFY)
+        p.event("address", ports={"pjlink": 0})
+        self.assertEqual((p.host, p.ports()), ("10.0.2.160", SERVE))
+        self.assertIn("ports", p.history[-1]["note"])
+
+    def test_down_s_takes_the_link_down_and_the_network_up_notifies_from_the_new_address(self):
+        p, _ = make_set(NOTIFY)
+        p.event("address", host=self.NEW, down_s=2)
+        self.assertEqual(p.ports(), SILENT)
+        advance(p, 1.9)
+        self.assertEqual((p.ports(), payloads(p)), (SILENT, []))
+        advance(p, 0.2)
+        self.assertEqual(p.ports(), SERVE)
+        # %2POWR=1 only the first time of the process (notify.powr_once_per_process); this process sent it already
+        self.assertEqual(payloads(p), [self.LKUP])
+        self.assertEqual(p.host, self.NEW)
+
+    def test_the_default_down_s_is_zero_and_notify_alone_asks_for_the_change(self):
+        p, _ = make_set(NOTIFY)
+        p.event("address", host=self.NEW, notify=True)
+        self.assertEqual(p.ports(), SERVE)
+        self.assertEqual(payloads(p), [self.LKUP])
+        p, _ = make_set(NOTIFY)
+        p.event("address", host=self.NEW, down_s=0)
+        self.assertEqual(payloads(p), [self.LKUP])
+
+    def test_powr_comes_again_when_the_switch_says_every_network_up_sends_it(self):
+        p, _ = make_set(dict(NOTIFY, **{"switches.notify.powr_once_per_process": False}))
+        p.event("address", host=self.NEW, down_s=1)
+        advance(p, 1)
+        self.assertEqual(payloads(p), [b"%2POWR=1\r", self.LKUP])
+
+    def test_notify_false_moves_and_drops_the_link_and_sends_nothing(self):
+        p, _ = make_set(NOTIFY)
+        p.event("address", host=self.NEW, down_s=1, notify=False)
+        self.assertEqual(p.ports(), SILENT)
+        advance(p, 1)
+        self.assertEqual((p.ports(), payloads(p)), (SERVE, []))
+        self.assertEqual(p.host, self.NEW)
+
+    def test_without_lkup_on_address_change_an_ip_change_is_no_connectivity_change(self):
+        p, _ = make_set(dict(NOTIFY, **{"switches.udp.lkup_on_address_change": False}))
+        p.event("address", host=self.NEW, down_s=2)
+        advance(p, 5)
+        self.assertEqual(payloads(p), [])
+        self.assertEqual(p.host, self.NEW)
+        self.assertTrue(any("no connectivity change" in (h["note"] or "") for h in p.history))
+
+    def test_without_the_switch_wake_on_lan_is_not_rearmed_and_a_dead_service_is_not_created(self):
+        p, _ = make_set({"switches.wol.rearm_at_network_up": True, "settings.wol": False})
+        p.set("wol_armed", False)
+        p.event("address", host=self.NEW, down_s=0)
+        self.assertTrue(p.wol_armed, "a network-up re-arms Wake-on-LAN (ST3)")
+        p, _ = make_set({"switches.wol.rearm_at_network_up": True, "switches.udp.lkup_on_address_change": False})
+        p.set("wol_armed", False)
+        p.event("address", host=self.NEW, down_s=0)
+        self.assertFalse(p.wol_armed, "no network-up at all")
+
+    def test_it_may_repeat_and_every_move_is_its_own_network_up(self):
+        p, _ = make_set(dict(NOTIFY, **{"switches.notify.powr_once_per_process": False}))
+        for index, host in enumerate((self.NEW, "10.0.2.162", "10.0.2.160")):
+            p.event("address", host=host, down_s=1)
+            advance(p, 1)
+            self.assertEqual(payloads(p), [b"%2POWR=1\r", self.LKUP], index)
+        self.assertEqual(p.host, "10.0.2.160")
+
+    def test_in_standby_the_move_sends_nothing_and_the_wake_notifies_at_the_new_address(self):
+        p, _ = make_set(NOTIFY)
+        to_standby(p)
+        p.event("address", host=self.NEW, down_s=1)
+        advance(p, 2)
+        self.assertEqual(payloads(p), [])  # FW2: the service is frozen; nothing hears the change
+        self.assertEqual(p.host, self.NEW)
+        p.wol_in(magic())
+        advance(p, 5)
+        self.assertEqual(payloads(p), [self.LKUP])
+
+    def test_a_dual_homed_unit_answers_at_two_addresses_and_the_move_replaces_one(self):
+        clock = model.ManualClock()
+        p = model.Projector("ltv3500pro", clock, host="10.0.2.160", also_at=("10.0.2.162",))
+        self.assertEqual(p.hosts, ["10.0.2.160", "10.0.2.162"])
+        p.event("address", host=self.NEW)
+        self.assertEqual((p.host, p.hosts), (self.NEW, ["10.0.2.161", "10.0.2.162"]))
+
+    def test_a_connectivity_change_during_a_silent_address_move_is_a_plain_link_bounce(self):
+        # The address event asked for no notification (or the firmware would not announce); a later link bounce
+        # before the link returns is nobody's address change, so it notifies like any other (the Lua twin's kind
+        # "link" ignores addr_quiet and the switch).
+        for settings in ({}, {"switches.udp.lkup_on_address_change": False}):
+            with self.subTest(settings=settings):
+                p, _ = make_set(dict(NOTIFY, **settings))
+                quiet = {"notify": False} if not settings else {}
+                p.event("address", host=self.NEW, down_s=3, **quiet)
+                advance(p, 1)
+                p.event("connectivity_change", down_s=1)
+                self.assertEqual(p.ports(), SILENT)
+                advance(p, 0.9)
+                self.assertEqual(payloads(p), [])
+                advance(p, 0.2)
+                self.assertEqual(p.ports(), SERVE)
+                self.assertEqual(payloads(p), [self.LKUP], "the bounce's own network-up")
+                advance(p, 10)
+                self.assertEqual(payloads(p), [], "and the first drop's end is not a second one")
+                self.assertEqual(p.host, self.NEW)
+
+    def test_an_address_event_after_a_connectivity_change_takes_the_link_over(self):
+        p, _ = make_set(NOTIFY)
+        p.event("connectivity_change", down_s=5)
+        p.event("address", host=self.NEW, down_s=1, notify=False)
+        advance(p, 1.1)
+        self.assertEqual((p.ports(), payloads(p)), (SERVE, []), "the address's drop ends it, and is quiet")
+
+    def test_bad_arguments(self):
+        p, _ = make()
+        for args in ({"host": 5}, {"host": "10.0.2.161", "down_s": -1}, {"host": "10.0.2.161", "notify": "no"},
+                     {"host": "10.0.2.161", "down_s": "long"}):  # fmt: skip
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                p.event("address", **args)
+        self.assertEqual(p.host, "10.0.2.160")
 
 
 if __name__ == "__main__":

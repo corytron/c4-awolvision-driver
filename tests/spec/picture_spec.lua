@@ -1,8 +1,10 @@
 -- projector/picture.lua: the laser blank of docs/v1-design.md §4.12 (§5.2,
--- §5.7; decisions V13, V23). The blank runs against a queue double built from
--- §4.7's interface (jobs wait until the spec starts and answers one), the real
--- PJLink codec and the real texts; the last block runs it on the real queue,
--- transport and tcp_tx against the Lua fake projector.
+-- §5.7; decisions V13, V23, V52). The blank runs against a queue double built
+-- from §4.7's interface (jobs wait until the spec starts and answers one), the
+-- real PJLink codec and the real texts; the audio frame's rules (the AVMT lane,
+-- the last known state across a 2x code, a Toggle from an unknown state, ARA3)
+-- have their own block; the last block runs it on the real queue, transport
+-- and tcp_tx against the Lua fake projector.
 
 local fake = require("helpers.fake_c4")
 local log = require("common.log")
@@ -10,6 +12,7 @@ local config = require("projector.config")
 local pjlink = require("projector.pjlink")
 local texts = require("projector.texts")
 local picture = require("projector.picture")
+local avmt = require("projector.avmt")
 
 local EPOCH0 = 1796000000
 local HOLDER_WHY = "another system holds PJLink (no greeting); resting 30 s"
@@ -25,6 +28,9 @@ local function copy(t, over)
 	for k, v in pairs(over or {}) do out[k] = v end
 	return out
 end
+
+-- the audio frame declared (V51, V52): the rules its block tests apply only then
+local AUDIO = copy(config, { AUDIO_FRAME = true })
 
 local function timer(ms, fn)
 	local t = C4:SetTimer(ms, function() fn() end)
@@ -96,7 +102,7 @@ local function stores(code)
 	return function(job) return pj(job, "%1AVMT=" .. code .. "\r") end
 end
 
-local function harness(cfg)
+local function harness(cfg, lane)
 	local c4 = fake.install_c4()
 	local h = { c4 = c4, records = {}, blanks = {}, dones = {} }
 	local p
@@ -104,7 +110,7 @@ local function harness(cfg)
 	p = picture.new({
 		now = function() return c4:GetTime() end,
 		epoch = function() return EPOCH0 + math.floor(c4.now_ms / 1000) end,
-		timer = timer, log = log, config = cfg or config, queue = h.q,
+		timer = timer, log = log, config = cfg or config, queue = h.q, avmt = lane,
 		on_outcome = function(rec) h.records[#h.records + 1] = rec end,
 		on_blank = function(blanked, how) h.blanks[#h.blanks + 1] = { blanked, how } end,
 	})
@@ -158,11 +164,13 @@ describe("projector.picture", function()
 		h.serve(stores("11"))
 		assert.same({ "%1AVMT 11\r", "%1AVMT 10\r", "%1AVMT 11\r" }, h.sets())
 		h.only_allowed()
-		-- a stored audio-mute code is read, never built
+		-- a stored audio-mute code is read, never built; with the audio frame off (the build default) the
+		-- picture is taken as shown, as before V52, so the Toggle blanks
 		h.p:blank("Toggle")
 		h.serve(stores("21"))
 		h.serve(ok)
 		h.serve(stores("11"))
+		assert.same({ "%1AVMT 11\r", "%1AVMT 10\r", "%1AVMT 11\r", "%1AVMT 11\r" }, h.sets())
 		h.only_allowed()
 	end)
 
@@ -188,6 +196,35 @@ describe("projector.picture", function()
 		h.serve(ok)
 		h.serve(stores("10"))
 		assert.equal("Shown (set " .. texts.hhmm(EPOCH0 + 1060) .. ")", texts.picture(h.p:state()))
+	end)
+
+	it("carries set_at only when its own sequence wrote: a refused or unsent blank names no time", function()
+		local h = harness()
+		h.p:blank("On")
+		h.serve(ok)
+		h.serve(stores("11"))
+		assert.equal(EPOCH0 + 1000, h.records[1].detail.set_at)
+		-- the same state asked again, refused before anything was written: the earlier write is not this one's
+		h.q.refuse = function(job)
+			if job.changes_state then return "identity held", "identity_held" end
+		end
+		h.p:blank("On")
+		assert.same({ "refused", "identity_held" }, { h.records[2].result, h.records[2].reason })
+		assert.is_nil(h.records[2].detail.set_at)
+		-- and failed with nothing written
+		h.q.refuse = nil
+		h.p:blank("On")
+		h.serve(function(job) return { op = job.op, outcome = "busy", written = false, reason = "pjlink_held" },
+			{ why = "held", reason = "pjlink_held" } end)
+		assert.same({ "failed", "pjlink_held" }, { h.records[3].result, h.records[3].reason })
+		assert.is_nil(h.records[3].detail.set_at)
+		-- written, and the read-back could not be made: the write was this sequence's, so it keeps its time
+		h.p:blank("On")
+		h.serve(ok)
+		h.serve(function(job) return { op = job.op, outcome = "unusable", written = false, reason = "pjlink_held" },
+			{ why = "held", reason = "pjlink_held" } end)
+		assert.same({ "accepted", "pjlink_held" }, { h.records[4].result, h.records[4].reason })
+		assert.is_number(h.records[4].detail.set_at)
 	end)
 
 	it("sends a set once more when the read-back disagrees, then fails with what the projector stores", function()
@@ -370,11 +407,415 @@ describe("projector.picture", function()
 	end)
 end)
 
+-- The audio frame is dormant (V51, V52): with config.AUDIO_FRAME false, the build default, nothing the
+-- audio work changed is done on the wire or shown; the module is what it was before it.
+describe("projector.picture with the audio frame off (the build default)", function()
+	before_each(quiet)
+
+	local function mute_read(code) return stores(code)({ op = "mute_read" }) end
+
+	it("shows a stored 2x code as it is read: no last known state, no last_known", function()
+		local h = harness()
+		assert.is_false(config.AUDIO_FRAME)
+		h.p:blank("On")
+		h.serve(ok)
+		h.serve(stores("11"))
+		h.p:note(mute_read("21"))
+		local st = h.p:state()
+		assert.same({ nil, "stored", "21" }, { st.blanked, st.how, st.code })
+		assert.is_nil(st.last_known)
+		assert.same({ { true, "set" }, { nil, "stored" } }, h.blanks)
+	end)
+
+	it("Toggles from a stored 2x code as before: the picture is taken as shown, so it blanks", function()
+		local h = harness()
+		h.p:blank("Off")
+		h.serve(ok)
+		h.serve(stores("10"))
+		h.p:blank("Toggle")
+		h.serve(stores("21"))
+		assert.equal("%1AVMT 11\r", h.q:start().pjlink)
+		-- the last known state is not consulted: a blank known before the 2x code does not make it Off
+		local h2 = harness()
+		h2.p:blank("On")
+		h2.serve(ok)
+		h2.serve(stores("11"))
+		h2.p:blank("Toggle")
+		h2.serve(stores("20"))
+		assert.equal("%1AVMT 11\r", h2.q:start().pjlink)
+	end)
+
+	it("is never refused 'blank_unknown': a Toggle from a 2x code with nothing known blanks", function()
+		local h = harness()
+		h.p:blank("Toggle")
+		h.serve(stores("21"))
+		assert.equal("%1AVMT 11\r", h.q:start().pjlink)
+		for _, rec in ipairs(h.records) do assert.is_not_equal("blank_unknown", rec.reason) end
+	end)
+
+	it("undoes a stored 11 after a power-on and writes nothing for a 31 or a 2x code", function()
+		for _, code in ipairs({ "31", "30", "21", "20", "10" }) do
+			local h = harness()
+			h.p:after_power_on(h.done)
+			h.serve(stores(code))
+			assert.same({ "unchanged" }, { h.dones[1].result }, code)
+			assert.equal(code, h.dones[1].detail.code)
+			assert.same({}, h.sets(), code)
+		end
+		local h = harness()
+		h.p:after_power_on(h.done)
+		h.serve(stores("11"))
+		assert.equal("%1AVMT 10\r", h.q:start().pjlink)
+	end)
+
+	it("follows the switch at each call: the audio rules apply from the next call after it turns true", function()
+		local cfg = copy(config)
+		local h = harness(cfg)
+		h.p:blank("On")
+		h.serve(ok)
+		h.serve(stores("11"))
+		h.p:note(mute_read("21"))
+		assert.is_nil(h.p:state().last_known)
+		cfg.AUDIO_FRAME = true
+		h.p:note(mute_read("20"))
+		h.p:note(stores("11")({ op = "blank_read" }))   -- known again (stored by someone else)
+		h.p:note(mute_read("21"))
+		assert.is_true(h.p:state().last_known)
+		cfg.AUDIO_FRAME = false
+		h.p:blank("Toggle")
+		h.serve(stores("21"))
+		assert.equal("%1AVMT 11\r", h.q:start().pjlink)
+	end)
+end)
+
+-- The audio frame (V52, ARA3): the stored 2x codes, the last known state, the
+-- Toggle from an unknown state, the power-on unblank, and the AVMT lane.
+describe("projector.picture in the audio frame (V52)", function()
+	before_each(quiet)
+
+	-- what a mute's read-back looks like to the picture
+	local function mute_read(code) return stores(code)({ op = "mute_read" }) end
+	local function blank_read(code) return stores(code)({ op = "blank_read" }) end
+
+	describe("the last known state across a 2x code", function()
+		it("keeps blanked, how and when across a stored 21 or 20 and says it is the last known", function()
+			local h = harness(AUDIO)
+			h.p:blank("On")
+			h.serve(ok)
+			h.serve(stores("11"))
+			local before = h.p:state()
+			assert.same({ true, "set", "11" }, { before.blanked, before.how, before.code })
+			assert.is_nil(before.last_known)
+			h.p:note(mute_read("21"))
+			local st = h.p:state()
+			assert.same({ true, "set", before.at, "21", true }, { st.blanked, st.how, st.at, st.code, st.last_known })
+			-- the row is told once for the change from known to last known, and not again for a 2x that changes nothing
+			assert.same({ { true, "set" }, { true, "set" } }, h.blanks)
+			h.p:note(mute_read("21"))
+			h.p:note(mute_read("20"))
+			assert.equal("20", h.p:state().code)
+			assert.is_true(h.p:state().last_known)
+			assert.equal(2, #h.blanks)
+			-- the Picture row's wording for a last known state is texts.lua's (P10's), not pinned here
+			assert.is_string(texts.picture(h.p:state()))
+		end)
+
+		it("reads a blank_read and a mute_read alike, and nothing else", function()
+			local h = harness(AUDIO)
+			h.p:note(blank_read("11"))
+			assert.same({ true, "stored" }, { h.p:state().blanked, h.p:state().how })
+			h.p:note(stores("10")({ op = "input_read" }))
+			h.p:note(stores("10")({ op = "key" }))
+			assert.same({ true, "11" }, { h.p:state().blanked, h.p:state().code })
+			h.p:note(mute_read("10"))
+			assert.same({ false, "10" }, { h.p:state().blanked, h.p:state().code })
+		end)
+
+		it("ends the last known state at the next code that says something of the laser", function()
+			local h = harness(AUDIO)
+			h.p:blank("Off")
+			h.serve(ok)
+			h.serve(stores("10"))
+			h.p:note(mute_read("21"))
+			assert.is_true(h.p:state().last_known)
+			-- another PJLink client blanks: stored, not set by this driver, and no longer 'last known'
+			h.p:note(blank_read("11"))
+			local st = h.p:state()
+			assert.same({ true, "stored", "11" }, { st.blanked, st.how, st.code })
+			assert.is_nil(st.last_known)
+			assert.same({ true, "stored" }, h.blanks[#h.blanks])
+		end)
+
+		it("does not credit this driver with a 11 or 10 it set before a mute overwrote the stored value", function()
+			local h = harness(AUDIO)
+			h.p:blank("On")
+			h.serve(ok)
+			h.serve(stores("11"))
+			h.p:note(mute_read("21"))
+			-- the stored value comes back as 11 without this driver setting it again: someone else's
+			h.p:note(blank_read("11"))
+			assert.same({ true, "stored" }, { h.p:state().blanked, h.p:state().how })
+		end)
+
+		it("knows nothing from a 2x code when nothing was known: the state stays unread", function()
+			local h = harness(AUDIO)
+			h.p:note(mute_read("21"))
+			local st = h.p:state()
+			assert.same({ nil, "21" }, { st.blanked, st.code })
+			assert.is_nil(st.last_known)
+			assert.equal("Not read", texts.picture(st))
+		end)
+
+		it("takes a 3x code as a blank (31) or not (30), which is not a mute", function()
+			local h = harness(AUDIO)
+			h.p:note(blank_read("31"))
+			assert.same({ true, "stored" }, { h.p:state().blanked, h.p:state().how })
+			h.p:note(blank_read("30"))
+			assert.same({ false, "stored", "30" }, { h.p:state().blanked, h.p:state().how, h.p:state().code })
+		end)
+	end)
+
+	describe("Toggle", function()
+		it("works from a stored 11, 10, 31 or 30 as before", function()
+			for code, want in pairs({ ["11"] = "%1AVMT 10\r", ["31"] = "%1AVMT 10\r", ["10"] = "%1AVMT 11\r",
+				["30"] = "%1AVMT 11\r" }) do
+				local h = harness(AUDIO)
+				h.p:blank("Toggle")
+				h.serve(stores(code))
+				assert.equal(want, h.q:start().pjlink, code)
+			end
+		end)
+
+		it("works from the last known state when a 2x code is stored", function()
+			local h = harness(AUDIO)
+			h.p:blank("On")
+			h.serve(ok)
+			h.serve(stores("11"))
+			h.p:note(mute_read("21"))
+			h.p:blank("Toggle")
+			h.serve(stores("21"))
+			local set = h.q:start()
+			assert.equal("%1AVMT 10\r", set.pjlink)   -- known blanked: the Toggle shows the picture
+			h.q:finish(ok(set))
+			h.serve(stores("10"))
+			assert.same({ "Off", "landed", true }, { h.records[2].what, h.records[2].result, h.records[2].detail.toggle })
+			-- known shown: the Toggle blanks
+			h.p:note(mute_read("20"))
+			h.p:blank("Toggle")
+			h.serve(stores("20"))
+			assert.equal("%1AVMT 11\r", h.q:start().pjlink)
+		end)
+
+		it("is refused 'blank_unknown' from a 2x code with nothing known, and sends nothing", function()
+			local h = harness(AUDIO)
+			h.p:blank("Toggle", "programming")
+			h.serve(stores("21"))
+			assert.is_true(h.q:idle())
+			assert.same({}, h.sets())
+			local rec = h.records[1]
+			assert.same({ "blank", "Toggle", "refused", "blank_unknown", "programming" },
+				{ rec.cmd, rec.what, rec.result, rec.reason, rec.from })
+			assert.same({ true, "21", "21" }, { rec.detail.toggle, rec.detail.stored, rec.detail.code })
+			assert.is_nil(h.p:state().blanked)
+			-- the choice it asks for works: Blank On and Blank Off do not need to know
+			h.p:blank("On")
+			h.serve(ok)
+			h.serve(stores("11"))
+			assert.same({ "blank", "On", "landed" }, { h.records[2].cmd, h.records[2].what, h.records[2].result })
+			-- the same after a code that is not a blank's and not a mute's either
+			local h2 = harness(AUDIO)
+			h2.p:blank("Toggle")
+			h2.serve(stores("12"))
+			assert.same({ "refused", "blank_unknown" }, { h2.records[1].result, h2.records[1].reason })
+			assert.same({}, h2.sets())
+		end)
+
+		it("still fails 'not_read' when the stored value cannot be read, and sets nothing", function()
+			local h = harness(AUDIO)
+			h.p:blank("Toggle")
+			h.serve(function(job) return { op = job.op, outcome = "unusable", written = false, reason = "pjlink_held" },
+				{ why = HOLDER_WHY, reason = "pjlink_held" } end)
+			assert.same({ "failed", "pjlink_held" }, { h.records[1].result, h.records[1].reason })
+			assert.same({}, h.sets())
+		end)
+	end)
+
+	describe("the power-on unblank", function()
+		it("undoes a blank, 11 or 31, with one set and no more", function()
+			for _, code in ipairs({ "11", "31" }) do
+				local h = harness(AUDIO)
+				h.p:after_power_on(h.done)
+				h.serve(stores(code))
+				local set = h.q:start()
+				assert.equal("%1AVMT 10\r", set.pjlink, code)
+				h.q:finish(ok(set))
+				h.serve(stores("10"))
+				assert.equal("landed", h.dones[1].result, code)
+				assert.same({}, h.records)
+			end
+		end)
+
+		it("writes nothing for a stored 2x code, 10 or 30, and says what it read", function()
+			for _, code in ipairs({ "21", "20", "10", "30" }) do
+				local h = harness(AUDIO)
+				h.p:after_power_on(h.done)
+				h.serve(stores(code))
+				assert.same({ "unchanged" }, { h.dones[1].result }, code)
+				assert.equal(code, h.dones[1].detail.code)
+				assert.same({}, h.sets(), code)
+			end
+		end)
+	end)
+
+	describe("the AVMT lane", function()
+		-- a lane another sequence holds, which the spec gives back
+		local function busy_lane()
+			local lane = avmt.new({ now = function() return 0 end, timer = timer, log = log, config = config })
+			local held
+			lane:acquire("mute", function(release) held = release end)
+			return lane, held
+		end
+
+		it("takes the lane before the first exchange and gives it back when the read-back ends", function()
+			local lane = avmt.new({ timer = timer, log = log })
+			local h = harness(AUDIO, lane)
+			h.p:blank("On")
+			assert.equal("blank", lane:holder())
+			h.serve(ok)
+			assert.equal("blank", lane:holder())     -- still inside the window
+			h.serve(stores("11"))
+			assert.is_false(lane:busy())
+			assert.equal("landed", h.records[1].result)
+		end)
+
+		it("waits for a lane that is busy without sending anything, then runs", function()
+			local lane, held = busy_lane()
+			local h = harness(AUDIO, lane)
+			h.p:blank("On")
+			assert.same({}, h.q.submitted)
+			assert.same({}, h.records)
+			held()
+			assert.equal("blank_set", h.q:start().op)
+			h.q:finish(ok(h.q.inflight))
+			h.serve(stores("11"))
+			assert.equal("landed", h.records[1].result)
+			assert.is_false(lane:busy())
+		end)
+
+		it("a Toggle waits for the lane before it reads", function()
+			local lane, held = busy_lane()
+			local h = harness(AUDIO, lane)
+			h.p:blank("Toggle")
+			assert.same({}, h.q.submitted)
+			held()
+			assert.equal("blank_read", h.q:start().op)
+		end)
+
+		it("lets a later blank replace one that waits for the lane: the first is superseded and never sent", function()
+			local lane, held = busy_lane()
+			local h = harness(AUDIO, lane)
+			h.p:blank("On")
+			assert.equal(1, lane:queued())
+			h.p:blank("Off")
+			assert.equal(1, lane:queued())            -- the replaced blank left the lane's line: one waits, not two
+			assert.same({ "On", "superseded" }, { h.records[1].what, h.records[1].result })
+			assert.same({}, h.q.submitted)
+			held()
+			h.serve(ok)
+			h.serve(stores("10"))
+			assert.same({ "%1AVMT 10\r" }, h.sets())
+			assert.same({ "Off", "landed" }, { h.records[2].what, h.records[2].result })
+			assert.is_false(lane:busy())
+		end)
+
+		it("a blank that supersedes one in its window waits for that one's read-back, then runs", function()
+			local lane = avmt.new({ timer = timer, log = log })
+			local h = harness(AUDIO, lane)
+			h.p:blank("On")
+			h.serve(ok)                              -- its set was written
+			h.p:blank("Off")
+			assert.equal(1, #h.q.waiting)            -- the read-back of the retired blank, and no second set yet
+			assert.equal("blank_read", h.q.waiting[1].op)
+			h.serve(stores("11"))                    -- the retired blank ends accepted: its set was written
+			assert.same({ "On", "accepted" }, { h.records[1].what, h.records[1].result })
+			h.serve(ok)
+			h.serve(stores("10"))
+			assert.same({ "Off", "landed" }, { h.records[2].what, h.records[2].result })
+			assert.same({ "%1AVMT 11\r", "%1AVMT 10\r" }, h.sets())
+			assert.is_false(lane:busy())
+		end)
+
+		it("gives the lane back at every ending: failed, refused, superseded, accepted", function()
+			local lane = avmt.new({ timer = timer, log = log })
+			local h = harness(AUDIO, lane)
+			h.p:blank("On")
+			h.serve(function(job) return { op = job.op, outcome = "busy", written = false, reason = "pjlink_held" },
+				{ why = "held", reason = "pjlink_held" } end)
+			assert.same({ "failed", "pjlink_held" }, { h.records[1].result, h.records[1].reason })
+			assert.is_false(lane:busy())
+			h.q.refuse = function(job)
+				if job.changes_state then return "identity held", "identity_held" end
+			end
+			h.p:blank("Off")
+			assert.same({ "refused", "identity_held" }, { h.records[2].result, h.records[2].reason })
+			assert.is_false(lane:busy())
+			h.q.refuse = nil
+			h.p:blank("Toggle")
+			h.serve(stores("21"))
+			assert.same({ "refused", "blank_unknown" }, { h.records[3].result, h.records[3].reason })
+			assert.is_false(lane:busy())
+			h.p:blank("On")
+			h.serve(ok)
+			h.serve(function(job) return { op = job.op, outcome = "unusable", written = false, reason = "pjlink_held" },
+				{ why = "held", reason = "pjlink_held" } end)
+			assert.same({ "accepted", "pjlink_held" }, { h.records[4].result, h.records[4].reason })
+			assert.is_false(lane:busy())
+		end)
+
+		it("the power-on unblank takes the lane too, and a blank asked meanwhile replaces it", function()
+			local lane, held = busy_lane()
+			local h = harness(AUDIO, lane)
+			h.p:after_power_on(h.done)
+			assert.same({}, h.q.submitted)
+			h.p:blank("On")
+			assert.same({ "superseded" }, { h.dones[1].result })
+			held()
+			h.serve(ok)
+			h.serve(stores("11"))
+			assert.same({ "On", "landed" }, { h.records[1].what, h.records[1].result })
+		end)
+
+		it("stopping gives the lane back and a waiting sequence never starts", function()
+			local lane, held = busy_lane()
+			local h = harness(AUDIO, lane)
+			h.p:blank("On")
+			h.p:stop()
+			held()
+			assert.same({}, h.q.submitted)
+			assert.is_false(lane:busy())
+			-- stopped while it holds the lane
+			lane = avmt.new({ timer = timer, log = log })
+			h = harness(AUDIO, lane)
+			h.p:blank("On")
+			assert.is_true(lane:busy())
+			h.p:stop()
+			assert.is_false(lane:busy())
+		end)
+
+		it("fails 'stopped' when the lane itself is stopped, and sends nothing", function()
+			local lane = avmt.new({ timer = timer, log = log })
+			lane:stop()
+			local h = harness(AUDIO, lane)
+			h.p:blank("On")
+			assert.same({ "blank", "On", "failed", "stopped" },
+				{ h.records[1].cmd, h.records[1].what, h.records[1].result, h.records[1].reason })
+			assert.same({}, h.q.submitted)
+		end)
+	end)
+end)
+
 -- Against the real queue, transport and tcp_tx, with the Lua fake projector
 -- attached to the fake runtime (docs/fake-projector-design.md §7.5).
-local have_stack = pcall(require, "projector.queue") and pcall(require, "projector.transport")
-	and pcall(require, "common.tcp_tx")
-
 local function stack()
 	local fake_projector = require("helpers.fake_projector")
 	local tcp_tx = require("common.tcp_tx")
@@ -405,7 +846,6 @@ describe("projector.picture against the Lua fake projector", function()
 	before_each(quiet)
 
 	it("blanks the laser with one AVMT 11 and shows it back with one AVMT 10", function()
-		if not have_stack then return pending("projector.queue, projector.transport or common.tcp_tx not there yet") end
 		local h = stack()
 		h.p:blank("On")
 		h.c4.advance(10000)
@@ -423,7 +863,6 @@ describe("projector.picture against the Lua fake projector", function()
 	end)
 
 	it("Toggle on a never-used unit reads its stored 11 and sets 10", function()
-		if not have_stack then return pending("projector.queue, projector.transport or common.tcp_tx not there yet") end
 		local h = stack()
 		h.p:blank("Toggle")
 		h.c4.advance(10000)

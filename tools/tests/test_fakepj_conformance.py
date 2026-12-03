@@ -10,7 +10,9 @@ projector, so most of these tests are about what it must never do. Each safety p
    exchanges after which none starts (GuardTest on a fake clock; RealPathTest end to end).
 3. Nothing to TCP 4660 until a frame has a recorded source, and none has one today (AllowListTest,
    RealPathTest).
-4. No Wake-on-LAN, no UDP but the unicast search (AllowListTest; RealPathTest with a recording socket class).
+4. No Wake-on-LAN, no UDP but the PJLink search: once unicast (C12) and, since 2026-12-03, once broadcast to the
+   /24's directed broadcast address (AFC1, address-follow-design.md §13.6; AllowListTest, AfterC12Test; RealPathTest
+   with a recording socket class and NoWildcardBindTest on a paper network).
 5. --target real: an IPv4 literal on a private network, never loopback; the plan is printed and nothing runs
    without --confirm repeating the address (HostTest).
 6. The transcript: address and MAC replaced by the placeholders, the MAC's letter case kept, written only to
@@ -455,6 +457,7 @@ def real_options(out, **changes):
         "greeting_wait_s": 2.0,
         "reply_wait_s": 0.2,
         "udp_wait_s": 0.3,
+        "broadcast_wait_s": 0.3,
         "k01_watch_s": 0.2,
         "listen_port": None,
     }
@@ -463,7 +466,15 @@ def real_options(out, **changes):
 
 
 def fake_options(out, **changes):
-    base = {"target": "fake", "out": out, "reply_wait_s": 0.2, "udp_wait_s": 0.3, "k01_watch_s": 0.2, "listen_port": 0}
+    base = {
+        "target": "fake",
+        "out": out,
+        "reply_wait_s": 0.2,
+        "udp_wait_s": 0.3,
+        "broadcast_wait_s": 0.3,
+        "k01_watch_s": 0.2,
+        "listen_port": 0,
+    }
     base.update(changes)
     return conformance.Options(**base)
 
@@ -497,13 +508,17 @@ class AllowListTest(unittest.TestCase):
         pjlink = [ex.writes for ex in exchanges if ex.channel == "pjlink"]
         self.assertEqual(sorted(pjlink), sorted(safety.PJLINK_SCRIPTS))
         self.assertEqual([ex.writes for ex in exchanges if ex.channel == "udp"], [(b"%2SRCH\r",)])
+        self.assertEqual(
+            [(ex.id, ex.port, ex.writes) for ex in exchanges if ex.channel == "broadcast"],
+            [("AFC1.1", 4352, (b"%2SRCH\r",))],
+            "AFC1: C12's datagram, once, as a broadcast (address-follow §13.6)",
+        )
         self.assertEqual([ex.writes for ex in exchanges if ex.channel == "k01"], [()], "C13 sends nothing today")
-        self.assertEqual(len(exchanges), 35)
+        self.assertEqual(len(exchanges), 36)
         self.assertLessEqual(len(exchanges), safety.MAX_EXCHANGES)
         self.assertEqual(exchanges[0].id, "C2.1", "C1's greeting comes from the first probe, C2")
-        self.assertEqual(
-            [ex.probe for ex in exchanges], sorted((ex.probe for ex in exchanges), key=lambda p: int(p[1:]))
-        )
+        probes = list(dict.fromkeys(ex.probe for ex in exchanges))
+        self.assertEqual(probes, ["C%d" % n for n in range(2, 13)] + ["AFC1", "C13"], "AFC1 comes after C12")
         conformance.check_plan(exchanges)
 
     def test_every_allowed_line_is_a_query_or_has_no_command(self):
@@ -666,14 +681,22 @@ class AllowListTest(unittest.TestCase):
             with self.subTest(channel=channel, port=port, writes=writes), self.assertRaises(safety.Refused):
                 safety.check_exchange(channel, port, writes)
 
-    def test_neither_file_has_wake_on_lan_or_broadcast_code(self):
-        # is_magic_packet (the detector) is allowed; a builder or sender of one, a broadcast or a raw socket is not.
-        forbidden = r"\b(?:send_magic|magic_packet|SO_BROADCAST|SOCK_RAW)\b|<broadcast>"
+    def test_neither_file_has_wake_on_lan_code_and_only_one_place_makes_a_broadcast(self):
+        # is_magic_packet (the detector) is allowed; a builder or sender of one, a raw socket and the limited
+        # broadcast name are not. safety.py has no broadcast at all (its own guard says so); conformance.py has
+        # exactly one: AFC1's sender (Net.search with broadcast=True), which sets SO_BROADCAST on its own socket.
+        forbidden = r"\b(?:send_magic|magic_packet|SOCK_RAW)\b|<broadcast>"
+        counts = {}
         for name in ("conformance.py", "safety.py"):
             with open(os.path.join(TOOLS, "fakepj", name), encoding="utf-8") as fh:
                 code = re.sub(r'"""[\s\S]*?"""', "", fh.read())  # the docstrings may name them
             found = [m.group(0) for m in re.finditer(forbidden, code)]
             self.assertEqual(found, [], "%s mentions %s" % (name, found))
+            counts[name] = len(re.findall(r"\bSO_BROADCAST\b", code))
+        self.assertEqual(counts, {"conformance.py": 1, "safety.py": 0})
+        with open(os.path.join(TOOLS, "fakepj", "conformance.py"), encoding="utf-8") as fh:
+            code = re.sub(r'"""[\s\S]*?"""', "", fh.read())
+        self.assertEqual(code.count('"255.255.255.255"'), 1, "the limited broadcast is named once: to refuse it")
 
 
 # --- 1, 5: refused before any socket --------------------------------------------------------------------------
@@ -1046,9 +1069,10 @@ class RealPathTest(TempDirTest):
         self.assertLessEqual(kinds, {"socket", "connect", "bind", "send", "sendto", "setsockopt"})
         self.assertEqual({e[2][0] for e in log if e[0] == "bind"}, {"127.0.0.1"}, "only the address routed there")
         self.assertFalse([e for e in log if e[0] == "socket" and e[3] not in (socket.SOCK_STREAM, socket.SOCK_DGRAM)])
-        self.assertFalse([e for e in log if e[0] == "setsockopt" and e[3] == socket.SO_BROADCAST])
+        self.assertFalse([e for e in log if e[0] == "setsockopt" and e[3] == socket.SO_BROADCAST], "simulated")
         datagrams = [(e[2], e[3]) for e in log if e[0] == "sendto"]
-        self.assertEqual(datagrams, [(b"%2SRCH\r", ("127.0.0.1", pj.ports["udp"]))])
+        # C12's unicast search and AFC1's: a loopback target has no broadcast address, so AFC1 goes unicast too
+        self.assertEqual(datagrams, [(b"%2SRCH\r", ("127.0.0.1", pj.ports["udp"]))] * 2)
         connects = {e[1]: e[2] for e in log if e[0] == "connect"}
         self.assertLessEqual({address[1] for address in connects.values()}, {pj.ports["pjlink"], pj.ports["k01"]})
         sent = {}
@@ -1059,7 +1083,7 @@ class RealPathTest(TempDirTest):
         self.assertEqual(to_pjlink, sorted(b"".join(script) for script in safety.PJLINK_SCRIPTS))
         self.assertEqual([sent.get(s, b"") for s, a in connects.items() if a[1] == pj.ports["k01"]], [b""])
         self.assertFalse([e for e in log if e[0] in ("send", "sendto") and safety.is_magic_packet(e[2])])
-        self.assertEqual([d for d, _ in pj.datagrams], [b"%2SRCH\r"])
+        self.assertEqual([d for d, _ in pj.datagrams], [b"%2SRCH\r"] * 2)
 
     def test_the_budget_stops_new_probes(self):
         pj = self.projector(greeting_delay=0.3)
@@ -1227,19 +1251,22 @@ class RedactionTest(TempDirTest):
 # --- never the wildcard ---------------------------------------------------------------------------------------
 
 LOCAL = ".".join(["10", "9", "8", "7"])  # the "VM's own address" the paper network routes to HOST (built: no literal)
+BROADCAST = "10.0.2.255"  # HOST's /24 broadcast address: a documented placeholder
 
 
 class PaperSocket:
     """socket.socket with no network under it: records every bind, connect and send. A socket connected
     without a bind reads back LOCAL, the address the system would route to the target (or the wildcard,
     with route_to_wildcard); binds to a port in refuse_bind fail with that errno; connects fail with
-    ENETUNREACH while unreachable."""
+    ENETUNREACH while unreachable; a datagram is refused after it is logged with send_error's errno (a broadcast
+    with no route to the /24, an output firewall): an errno for every destination, or {destination: errno}."""
 
     log = []
     serials = itertools.count(1)
     refuse_bind = {}
     unreachable = False
     route_to_wildcard = False
+    send_error = None
 
     @classmethod
     def reset(cls, **settings):
@@ -1247,6 +1274,7 @@ class PaperSocket:
         cls.refuse_bind = settings.get("refuse_bind", {})
         cls.unreachable = settings.get("unreachable", False)
         cls.route_to_wildcard = settings.get("route_to_wildcard", False)
+        cls.send_error = settings.get("send_error")
 
     def __init__(self, family=-1, type=-1, proto=-1, fileno=None):  # noqa: A002 - socket.socket's own names
         self.serial = next(PaperSocket.serials)
@@ -1273,6 +1301,10 @@ class PaperSocket:
 
     def sendto(self, data, *args):
         PaperSocket.log.append(("sendto", self.serial, bytes(data), args[-1]))
+        failing = PaperSocket.send_error
+        code = failing.get(args[-1][0]) if isinstance(failing, dict) else failing
+        if code:
+            raise OSError(code, os.strerror(code))
         return len(data)
 
     def sendall(self, data, *args):
@@ -1331,8 +1363,15 @@ def paper_network():
 
 
 def paper_options(out, **changes):
-    quick = {"pace_s": 0.01, "greeting_wait_s": 0.05, "udp_wait_s": 0.05, "k01_watch_s": 0.05}
-    quick.update(listen_port=safety.SEARCH_PORT, **changes)
+    quick = {
+        "pace_s": 0.01,
+        "greeting_wait_s": 0.05,
+        "udp_wait_s": 0.05,
+        "broadcast_wait_s": 0.05,
+        "k01_watch_s": 0.05,
+        "listen_port": safety.SEARCH_PORT,
+    }
+    quick.update(changes)
     return real_options(out, **quick)
 
 
@@ -1365,13 +1404,24 @@ class NoWildcardBindTest(TempDirTest):
         self.assertEqual({b[0] for b in binds}, {LOCAL})
         self.assertIn((LOCAL, 4352), binds, "the listener, on the address the reply comes back to")
         self.assertIn((LOCAL, 0), binds, "the sender and the 4660 connection")
-        self.assertEqual([(e[2], e[3]) for e in log if e[0] == "sendto"], [(b"%2SRCH\r", (HOST, 4352))])
+        # C12's unicast search to the projector, then AFC1's: the same datagram to the /24's broadcast address
+        self.assertEqual(
+            [(e[2], e[3]) for e in log if e[0] == "sendto"],
+            [(b"%2SRCH\r", (HOST, 4352)), (b"%2SRCH\r", (BROADCAST, 4352))],
+        )
+        broadcasts = [e for e in log if e[0] == "setsockopt" and e[3] == socket.SO_BROADCAST]
+        [afc1] = [e for e in log if e[0] == "sendto" and e[3][0] == BROADCAST]
+        self.assertEqual([e[1] for e in broadcasts], [afc1[1]], "SO_BROADCAST on AFC1's own socket and no other")
+        self.assertIn((LOCAL, 0), [e[2] for e in log if e[0] == "bind" and e[1] == afc1[1]])
         with open(out, encoding="utf-8") as fh:
             text = fh.read()
         self.assertNotIn(LOCAL, text)
         self.assertNotIn(HOST, text)
+        self.assertNotIn(BROADCAST, text, "the broadcast address is never written")
         [search] = [e for e in json.loads(text)["exchanges"] if e["probe"] == "C12"]
         self.assertEqual(search["listener"], "ok")
+        [broadcast] = [e for e in json.loads(text)["exchanges"] if e["probe"] == "AFC1"]
+        self.assertEqual((broadcast["listener"], broadcast["broadcast"]), ("ok", "directed"))
 
     def test_a_taken_listener_port_is_reported_and_nothing_wider_is_bound(self):
         PaperSocket.reset(refuse_bind={4352: errno.EADDRINUSE})
@@ -1416,6 +1466,363 @@ class NoWildcardBindTest(TempDirTest):
             self.assertEqual(search["listener"], listener)
 
 
+# --- AFC1: C12's search, once, broadcast (address-follow-design.md §13.6) --------------------------------------
+
+
+class AfterC12Test(TempDirTest):
+    """The probe added on 2026-12-03: the PJLink search sent once to the /24's directed broadcast address, replies
+    collected for broadcast_wait_s (12 s on a real run). Read-only: the datagram is C12's, byte for byte, and the
+    destination is checked here (safety.py, which has no broadcast, still admits the datagram and does the pacing)."""
+
+    def test_the_broadcast_exchange_is_c12s_datagram_and_nothing_else(self):
+        conformance.check_exchange("broadcast", 4352, (b"%2SRCH\r",))
+        for port, writes in (
+            (9, (b"%2SRCH\r",)),
+            (7, (b"%2SRCH\r",)),
+            (4660, (b"%2SRCH\r",)),
+            (4352, ()),
+            (4352, (b"%2SRCH\r", b"%2SRCH\r")),
+            (4352, (b"%2SRCH",)),
+            (4352, (b"%2SRCH\r\n",)),
+            (4352, (MAGIC,)),
+            (4352, (b"%2SRCH\r" + MAGIC,)),
+            (4352, (b"%1POWR 0\r",)),
+            (4352, (b"%2SRCH ?\r",)),
+        ):
+            with self.subTest(port=port, writes=writes), self.assertRaises(safety.Refused):
+                conformance.check_exchange("broadcast", port, writes)
+        for channel in ("broadcast", "broadcast "):  # safety.py itself knows no broadcast: the guard here adds it
+            with self.assertRaises(safety.Refused):
+                safety.check_exchange(channel, 4352, (b"%2SRCH\r",))
+        self.assertEqual(dict(safety.SEARCH_DATAGRAMS), {b"%2SRCH\r": "C12"})
+
+    def test_the_guard_admits_it_and_safetys_does_not(self):
+        clock = FakeClock()
+        kwargs = {"pace_s": 0.25, "budget_s": 100, "max_exchanges": 3, "clock": clock, "sleep": clock.sleep}
+        with self.assertRaises(safety.Refused), safety.Guard(**kwargs).exchange("broadcast", 4352, (b"%2SRCH\r",)):
+            pass
+        guard = conformance.Guard(**kwargs)
+        with guard.exchange("broadcast", 4352, (b"%2SRCH\r",)) as count:
+            self.assertEqual(count, 1)
+            with self.assertRaisesRegex(safety.Refused, "already open"):  # one at a time across every channel
+                with guard.exchange("pjlink", 4352, (b"%1POWR ?\r",)):
+                    pass
+        with guard.exchange("pjlink", 4352, (b"%1POWR ?\r",)):
+            pass
+        self.assertEqual(clock.sleeps, [0.25], "paced after the broadcast like every other exchange")
+        clock.sleeps.clear()
+        for bad in (("broadcast", 9, (b"%2SRCH\r",)), ("broadcast", 4352, (b"%1POWR 0\r",)), ("udp", 4352, (MAGIC,))):
+            with self.subTest(bad=bad), self.assertRaises(safety.Refused):
+                with guard.exchange(*bad):
+                    pass
+        with guard.exchange("broadcast", 4352, (b"%2SRCH\r",)):
+            pass  # the third and last exchange of the budget (max_exchanges=3)
+        with self.assertRaises(safety.BudgetSpent), guard.exchange("broadcast", 4352, (b"%2SRCH\r",)):
+            pass  # the broadcast counts against the budget like the rest
+        self.assertEqual(guard.count, 3)
+
+    def test_the_destination_is_a_private_directed_broadcast_never_the_limited_one(self):
+        self.assertEqual(conformance.directed_broadcast(HOST), BROADCAST)
+        self.assertEqual(conformance.directed_broadcast("10.0.2.160"), BROADCAST)
+        for good in (
+            BROADCAST,
+            "192.0.2.255",
+            ".".join(["10", "0", "255", "255"]),
+            ".".join(["172", "16", "9", "255"]),
+        ):
+            with self.subTest(good=good):
+                self.assertEqual(conformance.check_broadcast_address(good), good)
+        for bad in (
+            "255.255.255.255",
+            ".".join(["127", "255", "255", "255"]),
+            "224.0.0.255",
+            HOST,
+            ".".join(["10", "0", "2", "0"]),  # a network address, not its broadcast
+            NOT_LOCAL,
+            ".".join(["100", "64", "0", "255"]),
+            ".".join(["8", "8", "8", "255"]),
+            "0.0.0.0",
+            "projector.local",
+            "10.0.2.255:4352",
+            "",
+            None,
+        ):
+            with self.subTest(bad=bad), self.assertRaises(safety.Refused):
+                conformance.check_broadcast_address(bad)
+
+    def test_with_a_host_the_destination_is_that_hosts_own_24_and_no_other_network(self):
+        # Another private network's .255 is a valid broadcast in itself and still refused for this host: the one
+        # datagram that is not unicast stays on the projector's own segment.
+        self.assertEqual(conformance.check_broadcast_address(BROADCAST, HOST), BROADCAST)
+        self.assertEqual(conformance.check_broadcast_address(BROADCAST, "10.0.2.10"), BROADCAST)
+        for elsewhere in (
+            ".".join(["10", "9", "9", "255"]),
+            ".".join(["172", "16", "255", "255"]),
+            ".".join(["10", "255", "255", "255"]),
+            ".".join(["169", "254", "255", "255"]),
+            ".".join(["10", "0", "3", "255"]),  # the next /24
+            "192.0.2.255",
+        ):
+            with self.subTest(elsewhere=elsewhere):
+                self.assertEqual(conformance.check_broadcast_address(elsewhere), elsewhere, "valid on its own")
+                with self.assertRaisesRegex(safety.Refused, "not the broadcast address of the /24"):
+                    conformance.check_broadcast_address(elsewhere, HOST)
+        for host in ("pj.example", "", None, "10.0.2"):
+            with self.subTest(host=host):
+                if host is None:  # no host: the structural checks only
+                    self.assertEqual(conformance.check_broadcast_address(BROADCAST, host), BROADCAST)
+                else:
+                    with self.assertRaisesRegex(safety.Refused, "not an IPv4 address"):
+                        conformance.check_broadcast_address(BROADCAST, host)
+        for number in (5, True, 167772415):  # an integer or a boolean is not an address written out
+            with self.subTest(number=number), self.assertRaises(safety.Refused):
+                conformance.check_broadcast_address(number)
+
+    def test_a_net_will_not_broadcast_anywhere_but_to_a_private_directed_broadcast(self):
+        for bad in ("255.255.255.255", HOST, ".".join(["8", "8", "8", "8"]), "pj.example", ""):
+            with self.subTest(bad=bad), self.assertRaises(safety.Refused):
+                conformance.Net(HOST, dict(safety.PORTS), local="127.0.0.1", listen_port=None, broadcast_to=bad)
+        for elsewhere in (".".join(["10", "9", "9", "255"]), ".".join(["172", "16", "255", "255"]), "192.0.2.255"):
+            with self.subTest(elsewhere=elsewhere), self.assertRaisesRegex(safety.Refused, "not the broadcast"):
+                conformance.Net(HOST, dict(safety.PORTS), local="127.0.0.1", listen_port=None, broadcast_to=elsewhere)
+        net = conformance.Net(HOST, dict(safety.PORTS), local="127.0.0.1", listen_port=None, broadcast_to=BROADCAST)
+        self.assertEqual(net.broadcast_to, BROADCAST)
+
+    def test_the_plan_printed_before_confirmation_says_it_is_a_broadcast_and_where(self):
+        out = self.path("real.json")
+        with no_network() as calls:
+            code, stdout, stderr = run_main(["record", "--target", "real", "--host", HOST, "--out", out])
+        self.assertEqual((code, calls), (1, []))
+        self.assertIn("AFC1", stdout)
+        self.assertIn("BROADCAST to %s" % BROADCAST, stdout)
+        self.assertIn("every PJLink device on this segment may answer", stdout)
+        self.assertIn("never their addresses", stdout)
+        self.assertIn("AFC1.1", stdout)
+        self.assertIn("any datagram but that one search", stdout)
+        self.assertNotIn("a broadcast, any other datagram", stdout, "the old promise is gone")
+        self.assertFalse(os.path.exists(out))
+
+    def test_only_afc1_and_the_time_it_takes(self):
+        self.assertEqual(conformance.parse_only("afc1, c2"), ("AFC1", "C2"))
+        self.assertEqual([ex.id for ex in conformance.plan(("AFC1",))], ["AFC1.1"])
+        self.assertEqual([ex.id for ex in conformance.plan(("C12", "AFC1"))], ["C12.1", "AFC1.1"])
+        self.assertIn("AFC1.1", [ex.id for ex in conformance.plan(("C14",))])
+        with self.assertRaises(ValueError):
+            conformance.parse_only("AFC2")
+        opts = real_options(self.path("x.json"), broadcast_wait_s=12.0, budget_s=1.0)
+        self.assertGreaterEqual(conformance.longest_s(opts, conformance.plan(("AFC1",))), 12.0)
+        self.assertEqual(conformance.Options(target="real", out="x", host=HOST).broadcast_wait_s, 12.0)
+        self.assertEqual(conformance.Options(target="fake", out="x").broadcast_wait_s, 3.0)
+
+    def test_usage_and_refusals(self):
+        out = self.path("x.json")
+        for argv in (
+            ["record", "--target", "fake", "--only", "AFC9", "--out", out],
+            # AFC1's destination is the /24 broadcast of --host and nothing else: there is no option to move it
+            ["record", "--target", "real", "--host", HOST, "--broadcast", BROADCAST, "--out", out],
+            ["record", "--target", "real", "--host", HOST, "--broadcast", "192.0.2.255", "--out", out],
+            ["record", "--target", "fake", "--broadcast", BROADCAST, "--out", out],
+        ):
+            with self.subTest(argv=argv), no_network() as calls:
+                code, _, _ = run_main(argv)
+                self.assertEqual((code, calls), (2, []))
+
+    def test_a_directed_broadcast_on_a_paper_network_is_one_datagram_from_one_socket(self):
+        PaperSocket.reset()
+        out = self.path("real.json")
+        with paper_network():
+            code, _, err = record_quietly(paper_options(out, only=("AFC1",)))
+        self.assertEqual(code, 0, err)
+        log = list(PaperSocket.log)
+        self.assertEqual([(e[2], e[3]) for e in log if e[0] == "sendto"], [(b"%2SRCH\r", (BROADCAST, 4352))])
+        self.assertEqual(len([e for e in log if e[0] == "setsockopt" and e[3] == socket.SO_BROADCAST]), 1)
+        self.assertFalse([e for e in log if e[0] == "bind" and e[2][0] in ("", "0.0.0.0", BROADCAST)])
+        [entry] = load(out)["exchanges"]
+        self.assertEqual((entry["id"], entry["channel"], entry["broadcast"]), ("AFC1.1", "broadcast", "directed"))
+        self.assertEqual((entry["replies"], entry["others"], entry["others_detail"]), ([], 0, []))
+        self.assertEqual(entry["sent"], "%2SRCH\\r")
+
+    def test_a_datagram_the_system_will_not_send_costs_its_own_entry_and_nothing_else(self):
+        # ENETUNREACH (no route to the /24), EPERM (an output firewall), EACCES: AFC1 sits in the middle of the real
+        # run, so a failed broadcast must not lose the transcript or the probes after it.
+        for code, name in ((errno.ENETUNREACH, "ENETUNREACH"), (errno.EPERM, "EPERM"), (errno.EACCES, "EACCES")):
+            PaperSocket.reset(send_error={BROADCAST: code})
+            out = self.path("broadcast-%s.json" % name)
+            with self.subTest(errno=name), paper_network():
+                run_code, stdout, err = record_quietly(paper_options(out))
+                self.assertEqual(run_code, 0, err)
+                with open(out, encoding="utf-8") as fh:
+                    text = fh.read()
+                doc = json.loads(text)
+                probes = [e["probe"] for e in doc["exchanges"]]
+                self.assertIn("AFC1", probes)
+                self.assertEqual(probes[-1], "C13", "the probe after AFC1 still ran")
+                self.assertFalse({"AFC1.1", "C13.1"} & set(doc["meta"]["skipped"]), "AFC1 and C13 were not skipped")
+                [afc1] = [e for e in doc["exchanges"] if e["probe"] == "AFC1"]
+                self.assertEqual(afc1["broadcast"], "error: " + name)
+                self.assertEqual((afc1["replies"], afc1["others"], afc1["others_detail"]), ([], 0, []))
+                self.assertFalse(afc1["sent"], "nothing went out")
+                self.assertIn("not sent (error: %s)" % name, afc1["note"])
+                notes = "\n".join(doc["summary"]["notes"])
+                self.assertIn("AFC1 sent nothing (error: %s)" % name, notes)
+                self.assertIn("(error: %s); listener on UDP 4352: ok" % name, notes)
+                [c12] = [e for e in doc["exchanges"] if e["probe"] == "C12"]
+                self.assertEqual(c12["sent"], "%2SRCH\\r", "C12's unicast datagram went out as always")
+                for private in (HOST, BROADCAST, LOCAL):
+                    self.assertNotIn(private, text)
+                self.assertIn("AFC1 sent nothing", stdout, "the run says so on screen too")
+
+    def test_any_nets_oserror_costs_its_probe_only(self):
+        # A Net other than the real one (a stub, a wrapper) that raises at AFC1's exchange: record() still writes
+        # the transcript, with that probe's entry and every other.
+        class FailingNet:
+            local = LOCAL
+
+            def __init__(self, failing):
+                self.failing = failing
+
+            def run(self, exchange, opts):
+                if exchange.probe in self.failing:
+                    raise OSError(errno.ENETUNREACH, os.strerror(errno.ENETUNREACH))
+                return {"connect": "refused", "sent": b"", "replies": []}
+
+        for failing in (("AFC1",), ("C12",), ("C2", "C13", "AFC1")):
+            out = self.path("failing-%s.json" % "-".join(failing))
+            with self.subTest(failing=failing), mock.patch.object(safety, "MIN_PACE_S", 0.01):
+                code, stdout, err = record_quietly(
+                    real_options(out, pace_s=0.01), net_factory=lambda host, opts, f=failing: FailingNet(f)
+                )
+                self.assertEqual(code, 0, err)
+                doc = load(out)
+                # (PJLink is left alone after greetings that never came: those probes are skipped, as always)
+                self.assertFalse({"C12.1", "AFC1.1", "C13.1"} & set(doc["meta"]["skipped"]))
+                ids = [e["probe"] for e in doc["exchanges"]]
+                self.assertEqual(ids[-1], "C13", "every probe after the failed one ran")
+                for entry in doc["exchanges"]:
+                    if entry["probe"] in failing:
+                        self.assertIn("error: ENETUNREACH", entry["note"])
+                        self.assertFalse(entry["sent"])
+                        if entry["probe"] == "AFC1":
+                            self.assertEqual(entry["broadcast"], "error: ENETUNREACH")
+                if "AFC1" in failing:
+                    self.assertIn("AFC1 sent nothing (error: ENETUNREACH)", "\n".join(doc["summary"]["notes"]))
+                    self.assertIn("AFC1 sent nothing", stdout)
+
+    def test_a_unicast_search_the_system_will_not_send_is_recorded_the_same_way(self):
+        PaperSocket.reset(send_error={HOST: errno.ENETUNREACH})
+        out = self.path("unicast.json")
+        with paper_network():
+            run_code, _, err = record_quietly(paper_options(out))
+        self.assertEqual(run_code, 0, err)
+        doc = load(out)
+        [c12] = [e for e in doc["exchanges"] if e["probe"] == "C12"]
+        self.assertEqual((c12["replies"], c12["sent"]), ([], ""))
+        self.assertIn("not sent (error: ENETUNREACH)", c12["note"])
+        self.assertEqual([e["probe"] for e in doc["exchanges"]][-2:], ["AFC1", "C13"])
+        [afc1] = [e for e in doc["exchanges"] if e["probe"] == "AFC1"]
+        self.assertEqual(afc1["broadcast"], "directed", "the broadcast went out on its own")
+
+    def test_a_socket_that_will_not_bind_or_set_broadcast_is_recorded_too(self):
+        PaperSocket.reset()
+        out = self.path("setup.json")
+
+        def refuse_broadcast_option(self, *args):
+            if args[:2] == (socket.SOL_SOCKET, socket.SO_BROADCAST):
+                raise OSError(errno.EPERM, os.strerror(errno.EPERM))
+
+        with paper_network(), mock.patch.object(PaperSocket, "setsockopt", refuse_broadcast_option):
+            run_code, _, err = record_quietly(paper_options(out, only=("AFC1",)))
+        self.assertEqual(run_code, 0, err)
+        [afc1] = load(out)["exchanges"]
+        self.assertEqual(afc1["broadcast"], "error: EPERM")
+        self.assertFalse([e for e in PaperSocket.log if e[0] == "sendto"], "nothing was sent")
+
+    def test_the_summary_says_what_the_listener_was_when_the_projector_could_not_be_heard(self):
+        # UDP 4352 taken on the VM (the live fake, the dev loop): the projector's reply to 4352 cannot be heard, and
+        # the note must not read as if the projector ignored the broadcast.
+        PaperSocket.reset(refuse_bind={4352: errno.EADDRINUSE})
+        out = self.path("taken.json")
+        with paper_network():
+            run_code, stdout, err = record_quietly(paper_options(out, only=("AFC1",)))
+        self.assertEqual(run_code, 0, err)
+        notes = "\n".join(load(out)["summary"]["notes"])
+        self.assertIn("(directed); listener on UDP 4352: unavailable: EADDRINUSE", notes)
+        self.assertIn("AFC1 warning", notes)
+        self.assertIn("could not be heard", notes)
+        self.assertIn("does not mean the projector ignored the broadcast", notes)
+        self.assertIn("AFC1 warning", stdout)
+        PaperSocket.reset()
+        out = self.path("heard.json")
+        with paper_network():
+            run_code, _, err = record_quietly(paper_options(out, only=("AFC1",)))
+        self.assertEqual(run_code, 0, err)
+        notes = "\n".join(load(out)["summary"]["notes"])
+        self.assertIn("listener on UDP 4352: ok", notes)
+        self.assertNotIn("AFC1 warning", notes)
+        PaperSocket.reset()
+        out = self.path("nolistener.json")
+        with paper_network():
+            run_code, _, err = record_quietly(paper_options(out, only=("AFC1",), listen_port=None))
+        self.assertEqual(run_code, 0, err)
+        notes = "\n".join(load(out)["summary"]["notes"])
+        self.assertIn("listener on UDP 4352: off", notes)
+        self.assertIn("AFC1 warning", notes)
+
+    def test_the_replies_of_the_projector_and_of_other_devices(self):
+        # The projector's own: from HOST's address (here loopback), to the sender and to the 4352 listener, timed.
+        # Other devices (a datagram from another address) are counted, their payloads kept redacted when they are
+        # PJLink's and only measured when not, and no address of theirs reaches the transcript.
+        listen = free_udp_port()
+        pj = ScriptedProjector(reply_to_port=listen, mac="00:00:5e:00:53:0c")
+        self.addCleanup(pj.stop)
+        other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        other.bind((OTHER_LOOPBACK, 0))
+        self.addCleanup(other.close)
+
+        def another_device():
+            time.sleep(0.1)
+            other.sendto(b"%2ACKN=00:00:5e:00:53:0a\r", ("127.0.0.1", listen))
+            other.sendto(b"%2LKUP=00:00:5E:00:53:0b\r", ("127.0.0.1", listen))
+            other.sendto(b"private text, no PJLink about it", ("127.0.0.1", listen))
+
+        thread = threading.Thread(target=another_device, daemon=True)
+        thread.start()
+        out = self.path("real.json")
+
+        def routed(host, opts):
+            return pj.net(listen)
+
+        code, _, err = record_quietly(real_options(out, only=("AFC1",), broadcast_wait_s=0.5), net_factory=routed)
+        thread.join(timeout=2)
+        self.assertEqual(code, 0, err)
+        with open(out, encoding="utf-8") as handle:
+            text = handle.read()
+        [entry] = json.loads(text)["exchanges"]
+        self.assertEqual(entry["broadcast"], "simulated", "the injected Net has no broadcast address")
+        self.assertEqual(
+            sorted((r["via"], r["from"]) for r in entry["replies"]),
+            [("4352", "server_port"), ("source", "server_port")],
+        )
+        self.assertEqual(entry["others"], 3)
+        detail = entry["others_detail"]
+        self.assertEqual([d["via"] for d in detail], ["4352"] * 3)
+        self.assertEqual([d["length"] for d in detail], [25, 25, 32])
+        self.assertEqual(detail[0]["data"], "%2ACKN=00:00:5e:00:53:02\\r", "a MAC of its own: the next placeholder")
+        self.assertEqual(
+            detail[1]["data"], "%2LKUP=00:00:5e:00:53:03\\r", "mixed letters: the case of the majority, a tie is lower"
+        )
+        self.assertIsNone(detail[2]["data"], "not a PJLink datagram: its length only")
+        self.assertNotIn(OTHER_LOOPBACK, text)
+        self.assertNotIn("private text", text)
+        for original in ("0a", "0b", "0c"):
+            self.assertNotIn("00:00:5e:00:53:" + original, text.lower())
+        self.assertTrue(all(d["t_ms"] >= 0 for d in detail))
+        self.assertIn(
+            "AFC1: 2 reply(ies) from the projector, 3 from other devices (simulated)",
+            "\n".join(load(out)["summary"]["notes"]),
+        )
+
+
 # --- §9.3 on the real fake ------------------------------------------------------------------------------------
 
 # The profile's search reply goes to UDP 4352 of the sender (08 R2), a port a test may not bind (ports 0 only):
@@ -1446,7 +1853,7 @@ def predict(profile, exchange):
             if end == "closed":
                 break
         return {"greeting": safety.escape(greeting.data), "reply": safety.escape(reply) if reply else None, "end": end}
-    if exchange.channel == "udp":
+    if exchange.channel in ("udp", "broadcast"):
         out = projector.udp_in(exchange.writes[0], ("127.0.0.1", 50000))
         return {"replies": sorted(("source" if d[1] == 50000 else "4352", safety.escape(data)) for d, data, _ in out)}
     return {"k01": projector.ports()["k01"]}
@@ -1457,7 +1864,7 @@ def view(entry):
     if entry["channel"] == "pjlink":
         end = "closed" if entry["end"] in ("fin", "rst") else entry["end"]
         return {"greeting": entry["greeting"], "reply": entry["reply"], "end": end}
-    if entry["channel"] == "udp":
+    if entry["channel"] in ("udp", "broadcast"):
         return {"replies": sorted((r["via"], r["data"]) for r in entry["replies"])}
     return {"k01": "serve" if entry["connect"] == "ok" and entry["end"] == "open" else entry["connect"]}
 
@@ -1475,7 +1882,7 @@ def expected_differences(a_profile, b_profile):
             if pa["end"] != pb["end"]:
                 expected.add((exchange.id, "end"))
         elif pa != pb:
-            expected.add((exchange.id, "replies" if exchange.channel == "udp" else "connect"))
+            expected.add((exchange.id, "replies" if exchange.channel in ("udp", "broadcast") else "connect"))
     return expected
 
 
@@ -1727,6 +2134,34 @@ class DiffTest(unittest.TestCase):
         self.assertTrue(any("listener" in n for n in result["notes"]))
         b["exchanges"][0]["listener"] = "ok"
         self.assertEqual([d["field"] for d in conformance.compare(a, b)["differences"]], ["replies"])
+
+    def broadcast(self, replies, *, listener="ok", **meta):
+        e = entry(
+            "AFC1.1", "%2SRCH\\r", channel="broadcast", replies=replies, listener=listener, connect=None, end=None
+        )
+        return doc(e, **meta)
+
+    def test_afc1_compares_the_projectors_replies_like_c12_and_names_what_it_bears_on(self):
+        reply = {"via": "4352", "from": "server_port", "data": "%2ACKN=00:00:5E:00:53:01\\r", "t_ms": 1}
+        a = self.broadcast([reply], mac_case="upper")
+        self.assertEqual(conformance.compare(a, self.broadcast([dict(reply, t_ms=9000)]))["differences"], [])
+        self.assertEqual(conformance.compare(a, self.broadcast([]))["differences"][0]["field"], "replies")
+        [difference] = conformance.compare(a, self.broadcast([dict(reply, data="%2ACKN=00:00:5e:00:53:01\\r")],
+                                                             mac_case="lower"))["differences"]  # fmt: skip
+        self.assertEqual((difference["id"], difference["probe"], difference["field"]), ("AFC1.1", "AFC1", "replies"))
+        self.assertIn("udp.mac_case", difference["bears_on"])
+        self.assertIn("udp.srch_filtered", difference["bears_on"])
+        self.assertIn("F11", difference["rules"])
+        self.assertEqual(conformance.compare(a, a)["differences"], [])
+        # Other devices' answers (counted, redacted) are never compared: a real house has others, the fake none.
+        b = self.broadcast([reply], mac_case="upper")
+        b["exchanges"][0].update(others=4, others_detail=[{"via": "4352", "data": None, "length": 9, "t_ms": 5}])
+        self.assertEqual(conformance.compare(a, b)["differences"], [])
+        # Without this VM's listener only the replies to the sender compare, as C12's.
+        c = self.broadcast([], listener="unavailable: EADDRINUSE")
+        result = conformance.compare(a, c)
+        self.assertEqual(result["differences"], [])
+        self.assertTrue(any("AFC1.1" in n and "listener" in n for n in result["notes"]))
 
     def test_shapes(self):
         self.assertEqual(conformance.shape("%1INPT=31\\r"), "%1INPT=3x\\r")

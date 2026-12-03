@@ -6,6 +6,12 @@
 -- exactly; the last part runs the real transport over common.tcp_tx, the
 -- fake runtime's TCP client and the Lua fake projector (FP §7.5), with the
 -- held PJLink thread, a late reply and a lost reply. Placeholders only.
+--
+-- Amended 2026-12-03 (V49, V52, V61): q:quiet(), the parking of state-changing
+-- jobs while ctx.settling() says an address is being confirmed, ctx.proven,
+-- the unverified outcome, and the routes of the audio frame served like the
+-- others. The older tests run unchanged against the seam of V61
+-- (queue_route.lua).
 
 local fake = require("helpers.fake_c4")
 local FP = require("helpers.fake_projector")
@@ -86,7 +92,8 @@ end
 local function harness(opts)
 	opts = opts or {}
 	local c4 = fake.install_c4()
-	local h = { c4 = c4, got = {}, results = {}, held = false, unsupported = {}, addr = HOST }
+	local h = { c4 = c4, got = {}, results = {}, held = false, unsupported = {}, addr = HOST, proven = {},
+		verified = true }
 	h.now = function() return c4.now_ms end
 	h.timer = function(ms, fn)
 		local t = c4:SetTimer(ms, function() fn() end)
@@ -125,13 +132,19 @@ local function harness(opts)
 		end
 		h.tx = tcp_tx.new({ client = clients, timer = h.timer, now = h.now, log = log, config = config })
 		h.tr = transport.new({ now = h.now, timer = h.timer, log = log, config = config, tx = h.tx,
-			address = function() return h.addr end, password = function() return "" end, md5 = md5.hex })
+			address = function() return h.addr end, password = function() return opts.password or "" end,
+			md5 = md5.hex, verified = function() return h.verified end })
 	else
 		h.tr = tr_double(c4)
 	end
 	h.q = queue.new({
 		now = h.now, timer = h.timer, log = log, config = opts.config or config, transport = h.tr,
 		identity = h.identity,
+		settling = function()
+			if type(h.settling) == "function" then return h.settling() end
+			return h.settling == true
+		end,
+		proven = function(job, r) h.proven[#h.proven + 1] = { job = job, r = r } end,
 		on_result = function(job, r) h.results[#h.results + 1] = { op = job.op, outcome = r.outcome, server = r.server } end,
 		on_unsupported = function(op, server, map) h.unsupported[#h.unsupported + 1] = { op, server, map } end,
 	})
@@ -184,6 +197,36 @@ end
 
 local function power_off()
 	return { op = "power_off", kind = "toggle", prio = "seq", changes_state = true, k01 = "power_off" }
+end
+
+-- The four routes of the audio frame (v1 section 4.5). config.lua carries them as the route table's own
+-- rows once the coordinator adds them; until then (and only then) the spec lends them.
+local AUDIO_ROUTES = {
+	mute_set = { kind = "absolute", servers = { "pjlink" } },
+	mute_read = { kind = "query", servers = { "pjlink" } },
+	mute_key = { kind = "toggle", servers = { "k01" } },
+	vol_step = { kind = "key", servers = { "k01" } },
+}
+local function audio_config(extra)
+	local routes = {}
+	for op, route in pairs(config.ROUTES) do routes[op] = route end
+	for op, route in pairs(AUDIO_ROUTES) do routes[op] = routes[op] or route end
+	local c = { ROUTES = routes }
+	for k, v in pairs(extra or {}) do c[k] = v end
+	return setmetatable(c, { __index = config })
+end
+
+local function vol_step(extra)
+	local job = { op = "vol_step", kind = "key", prio = "user", changes_state = true, k01 = "vol_up" }
+	for k, v in pairs(extra or {}) do job[k] = v end
+	return job
+end
+
+local function mute_set(extra)
+	local job = { op = "mute_set", kind = "absolute", prio = "user", key = "mute", changes_state = true,
+		pjlink = "%1AVMT 21\r" }
+	for k, v in pairs(extra or {}) do job[k] = v end
+	return job
 end
 
 describe("projector.queue", function()
@@ -723,6 +766,664 @@ describe("projector.queue", function()
 		end)
 	end)
 
+	describe("q:quiet() (address-follow section 12.3)", function()
+		it("says whether an exchange of its own is in flight to the bound address, on either server", function()
+			local h = harness()
+			assert.is_true(h.q:quiet())
+			h.submit("read", input_read())
+			assert.is_true(h.q:quiet(), "queued is not in flight")
+			h.c4.advance(1)
+			assert.is_false(h.q:quiet())
+			h.tr.last().answer(REPLIED)
+			h.c4.advance(5)
+			assert.is_true(h.q:quiet())
+			h.submit("off", power_off())
+			h.c4.advance(1)
+			assert.is_false(h.q:quiet(), "a 4660 frame is an exchange too")
+			h.tr.last().answer(ACK)
+			h.c4.advance(5)
+			assert.is_true(h.q:quiet())
+			assert.is_true(h.q:idle())
+		end)
+
+		it("stays false while the exchange beside a stuck PJLink read runs, after the read has ended", function()
+			local h = harness()
+			h.tr.slow = true
+			h.submit("read", input_read())
+			h.c4.advance(1)
+			local read = h.tr.last()
+			h.submit("input", input_set(INPT_32, "input_hdmi2"))
+			h.c4.advance(config.GREETING_SLOW_MS + 5)
+			assert.same({ "pjlink " .. INPT_Q, "k01 input_hdmi2" }, h.tr.sent())
+			read.answer(BUSY)
+			h.c4.advance(5)
+			assert.equal("busy", h.one("read").outcome)
+			assert.is_false(h.q:quiet(), "the input beside it is still in flight")
+			h.tr.last().answer(ACK)
+			h.c4.advance(5)
+			assert.is_true(h.q:quiet())
+		end)
+
+		it("stays false for a cancelled exchange until its own result comes, and is true after stop", function()
+			local h = harness()
+			local id = h.submit("set", input_set())
+			h.c4.advance(1)
+			h.q:cancel(id, "changed mind")
+			h.q:clear("cleared")
+			assert.is_false(h.q:quiet(), "bytes cannot be unsent: it is still in flight")
+			h.tr.last().answer(REPLIED)
+			h.c4.advance(5)
+			assert.is_true(h.q:quiet())
+			h.submit("again", input_read())
+			h.c4.advance(1)
+			h.q:stop()
+			assert.is_true(h.q:quiet())
+		end)
+	end)
+
+	describe("parked while an address is confirmed: ctx.settling (AF26)", function()
+		it("holds a job submitted while settling, then sends it within a poll (250 ms) of settling ending", function()
+			local h = harness()
+			h.settling = true
+			assert.is_number(h.submit("set", input_set()))
+			h.c4.advance(10000)
+			assert.same({}, h.tr.sent(), "nothing is sent while the address settles")
+			assert.equal(0, h.count("set"), "and nothing is said: it is parked, not refused")
+			assert.is_false(h.q:idle())
+			assert.is_true(h.q:quiet())
+			h.settling = false
+			h.c4.advance(300)
+			assert.same({ "pjlink " .. INPT_31 }, h.tr.sent())
+			h.tr.last().answer(REPLIED)
+			h.c4.advance(5)
+			local r, info = h.one("set")
+			assert.equal("replied", r.outcome)
+			assert.equal(1, info.attempts)
+		end)
+
+		it("is not refused and never ends identity_held for the wait; a mismatch that still holds refuses at the release",
+			function()
+				local h = harness()
+				h.held, h.settling = true, true
+				local id, why = h.submit("set", input_set())
+				assert.is_number(id, "not refused at submit: " .. tostring(why))
+				h.c4.advance(20000)
+				assert.equal(0, h.count("set"))
+				h.settling = false
+				h.c4.advance(300)
+				local r, info = h.one("set")
+				assert.equal("refused", r.outcome)
+				assert.equal("identity_held", info.reason, "the normal path: a held identity still refuses")
+				assert.equal(0, #h.tr.calls)
+				-- the confirmation cleared the doubt: the parked job goes
+				h.held, h.settling = true, true
+				h.submit("again", input_set(INPT_32, "input_hdmi2"))
+				h.c4.advance(5000)
+				h.held, h.settling = false, false
+				h.c4.advance(300)
+				assert.same({ "pjlink " .. INPT_32 }, h.tr.sent())
+			end)
+
+		it("lets reads go on while settling", function()
+			local h = harness()
+			h.settling = true
+			h.submit("set", input_set())
+			h.submit("read", input_read())
+			h.c4.advance(5)
+			assert.same({ "pjlink " .. INPT_Q }, h.tr.sent())
+			h.tr.last().answer(REPLIED)
+			h.c4.advance(5)
+			assert.equal("replied", h.one("read").outcome)
+			assert.equal(0, h.count("set"))
+		end)
+
+		it("parks a job that reaches the front after settling began, and lets a read behind it pass", function()
+			local h = harness()
+			h.submit("busy", input_read({ key = "x" }))
+			h.c4.advance(1)
+			h.submit("set", input_set())
+			h.submit("read", { op = "blank_read", kind = "query", prio = "seq", pjlink = AVMT_Q })
+			h.settling = true
+			h.tr.last().answer(REPLIED)
+			h.c4.advance(5)
+			assert.same({ "pjlink " .. INPT_Q, "pjlink " .. AVMT_Q }, h.tr.sent(),
+				"the user input is parked, the seq read goes")
+			h.tr.last().answer(REPLIED)
+			h.c4.advance(100)
+			assert.equal(0, h.count("set"))
+			assert.equal(2, #h.tr.calls)
+			h.settling = false
+			h.c4.advance(300)
+			assert.equal("pjlink " .. INPT_31, h.tr.sent()[3])
+		end)
+
+		it("keeps the order of the jobs it parked", function()
+			local h = harness()
+			h.settling = true
+			h.submit("first", input_set(INPT_31, "input_hdmi1"))
+			h.submit("second", { op = "blank_set", kind = "absolute", prio = "user", changes_state = true,
+				pjlink = AVMT_11 })
+			h.submit("third", power_off())
+			h.c4.advance(1000)
+			h.settling = false
+			h.tr.auto = function() return REPLIED end
+			h.c4.advance(400)
+			assert.same({ "pjlink " .. INPT_31, "pjlink " .. AVMT_11, "k01 power_off" }, h.tr.sent(),
+				"user, user, then seq: submit order within a lane, lanes as ever")
+		end)
+
+		it("releases a job SETTLE_MAX_MS after it was parked even if settling goes on, at that time and not a poll later",
+			function()
+				local h = harness()
+				h.settling = true
+				h.submit("set", input_set())
+				h.c4.advance(config.SETTLE_MAX_MS - 5)
+				assert.same({}, h.tr.sent())
+				h.c4.advance(10)
+				assert.same({ "pjlink " .. INPT_31 }, h.tr.sent(), "its time ran out: the normal path, within a millisecond")
+				h.tr.last().answer(REPLIED)
+				h.c4.advance(5)
+				assert.equal("replied", h.one("set").outcome)
+				-- a job parked later waits for its own SETTLE_MAX_MS, not the first one's
+				h.submit("later", input_set(INPT_32, "input_hdmi2", { key = "other" }))
+				h.c4.advance(config.SETTLE_MAX_MS - 500)
+				assert.equal(1, #h.tr.calls)
+				h.c4.advance(1000)
+				assert.equal(2, #h.tr.calls)
+			end)
+
+		describe("one clock per window of settling", function()
+			local SHORT = { SETTLE_MAX_MS = 6000 }
+			local function short() return setmetatable({ SETTLE_MAX_MS = SHORT.SETTLE_MAX_MS }, { __index = config }) end
+
+			it("parks a job afresh in a second window, though it waited behind an exchange the whole time", function()
+				local h = harness({ config = short() })
+				h.settling = true
+				h.submit("read", input_read({ prio = "user", key = "r" }))   -- a read is never parked: it is the exchange in front
+				h.c4.advance(1)
+				h.submit("set", input_set())                                  -- parked in window 1, clock 6000 ms
+				h.c4.advance(2000)
+				h.settling = false                                            -- window 1 ends while the set waits behind the read
+				h.c4.advance(300)
+				assert.equal(1, #h.tr.calls)
+				h.c4.advance(1700)
+				h.settling = true                                             -- window 2 begins, nobody was looking
+				h.c4.advance(3000)                                            -- window 1's clock (6000 ms) is long out
+				assert.equal(1, #h.tr.calls)
+				h.tr.calls[1].answer(REPLIED)                                 -- the read ends: the set reaches the front
+				h.c4.advance(5)
+				assert.equal(1, #h.tr.calls, "in window 2 it is parked again, on a clock of its own")
+				h.c4.advance(SHORT.SETTLE_MAX_MS - 500)
+				assert.equal(1, #h.tr.calls)
+				h.c4.advance(1000)
+				assert.equal(2, #h.tr.calls, "and its own SETTLE_MAX_MS ran out")
+				assert.same({ "pjlink " .. INPT_Q, "pjlink " .. INPT_31 }, h.tr.sent())
+			end)
+
+			it("lets a job go when the exchange in front of it ends, its clock out in an unbroken window", function()
+				local lines = {}
+				log.sink = function(line) lines[#lines + 1] = line end
+				local h = harness({ config = short() })
+				h.settling = true
+				h.submit("read", input_read({ prio = "user", key = "r" }))
+				h.c4.advance(1)
+				h.submit("set", input_set())
+				h.c4.advance(SHORT.SETTLE_MAX_MS + 1000)                      -- settling never turned false
+				assert.equal(1, #h.tr.calls)
+				h.tr.calls[1].answer(REPLIED)
+				h.c4.advance(5)
+				assert.same({ "pjlink " .. INPT_Q, "pjlink " .. INPT_31 }, h.tr.sent(), "released, and not parked again")
+				local released = 0
+				for _, line in ipairs(lines) do
+					if line:find("released", 1, true) then released = released + 1 end
+				end
+				assert.equal(1, released, "the release is logged once, where the job starts")
+			end)
+
+			it("starts looking again only while a clock is running: none runs for a job whose time is out", function()
+				local h = harness({ config = short() })
+				h.settling = true
+				h.submit("read", input_read({ prio = "user", key = "r" }))
+				h.c4.advance(1)
+				h.submit("set", input_set())
+				h.c4.advance(SHORT.SETTLE_MAX_MS + 100)
+				local polls = 0
+				local real_timer = h.q.ctx.timer
+				h.q.ctx.timer = function(ms, fn)
+					polls = polls + 1
+					return real_timer(ms, fn)
+				end
+				h.c4.advance(5000)
+				assert.equal(0, polls, "its clock is out: it only waits for the exchange in front")
+			end)
+		end)
+
+		it("keeps the job's own deadline running: a parked job expires, and is never sent", function()
+			local h = harness()
+			h.settling = true
+			h.submit("soon", input_set(nil, nil, { deadline = h.c4.now_ms + 1000 }))
+			h.c4.advance(900)
+			assert.equal(0, h.count("soon"))
+			h.c4.advance(200)
+			local r, info = h.one("soon")
+			assert.equal("expired", r.outcome)
+			assert.equal("expired", info.reason)
+			assert.is_false(r.written)
+			h.settling = false
+			h.c4.advance(1000)
+			assert.same({}, h.tr.sent())
+			assert.is_true(h.q:idle())
+		end)
+
+		it("lets a later job of the same key supersede a parked one, which is then parked itself", function()
+			local h = harness()
+			h.settling = true
+			h.submit("old", input_set(INPT_31, "input_hdmi1"))
+			h.submit("new", input_set(INPT_32, "input_hdmi2"))
+			h.c4.advance(5)
+			assert.equal("superseded", h.one("old").outcome)
+			assert.equal(0, #h.tr.calls)
+			h.settling = false
+			h.c4.advance(300)
+			assert.same({ "pjlink " .. INPT_32 }, h.tr.sent(), "the old one was never written")
+		end)
+
+		it("counts a parked key as the key in flight, and cancel and clear end parked jobs", function()
+			local h = harness()
+			h.settling = true
+			assert.is_number(h.submit("k1", key(nil, nil, { key = "nav" })))
+			local id, why, reason = h.submit("k2", key(pjlink.line("RCNC", 1), "key_down"))
+			assert.is_nil(id)
+			assert.equal("key_in_flight", reason, why)
+			h.submit("set", input_set())
+			h.submit("off", power_off())
+			h.c4.advance(1000)
+			assert.equal(1, h.q:cancel("input", "changed mind"))
+			assert.equal(1, h.q:cancel("nav", "dropped"))
+			h.c4.advance(5)
+			assert.equal("cancelled", h.one("set").outcome)
+			assert.equal("cancelled", h.one("k1").outcome)
+			h.q:clear("no address")
+			h.c4.advance(5)
+			assert.equal("cancelled", h.one("off").outcome)
+			assert.is_true(h.q:idle())
+			assert.same({}, h.tr.sent())
+		end)
+
+		it("treats a settling that raises as false, and parks nothing when there is no callback", function()
+			local h = harness()
+			h.settling = function() error("boom") end
+			h.submit("set", input_set())
+			h.c4.advance(5)
+			assert.same({ "pjlink " .. INPT_31 }, h.tr.sent())
+			local bare = harness()
+			bare.q = queue.new({ now = bare.now, timer = bare.timer, log = log, config = config, transport = bare.tr })
+			local got = {}
+			assert.is_number(bare.q:submit(input_set(nil, nil, { done = function(r) got[#got + 1] = r end })))
+			bare.c4.advance(5)
+			assert.equal(1, #bare.tr.calls, "no callback, no parking")
+		end)
+
+		it("(AC3) parks a user job instead of starting it beside the stuck PJLink read, then sends it beside", function()
+			local h = harness()
+			h.tr.slow = true
+			h.submit("read", input_read())
+			h.c4.advance(1)
+			h.settling = true
+			h.submit("input", input_set(INPT_32, "input_hdmi2"))
+			h.c4.advance(config.GREETING_SLOW_MS + 50)
+			assert.same({ "pjlink " .. INPT_Q }, h.tr.sent(), "not beside it while the address settles")
+			h.settling = false
+			h.c4.advance(300)
+			assert.same({ "pjlink " .. INPT_Q, "k01 input_hdmi2" }, h.tr.sent())
+		end)
+
+		it("looks again every SETTLE_POLL_MS, and stops looking when nothing is parked", function()
+			local h = harness({ config = setmetatable({ SETTLE_POLL_MS = 20 }, { __index = config }) })
+			h.settling = true
+			h.submit("set", input_set())
+			h.c4.advance(100)
+			h.settling = false
+			h.c4.advance(25)
+			assert.equal(1, #h.tr.calls, "released within one poll of 20 ms")
+			h.tr.last().answer(REPLIED)
+			h.c4.advance(5)
+			assert.is_true(h.q:idle())
+			local polls = 0
+			local real_timer = h.q.ctx.timer
+			h.q.ctx.timer = function(ms, fn)
+				polls = polls + 1
+				return real_timer(ms, fn)
+			end
+			h.c4.advance(100000)
+			assert.equal(0, polls, "no timer runs for a queue with nothing parked")
+		end)
+	end)
+
+	describe("ctx.proven: a state-changing exchange was written (AF4)", function()
+		it("is called with the job and the result when a state-changing job's line was written", function()
+			local h = harness()
+			h.submit("set", input_set())
+			h.c4.advance(1)
+			h.tr.last().answer(REPLIED)
+			h.c4.advance(5)
+			assert.equal(1, #h.proven)
+			assert.equal("input_set", h.proven[1].job.op)
+			assert.equal("replied", h.proven[1].r.outcome)
+			assert.equal("pjlink", h.proven[1].r.server)
+		end)
+
+		it("is not called for a read, nor for an attempt that wrote nothing, and once for the fallback that did", function()
+			local h = harness()
+			h.submit("read", input_read())
+			h.c4.advance(1)
+			h.tr.last().answer(REPLIED)
+			h.c4.advance(5)
+			assert.same({}, h.proven)
+			h.submit("set", input_set())
+			h.c4.advance(1)
+			h.tr.last().answer(BUSY)
+			h.c4.advance(5)
+			assert.same({}, h.proven, "busy: nothing was written")
+			h.tr.last().answer(ACK)
+			h.c4.advance(5)
+			assert.equal(1, #h.proven)
+			assert.equal("k01", h.proven[1].r.server)
+		end)
+
+		it("is called for a write that got no answer, a key and a toggle, and not for a refusal", function()
+			local h = harness()
+			h.submit("key", key())
+			h.c4.advance(1)
+			h.tr.last().answer({ outcome = "reply_timeout", written = true })
+			h.c4.advance(5)
+			h.submit("off", power_off())
+			h.c4.advance(1)
+			h.tr.last().answer({ outcome = "no_reply", written = true })
+			h.c4.advance(5)
+			assert.equal(2, #h.proven)
+			h.held = true
+			h.submit("refused", input_set())
+			h.held = false
+			h.tr.unusable.k01 = { "no reply", "k01_mute" }
+			h.submit("unusable", power_off())
+			h.c4.advance(10)
+			assert.equal(2, #h.proven)
+		end)
+
+		it("is not called for an ending the watchdog only assumed was written", function()
+			local h = harness()
+			h.submit("off", power_off())
+			h.c4.advance(120000)
+			local r = h.one("off")
+			assert.is_true(r.written)
+			assert.equal("no_result", r.reason)
+			assert.is_true(r.assumed, "the queue guessed: it says so")
+			assert.same({}, h.proven)
+		end)
+
+		it("is called for the transport's own watchdog ending, which says exactly what it handed to tcp_tx", function()
+			local h = harness()
+			h.submit("set", input_set())
+			h.c4.advance(1)
+			h.tr.last().answer({ outcome = "error", written = true, reason = "no_result", msg = "no result from the TCP layer" })
+			h.c4.advance(5)
+			assert.equal(1, #h.proven, "the transport knows the line really went to tcp_tx")
+			assert.equal("no_result", h.proven[1].r.reason)
+			assert.is_nil(h.proven[1].r.assumed)
+			h.submit("off", power_off())
+			h.c4.advance(1)
+			h.tr.last().answer({ outcome = "error", written = false, reason = "no_result", msg = "no result from tcp_tx" })
+			h.c4.advance(5)
+			assert.equal(1, #h.proven, "and when it says nothing was handed over, nothing is proven")
+		end)
+
+		it("is not called when the transport call itself raised: the queue only assumes the write", function()
+			local h = harness()
+			h.tr.pjlink = function() error("boom") end
+			h.tr.k01 = function() error("boom") end
+			h.submit("set", input_set())
+			h.submit("off", power_off())
+			h.c4.advance(10)
+			for _, name in ipairs({ "set", "off" }) do
+				local r = h.one(name)
+				assert.equal("error", r.outcome, name)
+				assert.is_true(r.written, name)
+				assert.is_true(r.assumed, name)
+				assert.equal("error", r.reason, name)
+			end
+			assert.same({}, h.proven)
+		end)
+
+		it("survives a callback that raises, and nothing is called after stop", function()
+			local h = harness()
+			h.q.ctx.proven = function() error("boom") end
+			h.submit("set", input_set())
+			h.c4.advance(1)
+			h.tr.last().answer(REPLIED)
+			h.c4.advance(5)
+			assert.equal("replied", h.one("set").outcome)
+			h.q.ctx.proven = function(job, r) h.proven[#h.proven + 1] = { job = job, r = r } end
+			h.submit("again", input_set(INPT_32, "input_hdmi2"))
+			h.c4.advance(1)
+			h.q:stop()
+			h.tr.last().answer(REPLIED)
+			h.c4.advance(100)
+			assert.same({}, h.proven)
+		end)
+	end)
+
+	describe("the lost acknowledgements of the audio frames are no evidence that an op is unsupported (ARA4)", function()
+		local NO_REPLY = { outcome = "no_reply", written = true }
+		local function mute_key()
+			return { op = "mute_key", kind = "toggle", prio = "user", changes_state = true, k01 = "mute_key" }
+		end
+
+		-- 4660 answers the standby and nothing else's step or key; a step's or the mute key's ack is lost
+		local function lossy(h)
+			h.tr.auto = function(c)
+				if c.what == "vol_up" or c.what == "vol_down" or c.what == "mute_key" then return NO_REPLY end
+				return ACK
+			end
+		end
+
+		it("never marks vol_step or mute_key unsupported, however often their acks are lost with 4660 answering", function()
+			assert.is_false(config.K01_AUDIO_COUNTS_TOWARD_MUTE)
+			local h = harness({ config = audio_config() })
+			lossy(h)
+			local function go(name, job)
+				h.submit(name, job)
+				h.c4.advance(10)
+			end
+			go("s1", vol_step())
+			go("s2", vol_step({ k01 = "vol_down" }))
+			go("off", power_off())   -- an answer from 4660 in between
+			go("s3", vol_step())
+			go("s4", vol_step())
+			go("m1", mute_key())
+			go("off2", power_off())
+			go("m2", mute_key())
+			go("m3", mute_key())
+			assert.same({}, h.unsupported, "no persisted marking")
+			assert.same({}, h.q:unsupported())
+			local calls = #h.tr.calls
+			go("s5", vol_step())
+			assert.equal(calls + 1, #h.tr.calls, "the step still goes to 4660")
+			assert.equal("no_reply", h.one("s5").outcome)
+		end)
+
+		it("still marks them when the audio frames count toward mute (the switch says their acks are verified)", function()
+			local h = harness({ config = audio_config({ K01_AUDIO_COUNTS_TOWARD_MUTE = true }) })
+			lossy(h)
+			h.submit("s1", vol_step())
+			h.c4.advance(10)
+			h.submit("off", power_off())
+			h.c4.advance(10)
+			h.submit("s2", vol_step())
+			h.c4.advance(10)
+			assert.same({ "vol_step", "k01", { ["vol_step:k01"] = true } }, h.unsupported[1])
+			h.submit("s3", vol_step())
+			h.c4.advance(10)
+			assert.equal("unusable", h.one("s3").outcome)
+		end)
+
+		it("takes the answer to a step for an answer from 4660: it is the 'in between' of another op's lost acks", function()
+			local h = harness({ config = audio_config() })
+			h.tr.unusable.pjlink = { "held", "pjlink_held" }   -- the keys go to 4660 only
+			h.tr.auto = function(c)
+				if c.what == "key_up" then return NO_REPLY end
+				return ACK
+			end
+			h.submit("k1", key())
+			h.c4.advance(10)
+			h.submit("step", vol_step())   -- answered
+			h.c4.advance(10)
+			h.submit("k2", key())
+			h.c4.advance(10)
+			assert.same({ "key", "k01", { ["key:k01"] = true } }, h.unsupported[1])
+		end)
+
+		it("keeps the rule for every other frame of 4660, whatever lossy steps are in between", function()
+			local h = harness({ config = audio_config() })
+			h.tr.unusable.pjlink = { "held", "pjlink_held" }
+			h.tr.auto = function(c)
+				if c.what == "key_up" or c.what == "vol_up" then return NO_REPLY end
+				return ACK
+			end
+			h.submit("k1", key())
+			h.c4.advance(10)
+			h.submit("step", vol_step())   -- lost: neither counted nor an answer
+			h.c4.advance(10)
+			h.submit("k2", key())
+			h.c4.advance(10)
+			assert.same({}, h.unsupported, "twice in a row with no answer between")
+			h.submit("off", power_off())
+			h.c4.advance(10)
+			h.submit("k3", key())
+			h.c4.advance(10)
+			assert.equal(1, #h.unsupported)
+			assert.equal("key", h.unsupported[1][1])
+		end)
+	end)
+
+	describe("the unverified outcome (AF21)", function()
+		local UNVERIFIED = { outcome = "unverified", written = false, reason = "unverified" }
+
+		it("ends a job at once: no fallback to the other port, no retry, its reason given", function()
+			local h = harness()
+			h.submit("set", input_set())
+			h.c4.advance(1)
+			h.tr.last().answer(UNVERIFIED)
+			h.c4.advance(5)
+			local r, info = h.one("set")
+			assert.equal("unverified", r.outcome)
+			assert.is_false(r.written)
+			assert.equal("unverified", info.reason)
+			assert.equal(1, info.attempts)
+			assert.same({ "pjlink " .. INPT_31 }, h.tr.sent(), "4660 was not tried for an address nobody has vouched for")
+			assert.same({}, h.proven)
+			assert.is_true(queue.REASONS.unverified)
+			h.submit("read", input_read())
+			h.c4.advance(1)
+			h.tr.last().answer(UNVERIFIED)
+			h.c4.advance(5)
+			assert.equal("unverified", h.one("read").outcome)
+			assert.equal(2, #h.tr.calls, "a query is not retried either: it wrote nothing")
+			assert.equal("unverified", h.results[#h.results].outcome, "on_result saw it")
+		end)
+	end)
+
+	describe("the routes of the audio frame are served like the others (V52)", function()
+		it("sends a volume step to 4660 only, never to PJLink, and fails when 4660 cannot take it", function()
+			local h = harness({ config = audio_config() })
+			h.submit("up", vol_step({ pjlink = "%1AVMT ?\r" }))
+			h.c4.advance(1)
+			assert.same({ "k01 vol_up" }, h.tr.sent())
+			h.tr.last().answer(ACK)
+			h.c4.advance(5)
+			assert.equal("k01", h.one("up").server)
+			assert.equal(1, #h.proven)
+			h.tr.unusable.k01 = { "no reply to 3 frames in a row", "k01_mute" }
+			h.submit("down", vol_step({ k01 = "vol_down", pjlink = "%1AVMT ?\r" }))
+			h.c4.advance(5)
+			local r, info = h.one("down")
+			assert.equal("unusable", r.outcome)
+			assert.equal("k01_mute", info.reason)
+			assert.equal(1, #h.tr.calls, "no PJLink call: SVOL never replies and is not a second route")
+		end)
+
+		it("writes a step and the mute key at most once, even when the reply is late or lost", function()
+			local h = harness({ config = audio_config() })
+			local cases = {
+				{ "step_lost", vol_step(), { outcome = "no_reply", written = true } },
+				{ "step_late", vol_step({ k01 = "vol_down" }), { outcome = "reply_timeout", written = true } },
+				{ "mute_lost", { op = "mute_key", kind = "toggle", prio = "user", changes_state = true, k01 = "mute_key" },
+					{ outcome = "reply_closed", written = true } },
+			}
+			for _, case in ipairs(cases) do
+				local before = #h.tr.calls
+				h.submit(case[1], case[2])
+				h.c4.advance(1)
+				h.tr.last().answer(case[3])
+				h.c4.advance(60000)
+				assert.equal(before + 1, #h.tr.calls, case[1] .. ": written once")
+				assert.equal(case[3].outcome, h.one(case[1]).outcome)
+			end
+		end)
+
+		it("sets the mute over PJLink and retries only its read, once", function()
+			local h = harness({ config = audio_config() })
+			h.submit("set", mute_set())
+			h.c4.advance(1)
+			assert.same({ "pjlink %1AVMT 21\r" }, h.tr.sent())
+			h.tr.last().answer({ outcome = "reply_timeout", written = true })
+			h.c4.advance(60000)
+			assert.equal(1, #h.tr.calls, "an absolute setting is not retried by the queue")
+			h.submit("read", { op = "mute_read", kind = "query", prio = "seq", key = "mute_read", pjlink = AVMT_Q })
+			h.c4.advance(1)
+			h.tr.last().answer({ outcome = "reply_timeout", written = true })
+			h.c4.advance(5)
+			h.tr.last().answer({ outcome = "no_reply", written = true })
+			h.c4.advance(5)
+			assert.equal(3, #h.tr.calls)
+			assert.equal("no_reply", h.one("read").outcome)
+		end)
+
+		it("holds a mute or a step on an identity mismatch, and lets the reads through", function()
+			local h = harness({ config = audio_config() })
+			h.held = true
+			local id, why, reason = h.submit("mute", mute_set())
+			assert.is_nil(id, why)
+			assert.equal("identity_held", reason)
+			assert.is_nil((h.submit("step", vol_step())))
+			assert.is_number(h.submit("read", { op = "mute_read", kind = "query", prio = "seq", pjlink = AVMT_Q }))
+		end)
+
+		it("takes one key at a time with the navigation keys, and refuses a kind that is not the route's", function()
+			local h = harness({ config = audio_config() })
+			assert.is_number(h.submit("nav", key()))
+			local id, why, reason = h.submit("step", vol_step())
+			assert.is_nil(id)
+			assert.equal("key_in_flight", reason, why)
+			assert.equal("bad_job", select(3, h.q:submit({ op = "vol_step", kind = "absolute", k01 = "vol_up" })))
+			assert.equal("bad_job", select(3, h.q:submit({ op = "mute_unknown", pjlink = INPT_Q })))
+		end)
+
+		it("parks a step while an address is confirmed, and sends it once, afterwards", function()
+			local h = harness({ config = audio_config() })
+			h.settling = true
+			assert.is_number(h.submit("step", vol_step()))
+			h.c4.advance(5000)
+			assert.same({}, h.tr.sent())
+			h.settling = false
+			h.c4.advance(300)
+			assert.same({ "k01 vol_up" }, h.tr.sent())
+			h.tr.last().answer(ACK)
+			h.c4.advance(5)
+			assert.equal("replied", h.one("step").outcome)
+		end)
+	end)
+
 	describe("over the transport, common.tcp_tx and the Lua fake projector (FP §7.5)", function()
 		local function connects(port)
 			local n = 0
@@ -745,6 +1446,45 @@ describe("projector.queue", function()
 				assert.equal("no address", info.why, name)
 			end
 			assert.same({}, fake.net_record(), "not one network call")
+		end)
+
+		it("parked while an address is confirmed: not one connection, then one write, and proven once", function()
+			local h = harness({ real = true })
+			h.settling = true
+			h.submit("input", input_set(pjlink.line("INPT_SET", "32"), "input_hdmi2"))
+			h.c4.advance(20000)
+			assert.same({}, fake.net_record(), "no network call at all while the address settles")
+			assert.equal(0, h.count("input"))
+			h.settling = false
+			h.c4.advance(1000)
+			local r = h.one("input")
+			assert.equal("replied", r.outcome)
+			assert.equal("pjlink", r.server)
+			assert.equal(1, h.pj:count({ server = "pjlink", kind = "rx" }), "written once, after the settle")
+			assert.equal("hdmi2", h.pj:get("source"))
+			assert.equal(1, #h.proven)
+			assert.equal(HOST, h.proven[1].r.host)
+		end)
+
+		it("an address that is not verified: no digest and no 4660 frame, then the command goes through", function()
+			local h = harness({ real = true, password = "TEST-PASSWORD-NOT-REAL",
+				fake = { set = { ["settings.password"] = "TEST-PASSWORD-NOT-REAL" } } })
+			h.verified = false
+			h.submit("input", input_set(pjlink.line("INPT_SET", "33"), "input_hdmi3"))
+			h.c4.advance(1000)
+			local r, info = h.one("input")
+			assert.equal("unverified", r.outcome)
+			assert.equal("unverified", info.reason)
+			assert.equal(0, h.pj:count({ server = "pjlink", kind = "rx" }), "no digest and no line reached the reader")
+			assert.equal(0, h.pj:count({ server = "k01", kind = "accept" }), "and no connection to 4660")
+			assert.equal("hdmi1", h.pj:get("source"))
+			assert.same({}, h.proven)
+			h.verified = true
+			h.submit("again", input_set(pjlink.line("INPT_SET", "33"), "input_hdmi3"))
+			h.c4.advance(1000)
+			assert.equal("replied", h.one("again").outcome)
+			assert.equal("hdmi3", h.pj:get("source"))
+			assert.equal(1, #h.proven)
 		end)
 
 		it("the held PJLink thread: an input goes through 4660 within 5 s; a PJLink-only command fails held", function()

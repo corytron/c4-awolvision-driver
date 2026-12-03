@@ -29,11 +29,20 @@
 -- OnDriverLateInit; AllowExecute, AddVariable and GetVersionInfo are
 -- [verified: API 22_miscellaneous/_25.2-SafeUsageTable.md, _2-AllowExecute.md].
 -- Nothing is sent to the projector at add, start-up, restart, update or
--- delete (V20, AC6): late init only reads, through power:start.
+-- delete (V20, AC6): late init only reads, through power:start. Amended
+-- 2026-12-03 (V46, V62): a device with no address that has never held one is
+-- armed and searches from the ladder's first step (one UDP broadcast, then
+-- the three standard reads at what answers), and an armed device may write
+-- the Network page's address (never a line to the projector) once
+-- ADDRESS_ADOPT, ADDRESS_FOLLOW and a measured controller allow it; the
+-- hub between devices waits for SHARE_UDP, volume and mute for AUDIO_FRAME.
+-- The objects are wired through the O table in the order of V62 (store,
+-- tcp_tx, transport, queue, identity, wol, inputs, avmt and picture, keys,
+-- volume, listener, finder, follower, hub, address, power, proxy, actions),
+-- the later ones reached by the earlier through late-bound closures.
 
--- OnServerDataIn is a DriverWorks entry point [API 33_server_sockets/_5-OnServerDataIn.md]
--- that .luacheckrc does not list yet (section 4.18 says it joins its globals).
--- luacheck: globals OnServerDataIn
+-- OnServerDataIn is a DriverWorks entry point [API 33_server_sockets/_5-OnServerDataIn.md] and
+-- AwolDevAddressFlags the one global a dev build adds (see "Dev loop" below); .luacheckrc lists both.
 
 local log = require("common.log")
 local dispatch = require("common.dispatch")
@@ -89,11 +98,16 @@ local inputs = require("projector.inputs")
 local store = require("projector.store")
 local tcp_tx = require("common.tcp_tx")
 local transport = require("projector.transport")
+local hub = require("projector.hub")
 local M = {
 	md5 = require("common.md5"), pjlink = require("projector.pjlink"), queue = require("projector.queue"),
 	identity = require("projector.identity"), wol = require("projector.wol"), picture = require("projector.picture"),
 	keys = require("projector.keys"), listener = require("projector.listener"), power = require("projector.power"),
 	proxy = require("projector.proxy"), actions = require("projector.actions"),
+	-- 2026-12-03 (V62): the delays, the AVMT lane and volume, and the address feature's objects
+	delays = require("projector.delays"), avmt = require("projector.avmt"), volume = require("projector.volume"),
+	finder = require("projector.finder"), follower = require("projector.address_follow"),
+	address = require("projector.address"),
 }
 
 local PROXY_BINDING, NET_BINDING = 5001, 6001
@@ -152,6 +166,30 @@ local function address()
 	return nil
 end
 
+-- The Network page's address as Director reports it, an error not hidden: the address module reads it through this
+-- one, since a read that failed is "nothing is known" to it and a read that answered nothing is a cleared address
+-- [API 32_serial_network_device/_2-GetBindingAddress.md].
+local function binding_address()
+	return C4:GetBindingAddress(NET_BINDING)
+end
+
+-- The controller's own address [API 32_serial_network_device/_5-GetControllerNetworkAddress.md], or nil.
+local function controller_address()
+	local ok, controller = pcall(C4.GetControllerNetworkAddress, C4)
+	return ok and type(controller) == "string" and controller ~= "" and controller or nil
+end
+
+-- The devices of this driver in the project: C4:GetDevices filtered by this driver's own file name [API
+-- 22_miscellaneous/_9-GetDevices.md, _13.5-GetDriverFileName.md], a table keyed by device id; nil when the lookup
+-- failed, which is "unknown", never "no siblings" (address-follow AF3).
+local function project_devices()
+	local ok, file = pcall(C4.GetDriverFileName, C4)
+	if not ok or type(file) ~= "string" or file == "" then return nil end
+	local found, list = pcall(C4.GetDevices, C4, { C4iNames = file })
+	if not found or type(list) ~= "table" then return nil end
+	return list
+end
+
 -- obj:method(...) of a running object, under pcall (section 4.1).
 local function call(name, method, ...)
 	local o = O[name]
@@ -166,6 +204,21 @@ end
 
 local function row(name, text)
 	if O.surface then O.surface:row(name, text) end
+end
+
+-- A late-bound reference to an object of the running late init: the build order has cycles (power and identity need
+-- the address module, which needs them), so what is built first holds a function that finds the other when it is
+-- asked (section 4.18, V62).
+local function late(name)
+	return function() return O[name] end
+end
+
+-- A yes-or-no question of the address module, answered `default` while it is not built. An error raised by the
+-- module is not caught here: the caller's own pcall counts it as "no" and logs it (transport, queue, identity).
+local function address_says(method, default)
+	local ad = O.address
+	if ad == nil or type(ad[method]) ~= "function" then return default end
+	return ad[method](ad)
 end
 
 -- awol.seen's input and blank fields; power writes its power field itself.
@@ -214,12 +267,26 @@ local function os_ok()
 	local have = { tostring(v or ""):match("^(%d+)%.(%d+)%.(%d+)") }
 	if #have < 3 then return nil end
 	log.info("controller OS %s", tostring(v))
+	S.os_version = tostring(v)
 	local want = { texts.MIN_OS:match("^(%d+)%.(%d+)%.(%d+)") }
 	for i = 1, 3 do
 		local a, b = tonumber(have[i]), tonumber(want[i])
 		if a ~= b then return a > b end
 	end
 	return true
+end
+
+-- AF24: whether the controller's software is one the address checks measured (config.MEASURED_OS, empty until K3b
+-- has run): its version's first three numbers, or the whole text, is in the list. The automatic address writes run
+-- only here; the search, the reads, the offers and the click do not need it.
+local function os_measured()
+	local v = S.os_version
+	if v == nil then return false end
+	local triple = v:match("^(%d+%.%d+%.%d+)")
+	for _, measured in ipairs(config.MEASURED_OS or {}) do
+		if measured == v or measured == triple then return true end
+	end
+	return false
 end
 
 -- Director fills a new device's property table late: at the first init of
@@ -251,11 +318,12 @@ end
 
 -- Composer's rows ---------------------------------------------------------------
 
--- Status, Attention and Control Ports (projector/rows.lua), after anything
--- that may change them. Re-entry (a health change while these are read) is
--- skipped: the outer call reads the state after it.
+-- Status, Attention, Control Ports and Found Projectors (projector/rows.lua), after anything that may change them.
+-- Re-entry (a health change while these are read) is skipped: the outer call reads the state after it. rows.lua keeps
+-- no timer, so a row that changes with the clock alone (the flap guard ends, a refused follow's notice ends, the next
+-- search falls due) gets one one-shot refresh at the moment it names.
 local function rows_ctx()
-	return { O = O, S = S, A = A, address = address, now = now, epoch = epoch }
+	return { O = O, S = S, A = A, address = address, now = now, epoch = epoch, config = config }
 end
 
 local function refresh()
@@ -267,6 +335,18 @@ local function refresh()
 		sf:status(rows.status(ctx))
 		sf:attention(rows.attention(ctx))
 		sf:row("Control Ports", rows.ports(ctx))
+		sf:found(rows.found(ctx))
+		local at = rows.next_change(ctx)
+		if at ~= S.row_at or not S.row_timer then
+			if S.row_timer then S.row_timer:cancel() end
+			S.row_timer, S.row_at = nil, at
+			if at then
+				S.row_timer = timer(math.max(1000, (at - epoch()) * 1000 + 500), function()
+					S.row_timer, S.row_at = nil, nil
+					refresh()
+				end)
+			end
+		end
 	end)
 	S.refreshing = false
 	if not ok then log.error("refreshing the rows failed: %s", tostring(err)) end
@@ -317,12 +397,28 @@ local function start_record(info)
 			resumed = info.resumed } })
 end
 
--- The queue's on_result: every exchange's result, for the evidence it carries.
+-- Whether a result is evidence about the projector at the bound address: it was read at that address (a result of
+-- the address a dealer or a follow has left, or one that came with nothing bound, is no evidence of it) and the
+-- address module has confirmed that address (not between a write of a followed address and its ARP confirmation).
+-- The same two tests power:note applies (AF21, AF26); an error of the module counts as "confirmed", as there.
+local function result_counts(result)
+	local host = type(result) == "table" and result.host or nil
+	if host ~= nil and host ~= address() then return false end
+	local ok, verified = pcall(address_says, "verified", true)
+	return not (ok and verified == false)
+end
+
+-- The queue's on_result: every exchange's result, for the evidence it carries. power:note drops a result that is no
+-- evidence by its own rule (AF26); inputs, the picture and the binding's status take theirs from the same test, so that
+-- a read of an address under confirmation can neither tell the proxy an input before the ON that waits for the
+-- confirmation (TR4, PTA2) nor drive the Current Input, and a wrong device there never sets the binding online.
 local function on_result(_, result)
 	call("power", "note", result)
-	call("inputs", "note", result)
-	call("picture", "note", result)
-	if transport.evidence(result) == "answer" and O.surface then O.surface:binding_status(true) end
+	if result_counts(result) then
+		call("inputs", "note", result)
+		call("picture", "note", result)
+		if transport.evidence(result) == "answer" and O.surface then O.surface:binding_status(true) end
+	end
 	refresh()
 end
 
@@ -335,6 +431,9 @@ local function on_state(new, old, why)
 	if sf and (new == "OFF" or new == "UNREACHABLE") and new ~= old then sf:binding_status(false) end
 	if new == "BOOTING" or new == "ON" then A.wake_failed = nil end
 	if new == "ON" and old ~= "ON" then inputs_row() end   -- EC R17: at each power-on
+	-- ARA1: a volume ramp ends when the projector leaves ON, whoever turned it off (the proxy halts one on a Control4
+	-- OFF itself); only an audio frame has a ramp, and the frame ships dark.
+	if old == "ON" and new ~= "ON" and config.AUDIO_FRAME == true then call("volume", "halt", "off") end
 	if why.start and S.start_info and new ~= old then
 		local info = S.start_info
 		S.start_info = nil
@@ -352,8 +451,12 @@ local function on_input(_, outside)
 	call("proxy", "input", cur)
 	remember_seen("input", type(cur) == "table" and cur.pj or (cur == "android" and "ERR3") or (cur == "other" and "0")
 		or nil)
+	-- S4 counts only on a device that can hear UDP 4352, by its own socket or through the hub's forwards (`receiving`,
+	-- address-follow section 8.5; `bound` alone on a status that says nothing of the hub)
 	local ls = O.listener:status()
-	if outside and A.input_seen and ls.bound then
+	local hears = ls.receiving
+	if hears == nil then hears = ls.bound end
+	if outside and A.input_seen and hears then
 		local fresh = A.inpt_at ~= nil and now() - A.inpt_at <= config.POLL_ON_MS
 		A.missed = fresh and 0 or (A.missed or 0) + 1
 	end
@@ -371,7 +474,7 @@ end
 -- identity's on_change(verdict, info): the MAC Address and Projector rows, and
 -- a firmware change (a new sver): the unsupported pairs forgotten (EP S6),
 -- and the settings-reset item when the name is back to the factory's (EP S5).
-local function on_identity(_, info)
+local function on_identity(verdict, info)
 	if type(info) ~= "table" then return end
 	row("MAC Address", texts.mac(info))
 	row("Projector", texts.projector(info))
@@ -381,7 +484,37 @@ local function on_identity(_, info)
 		if info.name == "AWOL" then A.reset = { old = A.sver, new = info.sver } end
 	end
 	A.sver = info.sver or A.sver
+	-- The address module follows the identity's verdict (address-follow section 12.3): the compare with the page,
+	-- which ends a pending change when the stored projector answers there, and T4 when another device does (once
+	-- for each held episode, which the module counts).
+	call("address", "sync")
+	if verdict == "mismatch" then call("address", "mismatch") end
 	refresh()
+end
+
+-- The address module's on_change(info, record): a record of its own (adopted, followed, undone, an edit, a change
+-- put back) goes to Last Action and its own ring, never into the command history (section 10.6, V37).
+local function on_address_change(_, record)
+	if type(record) == "table" and O.surface then O.surface:address_outcome(record) end
+	refresh()
+end
+
+-- The address module's on_edit(kind), EDIT_SETTLE_MS after the dealer changed or cleared the address on Connections
+-- ▸ Network: v1's whole handler for that page (EC N3-N5), now run only for an edit that is the dealer's. The module
+-- writes the Projector Address row itself. A change the driver wrote is no edit and reaches none of this.
+local function on_address_edit(_)
+	call("transport", "k01_close", "address changed")
+	call("power", "hint", "address")
+	if not address() then
+		call("queue", "clear", "no address")
+		if O.surface then O.surface:binding_status(false) end
+	end
+	refresh()
+end
+
+-- power's on_timing(list, kind, at, info): the Power-On Timing row (power-timing section 6, 10.3).
+local function on_timing(list, kind, at, info)
+	if O.surface then O.surface:timing(texts.timing_row(list, kind, at, info)) end
 end
 
 -- The listener's on_hint: a datagram is a hint that triggers a read (EP rule 12).
@@ -437,7 +570,9 @@ local function base_ctx(extra)
 end
 
 -- Persistence [API 26.5_persistence/_3-PersistGetValue.md, _4-PersistSetValue.md,
--- _2-PersistDeleteValue.md], the surface, TCP and the transport.
+-- _2-PersistDeleteValue.md], the surface, TCP and the transport. The transport answers a PJLink authentication
+-- seed only while the address module says the bound address is a confirmed projector (AF21: not between a write of a
+-- followed address and its ARP confirmation).
 local function build_core()
 	O.store = store.new({ log = log,
 		get = function(key) return C4:PersistGetValue(key) end,
@@ -451,69 +586,158 @@ local function build_core()
 	S.hash_md5 = type(digests) == "table" and digests.MD5 ~= nil
 	O.transport = transport.new(base_ctx({ tx = O.tx, address = address, md5 = md5_hex,
 		password = function() return Properties["PJLink Password"] end,
-		on_health = function() refresh() end }))
+		on_health = function() refresh() end,
+		verified = function() return address_says("verified", true) end }))
 end
 
--- The identity [API 32_serial_network_device/_7-GetDeviceMAC.md] and the queue.
+-- The identity [API 32_serial_network_device/_7-GetDeviceMAC.md] and the queue. The queue parks a state-changing job
+-- while the address module settles a followed address (AF26) and tells it when a state-changing line was written to
+-- the bound address (AF4); a result that went to another address proves nothing about the bound one.
 local function build_identity()
 	O.identity = M.identity.new(base_ctx({ store = O.store, address = address, on_change = on_identity,
 		arp = function() return C4:GetDeviceMAC(NET_BINDING) end,
 		override = function() return Properties["MAC Address Override"] end,
 		project = function() return Properties["MAC Address"] end,
-		search = function() return O.listener ~= nil and (O.listener:search()) or false end,
-		listening = function() return O.listener ~= nil and O.listener:status().bound == true end }))
+		search = function() return O.listener ~= nil and (O.listener:search("identity")) or false end,
+		listening = function() return O.listener ~= nil and O.listener:status().receiving == true end,
+		settling = function() return address_says("settling", false) == true end,
+		when_settled = function(fn)
+			if O.address ~= nil and type(O.address.when_settled) == "function" then
+				O.address:when_settled(fn)
+			else
+				fn()
+			end
+		end,
+		on_candidate = function(ip, mac, source) call("address", "candidate", ip, mac, source) end }))
 	O.queue = M.queue.new(base_ctx({ transport = O.transport, identity = O.identity, on_result = on_result,
-		on_unsupported = on_unsupported }))
+		on_unsupported = on_unsupported,
+		settling = function() return address_says("settling", false) == true end,
+		proven = function(_, result)
+			local host = type(result) == "table" and result.host or nil
+			if host ~= nil and host ~= address() then return end
+			call("address", "proven")
+		end }))
 end
 
--- Wake-on-LAN [API 32_serial_network_device/_22-SendWOL.md], inputs, the
--- picture, the keys, and the UDP listener [API 33_server_sockets/_2-CreateServer.md,
--- _3-DestroyServer.md; 32_serial_network_device/_18-SendBroadcast.md].
+-- Wake-on-LAN [API 32_serial_network_device/_22-SendWOL.md], inputs, the AVMT lane and the picture, the keys, volume,
+-- and the UDP listener [API 33_server_sockets/_2-CreateServer.md, _3-DestroyServer.md;
+-- 32_serial_network_device/_18-SendBroadcast.md]. Volume is built whatever AUDIO_FRAME says; only the proxy sends
+-- it work, and only while the frame is declared.
 local function build_features()
 	O.wol = M.wol.new(base_ctx({ send = function(mac, port) C4:SendWOL(mac, port) end }))
 	O.inputs = inputs.new(base_ctx({ queue = O.queue, on_input = on_input, on_outcome = on_outcome }))
-	O.picture = M.picture.new(base_ctx({ queue = O.queue, on_outcome = on_outcome, on_blank = on_blank }))
+	O.avmt = M.avmt.new(base_ctx({}))
+	O.picture = M.picture.new(base_ctx({ queue = O.queue, on_outcome = on_outcome, on_blank = on_blank, avmt = O.avmt }))
 	O.keys = M.keys.new(base_ctx({ queue = O.queue, ready = keys_ready, on_outcome = on_outcome }))
+	O.volume = M.volume.new(base_ctx({ queue = O.queue, avmt = O.avmt, ready = keys_ready, on_outcome = on_outcome,
+		on_mute = function(muted, output) call("proxy", "mute_changed", muted, output) end }))
 	O.listener = M.listener.new(base_ctx({ address = address, on_hint = on_hint, on_ackn = on_ackn,
 		create = function(port, delim, udp) return C4:CreateServer(port, delim, udp) end,
 		destroy = function(port) C4:DestroyServer(port) end,
 		broadcast = function(payload, port) C4:SendBroadcast(payload, port) end,
 		mac = function() return (O.identity:mac()) end,
-		on_status = function() refresh() end }))
+		on_status = function() refresh() end,
+		-- the address feature and the hub (V46, V49), all late-bound: the hub and the address module are built later
+		armed = function() return address_says("state", nil) == "armed" end,
+		on_candidate = function(c) call("address", "candidate", c) end,
+		forward = function(item, ip, port) return call("hub", "forward", item, ip, port) end,
+		subscribed = function() return call("hub", "subscribed") == true end,
+		retry_ms = function(attempt) return call("hub", "retry_ms", attempt) or hub.retry_ms(config, attempt) end,
+		role = function() return call("hub", "role") end }))
 end
 
--- Power, the proxy [API 25_proxy/_6-SendToProxy.md] and the actions.
+-- The address feature (address-follow section 12.3): the finder, the follower, the hub and the address module,
+-- every one reached by the others through late-bound references. Dormant by default: the writes wait for
+-- ADDRESS_ADOPT, ADDRESS_FOLLOW and a measured controller, the hub for SHARE_UDP.
+local function build_address()
+	O.finder = M.finder.new(base_ctx({ listener = late("listener"), transport = late("transport"), hub = late("hub"),
+		anchor = function() return (call("address", "anchor")) end,
+		mac = function() return (call("identity", "mac")) end,
+		override = function() return M.pjlink.mac(Properties["MAC Address Override"]) end,
+		bound = function() return address() end,
+		id = function() return C4:GetDeviceID() end }))
+	O.follower = M.follower.new(base_ctx({
+		-- "" clears the binding, as Control4's own helper modules do (the page does not say) [API
+		-- 32_serial_network_device/_16-SetBindingAddress.md: no NetConnect follows, departure AF-D1]
+		set = function(host) C4:SetBindingAddress(NET_BINDING, host or "") end,
+		address = late("address"), identity = late("identity"), transport = late("transport"),
+		power = late("power"), queue = late("queue"), finder = late("finder") }))
+	-- C4:SendToDevice(id, command, params, allowEmptyValues, logCommand) [API
+	-- 32_serial_network_device/_19-SendToDevice.md]: the datagram messages carry full MACs, so Director does not log them.
+	O.hub = hub.new(base_ctx({ listener = O.listener,
+		send = function(id, command, params) C4:SendToDevice(id, command, params, false, false) end,
+		siblings = function()
+			local list = project_devices()
+			if list == nil then return nil end
+			local ids = {}
+			for id in pairs(list) do ids[#ids + 1] = id end
+			table.sort(ids, function(a, b)
+				if type(a) == "number" and type(b) == "number" then return a < b end
+				return tostring(a) < tostring(b)
+			end)
+			return ids
+		end,
+		my_id = function() return C4:GetDeviceID() end,
+		mine = function()
+			local info = O.identity:info()
+			return { address = address(), mac = (O.identity:mac()), verdict = info.verdict,
+				state = O.power ~= nil and O.power:state().observed or nil }
+		end,
+		on_dgram = function(item, ip, port) call("listener", "forwarded", item, ip, port) end }))
+	O.address = M.address.new(base_ctx({ store = O.store, get = binding_address, row = function(text)
+			row("Projector Address", text)
+		end,
+		project = function() return Properties["Projector Address"] end,
+		identity = late("identity"), finder = late("finder"), follower = late("follower"), queue = late("queue"),
+		power = late("power"), hub = late("hub"), transport = late("transport"), listener = late("listener"),
+		-- an empty property reads On (AF13): a fresh device's table is empty at its first init
+		switch = function() return Properties["Find And Follow Address"] ~= "Off" end,
+		measured = os_measured, controller = controller_address, devices = project_devices,
+		my_id = function() return C4:GetDeviceID() end,
+		on_edit = on_address_edit, on_change = on_address_change }))
+end
+
+-- Power, the proxy [API 25_proxy/_6-SendToProxy.md] and the actions. The two delays are read from their properties
+-- when an On is received (the exact keys are the XML's names, which carry spaces and parentheses), never again.
 local function build_control()
 	O.power = M.power.new(base_ctx({ queue = O.queue, transport = O.transport, wol = O.wol, identity = O.identity,
 		inputs = O.inputs, picture = O.picture, store = O.store, address = address, on_state = on_state,
-		on_outcome = on_outcome }))
-	O.proxy = M.proxy.new({ log = log, power = O.power, inputs = O.inputs, keys = O.keys, on_outcome = on_outcome,
-		by_binding = inputs.by_binding, epoch = epoch,
+		on_outcome = on_outcome, on_timing = on_timing, address_object = late("address"),
+		delays = {
+			report_ms = function() return M.delays.report_ms((Properties or {})["Power On Delay (s)"], config) end,
+			input_ms = function() return M.delays.input_ms((Properties or {})["Input Switch Delay (s)"], config) end,
+		} }))
+	O.proxy = M.proxy.new({ log = log, power = O.power, inputs = O.inputs, keys = O.keys, volume = O.volume,
+		config = config, on_outcome = on_outcome, by_binding = inputs.by_binding, epoch = epoch,
 		send = function(cmd, params) C4:SendToProxy(PROXY_BINDING, cmd, params) end })
 	O.proxy:register(dispatch)
 	O.actions = M.actions.new(base_ctx({ transport = O.transport, queue = O.queue, identity = O.identity,
 		listener = O.listener, power = O.power, picture = O.picture, keys = O.keys, surface = O.surface,
-		texts = texts, on_outcome = on_outcome, address = address, pjlink = M.pjlink, evidence = transport.evidence }))
+		texts = texts, on_outcome = on_outcome, address = address, pjlink = M.pjlink, evidence = transport.evidence,
+		finder = late("finder"), address_object = late("address") }))
 	O.actions:register(dispatch)
 end
 
--- Every object stopped, the listener's (which destroys only the UDP server it
--- holds) among them and the store's last; every TCP client and link closed
--- (tcp_tx.invalidate, AV A73); every timer cancelled. Nothing is sent.
-local STOP_ORDER = { "actions", "proxy", "power", "keys", "picture", "inputs", "wol", "listener", "identity", "queue",
-	"transport", "tx", "surface", "store" }
+-- Every object stopped, the listener's (which destroys only the UDP server it holds) among them and the store's
+-- last; every TCP client and link closed (tcp_tx.invalidate, AV A73); every timer cancelled. Nothing is sent to the
+-- projector. The hub tells its siblings it is going first (AWOL_BYE, address-follow section 8.5), before the socket
+-- it listens on is destroyed.
+local STOP_ORDER = { "actions", "proxy", "volume", "power", "address", "follower", "finder", "hub", "keys", "picture",
+	"avmt", "inputs", "wol", "listener", "identity", "queue", "transport", "tx", "surface", "store" }
 
 local function teardown()
+	call("hub", "bye")
 	for _, name in ipairs(STOP_ORDER) do call(name, "stop") end
 	tcp_tx.invalidate()
 	cancel_timers()
 	O, A = {}, {}
-	S.debug_timer, S.start_info = nil, nil
+	S.debug_timer, S.start_info, S.row_timer, S.row_at, S.os_version = nil, nil, nil, nil, nil
 end
 
 -- What late init writes before the first read: the read-only rows, and
 -- awol.controller against the controller's address (EC L16) [API
--- 32_serial_network_device/_5-GetControllerNetworkAddress.md].
+-- 32_serial_network_device/_5-GetControllerNetworkAddress.md]. The Projector Address row is the address module's
+-- (AF28), written when it starts.
 local function first_rows()
 	local info = O.identity:info()
 	A.sver = info.sver
@@ -521,10 +745,9 @@ local function first_rows()
 	row("Current Input", texts.input(nil))
 	row("Picture", texts.picture(nil))
 	row("Projector", texts.projector(info))
-	row("Projector Address", address() or "")
 	row("MAC Address", texts.mac(info))
-	local ok, controller = pcall(C4.GetControllerNetworkAddress, C4)
-	S.controller = ok and type(controller) == "string" and controller ~= "" and controller or nil
+	row("Power-On Timing", texts.TIMING_NONE)
+	S.controller = controller_address()
 	local before = O.store:get("awol.controller")
 	if S.controller and before and before ~= S.controller then A.controller_moved = true end
 	if S.controller then O.store:put("awol.controller", S.controller) end
@@ -600,6 +823,28 @@ dispatch.properties["PJLink_Password"] = function()
 	refresh()
 end
 
+-- Find And Follow Address (V46, AF13): On (the default; an empty value reads On) or Off. The module reads the switch
+-- itself wherever it matters; this tells it the property changed, so that it arms or stands off at once. The two
+-- delay properties have no handler: they are read when an On is received (build_control).
+dispatch.properties["Find_And_Follow_Address"] = function()
+	call("address", "switched")
+	refresh()
+end
+
+-- The seven messages the devices of this driver send each other (section 3.13, address-follow section 8.3) arrive in
+-- ExecuteCommand, so they are registered here at load: one that comes before this device's hub object exists (a
+-- sibling's late init is earlier) is held by the module and handled first when the hub starts (hub.hold).
+-- Dormant, they are ignored while SHARE_UDP is false.
+for _, name in ipairs(hub.COMMANDS) do
+	dispatch.commands[name] = function(params)
+		if O.hub then
+			O.hub:command(name, params)
+		else
+			hub.hold(name, params)
+		end
+	end
+end
+
 -- Dev loop -------------------------------------------------------------------
 
 local function trimmed(value)
@@ -619,6 +864,17 @@ if devloop then
 			log.always("dev loop: starting against %s", host)
 			devloop.start(host)
 		end
+	end
+end
+
+-- Dev builds only (a release build loads no devloop): the Lua command window turns the address module's runtime
+-- flags on, for the dev-loop check of address-follow section 13.7 (ADDRESS_ADOPT and ADDRESS_FOLLOW ship false, and
+-- the flags can only be set true here; `measured` true also passes the measured-controller gate of AF24, for a
+-- controller MEASURED_OS does not list yet). Not a command, not reachable from another driver's ExecuteCommand: only
+-- the window (or a signed dev-loop command) can call a global.
+if devloop then
+	function AwolDevAddressFlags(adopt, follow, measured)
+		return call("address", "flags", adopt, follow, measured)
 	end
 end
 
@@ -688,21 +944,28 @@ function OnDriverInit()
 	add_variables()
 end
 
--- Late init (section 4.18): the objects in dependency order, the properties
--- replayed, the OS check, the rows, awol.unsupported, the listener, then
--- power:start, which only reads.
+-- Late init (section 4.18, V62): the objects in dependency order (store, tcp_tx,
+-- transport, queue, identity, wol, inputs, avmt and picture, keys, volume,
+-- listener, finder, follower, hub, address, power, proxy, actions), the
+-- properties replayed, the OS check, the rows, awol.unsupported, the listener,
+-- the hub, the address module, then power:start, which only reads.
 function OnDriverLateInit(dit)
 	teardown()
 	S.os_old = os_ok() == false
 	build_core()
 	build_identity()
 	build_features()
+	build_address()
 	build_control()
 	first_rows()
 	replay_properties()
 	show_driver_version(1)
 	restore_unsupported()
+	-- The listener first, then the hub (it asks the listener for its role), then the address module (it reconciles
+	-- the page with its record before any read goes out), then power, which only reads.
 	O.listener:start()
+	O.hub:start()
+	O.address:start(dit)
 	O.power:start(dit)
 	local intent = O.power:state().intent
 	S.start_info = { dit = dit, resumed = dit == "DIT_UPDATING" and intent ~= nil }
@@ -726,6 +989,7 @@ end
 function OnDriverDestroyed()
 	cancel_version_timer()
 	teardown()
+	hub.clear()   -- a message held for a hub that will never be built
 end
 
 -- Deleted from the project: the same, and no command to the projector (EC L7)
@@ -733,21 +997,17 @@ end
 function OnDriverRemovedFromProject()
 	cancel_version_timer()
 	teardown()
+	hub.clear()
 end
 
 -- The address typed or cleared on Connections ▸ Network (EC N3-N5) [API
--- 32_serial_network_device/_28-OnNetworkBindingChanged.md].
+-- 32_serial_network_device/_28-OnNetworkBindingChanged.md]. The address module decides what it was: it compares the
+-- page with the address it knows (a change the driver wrote itself is no edit, and an edit that raised no callback
+-- is found by the same compare) and, EDIT_SETTLE_MS later, calls on_address_edit for a dealer's edit or a clear
+-- (v1's handler). Nothing else happens here.
 function OnNetworkBindingChanged(binding)
-	if tonumber(binding) ~= NET_BINDING or not O.power then return end
-	local host = address()
-	row("Projector Address", host or "")
-	call("transport", "k01_close", "address changed")
-	call("power", "hint", "address")
-	if not host then
-		call("queue", "clear", "no address")
-		if O.surface then O.surface:binding_status(false) end
-	end
-	refresh()
+	if tonumber(binding) ~= NET_BINDING or not O.address then return end
+	call("address", "edited")
 end
 
 -- Route C never connects 6001 (V4): logged only [API 32_serial_network_device/_27-OnConnectionStatusChanged.md].

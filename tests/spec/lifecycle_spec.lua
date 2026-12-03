@@ -12,12 +12,21 @@
 -- Written from the contract, not from an implementation; every case waits,
 -- pending with the reason, while a piece it needs is not in the tree, and
 -- also checks the invariants every spec keeps (AC5, V5, V23, AC7; see the
--- harness). Placeholders only: projector 10.0.2.160 (moved 10.0.2.161),
--- controller 10.0.2.10, MACs 00:00:5e:00:53:01 and :02.
+-- harness). Amended 2026-12-03 (§12.2, row P18): AC1's table once more with the
+-- audio frame declared, CT1 to CT17 of docs/address-follow-design.md §4.3, AFA1
+-- and AFA3, at the end of the file (the section headed "P18's cases"). What
+-- ships dormant is switched on only inside the case that tests it
+-- (Session:configure). A case that meets a defect of the driver is written as
+-- pending with the defect named; P18_PENDING=1 in the environment runs its body,
+-- which fails until the defect is fixed.
+-- Placeholders only: projector 10.0.2.160 (moved 10.0.2.161), controller
+-- 10.0.2.10, MACs 00:00:5e:00:53:01 and :02.
 
 -- ======================================================================= harness
 -- The helper layer, kept identical in tests/spec/complaint_spec.lua and
--- tests/spec/lifecycle_spec.lua (tests/helpers/ belongs to others). It hides
+-- tests/spec/lifecycle_spec.lua (tests/helpers/ belongs to others; both specs
+-- are agent P18's, and the block between its two marker lines is spliced into
+-- each from one source, never edited in one alone). It hides
 -- how the driver is loaded (fake.load_driver and its entry points, restarts
 -- that carry the store, the properties and the Network tab), how the fake
 -- projector is driven (on the runtime's network hook, through a tap that
@@ -81,14 +90,21 @@ H.FRAMES = {
 	key_settings = "k01sU008\r",
 }
 
+-- V52: the three more frames of the audio frame (config.AUDIO_FRAME, dormant by default): a volume step up and
+-- down and the mute key. Whole frames only while a spec has switched the audio frame on.
+H.AUDIO_FRAMES = { vol_up = "k01sP201\r", vol_down = "k01sP200\r", mute_key = "k01sU009\r" }
+
 H.FRAME_OF = {}
 for id, bytes in pairs(H.FRAMES) do H.FRAME_OF[bytes] = id end
+for id, bytes in pairs(H.AUDIO_FRAMES) do H.FRAME_OF[bytes] = id end
 
 -- §5.2 (and V23): the only PJLink lines v1 builds, without their CR.
 H.LINES = { "^%%1POWR %?$", "^%%1INPT 3[1-4]$", "^%%1INPT %?$", "^%%1AVMT 1[01]$", "^%%1AVMT %?$",
 	"^%%2RCNC [0-8]$", "^%%1NAME %?$", "^%%1INF1 %?$", "^%%1INF2 %?$", "^%%1INFO %?$", "^%%1CLSS %?$",
 	"^%%2SVER %?$" }
 if config.POWER_OFF_PATH == "shutdown" then H.LINES[#H.LINES + 1] = "^%%1POWR 0$" end
+-- V23 amended (V37): the discrete mute, `AVMT 21` and `20`, only while the audio frame is on.
+H.AUDIO_LINES = { "^%%1AVMT 2[01]$" }
 
 -- How long a spec waits for each kind of command to end (§6.4's constants), and how long it
 -- watches afterwards for anything sent twice.
@@ -226,6 +242,9 @@ function H.tap(s)
 		self.listening[port] = nil
 		return s.pj:udp_unlisten(port)
 	end
+	-- the controller's ARP table learns what the projector's network card answers at an address (the fake
+	-- runtime asks its transport; with c4.arp_mode = "tracks" GetDeviceMAC then follows the bound address)
+	function t:arp(address) return s.pj:arp(address) end
 	function t:next_due() return s.pj:next_due() end
 	function t:take_due(now_ms)
 		local evs = s.pj:take_due(now_ms)
@@ -264,12 +283,14 @@ Session.__index = Session
 
 local real_time, real_date = os.time, os.date
 local STAMPED = { "SendToProxy", "UpdateProperty", "FireEventByID", "SetVariable", "SendWOL", "SendBroadcast",
-	"SetBindingStatus", "CreateServer", "DestroyServer" }
+	"SetBindingStatus", "CreateServer", "DestroyServer", "SetBindingAddress", "PersistSetValue", "NetConnect",
+	"SendToDevice" }
 
 -- One spec's world: a fake projector, the driver's runtimes on it one after another, the fake
 -- clock (os.time and os.date follow it: the contract's epoch() is os.time(), §4.1).
 function H.session()
-	local s = setmetatable({ stamps = {}, instances = 0, starts = {}, lines = {}, surfaces = {} }, Session)
+	local s = setmetatable({ stamps = {}, instances = 0, starts = {}, lines = {}, surfaces = {}, cfg = {},
+		switches = {}, presses = {} }, Session)
 	s.saved_sink = log.sink
 	log.sink = function(line) s.lines[#s.lines + 1] = line end
 	rawset(os, "time", function(t)
@@ -324,6 +345,18 @@ function Session:call(name, ...)
 	if type(fn) == "function" then return fake.as(self.env, fn, ...) end
 end
 
+-- Setup that lasts the session (every start of it): what ships dormant is switched on here and only here.
+-- opts.config overrides projector.config on the tables each runtime loads (AUDIO_FRAME, ADDRESS_ADOPT,
+-- ADDRESS_FOLLOW, MEASURED_OS, TVAPP_EVIDENCE, REVERT_MS ...), opts.c4 sets switches of the fake runtime
+-- (arp_mode, binding_write, binding_write_callback ...), opts.os the controller's software version. Call it
+-- before the first start, or give the same opts to start().
+function Session:configure(opts)
+	opts = opts or {}
+	for k, v in pairs(opts.config or {}) do self.cfg[k] = v end
+	for k, v in pairs(opts.c4 or {}) do self.switches[k] = v end
+	if opts.os then self.os = opts.os end
+end
+
 -- A runtime of the driver as Director starts one. opts.dit (default DIT_ADDING); opts.carry
 -- (what Director keeps: { properties, persist, address, mac }, the address bound before init);
 -- opts.properties for a first start.
@@ -336,6 +369,12 @@ function Session:start(opts)
 		if declared[k] ~= nil then props[k] = v end
 	end
 	local env, c4 = fake.load_driver(H.DRIVER, props)
+	-- (every start loads the tables afresh, so the session's setup is applied to each runtime)
+	self:configure(opts)
+	local frame = require("projector.config")
+	for k, v in pairs(self.cfg) do frame[k] = copy(v) end
+	for k, v in pairs(self.switches) do c4[k] = v end
+	if self.os then c4.os_version = self.os end
 	self:watch_surface()
 	if self.c4 then c4.now_ms = self.c4.now_ms end
 	self.t0 = self.t0 or c4.now_ms
@@ -428,7 +467,18 @@ function Session:arp(mac)
 end
 
 function Session:proxy(cmd, params)
+	if cmd == "ON" then   -- PTA2's pairing needs the delay in force when an ON was received (read once, at receipt)
+		self.presses[#self.presses + 1] = { t = self.c4.now_ms, inst = self.instances,
+			delay = tonumber(self.env.Properties["Power On Delay (s)"]) or 0 }
+	end
 	return self:call("ReceivedFromProxy", H.PROXY, cmd, params or {})
+end
+
+-- The last Control4 ON has ended (failed, cancelled): a proxy ON told after this is no hold's release (a late
+-- adoption, an outside boot), so PTA2's pairing does not wait for the delay behind it.
+function Session:press_over()
+	local last = self.presses[#self.presses]
+	if last then last.over = true end
 end
 
 function Session:command(name, params)
@@ -515,6 +565,15 @@ function Session:records(m)
 	return out
 end
 
+-- When Last Action was last written with a text containing `part` (the fake time of the UpdateProperty), or nil.
+function Session:wrote_last_action(part, m)
+	local found
+	for _, st in ipairs(self:stamped("UpdateProperty", m)) do
+		if st.args[1] == "Last Action" and tostring(st.args[2]):find(part, 1, true) then found = found or st.t end
+	end
+	return found
+end
+
 -- The Last Action texts of the outcome records since m, in order (§10.2).
 function Session:last_actions(m)
 	local out = {}
@@ -584,19 +643,21 @@ end
 -- the projector executed for the driver's lines and packets, and every C4:SendWOL.
 function Session:changes(m)
 	local out = {}
+	local shift = self.pj:now_ms() - self.pj:t_ms()   -- the fake's log time on the runtime's clock
 	for _, e in ipairs(self:log(m)) do
 		if e.kind == "exec" and (e.channel == "pjlink" or e.channel == "k01" or e.channel == "wol") then
-			out[#out + 1] = { kind = "exec", action = e.action, text = "executed " .. tostring(e.action) }
+			out[#out + 1] = { kind = "exec", action = e.action, text = "executed " .. tostring(e.action), t = e.t_ms + shift }
 		elseif e.kind == "rx" and e.server == "pjlink" and not line_of(e):find("%?$") then
-			out[#out + 1] = { kind = "line", line = line_of(e), text = "PJLink line " .. line_of(e) }
+			out[#out + 1] = { kind = "line", line = line_of(e), text = "PJLink line " .. line_of(e), t = e.t_ms + shift }
 		elseif e.kind == "rx" and e.server == "k01" then
-			out[#out + 1] = { kind = "chunk", frame = H.FRAME_OF[unescape(e.bytes)], text = "4660 chunk " .. tostring(e.bytes) }
+			out[#out + 1] = { kind = "chunk", frame = H.FRAME_OF[unescape(e.bytes)], text = "4660 chunk " .. tostring(e.bytes),
+				t = e.t_ms + shift }
 		elseif e.kind == "wol" then
-			out[#out + 1] = { kind = "wol", text = "magic packet (" .. tostring(e.verdict) .. ")" }
+			out[#out + 1] = { kind = "wol", text = "magic packet (" .. tostring(e.verdict) .. ")", t = e.t_ms + shift }
 		end
 	end
 	for _, st in ipairs(self:stamped("SendWOL", m)) do
-		out[#out + 1] = { kind = "sendwol", text = "C4:SendWOL(" .. tostring(st.args[1]) .. ")" }
+		out[#out + 1] = { kind = "sendwol", text = "C4:SendWOL(" .. tostring(st.args[1]) .. ")", t = st.t }
 	end
 	return out
 end
@@ -654,7 +715,7 @@ end
 function Session:frames(m, id)
 	local n = 0
 	for _, e in ipairs(self:log(m, { kind = "rx", server = "k01" })) do
-		if unescape(e.bytes) == H.FRAMES[id] then n = n + 1 end
+		if unescape(e.bytes) == (H.FRAMES[id] or H.AUDIO_FRAMES[id]) then n = n + 1 end
 	end
 	return n
 end
@@ -723,6 +784,38 @@ function Session:abandoned(m)
 	return n
 end
 
+-- The driver's PJLink exchanges since m that sent a line, in the order made: { at, line, reply, digest, c }:
+-- the line without its CR (and without the digest when it carried one), the first reply line after the
+-- greeting (nil when none came), and whether a digest preceded the line (PJLink authentication, V22).
+function Session:pjlink_lines(m)
+	local out = {}
+	for i = (m and m.conns or 0) + 1, #self.tap.list do
+		local c = self.tap.list[i]
+		if c.port == 4352 and c.sent[1] then
+			local data, reply = c.sent[1].data, nil
+			for _, ev in ipairs(c.events) do
+				if ev.kind == "data" and not ev.data:find("^PJLINK") then reply = reply or (ev.data:gsub("[\r\n]+$", "")) end
+			end
+			local digest = not data:find("^%%")
+			out[#out + 1] = { at = c.at, line = (data:gsub("^%x+", ""):gsub("[\r\n]+$", "")), reply = reply, digest = digest,
+				c = c }
+		end
+	end
+	return out
+end
+
+-- When a connection ended: the driver's own close, the projector's end, else its last event.
+local function conn_end(c)
+	if c.closed then return c.closed end
+	if c.ended then return c.ended end
+	local last = c.at
+	for _, ev in ipairs(c.events) do
+		if ev.t > last then last = ev.t end
+	end
+	return last
+end
+H.conn_end = conn_end
+
 -- The driver's PJLink contacts since m, in the order made: { c, at, how }, how = "answer" (the
 -- greeting came), "busy" (accepted, given up before a greeting, §5.1), "closed" (the projector
 -- closed it first), "refused", "silent", or "open" (still waiting).
@@ -770,6 +863,33 @@ function Session:installed(opts)
 	self:settle("On")
 end
 
+-- The address feature switched on, as it would be on a controller whose software K3 measured (AF24), the
+-- controller's ARP table following the bound address (K3b's good answer): what the dormant flags are for.
+H.ARMED = { config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true, MEASURED_OS = { "3.4.3" } },
+	c4 = { arp_mode = "tracks" }, os = "3.4.3" }
+
+function Session:installed_armed(opts)
+	self:configure(H.ARMED)
+	self:installed(opts)
+end
+
+-- The Network page's writes by the driver since m: { binding, address } in order (the fake runtime's record).
+function Session:writes(m)
+	local out = {}
+	for _, st in ipairs(self:stamped("SetBindingAddress", m)) do
+		out[#out + 1] = { binding = st.args[1], address = st.args[2], t = st.t }
+	end
+	return out
+end
+
+-- The projector's own address changes (the fake's `address` event, PW13): with `down_s` it is a network-up
+-- from the new address and the unit's %2LKUP follows it, with notify = false the move is silent.
+function Session:move(host, args)
+	local a = { host = host }
+	for k, v in pairs(args or {}) do a[k] = v end
+	self.pj:event("address", a)
+end
+
 -- The projector put in standby with its own remote (EP P2), and the driver settled on Off.
 function Session:standby_by_remote()
 	self.pj:key("power")
@@ -780,10 +900,12 @@ end
 
 -- §5.5: one wake sequence, the stored MAC in every packet, no packet once the projector
 -- answered.
-function Session:expect_one_burst(m)
+function Session:expect_one_burst(m, answered_at)
 	local wols = self:stamped("SendWOL", m)
 	assert(#wols > 0, "no Wake-on-LAN was sent")
-	local alive = self:first_alive(m.t)
+	-- (answered_at: the bound address first answered then; a projector that moved answers the finder's reads at its
+	-- new address before it answers the old one, so a follow's case names the write of the page)
+	local alive = answered_at or self:first_alive(m.t)
 	for _, w in ipairs(wols) do
 		assert.equal(mac_key(H.MAC), mac_key(w.args[1]), "a magic packet for another MAC")
 		assert(alive == nil or w.t <= alive, "a magic packet at +" .. (w.t - m.t) .. " ms, after the projector "
@@ -793,9 +915,12 @@ function Session:expect_one_burst(m)
 end
 
 -- AC2's power-on: landed with the input confirmed by read-back, everything once.
-function Session:expect_power_on(m, id, text)
+function Session:expect_power_on(m, id, text, opts)
 	local row = H.INPUT[id]
-	assert.matches(H.HHMM .. "On: landed in %d+ s %(" .. plain(row.name) .. " confirmed%)$", text)
+	local delay = opts and opts.delay or 0
+	-- PTA1: with a delay the record says when Control4 was told (texts_timing.told_after)
+	local told = delay > 0 and ("; Control4 told after the " .. delay .. " s Power On Delay") or ""
+	assert.matches(H.HHMM .. "On: landed in %d+ s %(" .. plain(row.name) .. " confirmed" .. plain(told) .. "%)$", text)
 	for _, t in ipairs(self:last_actions(m)) do
 		assert(not (t:find(": failed", 1, true) or t:find("not sent", 1, true) or t:find("Not switched", 1, true)
 			or t:find("not acted on", 1, true)), "a failure was reported along the way: " .. t)
@@ -803,8 +928,10 @@ function Session:expect_power_on(m, id, text)
 	assert.equal("on", self.pj:get("power"))
 	assert.equal(row.source, self.pj:get("source"))
 	assert.equal("livetv", self.pj:get("foreground"))
-	self:expect_one_burst(m)
-	assert(self:input_lines(m, id) <= 1, "the input was sent " .. self:input_lines(m, id) .. " times")
+	self:expect_one_burst(m, opts and opts.answered_at)
+	-- one line, or (opts.max_sets) the repeats a lost set earned (PTA4: after a disagreeing read, each a gap apart)
+	assert(self:input_lines(m, id) <= (opts and opts.max_sets or 1),
+		"the input was sent " .. self:input_lines(m, id) .. " times")
 	assert.equal(1, self:fired(m, H.EVENT.powered_on), "Powered On")
 	assert.equal(0, self:fired(m, H.EVENT.on_failed), "Power On Failed")
 	assert.equal(0, self:fired(m, H.EVENT.command_failed), "Command Failed")
@@ -871,8 +998,16 @@ function Session:invariants()
 	local problems = {}
 	local function bad(text) problems[#problems + 1] = text end
 	-- AC5 (and V23 for 4660): every chunk the projector read from the driver is one whole v1 frame.
-	local whole = {}
+	local whole, audio = {}, self.cfg.AUDIO_FRAME == true
 	for _, bytes in pairs(H.FRAMES) do whole[bytes] = true end
+	if audio then
+		for _, bytes in pairs(H.AUDIO_FRAMES) do whole[bytes] = true end
+	end
+	local patterns = {}
+	for _, pattern in ipairs(H.LINES) do patterns[#patterns + 1] = pattern end
+	if audio then
+		for _, pattern in ipairs(H.AUDIO_LINES) do patterns[#patterns + 1] = pattern end
+	end
 	local lines_per_conn = {}
 	for _, e in ipairs(self:log(nil, { kind = "rx" })) do
 		if e.server == "k01" then
@@ -882,7 +1017,7 @@ function Session:invariants()
 			lines_per_conn[e.conn] = (lines_per_conn[e.conn] or 0) + 1
 			if e.verdict == "discarded" then bad("V5: bytes after the line on PJLink " .. tostring(e.conn)) end
 			local ok = false
-			for _, pattern in ipairs(H.LINES) do ok = ok or line_of(e):find(pattern) ~= nil end
+			for _, pattern in ipairs(patterns) do ok = ok or line_of(e):find(pattern) ~= nil end
 			if not ok and e.verdict ~= "discarded" then bad("V23: a PJLink line §5.2 does not build: " .. line_of(e)) end
 		end
 	end
@@ -913,6 +1048,17 @@ function Session:invariants()
 				end
 				if not replied then bad("AC5: a 4660 frame written before the previous one's reply on " .. c.id) end
 			end
+		end
+	end
+	-- AC1, §4.15: the command records of one runtime are numbered without a gap (address records are not
+	-- among them: they have a ring of their own)
+	for i, entry in ipairs(self.surfaces) do
+		local last
+		for _, r in ipairs(entry.sf:history()) do
+			if last and r.seq ~= last + 1 then
+				bad("AC1: the records of runtime " .. i .. " jump from " .. last .. " to " .. tostring(r.seq))
+			end
+			last = r.seq
 		end
 	end
 	for _, p in ipairs(self:pairing_problems()) do bad(p) end
@@ -969,12 +1115,54 @@ function Session:pairing_problems()
 		end
 		return value
 	end
+	-- ARA2: the discrete mute the driver last wrote before t and the stored code the projector last answered to a
+	-- read after it (only the reply to `AVMT ?` is a value: `AVMT=<code>`)
+	local function mute_evidence(a, b)
+		local written, read
+		for _, c in ipairs(self.tap.list) do
+			if c.port == 4352 and c.at >= a and c.at <= b then
+				local line = c.sent[1] and c.sent[1].data:gsub("^<digest %a+>", "") or ""
+				local code = line:match("^%%1AVMT (%d%d)")
+				local value
+				for _, ev in ipairs(c.events) do
+					if ev.kind == "data" then value = value or ev.data:match("AVMT=(%d%d)") end
+				end
+				if code and (written == nil or c.at >= written.at) then written = { at = c.at, code = code } end
+				if line:find("^%%1AVMT %?") and value and (read == nil or c.at >= read.at) then
+					read = { at = c.at, code = value }
+				end
+			end
+		end
+		return written, read
+	end
+	local function held_press(t, inst)   -- the Control4 ON of this runtime whose wake the proxy ON of t waited behind
+		local found
+		for _, p in ipairs(self.presses) do
+			if p.inst == inst and not p.over and p.t <= t and (found == nil or p.t >= found.t) then found = p end
+		end
+		if found and found.delay > 0 then
+			for _, w in ipairs(self:stamped("SendWOL")) do
+				if w.t >= found.t and w.t <= t then return found end
+			end
+		end
+		return nil
+	end
 	local last_power = {}
 	for _, st in ipairs(self:notified(nil)) do
 		local cmd, params, t = st.args[2], st.args[3] or {}, st.t
 		local since = start_of[st.inst] or self.t0
-		if cmd == "MUTE_CHANGED" or cmd == "VOLUME_LEVEL_CHANGED" then
-			problems[#problems + 1] = "AC7: " .. cmd .. " was sent (v1 sends none, V15)"
+		if cmd == "VOLUME_LEVEL_CHANGED" then
+			problems[#problems + 1] = "AC7: VOLUME_LEVEL_CHANGED was sent (never: no channel reads a level, V15)"
+		elseif cmd == "MUTE_CHANGED" and self.cfg.AUDIO_FRAME ~= true then
+			problems[#problems + 1] = "AC7: MUTE_CHANGED was sent with the audio frame off (v1 sends none, V15)"
+		elseif cmd == "MUTE_CHANGED" then
+			-- ARA2: only after a discrete mute written and read back equal, for the state written
+			local written, read = mute_evidence(since, t)
+			local code = params.MUTE == true and "21" or "20"
+			if not (written and read and written.code == code and read.code == code and read.at >= written.at) then
+				problems[#problems + 1] = "ARA2: MUTE_CHANGED " .. tostring(params.MUTE) .. " at +" .. (t - self.t0)
+					.. " ms with no discrete mute written and read back equal before it"
+			end
 		elseif cmd == "ON" or cmd == "OFF" then
 			local prev = last_power[st.inst]
 			if prev and prev.cmd == cmd then
@@ -982,6 +1170,22 @@ function Session:pairing_problems()
 			end
 			if cmd == "ON" and not alive_in(prev and prev.t or since, t) then
 				problems[#problems + 1] = "AC7: proxy ON at +" .. (t - self.t0) .. " ms with no answer from the projector"
+			elseif cmd == "ON" and held_press(t, st.inst) then
+				-- PTA2: an ON sent after a hold pairs with evidence at least the delay earlier, a contact within
+				-- FRESH_READ_MS before it, and no confirmed silence between
+				local press = held_press(t, st.inst)
+				local first = self:first_alive(press.t)
+				if not (first and t - first >= press.delay * 1000) then
+					problems[#problems + 1] = "PTA2: proxy ON at +" .. (t - self.t0) .. " ms, " .. (t - (first or t))
+						.. " ms after the first contact: the delay was " .. press.delay .. " s"
+				end
+				if not alive_in(t - config.FRESH_READ_MS, t) then
+					problems[#problems + 1] = "PTA2: proxy ON at +" .. (t - self.t0) .. " ms with no contact in the "
+						.. config.FRESH_READ_MS .. " ms before it"
+				end
+				if confirmed_silence(t) then
+					problems[#problems + 1] = "PTA2: proxy ON at +" .. (t - self.t0) .. " ms after confirmed silence"
+				end
 			elseif cmd == "OFF" and not confirmed_silence(t) then
 				problems[#problems + 1] = "AC7: proxy OFF at +" .. (t - self.t0) .. " ms before silence was confirmed"
 			end
@@ -992,6 +1196,11 @@ function Session:pairing_problems()
 			if not (id and H.INPUT[id] and read == H.INPUT[id].code) then
 				problems[#problems + 1] = "AC7: INPUT_CHANGED " .. tostring(params.INPUT) .. " at +" .. (t - self.t0)
 					.. " ms; the last read showed " .. tostring(read)
+			end
+			-- TR4 (PTA2): the proxy has been told ON, in this runtime, before any INPUT_CHANGED of the boot.
+			if not (last_power[st.inst] and last_power[st.inst].cmd == "ON") then
+				problems[#problems + 1] = "TR4: INPUT_CHANGED " .. tostring(params.INPUT) .. " at +" .. (t - self.t0)
+					.. " ms with no ON told before it"
 			end
 		end
 	end
@@ -1239,14 +1448,28 @@ describe("the driver over its life (docs/v1-design.md §1.3)", function()
 	end)
 
 	describe("AC6: nothing commands the projector unbidden", function()
-		case("the first add, no address yet: no contact at all (EC L1)", function(s)
+		case("the first add, no address yet: it searches and reads, and offers what answered (EC L1)", function(s)
 			s:projector()
 			s:start({ dit = "DIT_ADDING" })
 			s:advance(600000)
-			for _, r in ipairs(fake.net_record()) do
-				assert(r.op ~= "tcp_connect" and r.op ~= "tcp_send" and r.op ~= "udp_send", "contact with no address: " .. r.op)
+			-- Amended 2026-12-03 (EC section 14, L1; V46): a device with no address that has never held one searches
+			-- (the ladder's broadcast, one `%2SRCH`) and reads what answers, with the three standard queries and no
+			-- digest (AFA4); it sends no Wake-on-LAN and no other line to the projector, whatever the flags say, and
+			-- changes nothing on it (checked below by what the fake executed).
+			local function standard_read(line)
+				return tostring(line):match("^%%[12](%u%u%u[%u%d]) %?\r?$") ~= nil
+					and (line:find("CLSS", 1, true) or line:find("SVER", 1, true) or line:find("INF2", 1, true)) ~= nil
 			end
-			assert.equal("No address: identify the projector under Connections ▸ Network", s:row("Status"))
+			for _, r in ipairs(fake.net_record()) do
+				if r.op == "udp_send" then
+					assert.equal("%2SRCH\r", r.args[3], "only the search goes out by UDP: " .. tostring(r.args[3]))
+				elseif r.op == "tcp_send" then
+					assert.truthy(standard_read(r.args[2]), "only the standard reads go out by TCP: " .. tostring(r.args[2]))
+				end
+			end
+			-- the one projector that answered is offered, not picked: ADDRESS_ADOPT is off until K3 has run
+			assert.truthy(tostring(s:row("Status")):find("No address: a projector answered at " .. H.HOST
+				.. " (LTV-3500Pro) but this driver does not pick it by itself", 1, true), s:row("Status"))
 			assert.same({}, s:changes(nil))
 		end)
 
@@ -1697,5 +1920,901 @@ describe("the driver over its life (docs/v1-design.md §1.3)", function()
 			s:advance(H.SETTLE)
 			s:expect_power_on(m, 1001, text)
 		end, guard)
+	end)
+end)
+
+-- ================================================================== P18's cases of 2026-12-03
+-- The amendments over the driver's life (docs/v1-design.md §12.2, row P18): AC1's table once more with the audio
+-- frame declared (V52), CT1 to CT17 of docs/address-follow-design.md §4.3, AFA1 and AFA3. What ships dormant is
+-- switched on only inside the case that tests it (Session:configure; each runtime loads config.lua afresh).
+
+local AUDIO = { config = { AUDIO_FRAME = true } }
+local EMPTY_TABLE = { ["Find And Follow Address"] = "", ["Power On Delay (s)"] = "", ["Input Switch Delay (s)"] = "" }
+
+describe("P18: AC1 with the audio frame declared (V52): one record per command, never silence", function()
+	-- With AUDIO_FRAME true: the proxy's audio commands go to volume.lua and the routes of config.lua. A volume
+	-- run writes its one record when it ends (VOL_BURST_MS after its last step; a ramp at its cap).
+	local WINDOW = {
+		volume = H.WINDOW.key + config.VOL_BURST_MS + 2000,
+		ramp = H.WINDOW.key + config.VOL_HOLD_MAX_MS + config.VOL_BURST_MS + 5000,
+		mute = H.WINDOW.blank,
+		now = 2000,
+	}
+	local STEPS_ONLY = H.HHMM .. "Not supported: the projector sets volume in steps only$"
+	local STORED = " %(the projector stored it; the sound is not read%)$"
+	local NOT_SENT = " not sent %(the projector is off%)$"
+
+	local function volume_frames(n, id)
+		return function(s, m)
+			assert.equal(n, s:frames(m, id), n .. " frame(s) of " .. id)
+		end
+	end
+
+	local OUT = { OUTPUT = 4000 }
+	-- { name, setup, command, parameters, what, pattern, window, check }
+	local ROWS = {
+		{ "PULSE_VOL_UP", "on", "PULSE_VOL_UP", OUT, "Volume", H.HHMM .. "Volume: 1 step up accepted$", "volume",
+			volume_frames(1, "vol_up") },
+		{ "PULSE_VOL_DOWN", "on", "PULSE_VOL_DOWN", OUT, "Volume", H.HHMM .. "Volume: 1 step down accepted$", "volume",
+			volume_frames(1, "vol_down") },
+		{ "START_VOL_UP (a ramp nobody ends: its bounds)", "on", "START_VOL_UP", OUT, "Volume",
+			H.HHMM .. "Volume: %d+ steps up accepted$", "ramp", nil },
+		{ "START_VOL_DOWN", "on", "START_VOL_DOWN", OUT, "Volume", H.HHMM .. "Volume: %d+ steps down accepted$", "ramp",
+			nil },
+		{ "SET_VOL_UP", "on", "SET_VOL_UP", OUT, "Volume", H.HHMM .. "Volume: %d+ steps up accepted$", "ramp", nil },
+		{ "MUTE_ON", "on", "MUTE_ON", OUT, "Mute", H.HHMM .. "Mute on: accepted" .. STORED, "mute",
+			function(s, m) assert.equal(1, s:count(m, { kind = "rx", server = "pjlink", cmd = "AVMT 21" })) end },
+		{ "MUTE_OFF", "on", "MUTE_OFF", OUT, "Mute", H.HHMM .. "Mute off: accepted" .. STORED, "mute",
+			function(s, m) assert.equal(1, s:count(m, { kind = "rx", server = "pjlink", cmd = "AVMT 20" })) end },
+		{ "MUTE_TOGGLE", "on", "MUTE_TOGGLE", OUT, "Mute", H.HHMM .. "Mute toggle: accepted, not confirmed$", "mute",
+			volume_frames(1, "mute_key") },
+		{ "SET_VOLUME_LEVEL (V15: no level exists)", "on", "SET_VOLUME_LEVEL", { LEVEL = "30", OUTPUT = 4000 },
+			"Not supported", STEPS_ONLY, "now", nil },
+		{ "BASS_UP (tone: no tone exists)", "on", "BASS_UP", OUT, "Not supported", STEPS_ONLY, "now", nil },
+		-- refused while the projector is off, with one record each and nothing sent
+		{ "PULSE_VOL_UP while off", "off", "PULSE_VOL_UP", OUT, "Volume", H.HHMM .. "Volume up:" .. NOT_SENT, "now", nil },
+		{ "START_VOL_UP while off", "off", "START_VOL_UP", OUT, "Volume", H.HHMM .. "Volume up:" .. NOT_SENT, "now", nil },
+		{ "MUTE_ON while off", "off", "MUTE_ON", OUT, "Mute", H.HHMM .. "Mute on:" .. NOT_SENT, "now", nil },
+		{ "MUTE_TOGGLE while off", "off", "MUTE_TOGGLE", OUT, "Mute", H.HHMM .. "Mute toggle:" .. NOT_SENT, "now", nil },
+		{ "SET_VOLUME_LEVEL while off", "off", "SET_VOLUME_LEVEL", { LEVEL = "30" }, "Not supported", STEPS_ONLY, "now",
+			nil },
+	}
+
+	for _, row in ipairs(ROWS) do
+		local name, setup, cmd, params, what, pattern, window, check = unpack(row)
+		case("proxy " .. name, function(s)
+			s:configure(AUDIO)
+			SETUP[setup](s)
+			local m = s:mark("command")
+			s:proxy(cmd, copy(params))
+			local text = s:wait_outcome(m, what, WINDOW[window])
+			s:advance(H.SETTLE)
+			assert.matches(pattern, text)
+			local all = s:last_actions(m)
+			assert.equal(1, #all, "one outcome, not: " .. table.concat(all, " | "))
+			if setup == "off" or window == "now" then
+				assert.same({}, s:changes(m), "nothing may reach the projector")
+			end
+			if check then check(s, m, text) end
+		end)
+	end
+
+	for _, cmd in ipairs({ "STOP_VOL_UP", "STOP_VOL_DOWN" }) do
+		case("proxy " .. cmd .. " with no ramp running is informational: no record, nothing sent (§1.2)", function(s)
+			s:configure(AUDIO)
+			SETUP.on(s)
+			local m = s:mark("command")
+			s:proxy(cmd, copy(OUT))
+			s:advance(H.SETTLE)
+			assert.same({}, s:last_actions(m), "no record for an informational command")
+			assert.same({}, s:changes(m))
+		end)
+	end
+
+	case("a ramp ended by its STOP_VOL_* and an OFF during one are each one record; the numbers have no gap", function(s)
+		s:configure(AUDIO)
+		SETUP.on(s)
+		local m = s:mark("ramp")
+		s:proxy("START_VOL_UP", copy(OUT))
+		s:advance(600)
+		s:proxy("STOP_VOL_UP", copy(OUT))
+		s:advance(H.SETTLE)
+		s:proxy("START_VOL_DOWN", copy(OUT))
+		s:advance(400)
+		s:proxy("OFF")
+		s:wait_outcome(m, "Off", H.WINDOW.off)
+		s:advance(H.SETTLE)
+		local all = s:last_actions(m)
+		assert.equal(3, #all, table.concat(all, " | "))
+		local seqs = {}
+		for _, r in ipairs(s:records(m)) do seqs[#seqs + 1] = r.seq end
+		assert.equal(seqs[1] + 1, seqs[2])
+		assert.equal(seqs[2] + 1, seqs[3])
+	end)
+
+	-- ARA2's other half, on the AC1 table: under AUDIO_FRAME false the volume and mute refusals pass (the first
+	-- table of this file) and MUTE_CHANGED is a violation the helper reports.
+	case("with the audio frame NOT declared every audio command is refused with the receiver's text, once", function(s)
+		SETUP.on(s)
+		local m = s:mark("refusals")
+		for _, cmd in ipairs({ "PULSE_VOL_UP", "START_VOL_UP", "MUTE_ON", "MUTE_TOGGLE", "SET_VOLUME_LEVEL" }) do
+			s:proxy(cmd, copy(OUT))
+			s:advance(1000)
+		end
+		local all = s:last_actions(m)
+		assert.equal(5, #all, table.concat(all, " | "))
+		for _, text in ipairs(all) do assert.matches(VOLUME, text) end
+		assert.same({}, s:changes(m))
+		assert.same({}, s:notified(m, "MUTE_CHANGED"))
+	end)
+end)
+
+describe("P18: CT1 to CT17, Control4's side of the address (address-follow-design.md §4.3)", function()
+	local function searches(m)   -- the %2SRCH broadcasts since the net record's mark
+		local n = 0
+		for i = (m and m.net or 0) + 1, #fake.net_record() do
+			local r = fake.net_record()[i]
+			if r.op == "udp_send" and r.args[3] == "%2SRCH\r" then n = n + 1 end
+		end
+		return n
+	end
+
+	local function wait_write(s, m, max_ms)
+		local ok = s:wait(function() return #s:writes(m) > 0 end, max_ms or 180000, 50)
+		assert(ok, "never wrote the address; Status reads " .. tostring(s:row("Status")))
+	end
+
+	describe("CT1: a device is added (EC L1)", function()
+		case("with the property table empty (EC F28) the switch reads On: it searches once and reads, changes nothing",
+			function(s)
+				s:projector()
+				s:start({ dit = "DIT_ADDING", properties = EMPTY_TABLE })
+				local m = s:mark("added")
+				s:advance(30000)
+				assert.equal(1, searches(m), "one broadcast by the end of the ladder's first step (5 s and its jitter)")
+				s:advance(300000)
+				assert.same({}, s:changes(m), "an add sends nothing that changes the projector")
+				assert.is_nil(next(s:writes(m)), "an address was written with the flags off")
+				assert.truthy(tostring(s:row("Status")):find("a projector answered at " .. H.HOST, 1, true), s:row("Status"))
+				assert.equal("none", s:row("Projector Address"))
+			end)
+
+		case("AFA1: with the flags on and the only device of the project, it ends addressed and identified with no click",
+			function(s)
+				s:projector()
+				s:configure(H.ARMED)
+				s:start({ dit = "DIT_ADDING", properties = EMPTY_TABLE })
+				local m = s:mark("added")
+				wait_write(s, m)
+				s:advance(120000)
+				assert.equal(1, #s:writes(m), "one write")
+				assert.equal(H.HOST, s:writes(m)[1].address)
+				assert.equal(H.HOST, s.c4.network[H.NET].address)
+				assert.equal(H.HOST, s:row("Projector Address"))
+				assert.equal("On, HDMI 1", s:row("Status"))
+				assert.truthy(tostring(s:row("MAC Address")):find("^" .. plain(H.MAC) .. " %(learned"), s:row("MAC Address"))
+				assert.truthy(tostring(s:row("Last Action")):find("Found the projector at " .. H.HOST
+					.. " (MAC …:53:01; it was the only one that answered) and set the address", 1, true), s:row("Last Action"))
+				assert.same({}, s.c4.calls_to("NetConnect"), "AF-D1: no NetConnect after the write")
+				assert.same({}, s:changes(m), "an adoption sends the projector nothing that changes it")
+				assert.same({}, s:stamped("SendWOL", m), "no Wake-on-LAN")
+				assert.equal("None", s:row("Attention"))
+				-- and nothing was counted as a command: the address record has a ring of its own
+				assert.same({}, s:last_actions(m), "an adoption is no command outcome (AC1, AC10)")
+			end)
+
+		case("AFA1: an address the dealer typed (present) is never written over, and nothing is adopted", function(s)
+			s:projector()
+			s:configure(H.ARMED)
+			s:start({ dit = "DIT_ADDING" })
+			local m = s:mark("added")
+			s:identify(H.HOST, H.MAC)
+			s:settle("On")
+			s:advance(300000)
+			assert.equal(0, #s:writes(m), "the driver wrote an address that was typed")
+			assert.equal(H.HOST, s:row("Projector Address"))
+		end)
+
+		case("AFA1: with another device of this driver in the project nothing is adopted by itself (AF5)", function(s)
+			s:projector()
+			s:configure(H.ARMED)
+			s:start({ dit = "DIT_ADDING" })
+			fake.add_device("awol_projector.c4z", { id = 1204 })
+			local m = s:mark("added")
+			s:advance(300000)
+			assert.equal(0, #s:writes(m), "adopted with two devices in the project")
+			assert.truthy(tostring(s:row("Status")):find("does not pick it by itself", 1, true), s:row("Status"))
+			assert.truthy(tostring(s:row("Found Projectors")):find(H.HOST .. " " .. H.MAC, 1, true), s:row("Found Projectors"))
+			s:action("UseThisAddress")   -- the click is the way: it needs no second device to be absent
+			s:advance(60000)
+			assert.equal(H.HOST, s.c4.network[H.NET].address, "the click did not set the address")
+			assert.same({}, s:changes(m))
+		end)
+	end)
+
+	describe("CT2: an update in place (EC L2)", function()
+		case("in the middle of a follow (written, not yet confirmed): the new runtime confirms it, nothing is undone",
+			function(s)
+				s:installed_armed()
+				s:advance(40000)
+				local m = s:mark("move")
+				s:move(H.MOVED, { down_s = 3 })
+				assert(s:wait(function() return #s:writes(m) > 0 end, 60000, 10), "the follow never wrote")
+				local left = s:restart("update", "DIT_UPDATING")
+				assert.same({}, left.conns, "connections the old runtime left open")
+				assert.same({}, left.udp, "UDP ports the old runtime still held")
+				assert.same({}, s.c4.calls_to("SendToDevice"), "no BYE from a hub that was never declared (SHARE_UDP off)")
+				s:advance(120000)
+				assert.equal(H.MOVED, s.c4.network[H.NET].address, "the page after the update")
+				assert.equal(1, #s:writes(m), "one write: the new runtime wrote nothing again")
+				assert.equal("On, HDMI 1", s:row("Status"))
+				assert.equal(H.MOVED, s:row("Projector Address"))
+				assert.equal("None", s:row("Attention"))
+				for _, text in ipairs(s:last_actions(m)) do assert.is_nil(text:find("Not followed", 1, true), text) end
+				assert.same({}, s:changes(m))
+			end)
+
+		-- After an update in the middle of a follow, the new runtime reads the new address while its write is
+		-- unconfirmed (row 1 of §5.3: S:note drops what is read, AF21, AF26). inputs and the picture take the same
+		-- two tests (driver.lua result_counts), so the proxy gets ON before any INPUT_CHANGED (TR4, PTA2) and
+		-- the read of an unconfirmed address drives no Current Input.
+		case("an update mid-follow: INPUT_CHANGED never goes before the ON (TR4)", function(s)
+			s:installed_armed()
+			s:advance(40000)
+			s:move(H.MOVED, { down_s = 3 })
+			s:wait(function() return #s:writes(nil) > 0 end, 60000, 10)
+			s:restart("update", "DIT_UPDATING")
+			s:advance(120000)
+		end)
+
+		-- P5's request (fix_P5, finding 1): a restart in the middle of a write with the projector in standby and no ARP
+		-- entry: the write stays unconfirmed, nothing is undone or written again, and the Control4 ON that wakes the
+		-- projector is what makes the ARP entry appear and lands (§5.3 row 1, AF26).
+		case("a restart in the middle of a write, the projector in standby, then a Control4 ON: it lands, nothing is undone",
+			function(s)
+				s:installed_armed()
+				s:advance(40000)
+				local m = s:mark("move")
+				s:move(H.MOVED, { down_s = 3 })
+				assert(s:wait(function() return #s:writes(m) > 0 end, 60000, 10), "the follow never wrote")
+				s.pj:key("power")   -- put in standby right after the write
+				s:advance(300)
+				fake.arp_flush()    -- the controller's ARP table has nothing for it
+				s:restart("update", "DIT_UPDATING")
+				s:advance(60000)
+				assert.equal("Off", s:row("Power State"))
+				assert.equal(H.MOVED, s.c4.network[H.NET].address, "the unconfirmed write was undone while the projector slept")
+				assert.equal(1, #s:writes(m), "written again")
+				local press = s:mark("press")
+				s:proxy("ON")
+				s:proxy("SET_INPUT", { INPUT = "1001" })
+				local text = s:wait_outcome(press, "On", H.WINDOW.on)
+				s:advance(H.SETTLE + 30000)
+				s:expect_power_on(press, 1001, text)
+				assert.equal(1, #s:writes(m), "a second write")
+				assert.equal(H.MOVED, s.c4.network[H.NET].address)
+				assert.equal(H.MOVED, s:row("Projector Address"))
+				assert.equal("None", s:row("Attention"))
+				for _, t in ipairs(s:last_actions(m)) do
+					assert.is_nil(t:find("identity", 1, true), t)
+					assert.is_nil(t:find("Not followed", 1, true), t)
+				end
+				assert.equal(0, s:fired(press, H.EVENT.on_failed), "Power On Failed")
+			end)
+
+		case("in the middle of an adoption: the ladder starts again, one write in all", function(s)
+			s:projector()
+			s:configure(H.ARMED)
+			s:start({ dit = "DIT_ADDING" })
+			local m = s:mark("added")
+			s:advance(config.DISCOVER_LADDER_MS[1] + 3000)
+			assert.equal(0, #s:writes(m), "set-up: the adoption must not have written yet")
+			s:restart("update", "DIT_UPDATING")
+			wait_write(s, m)
+			s:advance(300000)
+			assert.equal(1, #s:writes(m), "one write")
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+			assert.same({}, s:changes(m))
+		end)
+	end)
+
+	describe("CT3: a Director restart or a controller boot (EC L12, L13)", function()
+		case("a device still searching starts its ladder again from the first step", function(s)
+			s:projector()
+			s:start({ dit = "DIT_ADDING" })
+			s:advance(200000)
+			local first = s:mark("restart")
+			s:restart("director", "DIT_STARTUP")
+			local m = s:mark("restarted")
+			s:advance(config.DISCOVER_LADDER_MS[1] - 500)
+			assert.equal(0, searches(m), "a search before the ladder's first step")
+			s:advance(20000)
+			assert.equal(1, searches(m), "the ladder's first step: one broadcast")
+			assert.same({}, s:changes(first))
+		end)
+
+		case("a typed address that is pending stays pending across a restart: nothing is written over it", function(s)
+			s:installed_armed()
+			s:identify(H.MOVED, nil)   -- the dealer types an address where nothing answers
+			s:advance(60000)
+			assert.equal(H.MOVED .. " (not moved automatically)", s:row("Projector Address"))
+			s:restart("director", "DIT_STARTUP")
+			local m = s:mark("restarted")
+			s:advance(60000)
+			s.pj:event("address", { host = "10.0.2.162", down_s = 3 })   -- the projector announces itself elsewhere
+			s:advance(180000)
+			assert.equal(H.MOVED .. " (not moved automatically)", s:row("Projector Address"))
+			assert.equal(0, #s:writes(m), "the driver wrote over the dealer's address after a restart")
+			assert.equal(H.MOVED, s.c4.network[H.NET].address)
+		end)
+
+		case("the follow caps survive a restart: the fourth move in an hour is not followed (AF11)", function(s)
+			s:installed_armed()
+			local m = s:mark("moves")
+			local hosts = { H.MOVED, "10.0.2.162", H.HOST }   -- three moves, the last one back to where it began
+			for i, host in ipairs(hosts) do
+				s:advance(80000)
+				s:move(host, { down_s = 3 })
+				local before = i
+				assert(s:wait(function() return #s:writes(m) >= before end, 120000, 50), "follow " .. i .. " never came")
+				s:advance(30000)
+				assert.equal(host, s.c4.network[H.NET].address)
+			end
+			s:restart("director", "DIT_STARTUP")
+			s:advance(80000)
+			local last = #s:writes(m)
+			s:move(H.MOVED, { down_s = 3 })
+			s:advance(180000)
+			assert.equal(last, #s:writes(m), "a fourth follow within the hour after a restart")
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+			assert.truthy(tostring(s:row("Attention")):find("moved", 1, true), s:row("Attention"))
+		end)
+
+		case("a controller boot (the ARP table empty): the follow's confirmation still works at the next move", function(s)
+			s:installed_armed()
+			s:restart("power", "DIT_STARTUP", 30000)
+			s:settle("On")
+			s:advance(60000)
+			local m = s:mark("move")
+			s:move(H.MOVED, { down_s = 3 })
+			wait_write(s, m, 120000)
+			s:advance(30000)
+			assert.equal(H.MOVED, s.c4.network[H.NET].address)
+			assert.equal("On, HDMI 1", s:row("Status"))
+		end)
+	end)
+
+	describe("CT4 and CT5: deleted, and deleted and added again (EC L7, L8)", function()
+		case("a delete in the middle of an adoption stops it: no write, nothing sent, no socket left", function(s)
+			s:projector()
+			s:configure(H.ARMED)
+			s:start({ dit = "DIT_ADDING" })
+			local m = s:mark("added")
+			s:advance(config.DISCOVER_LADDER_MS[1] + 2500)
+			local left = s:stop("delete")
+			assert.same({}, left.conns)
+			assert.same({}, left.udp)
+			local conns = #s.tap.list
+			s.pj:advance(600000)
+			assert.equal(0, #s:writes(m), "an address written by a deleted device")
+			assert.equal(conns, #s.tap.list, "a contact after the delete")
+			assert.same({}, s:changes(m))
+		end)
+
+		case("added again: a new device with an empty store is armed and adopts the projector as in DS1 (CT5)", function(s)
+			s:projector()
+			s:configure(H.ARMED)
+			s:start({ dit = "DIT_ADDING" })
+			local first = s:mark("first")
+			wait_write(s, first)
+			s:advance(30000)
+			s:stop("delete")
+			local again = s:mark("again")
+			s:start({ dit = "DIT_ADDING" })   -- nothing carried: a new device (id, properties, store, binding)
+			wait_write(s, again)
+			s:advance(60000)
+			assert.equal(1, #s:writes(again))
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+			assert.equal("On, HDMI 1", s:row("Status"))
+			assert.same({}, s:changes(first))
+		end)
+	end)
+
+	describe("CT6: a project restored on the same controller with an empty store (EC L15, AF28)", function()
+		local function restored(s)
+			s:restart("director", "DIT_STARTUP", 0, function(carry) carry.persist = {} end)
+		end
+
+		case("a pending address stays pending, read back from the Projector Address row", function(s)
+			s:installed_armed()
+			s:identify(H.MOVED, nil)
+			s:advance(60000)
+			restored(s)
+			local m = s:mark("restored")
+			s:advance(60000)
+			s.pj:event("address", { host = "10.0.2.162", down_s = 3 })
+			s:advance(180000)
+			assert.equal(H.MOVED .. " (not moved automatically)", s:row("Projector Address"))
+			assert.equal(0, #s:writes(m))
+			assert.equal(H.MOVED, s.c4.network[H.NET].address)
+		end)
+
+		case("a stopped device (the address cleared) stays stopped: nothing searches, nothing is written", function(s)
+			s:installed_armed()
+			s:identify(nil, nil)
+			s:advance(60000)
+			assert.equal("none (stopped)", s:row("Projector Address"))
+			restored(s)
+			local m = s:mark("restored")
+			s:advance(600000)
+			assert.equal("none (stopped)", s:row("Projector Address"))
+			assert.equal(0, #s:writes(m), "a stopped device wrote an address")
+			assert.equal(0, searches(m), "a stopped device searched")
+			assert.equal("No address: identify the projector under Connections ▸ Network", s:row("Status"))
+		end)
+
+		case("an address on the page with no record is addressed: reads only, no write, no search", function(s)
+			s:installed_armed()
+			s:advance(60000)
+			restored(s)
+			local m = s:mark("restored")
+			s:settle("On")
+			s:advance(300000)
+			assert.equal(0, #s:writes(m))
+			assert.equal(0, searches(m), "an addressed device searched with a working address")
+			assert.same({}, s:changes(m))
+		end)
+
+		case("a restore that predates the first address leaves the device armed: it adopts", function(s)
+			s:projector()
+			s:configure(H.ARMED)
+			s:start({ dit = "DIT_ADDING" })
+			s:advance(2000)
+			local m = s:mark("restored")
+			s:restart("director", "DIT_STARTUP", 0, function(carry) carry.persist, carry.address, carry.mac = {}, nil, nil end)
+			wait_write(s, m)
+			s:advance(60000)
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+		end)
+	end)
+end)
+
+describe("P18: CT7 to CT17, Control4's side of the address, continued", function()
+	local function searches(m)
+		local n = 0
+		for i = (m and m.net or 0) + 1, #fake.net_record() do
+			local r = fake.net_record()[i]
+			if r.op == "udp_send" and r.args[3] == "%2SRCH\r" then n = n + 1 end
+		end
+		return n
+	end
+
+	local function wait_write(s, m, max_ms)
+		local ok = s:wait(function() return #s:writes(m) > 0 end, max_ms or 180000, 50)
+		assert(ok, "never wrote the address; Status reads " .. tostring(s:row("Status")))
+	end
+
+	local function followed(s, m, max_ms)
+		local ok = s:wait(function() return s:wrote_last_action("Followed the projector from", m) ~= nil end,
+			max_ms or 120000, 50)
+		assert(ok, "never followed; Status reads " .. tostring(s:row("Status")))
+	end
+
+	describe("CT7: restored on a replacement controller (EC L16)", function()
+		case("the controller's address changed: Attention says so, and an armed device anchors on the new /24", function(s)
+			s:installed_armed()
+			s:advance(30000)
+			s:configure({ c4 = { controller_address = "10.0.2.11" } })
+			s:restart("director", "DIT_STARTUP")
+			s:advance(30000)
+			assert.truthy(tostring(s:row("Attention")):find("This controller is now 10.0.2.11", 1, true), s:row("Attention"))
+			-- searching still works (FW23): a device added now adopts at the new controller's /24
+			s:stop("delete")
+			s:start({ dit = "DIT_ADDING" })
+			local m = s:mark("added")
+			wait_write(s, m)
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+		end)
+
+		case("a candidate outside the new controller's /24 is offered, never adopted (AF20)", function(s)
+			s:projector()
+			s:configure(H.ARMED)
+			s:configure({ c4 = { controller_address = "192.0.2.5" } })
+			s:start({ dit = "DIT_ADDING" })
+			local m = s:mark("added")
+			s:advance(300000)
+			assert.equal(0, #s:writes(m), "adopted a projector outside the controller's network")
+			assert.truthy(tostring(s:row("Status")):find("is outside this controller's network", 1, true), s:row("Status"))
+			assert.truthy(tostring(s:row("Found Projectors")):find("(outside this network)", 1, true), s:row("Found Projectors"))
+			assert.same({}, s:changes(m))
+		end)
+	end)
+
+	describe("CT8: the stock device is armed and holds the PJLink thread (EC M1)", function()
+		case("the candidate reads wait or end busy: slow, never wrong; nothing is adopted until they are made", function(s)
+			s:projector()
+			s:configure(H.ARMED)
+			s.pj:fault("holder", { hold_s = 30, gap_s = 0.1 })
+			s:start({ dit = "DIT_ADDING" })
+			local m = s:mark("added")
+			s:advance(60000)
+			assert.equal(0, #s:writes(m), "adopted a projector it could not check")
+			assert.same({}, s:changes(m))
+			-- the driver's reads abandon a PJLink connection only when it is busy, never two before a rest (V5, AC3)
+			assert(s:busy_run(m) <= config.PJLINK_BUSY_LIMIT, "more abandoned connections in a row than the limit")
+			s.pj:clear("holder")
+			wait_write(s, m, 400000)
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+			assert.same({}, s:changes(m))
+		end)
+	end)
+
+	describe("CT9: MAC Address Override is edited", function()
+		case("discovery's pick follows the override: another MAC is not adopted, the unit's own is", function(s)
+			s:projector()
+			s:configure(H.ARMED)
+			s:start({ dit = "DIT_ADDING", properties = { ["MAC Address Override"] = H.OTHER_MAC } })
+			local m = s:mark("added")
+			s:advance(180000)
+			assert.equal(0, #s:writes(m), "adopted a unit that is not the override's")
+			assert.truthy(tostring(s:row("Status")):find("No projector with MAC", 1, true), s:row("Status"))
+			assert.truthy(tostring(s:row("Found Projectors")):find("(another unit)", 1, true), s:row("Found Projectors"))
+			s:set_property("MAC Address Override", H.MAC)
+			wait_write(s, m, 400000)
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+		end)
+
+		case("the follower's target is the MAC in use: an override naming another unit follows that unit only", function(s)
+			s:installed_armed()
+			s:set_property("MAC Address Override", H.OTHER_MAC)   -- the dealer says this device is the other unit
+			s:advance(5000)
+			local m = s:mark("move")
+			s:move(H.MOVED, { down_s = 3 })   -- the unit that answers here carries the first MAC
+			s:advance(180000)
+			assert.equal(0, #s:writes(m), "followed a unit whose MAC is not the one in use")
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+		end)
+	end)
+
+	describe("CT10: the switch Find And Follow Address is toggled (AF13)", function()
+		case("Off during the reads cancels the adoption, On re-arms it", function(s)
+			s:projector()
+			s:configure(H.ARMED)
+			s:start({ dit = "DIT_ADDING" })
+			local m = s:mark("added")
+			s:advance(config.DISCOVER_LADDER_MS[1] + 1500)   -- the search is out, the reads are being made
+			s:set_property("Find And Follow Address", "Off")
+			s:advance(300000)
+			assert.equal(0, #s:writes(m), "adopted with the switch Off")
+			assert.equal("No address: identify the projector under Connections ▸ Network", s:row("Status"))
+			s:set_property("Find And Follow Address", "On")
+			wait_write(s, m, 400000)
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+		end)
+
+		case("Off before a move leaves the address as it is; the move is only offered", function(s)
+			s:installed_armed()
+			s:set_property("Find And Follow Address", "Off")
+			s:advance(5000)
+			local m = s:mark("move")
+			s:move(H.MOVED, { down_s = 3 })
+			s:advance(300000)
+			assert.equal(0, #s:writes(m), "followed with the switch Off")
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+			assert.truthy(tostring(s:row("Attention")):find("Click Use This Address", 1, true), s:row("Attention"))
+		end)
+
+		case("Off during a follow's confirmation: the write that was made stays confirmed or undone, never half", function(s)
+			s:installed_armed()
+			local m = s:mark("move")
+			s:move(H.MOVED, { down_s = 3 })
+			assert(s:wait(function() return #s:writes(m) > 0 end, 60000, 10))
+			s:set_property("Find And Follow Address", "Off")
+			s:advance(120000)
+			assert.equal(1, #s:writes(m), "a second write")
+			local page = s.c4.network[H.NET].address
+			assert(page == H.MOVED or page == H.HOST, "the page holds " .. tostring(page))
+			assert.equal(page, (s:row("Projector Address"):gsub(" %(.*$", "")))
+		end)
+	end)
+
+	describe("CT11: an edit arrives as false then true, or not at all (K3a)", function()
+		case("false then true: the transient empty address is not a clear; the typed address is the dealer's", function(s)
+			s:installed_armed()
+			s:configure({ c4 = { binding_edit_callback = "false_then_true" } })
+			s.c4.binding_edit_callback = "false_then_true"
+			local m = s:mark("edit")
+			s:identify(H.MOVED, nil)
+			s:advance(config.EDIT_SETTLE_MS + 3000)
+			assert.equal(H.MOVED, s.c4.network[H.NET].address)
+			assert.equal(H.MOVED .. " (not moved automatically)", s:row("Projector Address"),
+				"a transient empty read was taken for a clear")
+			assert.is_nil(tostring(s:row("Projector Address")):find("stopped", 1, true))
+			s:advance(300000)
+			assert.equal(0, #s:writes(m))
+		end)
+
+		case("no callback at all: the edit is found by the compare, and a projector announcing itself does not undo it",
+			function(s)
+				s:installed_armed()
+				s.c4.binding_edit_callback = "never"
+				local m = s:mark("edit")
+				s:identify(H.MOVED, nil)   -- OnNetworkBindingChanged never comes
+				s:advance(1000)
+				-- the projector's LKUP from its real address comes before the driver has compared: the re-read before the
+				-- write finds the page changed (AF2, AF8), so nothing is written
+				s:datagram("%2LKUP=" .. H.MAC:upper() .. "\r", H.HOST)
+				s:advance(config.SYNC_MS + config.EDIT_SETTLE_MS + 5000)
+				assert.equal(0, #s:writes(m), "the driver wrote over an edit that raised no callback")
+				assert.equal(H.MOVED, s.c4.network[H.NET].address)
+				assert.equal(H.MOVED .. " (not moved automatically)", s:row("Projector Address"))
+				s:advance(300000)
+				assert.equal(H.MOVED, s.c4.network[H.NET].address)
+			end)
+	end)
+
+	describe("CT12: the driver's own write raises OnNetworkBindingChanged (K3)", function()
+		local function own_write_callback(mode)
+			return function(s)
+				s:installed_armed()
+				s.c4.binding_write_callback = mode == "late" and fake.late(5000) or mode
+				local m = s:mark("move")
+				s:move(H.MOVED, { down_s = 3 })
+				local seen = {}
+				for _ = 1, 240 do
+					s:advance(250)
+					seen[#seen + 1] = tostring(s:row("Power State"))
+				end
+				followed(s, m)
+				for _, word in ipairs(seen) do assert.equal("On", word, "the power state left On around the write's callback") end
+				assert.equal(H.MOVED, s.c4.network[H.NET].address)
+				assert.equal(H.MOVED, s:row("Projector Address"), "a driver write is no pending edit")
+				assert.equal(1, #s:writes(m))
+				for _, id in ipairs({ H.EVENT.powered_on, H.EVENT.powered_off, H.EVENT.on_outside, H.EVENT.off_outside }) do
+					assert.equal(0, s:fired(m, id), "event " .. id)
+				end
+				assert.same({}, s:notified(m, "ON"))
+				assert.same({}, s:notified(m, "OFF"))
+				for _, text in ipairs(s:last_actions(m)) do assert.is_nil(text:find("outside Control4", 1, true), text) end
+				assert.equal("None", s:row("Attention"))
+				assert.truthy(tostring(s:row("Last Action")):find("Followed the projector", 1, true), s:row("Last Action"))
+			end
+		end
+
+		for _, mode in ipairs({ "once", "late" }) do
+			case("the callback comes " .. mode .. ": it is no edit; nothing of v1's handler runs; the state never leaves ON",
+				own_write_callback(mode))
+		end
+
+		-- With the driver's own write raising false then true (the page empty for an instant, K3's
+		-- binding_write_callback), identity:reset() in write_applied makes driver.lua's on_identity call
+		-- address:sync() in the same instant, which reads the transient empty page: inside the write's window an
+		-- empty page is "not applied yet", like the previous address, not a dealer's clear (address-follow CT11 and
+		-- CT12). A dealer's clear inside the window is still caught by the follower's confirmation read.
+		case("the callback comes false then true: a transient empty page is not a clear",
+			own_write_callback("false_then_true"))
+	end)
+
+	describe("CT13: Composer's stale copy puts the old address back (K3e)", function()
+		case("with no re-apply (REVERT_MS 0) the old address back is a dealer's edit: pending, never overwritten", function(s)
+			s:installed_armed()
+			s.c4.composer_revert = 3000
+			local m = s:mark("move")
+			s:move(H.MOVED, { down_s = 3 })
+			s:advance(120000)
+			assert.equal(H.HOST, s.c4.network[H.NET].address, "the dealer's (or the copy's) address was overwritten")
+			assert.equal(H.HOST .. " (not moved automatically)", s:row("Projector Address"))
+			assert.equal(1, #s:writes(m), "the driver wrote again over the address that was put back")
+			s:advance(600000)
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+		end)
+
+		case("with REVERT_MS 30000 and one revert it writes the followed address once more, and says so", function(s)
+			s:configure({ config = { REVERT_MS = 30000 } })
+			s:installed_armed()
+			s.c4.composer_revert = 3000
+			s.c4.composer_revert_times = 1
+			local m = s:mark("move")
+			s:move(H.MOVED, { down_s = 3 })
+			s:advance(120000)
+			assert.equal(H.MOVED, s.c4.network[H.NET].address)
+			assert.equal(2, #s:writes(m), "one write and one re-apply")
+			assert.equal(H.MOVED, s:row("Projector Address"))
+			assert(s:wrote_last_action("The address was set back to", m),
+				"no Last Action for the re-apply: " .. tostring(s:row("Last Action")))
+		end)
+	end)
+
+	describe("CT14: Composer's Network page and Network Tools", function()
+		case("the binding is online after the confirming exchange and offline when silence is confirmed", function(s)
+			s:installed_armed()
+			local m = s:mark("move")
+			s:move(H.MOVED, { down_s = 3 })
+			followed(s, m)
+			s:advance(60000)
+			-- online before and after the move (a follow is no outage: the binding is never told offline for it) ...
+			local status = s:stamped("SetBindingStatus", nil)
+			assert(#status >= 1, "SetBindingStatus never said online")
+			assert.equal("online", status[#status].args[2])
+			for _, st in ipairs(s:stamped("SetBindingStatus", m)) do
+				assert.equal("online", st.args[2], "the binding was told offline during a follow")
+			end
+			-- ... and offline when silence is confirmed
+			s:standby_by_remote()
+			status = s:stamped("SetBindingStatus", nil)
+			assert.equal("offline", status[#status].args[2])
+		end)
+	end)
+
+	describe("CT15: OS 4.x, or any build K3 did not measure (AF24)", function()
+		for _, shape in ipairs({
+			{ "a build the checks did not measure (MEASURED_OS empty)",
+				{ config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true }, c4 = { arp_mode = "tracks" }, os = "3.4.3" },
+				"3.4.3" },
+			{ "OS 4.0.0, with only 3.4.3 measured", { config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true,
+				MEASURED_OS = { "3.4.3" } }, c4 = { arp_mode = "tracks" }, os = "4.0.0" }, "4.0.0" },
+		}) do
+			case(shape[1] .. ": it searches, reads and offers, and writes nothing by itself; the click works", function(s)
+				s:projector()
+				s:configure(shape[2])
+				s:start({ dit = "DIT_ADDING" })
+				local m = s:mark("added")
+				s:advance(300000)
+				assert.equal(0, #s:writes(m), "an automatic write on a controller that was not measured")
+				assert.truthy(tostring(s:row("Status")):find("automatic address finding is off on this controller software ("
+					.. shape[3] .. ") until it has been checked here", 1, true), s:row("Status"))
+				assert.same({}, s:changes(m))
+				s:action("UseThisAddress")
+				s:advance(60000)
+				assert.equal(H.HOST, s.c4.network[H.NET].address, "the click did not set the address")
+				assert.equal("On, HDMI 1", s:row("Status"))
+				assert.same({}, s:changes(m), "the click sends the projector nothing that changes it (AC6)")
+			end)
+		end
+
+		case("a move on such a build is announced, not followed; Use This Address follows it", function(s)
+			s:projector()
+			s:configure({ config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true }, c4 = { arp_mode = "tracks" }, os = "4.0.0" })
+			s:start({ dit = "DIT_ADDING" })
+			s:identify(H.HOST, H.MAC)
+			s:settle("On")
+			s:advance(40000)
+			local m = s:mark("move")
+			s:move(H.MOVED, { down_s = 3 })
+			s:advance(120000)
+			assert.equal(0, #s:writes(m), "followed on a build that was not measured")
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+			assert.truthy(tostring(s:row("Attention")):find("automatic following is off on this controller software", 1, true),
+				s:row("Attention"))
+			s:action("UseThisAddress")
+			s:advance(60000)
+			assert.equal(H.MOVED, s.c4.network[H.NET].address)
+			assert.truthy(tostring(s:row("Last Action")):find("Use This Address: now " .. H.MOVED, 1, true)
+				or s:wrote_last_action("Use This Address: now " .. H.MOVED, m), tostring(s:row("Last Action")))
+		end)
+	end)
+
+	describe("CT16: stale callbacks after an update (EC T2)", function()
+		case("a timer, a binding callback and a datagram of the dead runtime change nothing", function(s)
+			s:installed_armed()
+			s:advance(40000)
+			local armed = {}
+			for _, timer in ipairs(s.c4.timers) do
+				if timer.active then armed[#armed + 1] = timer end
+			end
+			assert(#armed > 0, "set-up: the runtime had no timers")
+			local old = s.env
+			s:restart("update", "DIT_UPDATING")
+			s:settle("On")
+			s:advance(60000)
+			local m = s:mark("stale")
+			local rows = { s:row("Status"), s:row("Projector Address"), s:row("Power State"), s:row("Last Action") }
+			for _, timer in ipairs(armed) do
+				local ok, err = pcall(timer.callback, timer, 0)
+				assert(ok, "a stale timer's callback raised: " .. tostring(err))
+			end
+			old.OnNetworkBindingChanged(H.NET)
+			old.OnServerDataIn(101, "%2LKUP=" .. H.MAC:upper() .. "\r", H.MOVED, 4352)
+			s:advance(60000)
+			assert.same({}, s:changes(m), "a dead runtime sent something")
+			assert.equal(0, #s:writes(m), "a dead runtime wrote the address")
+			assert.equal(0, searches(m), "a dead runtime searched")
+			assert.same(rows, { s:row("Status"), s:row("Projector Address"), s:row("Power State"), s:row("Last Action") })
+			assert.equal(H.HOST, s.c4.network[H.NET].address)
+		end)
+	end)
+
+	describe("CT17: programming, Navigators and rooms", function()
+		local function programming(s)
+			local out = {}
+			for name, v in pairs(s.c4.variables) do out[name] = tostring(v.value) end
+			out.device_id = tostring(s.c4.device_id)
+			return out
+		end
+
+		case("the device, its proxy and every variable are the same after a follow; no event, no notification", function(s)
+			s:installed_armed()
+			s:advance(60000)
+			local before = programming(s)
+			local m = s:mark("move")
+			s:move(H.MOVED, { down_s = 3 })
+			followed(s, m)
+			s:advance(60000)
+			assert.same(before, programming(s), "a variable or the device id changed with the address")
+			assert.equal(0, #s:stamped("FireEventByID", m))
+			assert.same({}, s:notified(m), "something was told to the proxy")
+			assert.equal(H.PROXY, 5001)
+		end)
+
+		case("a follow that lands after silence was announced shows as the outage and the return (AF15)", function(s)
+			s:installed_armed()
+			s:advance(60000)
+			local m = s:mark("move")
+			s:move(H.MOVED, { down_s = 40 })   -- the unit is away longer than CONFIRM_SILENCE_MS and SETTLE_MAX_MS
+			s:advance(40000 + config.CONFIRM_MS + 30000)
+			followed(s, m, 120000)
+			s:advance(60000)
+			assert.equal(H.MOVED, s.c4.network[H.NET].address)
+			assert.equal(1, s:fired(m, H.EVENT.powered_off), "the outage: Powered Off")
+			assert.equal(1, s:fired(m, H.EVENT.powered_on), "the return: Powered On")
+			assert.equal("On", s:row("Power State"))
+			local told = s:notified(m)
+			local order = {}
+			for _, st in ipairs(told) do
+				if st.args[2] == "ON" or st.args[2] == "OFF" then order[#order + 1] = st.args[2] end
+			end
+			assert.same({ "OFF", "ON" }, order)
+		end)
+	end)
+
+	describe("AFA3: an address changed by hand is never overwritten (FW4 to FW6, CT10 to CT13)", function()
+		case("FW4: a typed address where the projector is not: the projector's announcement is only offered", function(s)
+			s:installed_armed()
+			s:identify(H.MOVED, nil)
+			local m = s:mark("typed")
+			s:advance(5000)
+			s.pj:event("address", { host = "10.0.2.162", down_s = 3 })
+			s:advance(300000)
+			assert.equal(H.MOVED, s.c4.network[H.NET].address, "the dealer's address was overwritten")
+			assert.equal(0, #s:writes(m))
+			assert.truthy(tostring(s:row("Attention")):find("Click Use This Address", 1, true), s:row("Attention"))
+		end)
+
+		case("FW5: a typo (nothing answers there) is never replaced by a guess", function(s)
+			s:installed_armed()
+			s:identify("10.0.2.162", nil)   -- a mistyped address: nothing answers there
+			local m = s:mark("typed")
+			s:advance(900000)
+			assert.equal("10.0.2.162", s.c4.network[H.NET].address)
+			assert.equal(0, #s:writes(m))
+			assert.equal("10.0.2.162 (not moved automatically)", s:row("Projector Address"))
+		end)
+
+		case("FW6: the old address typed back after a follow stays, whatever the projector does", function(s)
+			s:installed_armed()
+			local m = s:mark("move")
+			s:move(H.MOVED, { down_s = 3 })
+			followed(s, m)
+			s:advance(60000)
+			s:identify(H.HOST, nil)   -- the dealer types the old address back
+			s:advance(5000)
+			local typed = s:mark("typed")
+			s.pj:event("address", { host = H.MOVED, down_s = 3 })   -- announces itself again from where it is
+			s:advance(300000)
+			assert.equal(H.HOST, s.c4.network[H.NET].address, "the old address typed back was overwritten")
+			assert.equal(0, #s:writes(typed))
+		end)
+
+		case("CT11: no callback, then the projector announces itself: the page stays the dealer's", function(s)
+			s:installed_armed()
+			s.c4.binding_edit_callback = "never"
+			local m = s:mark("edit")
+			s:identify(H.MOVED, nil)
+			s:advance(config.SYNC_MS * 2)
+			s.pj:event("address", { host = "10.0.2.162", down_s = 3 })
+			s:advance(300000)
+			assert.equal(H.MOVED, s.c4.network[H.NET].address)
+			assert.equal(0, #s:writes(m))
+		end)
 	end)
 end)

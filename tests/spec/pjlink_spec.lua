@@ -21,7 +21,9 @@ local function v23_ok(b)
 	if cmd == "SVOL" or cmd == "MVOL" then return false, "volume" end
 	if cmd == "POWR" and b ~= "%1POWR ?\r" and b ~= "%1POWR 0\r" then return false, "POWR" end
 	if cmd == "INPT" and b ~= "%1INPT ?\r" and not b:match("^%%1INPT 3[1-4]\r$") then return false, "INPT" end
-	if cmd == "AVMT" and b ~= "%1AVMT ?\r" and b ~= "%1AVMT 11\r" and b ~= "%1AVMT 10\r" then
+	-- V23 amended (V52): the blank's 11 and 10 and the audio mute's 21 and 20; 31 and 30 never
+	if cmd == "AVMT" and b ~= "%1AVMT ?\r" and not b:match("^%%1AVMT 1[01]\r$")
+		and not b:match("^%%1AVMT 2[01]\r$") then
 		return false, "AVMT"
 	end
 	if cmd == "RCNC" and not b:match("^%%2RCNC [0-8]\r$") then return false, "RCNC" end
@@ -86,9 +88,9 @@ describe("projector.pjlink", function()
 	describe("line()", function()
 		it("builds every line of §5.2 byte for byte", function()
 			local _, n = expected_set()
-			-- POWR_Q, 4 INPT_SET, INPT_Q, 2 AVMT_SET, AVMT_Q, 9 RCNC, 5 identity queries, SVER_Q,
-			-- POWR_OFF_FULL, SRCH
-			assert.equal(26, n)
+			-- POWR_Q, 4 INPT_SET, INPT_Q, 2 AVMT_SET, 2 AVMT_MUTE, AVMT_Q, 9 RCNC, 5 identity queries,
+			-- SVER_Q, POWR_OFF_FULL, SRCH
+			assert.equal(28, n)
 			for _, row in ipairs(F.lines) do
 				local got, why = pjlink.line(row.name, row.param)
 				assert.equal(row.bytes, got, row.name .. " " .. tostring(row.param) .. ": " .. tostring(why))
@@ -183,7 +185,38 @@ describe("projector.pjlink", function()
 			local names = 0
 			for _ in pairs(by_name) do names = names + 1 end
 			assert.equal(names, count)
-			assert.equal(14, count)
+			assert.equal(15, count)
+		end)
+
+		it("builds the audio mute under its own name and keeps the two AVMT families apart (V52)", function()
+			assert.equal("%1AVMT 21\r", pjlink.line("AVMT_MUTE", "21"))
+			assert.equal("%1AVMT 20\r", pjlink.line("AVMT_MUTE", 20))
+			assert.same({ "20", "21" }, pjlink.LINES.AVMT_MUTE.params)
+			assert.same({ "10", "11" }, pjlink.LINES.AVMT_SET.params)
+			assert.same({ "%1AVMT 20\r", "%1AVMT 21\r" }, pjlink.LINES.AVMT_MUTE.lines)
+			assert.same({ "AVMT", "1" }, { pjlink.LINES.AVMT_MUTE.cmd, pjlink.LINES.AVMT_MUTE.class })
+			assert.equal("AVMT_MUTE", pjlink.allowed("%1AVMT 21\r"))
+			assert.equal("AVMT_MUTE", pjlink.allowed("%1AVMT 20\r"))
+			assert.equal("AVMT_SET", pjlink.allowed("%1AVMT 11\r"))
+			assert.equal("AVMT", pjlink.command("AVMT_MUTE"))
+			assert.equal("AVMT", pjlink.command("%1AVMT 21\r"))
+			-- no caller of one family reaches the other, and the combined codes never exist
+			for _, code in ipairs({ "11", "10" }) do assert.is_nil(pjlink.line("AVMT_MUTE", code), code) end
+			for _, code in ipairs({ "21", "20" }) do assert.is_nil(pjlink.line("AVMT_SET", code), code) end
+			for _, name in ipairs({ "AVMT_SET", "AVMT_MUTE", "AVMT_Q" }) do
+				for _, code in ipairs({ "31", "30", 31, 30 }) do assert.is_nil(pjlink.line(name, code), name .. code) end
+			end
+			-- no volume line is built, and the AVMT lines are the five V23 allows
+			local avmt = {}
+			for name, entry in pairs(pjlink.LINES) do
+				assert.not_equal("SVOL", entry.cmd, name)
+				assert.not_equal("MVOL", entry.cmd, name)
+				if entry.cmd == "AVMT" then
+					for _, bytes in ipairs(entry.lines) do avmt[bytes] = true end
+				end
+			end
+			assert.same({ ["%1AVMT 10\r"] = true, ["%1AVMT 11\r"] = true, ["%1AVMT 20\r"] = true,
+				["%1AVMT 21\r"] = true, ["%1AVMT ?\r"] = true }, avmt)
 		end)
 	end)
 

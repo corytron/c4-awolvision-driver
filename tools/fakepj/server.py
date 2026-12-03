@@ -22,14 +22,21 @@ The in-process API (§7.4):
   start(profile="ltv3500pro", **options) -> a started ProjectorServer (a context manager)
   ProjectorServer(profile="ltv3500pro", *, set=None, pj_id="pj1", start="on", time_scale=1.0, notify=None,
                   bind="127.0.0.1", live=False, ports=None, wol_ports=None, mac=None, log=None, state_dir=None,
-                  quiet=True, model_factory=None, clock=None, search_reply_port=None)
+                  quiet=True, model_factory=None, clock=None, search_reply_port=None, host=None, also_at=())
       ports: {"pjlink", "k01", "udp"} numbers (default 0 each); wol_ports: a list (default [0]);
       notify: (host, port) the notifications go to (settings.notify_ip and notify_port); mac: identity.mac;
       log: a log.Log to share (a Fleet's); state_dir: where log.jsonl goes when this server makes its own log;
       quiet: False echoes every log entry to stdout; model_factory(clock) -> a model, for tests that bring their
       own; clock: the model's clock (default model.ScaledClock(time_scale));
+      host, also_at: the address label the projector answers at (the model's default 10.0.2.160) and further
+      labels of a dual-homed one (ID4); the `address` event moves `host`; they only name the projector, the
+      sockets bind `bind`;
       search_reply_port: where a search reply the model sends to port 4352 goes instead (08 R2.4: the firmware
-      answers port 4352 of the sender's address, which a test cannot bind; None, the default, is faithful).
+      answers port 4352 of the sender's address, which a test cannot bind; None, the default, is faithful). A
+      number, or a function of the datagram's source (host, port) that answers a number, None (not a source the
+      function knows: the reply goes where the model sent it) or 0 (nothing can carry it: the reply is lost):
+      the socket bridge installs one, so a search it sends is answered at the driver's UDP 4352 listener
+      of the address the search went to.
     Log entries get the projector's fake time; actions are logged from the model's own list (with its channel:
     pjlink, k01, remote, wol, control, model), each with the connection whose line or chunk caused it, right after
     that line's or chunk's `rx`, when it ran: a held, lost or cut reply never delays them (#16, as the Lua fake).
@@ -44,6 +51,25 @@ The in-process API (§7.4):
         (.clear is the same)
     .set_profile(name=None, set=None) -> {"profile", "switches"}; .reset(); .move(ports) -> the new .ports
     .set_notify((host, port) | None) -> the previous target (None restores the run's own)
+    .inject(from_host, data, from_port=None, *, port=4352, session=None) -> how many bridge sessions heard it:
+        PU8's forged datagram, as if `from_host` (a label, never a real address) had sent `data` to the driver's UDP
+        `port`; the projector takes no part: it counts no notification and changes no state, and the log gets one
+        `control` entry (`inject from HOST: bytes`, as the Lua twin's); it reaches the sessions the controller's
+        bridge keeps (`inject_hook`) and none without one
+    .inject_hook: a function(from_host, data, port, from_port, session) -> n the controller sets (bridge.inject)
+    .address_hook: a function(host, keep=(), dry_run=False) the controller sets: it moves the bridge's routes of
+        this projector to `host` except those at the labels in `keep` (its other addresses, a dual-homed one's), or
+        with dry_run only checks the move (BridgeError, a ValueError, when `host` is no label or another
+        projector's); the `address` event calls it, before the model runs, so the bridge's routes are at the new
+        address when the network-up notifications leave; reset() calls it to move them back to the run's own
+        address
+    .event("address", host=None, ports=None, down_s=None, notify=None): `ports` moves the listeners; `host` is
+        the projector's new address (an IPv4 literal in text: the bridge's label, §7.6): the hook moves the
+        routes; with only a host that is all (instant, silent), with down_s or notify (PW13) and a host that is
+        a change, the open connections are abandoned and the model takes the link down for down_s (default 0) and
+        then notifies from the new address (see model.py: udp.lkup_on_address_change, notify). Everything is
+        checked before anything moves. A live fake (live=True) is refused a new host: its sockets stay bound to
+        their own address, so the notifications would still come from there
     .count(**filters), .entries(**filters), .actions(since=None), .mark(label) -> seq, .t_ms()
     .applied_ports() -> what each TCP port shows now (after faults and the silent fallback)
     .control(**options) -> control.ControlServer on a free port, stopped with this server
@@ -52,6 +78,7 @@ The in-process API (§7.4):
     manager; .control(**options).
 """
 
+import ipaddress
 import itertools
 import threading
 import time
@@ -70,6 +97,7 @@ TCP_SERVERS = ("pjlink", "k01")
 PORT_FAULT_MODES = {"refuse": "refused", "blackhole": "silent", "hung": "backlog"}
 _new_set = set  # the builtin, for methods whose §7.4 keyword `set` hides it
 SEARCH_REPLY_PORT = 4352  # 08 R2.4: where the firmware sends a search reply (the sender's address)
+SEARCH_TAG = b"%2SRCH"  # PU2: any datagram that contains it is a search
 
 
 class WaitTimeout(TimeoutError):
@@ -100,11 +128,20 @@ class Conn:
         return "<Conn %s %s:%d>" % (self.id, self.peer[0], self.peer[1])
 
 
-def _default_model_factory(profile, overrides, pj_id, start):
+def _default_model_factory(profile, overrides, pj_id, start, host=None, also_at=()):
     from . import model as model_mod
 
     def factory(clock):
-        return model_mod.Projector(profile, clock, pj_id=pj_id, start=start, overrides=dict(overrides) or None)
+        options = {} if host is None else {"host": host}
+        return model_mod.Projector(
+            profile,
+            clock,
+            pj_id=pj_id,
+            start=start,
+            overrides=dict(overrides) or None,
+            also_at=tuple(also_at),
+            **options,
+        )
 
     return factory
 
@@ -113,6 +150,17 @@ def _scaled_clock(scale):
     from . import model as model_mod
 
     return model_mod.ScaledClock(scale)
+
+
+def _ipv4_label(host, what):
+    """An address label in text (an IPv4 literal; no names are resolved): ValueError otherwise. A number or a
+    boolean is no label, though ipaddress would take it."""
+    if not isinstance(host, str):
+        raise ValueError("%s: %r is not an IPv4 address in text (a label: no names are resolved)" % (what, host))
+    try:
+        return str(ipaddress.IPv4Address(host))
+    except ValueError:
+        raise ValueError("%s: %r is not an IPv4 address (a label: no names are resolved)" % (what, host)) from None
 
 
 def _action_text(item):
@@ -146,6 +194,8 @@ class ProjectorServer:
         model_factory=None,
         clock=None,
         search_reply_port=None,
+        host=None,
+        also_at=(),
     ):
         bind = net.bind_address(bind, live)  # never the wildcard; without live, only 127.0.0.1
         if not time_scale or time_scale <= 0:
@@ -168,7 +218,11 @@ class ProjectorServer:
         # 08 R2.4: a search reply goes to port 4352 of the sender's address. A test cannot bind that port, so it may
         # name another one here: the replies the model sends to port 4352 go there instead.
         self.search_reply_port = search_reply_port
-        self.host = None  # the address the bridge routes to this projector (the `address` event)
+        self._host0 = host  # the run's own address: reset() goes back to it
+        self.host = host  # the address the bridge routes to this projector (the `address` event); a label (PW13)
+        self.also_at = tuple(also_at)  # ID4: the other addresses a dual-homed projector answers at
+        self.address_hook = None  # function(host): the controller's, moves the bridge's routes (the `address` event)
+        self.inject_hook = None  # function(from_host, data, port, from_port, session): the controller's bridge.inject
         self.lock = threading.RLock()
         self.faults = faults_mod.Faults()
         self._own_log = log is None
@@ -179,7 +233,9 @@ class ProjectorServer:
             log = Log(path, echo=None if quiet else print)
         self.log = log
         self._custom_factory = model_factory is not None
-        self._model_factory = model_factory or _default_model_factory(profile, self.overrides, pj_id, start)
+        self._model_factory = model_factory or _default_model_factory(
+            profile, self.overrides, pj_id, start, host, self.also_at
+        )
         self.clock = clock if clock is not None else _scaled_clock(self.scale)
         self.model = None
         self._t0 = 0.0
@@ -573,16 +629,94 @@ class ProjectorServer:
 
     def event(self, name, **args):
         if name == "address":
-            host, ports = args.pop("host", None), args.pop("ports", None)
-            if ports:
-                self.move(ports)
-            if host is not None:
-                self.host = host
-            self._log("control", server="control", note="address host=%s ports=%s" % (host, ports))
-            return self.state()
+            return self._address_event(**args)
         self._log("control", server="control", note="event %s %s" % (name, args or ""))
         self.call(lambda m: m.event(name, **args))
         return self.state()
+
+    def _model_host(self):
+        """The address the model answers at now (the label the bridge's routes are at), or None when the model has
+        none (a custom model_factory)."""
+        with self.lock:
+            return getattr(self.model, "host", None)
+
+    def _kept_labels(self, old):
+        """The model's other addresses than `old` (a dual-homed projector's second one): their routes stay."""
+        with self.lock:
+            hosts = getattr(self.model, "hosts", None) or ()
+        return tuple(label for label in hosts if label != old)
+
+    def _check_move(self, host, keep):
+        """The bridge refuses a move it could not make (a label that is no projector's address, an address another
+        projector holds) before anything has changed: BridgeError, a ValueError."""
+        if self.address_hook is not None and host is not None:
+            self.address_hook(host, keep, True)
+
+    def _address_event(self, host=None, ports=None, down_s=None, notify=None, **rest):
+        """The `address` event (§6.2): `ports` moves the listeners, `host` is the projector's new address. The
+        arguments are checked before anything moves."""
+        if rest:
+            raise ValueError("the address event takes host, ports, down_s and notify, not %s" % ", ".join(sorted(rest)))
+        old = self._model_host()
+        if host is not None:
+            host = _ipv4_label(host, "address host")
+            if self.live and host != old:
+                raise ValueError(
+                    "address host: a live fake stays bound to its own address and cannot move to %s yet (the alias "
+                    "rebind is not built): the notifications would still come from the old address; use `ports`, or "
+                    "run it without --live" % host
+                )
+        if ports is not None and not isinstance(ports, dict):
+            raise ValueError("address ports is an object {pjlink, k01, udp, wol}")
+        if notify is not None and not isinstance(notify, bool):
+            raise ValueError("address notify: wanted true or false, not %r" % (notify,))
+        if down_s is not None and (isinstance(down_s, bool) or not isinstance(down_s, (int, float)) or not down_s >= 0):
+            raise ValueError("address down_s: wanted a number of seconds from 0, not %r" % (down_s,))
+        keep = self._kept_labels(old)
+        self._check_move(host, keep)
+        if ports:
+            self.move(ports)
+        if host is not None:
+            self.host = host
+            if self.address_hook is not None:
+                self.address_hook(host, keep)
+        self._log("control", server="control", note="address host=%s ports=%s" % (host, ports))
+        if host is not None:
+            if host != old and (down_s is not None or notify is not None):  # PW13: a change of IP address
+                self._abandon_connections("address moved")
+            self.call(lambda m: m.event("address", host=host, down_s=down_s, notify=notify))
+        return self.state()
+
+    def _abandon_connections(self, note):
+        """The connections open to the old address are left dead: never written, reset at the next wake (PJ8)."""
+        for name in TCP_SERVERS:
+            for conn in list(self.conns[name]):
+                self.end_conn(conn, "abandon", note=note)
+
+    def inject(self, from_host, data, from_port=None, *, port=SEARCH_REPLY_PORT, session=None):
+        """PU8: a forged datagram to the driver's UDP `port`, from the host label `from_host` (bytes, or text of one
+        byte a character). The projector takes no part: it counts no notification, changes no state and the log
+        gets one `control` entry (the Lua twin's `inject from HOST: bytes`), no `datagram_out`, which is what the
+        projector sent. How many bridge sessions heard it."""
+        from_host = _ipv4_label(from_host, "inject")
+        if isinstance(data, str):
+            try:
+                data = data.encode("latin-1")
+            except UnicodeEncodeError:
+                raise ValueError("inject: text of one byte a character (U+0000 to U+00FF), or bytes") from None
+        data = bytes(data)
+        from_port = SEARCH_REPLY_PORT if from_port is None else from_port
+        delivered = 0
+        if self.inject_hook is not None:
+            delivered = self.inject_hook(from_host, data, port, from_port, session)
+        self._log(
+            "control",
+            server="control",
+            peer="%s:%s" % (from_host, from_port),
+            bytes=data,
+            note="inject from %s: %s (to %d session(s))" % (from_host, escape(data), delivered),
+        )
+        return delivered
 
     def set(self, path, value):
         self._log("control", server="control", note="set %s" % path)
@@ -658,7 +792,7 @@ class ProjectorServer:
             self.overrides.update(patch)
             if not self._custom_factory:
                 self._model_factory = _default_model_factory(
-                    self._profile_arg, self.overrides, self.id, self.start_power
+                    self._profile_arg, self.overrides, self.id, self.start_power, self._host0, self.also_at
                 )
             switches = dict(self.model.state().get("switches", {}))
         self.emit(pre + more)
@@ -677,9 +811,23 @@ class ProjectorServer:
         self.emit(pre + more)
 
     def reset(self):
-        """Back to the run's start state, faults cleared, log kept."""
+        """Back to the run's start state, faults cleared, log kept. A projector that moved (the `address` event) is
+        at the run's own address again, and so are the bridge's routes to it (address_hook), as the model's and
+        the Lua twin's own address are."""
+        old = self._model_host()
+        own = self._host0
+        if own is None and not self._custom_factory:
+            from . import model as model_mod
+
+            own = model_mod.DEFAULT_HOST  # what the default factory gives a projector with no host of its own
+        keep = self._kept_labels(old)
+        if own is not None and own != old:
+            self._check_move(own, keep)  # refused here, before the faults are cleared or the model replaced
         self.clear_faults()
         self._replace_model()
+        self.host = self._host0
+        if own is not None and own != old and self.address_hook is not None:
+            self.address_hook(own, keep)
         self._boot_silent = {}
         self._log("control", server="control", note="reset")
         self.pump()
@@ -899,7 +1047,26 @@ class ProjectorServer:
     def _may_send_to(self, host):
         return self.live or host.startswith("127.")
 
-    def udp_datagram(self, data, src):
+    def _search_reply_dest(self, dest, src):
+        """Where a search reply the model addressed to `dest` goes: `dest`, the port search_reply_port names
+        in place of 4352, or None (lost)."""
+        redirect = self.search_reply_port
+        if not redirect or dest[1] != SEARCH_REPLY_PORT:
+            return dest
+        port = redirect(src) if callable(redirect) else redirect
+        if port is None:
+            return dest
+        return (dest[0], int(port)) if port else None
+
+    def udp_datagram(self, data, src, broadcast=False):
+        """A datagram to UDP 4352 from `src`. `broadcast`: it was sent to a broadcast address, which a socket
+        bound to this projector's address cannot see: the socket bridge, which knows, says so (a search that a
+        filtered network, udp.srch_filtered, drops never arrives: it leaves no trace, PU7)."""
+        if broadcast and SEARCH_TAG in bytes(data):
+            with self.lock:
+                filtered = bool(self.switch("udp.srch_filtered", False))
+            if filtered:
+                return
         conn = "u%d" % next(self._ids["u"])
         self._log("datagram_in", server="udp", conn=conn, peer="%s:%d" % src, bytes=data)
         with self.lock:
@@ -907,16 +1074,21 @@ class ProjectorServer:
             if not answering:
                 replies, pending = [], ((), ())
             else:
-                replies, pending = self.model_call(lambda m: m.udp_in(data, src), "udp", conn)
+                if broadcast:
+                    replies, pending = self.model_call(lambda m: m.udp_in(data, src, broadcast=True), "udp", conn)
+                else:
+                    replies, pending = self.model_call(lambda m: m.udp_in(data, src), "udp", conn)
         if not answering:
             self._log("datagram_in", server="udp", conn=conn, note="dropped: the port does not answer")
             return
         self.emit(pending)
         now = self.clock.now()
         for dest, payload, delay_s in replies or []:
-            dest = tuple(dest)
-            if self.search_reply_port and dest[1] == SEARCH_REPLY_PORT:
-                dest = (dest[0], int(self.search_reply_port))
+            dest = self._search_reply_dest(tuple(dest), tuple(src))
+            if dest is None:
+                self._log("fault", server="udp", conn=conn, bytes=payload,
+                          note="search reply not sent: nothing listens on UDP 4352 for it")  # fmt: skip
+                continue
             self._pending_out.append((now + float(delay_s or 0), dest, payload, "ackn", conn))
         self._send_due()
 

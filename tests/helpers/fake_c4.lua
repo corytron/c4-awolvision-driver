@@ -89,6 +89,36 @@
 -- SetBindingStatus, GetDeviceMAC, GetControllerNetworkAddress, Hash (MD5),
 -- GetSupportedDigests, and the spec hooks fake.identify_network,
 -- fake.set_device_mac and fake.net_record.
+--
+-- Added on 2026-12-03 for address finding and following, the hub and the
+-- power timing (docs/address-follow-design.md §12.7, docs/v1-design.md §11.1,
+-- V63). Every one is a switch or helper with a default that keeps what the
+-- specs of v1 rely on; each is marked [assumed] where no SDK file or hardware
+-- note shows it, and the Composer check that would settle it (K3, K8, K9,
+-- AFK1) is named at the switch. They are per harness run: fake.install_c4 and
+-- fake.load_driver start a run with every one at its default, so set them
+-- after loading.
+--
+--   Binding behaviour (K3): c4.binding_write (what C4:SetBindingAddress does),
+--   c4.binding_write_callback and c4.binding_edit_callback (what raises
+--   OnNetworkBindingChanged), c4.binding_write_unaddressed,
+--   c4.binding_clear_empty, c4.composer_revert, fake.restart, and
+--   fake.network_page. See "Binding behaviour" below. The string-valued switches
+--   (those, c4.arp_mode, c4.enumeration, c4.udp_reuse, fake.udp_reuse) raise on a
+--   spelling they do not know, naming the valid ones; hyphens read as underscores.
+--   fake.restart also hands an attached transport to the new runtime (its
+--   optional t:rebind(new_c4, old_c4)), keeps the messages fake.delay still owes,
+--   lets opts.gap_ms pass for the other runtimes, and after how = "power" empties
+--   the ARP table.
+--   ARP by address (K3b): fake.arp, fake.arp_flush, fake.arp_table,
+--   c4.arp_mode (tracks, lags, stale, device_keyed, nil), fake.arp_ttl_ms.
+--   The controller-wide UDP table (K9): UDP servers register in one table with
+--   or without a transport, a second bind on a taken port fails unless
+--   fake.udp_reuse (or c4.udp_reuse) says it succeeds.
+--   Time and messages (AFK1): fake.run(ms), fake.delay(ms), fake.lose_messages,
+--   fake.drop_empty_params, c4.lost, c4.next_due_in().
+--   Enumeration (K8): c4.enumeration, c4.enumeration_omit, c4.by_c4i_shape,
+--   fake.add_device, and c4.os_version for GetVersionInfo.
 
 local json = require("dkjson")
 
@@ -434,6 +464,11 @@ end
 --   t:udp_listen(port) -> true | nil, err    one listener per port
 --   t:udp_unlisten(port)
 --   t:next_due() -> fake ms of the next event it holds, or nil
+--   t:arp(host) -> optional: the MAC the controller's ARP table would learn for that address (see
+--     "ARP by address" below), nil when no host answers there
+--   t:rebind(new_c4, old_c4) -> optional: fake.restart ended the runtime old_c4 and started the same device
+--     as new_c4 (whose clock carries on from old_c4's plus the gap); a transport that reads old_c4's clock
+--     reads new_c4's from now on and runs through the gap, one attached to another runtime does nothing
 --   t:take_due(now_ms) -> the events with at_ms <= now_ms, in order:
 --     { at_ms, kind = "connected" | "refused" | "timeout" | "data" | "closed" | "reset" | "datagram",
 --       id, data, port, from_host, from_port }
@@ -465,6 +500,7 @@ local function net_reset(t)
 	net.transport = t
 	net.conns = {}       -- connection id -> { kind = "binding" | "client", env, c4, ... }
 	net.udp = {}         -- the controller's UDP port -> { kind = "server" | "connection", env, c4, ... }
+	net.udp_extra = {}   -- port -> the further holders of a port a reuse bind shared (fake.udp_reuse)
 	net.pending = {}     -- Director's own deliveries: { at, seq, env, fn, dead }
 	net.seq = 0
 	net.next_id = 0
@@ -543,6 +579,272 @@ local function never_reports(c4, host, port)
 	local nr = c4.net_never_report
 	if type(nr) == "function" then return nr(host, port) and true or false end
 	return nr and true or false
+end
+
+-- Run-wide state of the 2026-12-03 additions ----------------------------------
+--
+-- Messages (AFK1, docs/address-follow-design.md §13.4): C4:SendToDevice's
+-- delivery. `delay` (fake.delay): ms from the send to the delivery, nil for
+-- the older mode where a message waits in the sender's outbox until
+-- fake.pump(); `lose` (fake.lose_messages): which messages never arrive;
+-- `drop_empty` (fake.drop_empty_params): empty values dropped unless the
+-- sender passed allowEmpty, as the SDK says Director does [API
+-- 32_serial_network_device/_19-SendToDevice.md; K8/AFK1 confirm on hardware].
+local msgmode = { delay = nil, lose = nil, lost_n = 0, drop_empty = false }
+
+-- ARP by address (K3b). The controller's ARP table is one table; a host on
+-- the LAN is declared with fake.arp(address, mac) (or answers through the
+-- transport's optional arp(host) method, tests/helpers/fake_projector.lua);
+-- the controller learns it when something connects to or sends to that
+-- address [API 32_serial_network_device/_7-GetDeviceMAC.md: "establishing a
+-- connection is usually sufficient to create an entry"], and an entry expires
+-- fake.arp_ttl_ms later unless traffic refreshes it [assumed: the lifetime].
+-- A live entry keeps its MAC when another host takes the address, until it
+-- expires [assumed: what a real ARP cache does; FW3 and DS17 need it].
+-- `hosts[address]` is a MAC, or false for "nobody answers there".
+local arp = { hosts = {}, entries = {}, used = false }
+local next_sibling_id = 1201   -- fake.add_device's ids (the contract's placeholders: devices 1201 and up)
+
+-- Every switch above a fresh run: harness runs start clean (begin_run).
+local function run_reset()
+	msgmode.delay, msgmode.lose, msgmode.lost_n, msgmode.drop_empty = nil, nil, 0, false
+	arp.hosts, arp.entries, arp.used = {}, {}, false
+	fake.arp_ttl_ms = 60000
+	fake.udp_reuse = nil
+	next_sibling_id = 1201
+end
+
+-- A switch value of the form fake.late(ms) or fake.lags(ms): a table with that field.
+function fake.late(ms)
+	assert(type(ms) == "number" and ms >= 0, "fake.late(ms): milliseconds, 0 or more")
+	return { late = ms }
+end
+
+function fake.lags(ms)
+	assert(type(ms) == "number" and ms >= 0, "fake.lags(ms): milliseconds, 0 or more")
+	return { lags = ms }
+end
+
+-- The string-valued switches of a runtime (c4.<name> = ...; fake.udp_reuse) and the spellings each takes. A
+-- value outside its list raises at the assignment (the runtime's metatable) and where the run-wide
+-- fake.udp_reuse is used, naming the valid ones, so a typo never falls into a default branch. nil is the
+-- default; hyphens read as underscores ("memory-only"); a table is fake.late(ms) or fake.lags(ms) where the
+-- switch takes one; udp_reuse also takes true and false.
+local SWITCH_CALLBACK = { valid = { "never", "none", "once", "false_then_true" }, table = "late",
+	shape = "fake.late(ms)" }
+local SWITCHES = {
+	binding_write = { valid = { "sticks", "memory_only", "ignored" }, table = "late", shape = "fake.late(ms)" },
+	binding_write_callback = SWITCH_CALLBACK,
+	binding_edit_callback = SWITCH_CALLBACK,
+	binding_write_unaddressed = { valid = { "takes", "ignored" } },
+	binding_clear_empty = { valid = { "empty_string", "nil", "ignored", "cycle_ignored", "cycle_inherits" } },
+	arp_mode = { valid = { "tracks", "stale", "device_keyed", "nil" }, table = "lags", shape = "fake.lags(ms)" },
+	enumeration = { valid = { "ok", "nil", "empty", "fail" } },
+	udp_reuse = { valid = { "all", "first", "last" }, boolean = true },
+}
+
+-- The value of switch `name` in its one spelling, or an error that points at `level` counted from the
+-- function that called this one (1, the default, is that function itself).
+local function check_switch(name, value, level)
+	local spec = SWITCHES[name]
+	if value == nil or not spec then return value end
+	if spec.boolean and type(value) == "boolean" then return value end
+	if spec.table and type(value) == "table" and type(value[spec.table]) == "number" then return value end
+	if type(value) == "string" then
+		local spelled = value:gsub("-", "_")
+		for _, ok in ipairs(spec.valid) do
+			if spelled == ok then return ok end
+		end
+	end
+	local names = {}
+	for i, ok in ipairs(spec.valid) do names[i] = ("%q"):format(ok) end
+	if spec.shape then names[#names + 1] = spec.shape end
+	if spec.boolean then names[#names + 1] = "true" end
+	local shown = type(value) == "string" and ("%q"):format(value) or tostring(value)
+	error(("fake_c4: %s = %s is not a value of that switch; valid: %s"):format(name, shown,
+		table.concat(names, ", ")), (level or 1) + 1)
+end
+
+local function addressed(address)
+	return address ~= nil and address ~= ""
+end
+
+-- Who answers ARP at `address`: a declared host, else the transport's own answer.
+local function arp_host_mac(address)
+	local h = arp.hosts[address]
+	if h ~= nil then return h or nil end
+	local t = net.transport
+	if t and type(t.arp) == "function" then return t:arp(address) end
+	return nil
+end
+
+-- Something connected to or sent to `address`: the controller learns the host's MAC.
+local function arp_touch(c4, address)
+	if type(address) ~= "string" or address == "" then return end
+	if not arp.used and not (net.transport and type(net.transport.arp) == "function") then return end
+	local mac = arp_host_mac(address)
+	if not mac then return end
+	local e = arp.entries[address]
+	if e and e.expires > c4.now_ms then
+		e.expires = c4.now_ms + (e.ttl or fake.arp_ttl_ms)   -- traffic refreshes a live entry, the MAC kept
+	else
+		arp.entries[address] = { mac = mac, expires = c4.now_ms + fake.arp_ttl_ms }
+	end
+end
+
+-- The controller's entry for `address` as the runtime `c4` sees it now, or nil.
+local function arp_entry(c4, address, forever)
+	local e = arp.entries[address]
+	if e and (forever or e.expires > c4.now_ms) then return e.mac end
+	return nil
+end
+
+-- A clock for helpers called from a spec: the current runtime's, else the first loaded one's.
+local function any_now()
+	local c = rawget(_G, "C4")
+	if type(c) == "table" and type(c.now_ms) == "number" then return c.now_ms end
+	local e = envs[1]
+	return e and e.C4.now_ms or 0
+end
+
+-- A host answers ARP at `address` with `mac` (nil: nobody does, and the controller's entry goes). The
+-- controller learns it by traffic; opts.cached = true makes the entry exist now, opts.ttl_ms its lifetime
+-- (default fake.arp_ttl_ms). The first call of a run switches c4.arp_mode's default from device_keyed to
+-- tracks.
+function fake.arp(address, mac, opts)
+	assert(type(address) == "string" and address ~= "", "fake.arp(address, mac [, opts])")
+	opts = opts or {}
+	arp.used = true
+	if mac == nil then
+		arp.hosts[address], arp.entries[address] = false, nil
+		return
+	end
+	arp.hosts[address] = mac
+	if opts.cached then
+		arp.entries[address] = { mac = mac, ttl = opts.ttl_ms,
+			expires = any_now() + (opts.ttl_ms or fake.arp_ttl_ms) }
+	end
+end
+
+-- The controller's ARP table emptied (a reboot, CT3), or one entry of it.
+function fake.arp_flush(address)
+	if address == nil then
+		arp.entries = {}
+	else
+		arp.entries[address] = nil
+	end
+end
+
+-- { [address] = mac } of the entries the controller holds now (judged at c4's clock, default the current C4).
+function fake.arp_table(c4)
+	local now = c4 and c4.now_ms or any_now()
+	local out = {}
+	for address, e in pairs(arp.entries) do
+		if e.expires > now then out[address] = e.mac end
+	end
+	return out
+end
+
+-- One OnNetworkBindingChanged, with the address the driver reads inside it written to c4.binding_events.
+local function fire_binding(c4, env, binding, bound)
+	local b = c4.network[binding]
+	c4.binding_events[#c4.binding_events + 1] = { at = c4.now_ms, binding = binding, bound = bound,
+		read = b and b.address or nil }
+	call_entry(env, "OnNetworkBindingChanged", binding, bound)
+end
+
+-- Raise the callbacks of a binding change that has just happened (the new address is b.address), as
+-- `mode` says: nil, "never" or "none": none; "once"; "false_then_true" (false at once with the address
+-- empty meanwhile unless c4.binding_transient_empty is false, then true binding_callback_gap_ms later,
+-- default 100); fake.late(ms): one, that long after. A callback comes by the next c4.advance, never
+-- inside the call that caused it, unless `sync` (a dealer's edit, as v1's specs expect); fake.delay(ms)
+-- makes every one late. [assumed: K3a, K3b measure whether a write or an edit raises one, once, twice or
+-- late; API 32_serial_network_device/_28-OnNetworkBindingChanged.md says only "addressed or unaddressed".]
+local function raise_binding(c4, env, binding, mode, sync)
+	if mode == nil or mode == "never" or mode == "none" then return end
+	local b = c4.network[binding]
+	local value = b.address
+	local at = c4.now_ms + (msgmode.delay or 0)
+	if type(mode) == "table" then
+		at, sync = c4.now_ms + (mode.late or 0), false
+	elseif msgmode.delay then
+		sync = false
+	end
+	local function deliver(fn)
+		if sync then fn() else net_later(env, at, fn) end
+	end
+	if mode == "false_then_true" and addressed(value) then
+		b.edit_token = (b.edit_token or 0) + 1
+		local token = b.edit_token
+		if c4.binding_transient_empty ~= false then b.address, b.transient = nil, value end
+		deliver(function() fire_binding(c4, env, binding, false) end)
+		net_later(env, at + (c4.binding_callback_gap_ms or 100), function()
+			-- The true callback puts the address back only while nothing wrote one meanwhile: a write or an
+			-- edit in the gap (set_address, fake.identify_network) moves edit_token, and its address stands.
+			local untouched = b.edit_token == token
+			if untouched then b.address, b.transient = value, nil end
+			fire_binding(c4, env, binding, untouched or addressed(b.address))
+		end)
+		return
+	end
+	deliver(function()
+		local now = c4.network[binding]
+		fire_binding(c4, env, binding, addressed(now and now.address))
+	end)
+end
+
+-- A binding's address changes to `new` (memory_only: the project file keeps what it held). Returns the old one.
+local function set_address(c4, binding, b, new, memory_only)
+	local old = b.address
+	if memory_only then
+		if b.stored == nil then
+			-- What the project file holds: the address now, else the one a false_then_true callback has
+			-- emptied for the moment, else none (false; a plain `old == nil and false or old` would be nil).
+			local held = old
+			if held == nil then held = b.transient end
+			if held == nil then held = false end
+			b.stored = held
+		end
+	else
+		b.stored = nil
+	end
+	b.address, b.transient = new, nil
+	b.edit_token = (b.edit_token or 0) + 1   -- a write: a pending false_then_true callback keeps this address
+	if old ~= new then c4.arp_changes[binding] = { prev = old, at = c4.now_ms } end
+	if addressed(new) and not b.anchor then b.anchor = new end
+	return old
+end
+
+-- Composer's stale copy of the project puts the address the driver replaced back, `c4.composer_revert` ms
+-- after the write, as a dealer's edit would arrive; c4.composer_revert_times bounds how many writes it
+-- does this for (default every one); c4.composer_reverts counts them. [assumed: K3e measures it.]
+local function schedule_revert(c4, env, binding, b, old, value)
+	local ms = c4.composer_revert
+	if type(ms) ~= "number" or old == value then return end
+	local times = c4.composer_revert_times
+	c4.composer_reverts = c4.composer_reverts or 0
+	if times and c4.composer_reverts >= times then return end
+	c4.composer_reverts = c4.composer_reverts + 1
+	net_later(env, c4.now_ms + ms, function()
+		if b.address ~= value then return end   -- changed meanwhile: a stale copy has nothing to restore
+		set_address(c4, binding, b, old, false)
+		raise_binding(c4, env, binding, c4.binding_edit_callback or "once", true)
+	end)
+end
+
+-- Every holder of a UDP port, the first first: the controller-wide table of K9.
+local function udp_holders(port)
+	local out = {}
+	if net.udp[port] then out[1] = net.udp[port] end
+	for _, h in ipairs(net.udp_extra[port] or {}) do out[#out + 1] = h end
+	return out
+end
+
+-- The suffix-free file name, so that "x.c4z" and "x.c4i" name the same driver [API 22_miscellaneous/
+-- _9-GetDevices.md: the filter takes .c4i or .c4z names; the controller's own spelling in the answer is
+-- the device's file].
+local function c4_base(name)
+	return (tostring(name):gsub("%.c4[iz]$", ""))
 end
 
 -- The C4LuaTCPClient object of C4:CreateTCPClient() [API 14_lua_tcp_client/,
@@ -651,6 +953,7 @@ new_tcp_client = function(c4, env, record)
 			return nil
 		end
 		self.state, self.host, self.port, self.buffer = "connecting", host, port, ""
+		arp_touch(c4, host)
 		if never_reports(c4, host, port) then return self end
 		net.next_id = net.next_id + 1
 		self.id = "t" .. net.next_id
@@ -778,9 +1081,7 @@ end
 -- 33_server_sockets/_5-OnServerDataIn.md; the identifier from OS 3.3.1, _2],
 -- or a UDP connection's ReceivedFromNetwork [API 32/_15]. A port nobody holds
 -- drops it.
-local function datagram_event(ev)
-	local u = net.udp[ev.port]
-	if not u then return end
+local function datagram_to(u, ev)
 	if u.kind == "server" then
 		local s = u.server
 		if s.identifier ~= nil then
@@ -799,6 +1100,21 @@ local function datagram_event(ev)
 	else
 		call_entry(conn.env, "ReceivedFromNetwork", conn.binding, conn.port, ev.data)
 	end
+end
+
+-- A port two binds share (fake.udp_reuse) gives a datagram to every holder (true or "all"), the first
+-- ("first") or the last ("last") [assumed: K9a measures which one a unicast datagram reaches].
+local function datagram_event(ev)
+	local holders = udp_holders(ev.port)
+	if #holders > 1 then
+		local reuse = check_switch("udp_reuse", fake.udp_reuse)
+		if reuse == "first" then
+			holders = { holders[1] }
+		elseif reuse == "last" then
+			holders = { holders[#holders] }
+		end
+	end
+	for _, u in ipairs(holders) do datagram_to(u, ev) end
 end
 
 -- Deliver one transport event as Director would (c4.advance does it in time
@@ -984,11 +1300,17 @@ local function new_c4(env)
 	-- No reconnecting by Director (AUTO_CONNECT, KEEP_CONNECTION) is modelled.
 	c4.network = {}
 	c4.net_connect_timeout_ms = nil
+	c4.arp_changes = {}      -- binding -> { prev, at }: the last change of its address (c4.arp_mode lags)
+	c4.binding_events = {}   -- every OnNetworkBindingChanged delivered: { at, binding, bound, read }
+	c4.lost = {}             -- the SendToDevice messages fake.lose_messages swallowed
 
 	function c4:CreateNetworkConnection(binding, address, kind)
 		record("CreateNetworkConnection", binding, address, kind)
 		local b = net_binding(c4, binding)
-		b.address, b.type = address, kind
+		local old = b.address
+		b.address, b.type, b.stored = address, kind, nil
+		if old ~= address then c4.arp_changes[binding] = { prev = old, at = c4.now_ms } end
+		if addressed(address) and not b.anchor then b.anchor = address end
 	end
 
 	function c4:NetPortOptions(binding, port, kind, options)
@@ -1000,6 +1322,7 @@ local function new_c4(env)
 
 	function c4:NetConnect(binding, port, kind, suppress_events)
 		record("NetConnect", binding, port, kind, suppress_events)
+		if c4.network[binding] then arp_touch(c4, c4.network[binding].address) end
 		if not net.transport then return end
 		local b, p = net_port(c4, binding, port)
 		if p.state == "connecting" or p.state == "online" or not b.address then return end
@@ -1064,6 +1387,7 @@ local function new_c4(env)
 		local conn = net.conns[p.id]
 		if not conn then return end
 		if conn.udp then
+			if not is_broadcast(conn.address) then arp_touch(c4, conn.address) end
 			net_send("udp_send", conn.address, port, data,
 				{ broadcast = is_broadcast(conn.address), source_port = conn.local_port })
 		else
@@ -1072,10 +1396,56 @@ local function new_c4(env)
 	end
 
 	-- [API 32/_16-SetBindingAddress.md]: a static or dynamic binding's address;
-	-- a connection already made keeps its own [assumed].
+	-- a connection already made keeps its own [assumed]. What the write does is
+	-- the K3 question, so it is a switch (docs/address-follow-design.md §13.1):
+	--   c4.binding_write = "sticks" (default: GetBindingAddress answers it at once and the
+	--     project file keeps it), "memory_only" (GetBindingAddress answers it, the project file
+	--     keeps the old one: fake.restart brings the old one back), "ignored" (no effect at all)
+	--     or fake.late(ms) (it takes effect that long after the call);
+	--   c4.binding_write_unaddressed = "takes" (default) | "ignored": a write into a binding
+	--     with no address (K3d);
+	--   c4.binding_clear_empty: what a write of "" (or nil) does (K3d, F2): "empty_string"
+	--     (default: GetBindingAddress answers ""), "nil" (answers nil), "ignored" (no effect),
+	--     "cycle_ignored" (cleared, and the next write after it does nothing) or
+	--     "cycle_inherits" (cleared, and the next write after it brings back the address the
+	--     binding held before the clear: the Hue project's measurement on a dynamic id);
+	--   c4.binding_write_callback: whether the write raises OnNetworkBindingChanged:
+	--     "never" (default), "once", "false_then_true" or fake.late(ms);
+	--   c4.composer_revert = ms: Composer's stale copy puts the old address back that long after
+	--     each write (K3e), as a dealer's edit (c4.binding_edit_callback).
 	function c4:SetBindingAddress(binding, address)
 		record("SetBindingAddress", binding, address)
-		net_binding(c4, binding).address = address
+		local b = net_binding(c4, binding)
+		local mode = c4.binding_write or "sticks"
+		if mode == "ignored" then return end
+		local clear = not addressed(address)
+		local clear_mode = c4.binding_clear_empty or "empty_string"
+		if clear and clear_mode == "ignored" then return end
+		if not clear and not addressed(b.address) and (c4.binding_write_unaddressed or "takes") == "ignored" then
+			return
+		end
+		local function apply()
+			local value = address
+			if clear then
+				value = clear_mode == "empty_string" and "" or nil
+				if clear_mode == "cycle_ignored" or clear_mode == "cycle_inherits" then
+					b.after_clear = { mode = clear_mode, prev = b.address }
+				end
+			elseif b.after_clear then
+				local after = b.after_clear
+				b.after_clear = nil
+				if after.mode == "cycle_ignored" then return end
+				value = after.prev
+			end
+			local old = set_address(c4, binding, b, value, mode == "memory_only")
+			raise_binding(c4, env, binding, c4.binding_write_callback, false)
+			schedule_revert(c4, env, binding, b, old, value)
+		end
+		if type(mode) == "table" and mode.late then
+			net_later(env, c4.now_ms + mode.late, apply)
+		else
+			apply()
+		end
 	end
 
 	-- [API 32/_2-GetBindingAddress.md]: the address, nil for a binding nobody
@@ -1094,12 +1464,36 @@ local function new_c4(env)
 	end
 
 	-- [API 32/_7-GetDeviceMAC.md]: the MAC the ARP table holds for the
-	-- binding's device, nil when it holds none; c4.device_macs[binding], which
-	-- fake.identify_network and fake.set_device_mac set.
+	-- binding's device, nil when it holds none. What the answer is keyed to,
+	-- and whether it follows SetBindingAddress, are K3b's questions: c4.arp_mode
+	--   "tracks": the binding's current address, looked up in the controller's
+	--     ARP table (fake.arp; an entry the controller learned by traffic, nil for an address
+	--     with no host or no entry yet);
+	--   fake.lags(ms): as "tracks", but for that long after the address changed the answer is
+	--     the previous address's;
+	--   "stale": the address the binding had when the dealer identified the device (or first
+	--     held one) answers for ever, whatever the binding holds now;
+	--   "device_keyed": c4.device_macs[binding], which fake.identify_network and
+	--     fake.set_device_mac set (one static value per binding: the behaviour of v1's specs);
+	--   "nil": the controller never has an entry.
+	-- Unset (the default): "device_keyed" until the first fake.arp of the run, then "tracks".
 	c4.device_macs = {}
 	function c4:GetDeviceMAC(binding)
 		record("GetDeviceMAC", binding)
-		return c4.device_macs[binding]
+		local mode = c4.arp_mode
+		if mode == nil then mode = arp.used and "tracks" or "device_keyed" end
+		if mode == "device_keyed" then return c4.device_macs[binding] end
+		if mode == "nil" then return nil end
+		local b = c4.network[binding]
+		local address = b and b.address
+		if mode == "stale" then
+			address = b and b.anchor or address
+		elseif type(mode) == "table" and mode.lags then
+			local change = c4.arp_changes[binding]
+			if change and c4.now_ms - change.at < mode.lags then address = change.prev end
+		end
+		if not addressed(address) then return nil end
+		return arp_entry(c4, address, mode == "stale")
 	end
 
 	-- [API 32/_5-GetControllerNetworkAddress.md]
@@ -1132,10 +1526,15 @@ local function new_c4(env)
 
 	-- [API 33_server_sockets/_2-CreateServer.md]: true, or false and a
 	-- description (the text is [assumed]); one listener per port. Port 0 takes
-	-- an ephemeral port. A UDP server listens through the transport, and its
-	-- datagrams reach OnServerDataIn [_5]; OnServerStatusChanged(port,
-	-- "ONLINE"[, identifier]) follows [_2]. A TCP server is recorded only [not
-	-- faked: nothing connects to the driver]. c4.servers[port] = { port,
+	-- an ephemeral port. A UDP server registers in the controller-wide table
+	-- (every runtime of the run, with or without a transport), so a second bind on a
+	-- taken port fails with its text, as the SDK implies; fake.udp_reuse (true, "all",
+	-- "first" or "last", or c4.udp_reuse for this runtime's binds) lets it succeed and says
+	-- which holder a datagram reaches [assumed: K9a measures whether a second bind fails and
+	-- which of two a unicast datagram reaches]. With a transport the UDP server also
+	-- listens through it, and its datagrams reach OnServerDataIn [_5];
+	-- OnServerStatusChanged(port, "ONLINE"[, identifier]) follows [_2]. A TCP server is
+	-- recorded only [not faked: nothing connects to the driver]. c4.servers[port] = { port,
 	-- delimiter, udp, identifier, handle }; the handle of a UDP server is a
 	-- number of the fake's [assumed: the SDK gives none for UDP].
 	c4.servers = {}
@@ -1143,19 +1542,27 @@ local function new_c4(env)
 	function c4:CreateServer(port, delimiter, use_udp, identifier)
 		record("CreateServer", port, delimiter, use_udp, identifier)
 		if port == 0 then port = next_port() end
-		if c4.servers[port] or (use_udp and net.udp[port]) then
+		local reuse = check_switch("udp_reuse", fake.udp_reuse) or c4.udp_reuse
+		local taken = use_udp and net.udp[port] ~= nil
+		if c4.servers[port] or (taken and not reuse) then
 			return false, "port " .. tostring(port) .. " is in use"
 		end
 		local server = { port = port, delimiter = delimiter, udp = use_udp and true or false, identifier = identifier }
-		if use_udp then
+		if use_udp and not taken then
 			local ok, err = net_send("udp_listen", port)
 			if net.transport and not ok then return false, tostring(err or ("port " .. tostring(port) .. " is in use")) end
 		end
 		c4.next_server_handle = c4.next_server_handle + 1
 		server.handle = c4.next_server_handle
 		c4.servers[port] = server
-		if use_udp and net.transport then
-			net.udp[port] = { kind = "server", server = server, env = env, c4 = c4 }
+		if use_udp then
+			local holder = { kind = "server", server = server, env = env, c4 = c4 }
+			if taken then
+				net.udp_extra[port] = net.udp_extra[port] or {}
+				table.insert(net.udp_extra[port], holder)
+			else
+				net.udp[port] = holder
+			end
 			net_later(env, c4.now_ms, function()
 				if identifier ~= nil then
 					call_entry(env, "OnServerStatusChanged", port, "ONLINE", identifier)
@@ -1181,9 +1588,21 @@ local function new_c4(env)
 			local server = c4.servers[p]
 			c4.servers[p] = nil
 			local u = net.udp[p]
+			local extra = net.udp_extra[p]
 			if server and u and u.server == server then
 				net.udp[p] = nil
-				net_send("udp_unlisten", p)
+				if extra and #extra > 0 then
+					net.udp[p] = table.remove(extra, 1)   -- another bind still holds the port
+				else
+					net_send("udp_unlisten", p)
+				end
+			elseif server and extra then
+				for i, holder in ipairs(extra) do
+					if holder.server == server then
+						table.remove(extra, i)
+						break
+					end
+				end
 			end
 		end
 	end
@@ -1264,8 +1683,8 @@ local function new_c4(env)
 	end
 
 	-- Director's version table [SDK 5_director_command/_2-GetVersionInfo];
-	-- a spec sets c4.director_version, or nil for a controller that answers
-	-- nothing.
+	-- a spec sets c4.director_version (or its other name, c4.os_version: the
+	-- same field), or nil for a controller that answers nothing.
 	c4.director_version = "3.4.2.746094"
 	function c4:GetVersionInfo()
 		record("GetVersionInfo")
@@ -1465,26 +1884,49 @@ local function new_c4(env)
 			or false
 	end
 
+	-- What an enumeration answers (K8: "the Hue project reads a nil, empty or failed answer as
+	-- unknown, never as none"): c4.enumeration = "ok" (default), "nil" (GetDevices and
+	-- GetDevicesByC4iName answer nil), "empty" (an empty table) or "fail" (they raise);
+	-- c4.enumeration_omit = { [id] = true } leaves those devices (protocol or proxy ids) out of
+	-- every answer, as a lookup that lacks this device would [assumed].
+	local function enumeration_mode(what)
+		local mode = c4.enumeration or "ok"
+		if mode == "fail" then error("C4:" .. what .. " failed (c4.enumeration = \"fail\")", 3) end
+		return mode
+	end
+
+	local function omitted(id)
+		return c4.enumeration_omit ~= nil and c4.enumeration_omit[id] == true
+	end
+
 	-- C4:GetDevices(tFilter, locationFilter) [verified: API 22/_9; hardware]:
 	-- tFilter is nil, {}, { DeviceIds = "22,34" } (proxy or device ids) or
-	-- { C4iNames = "a.c4i,b.c4z" }; locationFilter a comma list of location ids.
+	-- { C4iNames = "a.c4i,b.c4z" } (either suffix names a file: the SDK takes .c4i or .c4z names,
+	-- and the answer keeps each device's own file name); locationFilter a comma list of location
+	-- ids. A protocol device with proxies carries a `proxies` sub-table keyed by proxy id, a proxy
+	-- a `protocol` sub-table keyed by its protocol device's id (own devices and siblings alike).
 	function c4:GetDevices(filter, location_filter)
 		record("GetDevices", filter, location_filter)
 		assert(filter == nil or type(filter) == "table", "C4:GetDevices: tFilter should be a table")
+		local mode = enumeration_mode("GetDevices")
 		local ids, names
 		for key, value in pairs(filter or {}) do
 			if key == "DeviceIds" then
 				ids = csv_set(value, "DeviceIds", true)
 			elseif key == "C4iNames" then
-				names = csv_set(value, "C4iNames")
+				names = {}
+				for name in pairs(csv_set(value, "C4iNames")) do names[c4_base(name)] = true end
 			else
 				error("C4:GetDevices: unknown filter key " .. tostring(key) .. " (DeviceIds or C4iNames) [API 22/_9]")
 			end
 		end
+		if mode == "nil" then return nil end
+		if mode == "empty" then return {} end
 		local locations = location_filter and csv_set(location_filter, "locationFilter", true)
 		local function wanted(id, c4i, room_id)
+			if omitted(id) then return false end
 			if ids and not ids[id] then return false end
-			if names and not names[c4i] then return false end
+			if names and not names[c4_base(c4i)] then return false end
 			if locations and not in_locations(room_id, locations) then return false end
 			return true
 		end
@@ -1538,15 +1980,31 @@ local function new_c4(env)
 		return items
 	end
 
+	-- [API 25_proxy/_4-GetDevicesByC4iName.md says "a table of device ids" and shows only .c4i
+	-- names: whether the ids are keys or values, protocol or proxy ids, is K8's question.] Here
+	-- id -> name by default; c4.by_c4i_shape = "values" answers a list of ids; either suffix
+	-- names a file; the enumeration switches above apply.
 	function c4:GetDevicesByC4iName(c4i)
 		record("GetDevicesByC4iName", c4i)
+		local mode = enumeration_mode("GetDevicesByC4iName")
+		if mode == "nil" then return nil end
 		local out = {}
-		if c4i == ROOM_C4I then
-			for id, room in pairs(fake.project.rooms) do out[id] = room.name end
-		else
-			for id, rec in pairs(fake.project.devices) do
-				if rec.c4i == c4i then out[id] = rec.name end
+		if mode == "ok" then
+			if c4i == ROOM_C4I then
+				for id, room in pairs(fake.project.rooms) do
+					if not omitted(id) then out[id] = room.name end
+				end
+			else
+				for id, rec in pairs(fake.project.devices) do
+					if c4_base(rec.c4i) == c4_base(c4i) and not omitted(id) then out[id] = rec.name end
+				end
 			end
+		end
+		if c4.by_c4i_shape == "values" then
+			local ids = {}
+			for id in pairs(out) do ids[#ids + 1] = id end
+			table.sort(ids)
+			return ids
 		end
 		return out
 	end
@@ -1582,13 +2040,35 @@ local function new_c4(env)
 
 	-- allowEmptyValues and logCommand are optional (API 32/_19); logCommand
 	-- is nil when the caller left it out (Director then logs the message).
+	-- The two flags, and the time a delayed message is due (m.due, fake.delay), are readable
+	-- but not keys of the message, so specs comparing messages whole are unaffected. Every
+	-- message is in c4.sent; one fake.lose_messages swallows is also in c4.lost and never
+	-- reaches the outbox.
+	local function message_lost(message)
+		local rule = msgmode.lose
+		if rule == nil or rule == false then return false end
+		if rule == true then return true end
+		if type(rule) == "number" then
+			if msgmode.lost_n < rule then
+				msgmode.lost_n = msgmode.lost_n + 1
+				return true
+			end
+			return false
+		end
+		if type(rule) == "function" then return rule(message) and true or false end
+		return rule[message.command] == true
+	end
+
 	function c4:SendToDevice(id, command, params, allow_empty, log_command)
 		record("SendToDevice", id, command, params)
-		-- The two flags are readable (m.log_command) but not keys of the
-		-- message, so specs comparing messages whole are unaffected.
 		local message = setmetatable({ id = id, command = command, params = params },
-			{ __index = { allow_empty = allow_empty, log_command = log_command } })
+			{ __index = { allow_empty = allow_empty, log_command = log_command,
+				due = msgmode.delay and (c4.now_ms + msgmode.delay) or nil } })
 		table.insert(c4.sent, message)
+		if message_lost(message) then
+			table.insert(c4.lost, message)
+			return
+		end
 		table.insert(c4.outbox, message)
 	end
 
@@ -1900,7 +2380,46 @@ local function new_c4(env)
 		return out
 	end
 
-	return c4
+	-- Milliseconds from now until the next thing due for this runtime (an active timer, one of
+	-- Director's deliveries, an event the transport holds), 0 for one already due, nil for none.
+	-- fake.run steps by it. The deliveries and the transport are the controller's, shared by
+	-- every runtime, so a runtime may report one that another runtime's advance will take.
+	function c4.next_due_in()
+		local best
+		local function take(at)
+			if at == nil then return end
+			local d = math.max(0, at - c4.now_ms)
+			if best == nil or d < best then best = d end
+		end
+		for _, timer in ipairs(c4.timers) do
+			if timer.active then take(timer.due) end
+		end
+		local pending = net_next_pending()
+		if pending then take(pending.at) end
+		local t = net.transport
+		if t then take(t:next_due()) end
+		return best
+	end
+
+	-- c4.os_version is the same field as c4.director_version, the controller's software version
+	-- (K3's MEASURED_OS, address-follow AF24); either name reads and writes it.
+	-- The string-valued switches (SWITCHES) live outside the table so that every assignment, the first
+	-- and the later ones alike, goes through __newindex and is checked: a misspelt value raises there.
+	local switches = {}
+	return setmetatable(c4, {
+		__index = function(_, key)
+			if key == "os_version" then return rawget(c4, "director_version") end
+			return switches[key]
+		end,
+		__newindex = function(t, key, value)
+			if key == "os_version" then key = "director_version" end
+			if SWITCHES[key] then
+				switches[key] = check_switch(key, value, 2)
+				return
+			end
+			rawset(t, key, value)
+		end,
+	})
 end
 
 -- The modules a driver loads from its package: common.* (src/common) and a
@@ -2001,6 +2520,8 @@ fake.reset_project()
 -- runtimes' own devices.
 local function begin_run(env)
 	envs = {}
+	run_reset()
+	net.udp, net.udp_extra = {}, {}   -- a new run is a new controller: no UDP port is held yet
 	fake.reset_project()
 	add_env(env)
 	register_self(env)
@@ -2035,6 +2556,16 @@ function fake.as(env, fn, ...)
 end
 as = fake.as
 
+-- c4.fire_timers and c4.advance of a runtime that shares a harness with another one run with their
+-- own globals in place.
+local function wrap_for_pair(env)
+	if env.C4.fire_timers_wrapped then return end
+	local orig, orig_advance = env.C4.fire_timers, env.C4.advance
+	env.C4.fire_timers = function() return fake.as(env, orig) end
+	env.C4.advance = function(ms) return fake.as(env, orig_advance, ms) end
+	env.C4.fire_timers_wrapped = true
+end
+
 -- Make two loaded drivers see each other: shared bindings, routed
 -- SendToDevice, and c4.fire_timers that runs with the right globals. The
 -- consumer gets opts.consumer_id, or the provider's next device id. With
@@ -2060,36 +2591,46 @@ function fake.pair(provider_env, consumer_env, opts)
 	for _, env in ipairs({ provider_env, consumer_env }) do
 		add_env(env)
 		register_self(env)
-		if not env.C4.fire_timers_wrapped then
-			local orig, orig_advance = env.C4.fire_timers, env.C4.advance
-			env.C4.fire_timers = function() return fake.as(env, orig) end
-			env.C4.advance = function(ms) return fake.as(env, orig_advance, ms) end
-			env.C4.fire_timers_wrapped = true
-		end
+		wrap_for_pair(env)
 	end
 	return c.device_id
 end
 
--- Deliver the queued SendToDevice messages of one runtime (fake.pump's loop body).
+-- Deliver the queued SendToDevice messages of one runtime that are due (fake.pump's loop body): every
+-- one without fake.delay, else those whose time (the sender's clock) has come. Every value arrives as a
+-- string, as Director hands them over; with fake.drop_empty_params an empty value is dropped unless the
+-- sender passed allowEmpty [SDK 32_serial_network_device/_19-SendToDevice.md; K8, AFK1].
 local function drain_outbox(env)
 	local delivered = 0
-	local outbox = env.C4.outbox
-	while #outbox > 0 do
-		local m = table.remove(outbox, 1)
-		local target = env_for(m.id)
-		if target and type(target.ExecuteCommand) == "function" then
-			local params = {}
-			for k, v in pairs(m.params or {}) do params[k] = tostring(v) end
-			fake.as(target, target.ExecuteCommand, m.command, params)
-			delivered = delivered + 1
+	local c4 = env.C4
+	local waiting = {}
+	local outbox = c4.outbox
+	c4.outbox = {}
+	for _, m in ipairs(outbox) do
+		if m.due ~= nil and m.due > c4.now_ms then
+			waiting[#waiting + 1] = m
+		else
+			local target = env_for(m.id)
+			if target and type(target.ExecuteCommand) == "function" then
+				local params = {}
+				for k, v in pairs(m.params or {}) do
+					if not (msgmode.drop_empty and tostring(v) == "" and not m.allow_empty) then
+						params[k] = tostring(v)
+					end
+				end
+				fake.as(target, target.ExecuteCommand, m.command, params)
+				delivered = delivered + 1
+			end
 		end
 	end
+	for _, m in ipairs(c4.outbox) do waiting[#waiting + 1] = m end   -- sent by the handlers just run
+	c4.outbox = waiting
 	return delivered
 end
 
 -- Deliver queued SendToDevice messages between paired drivers through the
 -- receiver's ExecuteCommand, with every param value stringified as Director
--- hands them over. Repeats until nothing is queued. Returns the count.
+-- hands them over. Repeats until nothing due is queued. Returns the count.
 function fake.pump()
 	local delivered = 0
 	local progress = true
@@ -2135,6 +2676,152 @@ function fake.load_driver(driver, properties, opts)
 	chunk()
 
 	return env, env.C4
+end
+
+-- A device of another driver (or of this one) that the project holds and no runtime of this harness
+-- runs: a sibling that is silent (MD5), or one a spec only needs enumerated (K8, docs/address-follow-
+-- design.md §8). `driver_file` is its file ("awol_projector.c4z"); opts.name its Composer name (the
+-- driver's own <name> by default), opts.room_id its room (the default room), opts.id its device id
+-- (1201 and up, the contract's placeholders, else). Its proxies are registered as AddDevice would, so
+-- C4:GetDevices lists it with the `proxies` shape of a protocol driver. Returns its id.
+function fake.add_device(driver_file, opts)
+	opts = opts or {}
+	local id = opts.id
+	if not id then
+		id = next_sibling_id
+		while fake.project.devices[id] or fake.project.rooms[id] do id = id + 1 end
+		next_sibling_id = id + 1
+	end
+	assert(not fake.project.devices[id], "fake.add_device: device " .. tostring(id) .. " exists")
+	local room_id = opts.room_id or DEFAULT_ROOM_ID
+	assert(fake.project.rooms[room_id], "fake.add_device: unknown room " .. tostring(room_id))
+	add_device_entry(id, driver_file, opts.name, room_id)
+	return id
+end
+
+-- The switches and counters Director keeps across a restart of one driver, whichever way it ends.
+local CARRIED = { "binding_write", "binding_write_callback", "binding_edit_callback", "binding_write_unaddressed",
+	"binding_clear_empty", "binding_transient_empty", "binding_callback_gap_ms", "composer_revert",
+	"composer_revert_times", "composer_reverts", "arp_mode", "enumeration", "enumeration_omit", "by_c4i_shape",
+	"udp_reuse", "director_version", "controller_address", "broadcast_address", "net_connect_timeout_ms",
+	"net_never_report", "digests", "tcp_errors", "json_decode_raises", "room_id", "next_device_id",
+	"sandbox_dir", "device_macs", "dirs" }
+
+-- fake.restart(env [, opts]) -> env, c4: Director ends one loaded runtime and starts the same device
+-- again, as the lifecycle cases need (EC L2, L12, L13; docs/address-follow-design.md CT2, CT3). opts.how:
+-- "director" (the default: OnDriverDestroyed() with no argument), "update" (OnDriverDestroyed
+-- ("DIT_UPDATING")) or "power" (nothing is called: the controller lost power). The old runtime's
+-- timers die, its SendToDevice messages are delivered (those fake.delay still holds back stay owed and
+-- arrive when they fall due, a BYE from OnDriverDestroyed included; after a power loss none arrive), and
+-- whatever it left open, its connections and its UDP servers, is closed under it. What Director keeps goes
+-- to the new runtime: the property values (opts.properties overrides some), c4.persist, the files, the
+-- device id, the clock (opts.gap_ms later), the binding addresses **as the project file holds them**, so
+-- an address written under c4.binding_write = "memory_only" is back to the old one (or none, for a
+-- binding that held none), and the switches of this file (not the driver's records: calls, sent,
+-- variables). Connections, servers, timers and variables are the driver's to create again. The gap passes
+-- for everything else too: the other loaded runtimes run through opts.gap_ms, in time, while no runtime
+-- holds the old one's ports (so a datagram sent in the gap reaches only a sibling that holds the port),
+-- and the transport (a fake projector attached to the restarted runtime) is handed to the new runtime by
+-- its optional t:rebind(new_c4, old_c4), which runs it through the gap and moves its clock to the new
+-- runtime's. After how = "power" the controller's ARP table is empty (docs/address-follow-design.md CT3).
+-- Unless opts.init == false the new runtime then gets OnDriverInit and OnDriverLateInit(opts.dit,
+-- "DIT_UPDATING" after an update, else "DIT_STARTUP") and an advance(0). The harness's other runtimes and
+-- the project are kept.
+function fake.restart(env, opts)
+	opts = opts or {}
+	local how = opts.how or "director"
+	assert(how == "director" or how == "update" or how == "power", "fake.restart: how is director, update or power")
+	local old = env.C4
+	assert(not old.removed, "fake.restart: the runtime was deleted")
+	-- Refuse a property the driver does not declare before anything is torn down.
+	local driver = tostring(old.driver_file):gsub("%.c4[iz]$", "")
+	local declared = fake.declared_properties(driver)
+	for name in pairs(opts.properties or {}) do
+		assert(declared[name] ~= nil, "property not declared in driver.xml: " .. name)
+	end
+	if how == "update" then
+		as(env, function() if type(env.OnDriverDestroyed) == "function" then env.OnDriverDestroyed("DIT_UPDATING") end end)
+	elseif how == "director" then
+		as(env, function() if type(env.OnDriverDestroyed) == "function" then env.OnDriverDestroyed() end end)
+	end
+	for _, timer in ipairs(old.timers) do timer.active = false end
+	if how ~= "power" then drain_outbox(env) end
+	for id, conn in pairs(net.conns) do
+		if conn.env == env then
+			net.conns[id] = nil
+			if not conn.udp then net_send("tcp_close", id) end
+		end
+	end
+	for port, holder in pairs(net.udp) do
+		if holder.env == env and holder.kind == "connection" then net.udp[port] = nil end
+	end
+	old.DestroyServer(old)
+	for _, item in ipairs(net.pending) do
+		if item.env == env then item.dead = true end
+	end
+	old.removed = true
+	if how == "power" then fake.arp_flush() end   -- a boot starts with an empty ARP table (CT3)
+
+	-- The gap: the dead runtime's clock moves on (a transport attached to it reads that clock until
+	-- t:rebind), and the other runtimes run through it as well, firing their timers and taking what the
+	-- transport holds for them (fake.run's way), so every clock stays in step. The old runtime's ports are
+	-- already closed: a datagram sent in the gap reaches only a sibling that holds the port.
+	local gap = opts.gap_ms or 0
+	if gap > 0 then
+		old.now_ms = old.now_ms + gap
+		for _, e in ipairs(envs) do
+			if e ~= env and not e.C4.removed then fake.as(e, e.C4.advance, gap) end
+		end
+	end
+
+	local env2 = setmetatable({}, { __index = _G })
+	env2.Properties = declared
+	for name in pairs(env2.Properties) do
+		if env.Properties[name] ~= nil then env2.Properties[name] = env.Properties[name] end
+	end
+	for name, value in pairs(opts.properties or {}) do
+		assert(env2.Properties[name] ~= nil, "property not declared in driver.xml: " .. name)
+		env2.Properties[name] = value
+	end
+	env2.C4 = new_c4(env2)
+	local c4 = env2.C4
+	for _, name in ipairs(CARRIED) do c4[name] = old[name] end
+	c4.driver_file, c4.device_id, c4.bindings = old.driver_file, old.device_id, old.bindings
+	c4.now_ms = old.now_ms   -- the gap, if any, has run
+	if how ~= "power" then
+		for _, m in ipairs(old.outbox) do c4.outbox[#c4.outbox + 1] = m end   -- still owed under fake.delay
+	end
+	for name, value in pairs(old.persist) do c4.persist[name] = value end
+	for binding, b in pairs(old.network) do
+		local project = b.address
+		if b.stored ~= nil then project = b.stored or nil end
+		if project ~= nil then
+			c4.network[binding] = { address = project, ports = {}, anchor = b.anchor }
+		end
+	end
+	env2._G = env2
+	for i, e in ipairs(envs) do
+		if e == env then envs[i] = env2 end
+	end
+	if old.fire_timers_wrapped then wrap_for_pair(env2) end
+	local transport = net.transport
+	if transport and type(transport.rebind) == "function" then transport:rebind(c4, old) end
+	forget_driver_modules()
+	register_self(env2)
+	rawset(_G, "C4", c4)
+	rawset(_G, "Properties", env2.Properties)
+	local chunk = assert(loadfile("src/" .. driver .. "/driver.lua"))
+	setfenv(chunk, env2)
+	chunk()
+	if opts.init ~= false then
+		local dit = opts.dit or (how == "update" and "DIT_UPDATING" or "DIT_STARTUP")
+		as(env2, function()
+			if type(env2.OnDriverInit) == "function" then env2.OnDriverInit(dit) end
+			if type(env2.OnDriverLateInit) == "function" then env2.OnDriverLateInit(dit) end
+		end)
+		as(env2, c4.advance, 0)
+	end
+	return env2, c4
 end
 
 -- Project helpers (what the dealer does in Composer) ------------------------
@@ -2349,23 +3036,132 @@ end
 -- The dealer identifies a network binding's device on Composer's Network tab
 -- (a static connection of driver.xml, or a dynamic one): its address (nil
 -- takes it away), and optionally the MAC the controller's ARP table then holds
--- for it (C4:GetDeviceMAC). The driver hears OnNetworkBindingChanged(binding,
--- addressed) [API 32_serial_network_device/_28-OnNetworkBindingChanged.md],
--- with its globals in place.
+-- for it (C4:GetDeviceMAC: the device-keyed answer, and, once a spec uses
+-- fake.arp, the entry for that address). The project file takes the address
+-- too. The driver hears OnNetworkBindingChanged(binding, addressed)
+-- [API 32_serial_network_device/_28-OnNetworkBindingChanged.md], with its
+-- globals in place, as c4.binding_edit_callback says: "once" (the default,
+-- inside the call), "none", "false_then_true" (false at once, the address
+-- empty until true follows binding_callback_gap_ms later) or fake.late(ms)
+-- [assumed: K3a]. fake.delay(ms) makes the callbacks late too.
 function fake.identify_network(env, binding, address, mac)
 	local c4 = env.C4
 	c4.network[binding] = c4.network[binding] or { ports = {} }
-	c4.network[binding].address = address
-	if mac ~= nil then c4.device_macs[binding] = mac end
-	if type(env.OnNetworkBindingChanged) == "function" then
-		as(env, env.OnNetworkBindingChanged, binding, address ~= nil)
+	local b = c4.network[binding]
+	local old = b.address
+	b.address, b.stored, b.transient = address, nil, nil
+	b.edit_token = (b.edit_token or 0) + 1   -- an edit in the gap of a false_then_true callback stands
+	if old ~= address then c4.arp_changes[binding] = { prev = old, at = c4.now_ms } end
+	if addressed(address) then b.anchor = address end
+	if mac ~= nil then
+		c4.device_macs[binding] = mac
+		if arp.used and addressed(address) then fake.arp(address, mac, { cached = true }) end
 	end
+	raise_binding(c4, env, binding, c4.binding_edit_callback or "once", true)
 end
 
 -- The MAC C4:GetDeviceMAC(binding) reports from now on (nil: no ARP entry,
--- API 32_serial_network_device/_7-GetDeviceMAC.md).
+-- API 32_serial_network_device/_7-GetDeviceMAC.md): the device-keyed answer,
+-- and, once a spec uses fake.arp, the entry for the binding's current address.
 function fake.set_device_mac(env, binding, mac)
-	env.C4.device_macs[binding] = mac
+	local c4 = env.C4
+	c4.device_macs[binding] = mac
+	local b = c4.network[binding]
+	if arp.used and b and addressed(b.address) then
+		if mac == nil then
+			fake.arp_flush(b.address)
+		else
+			fake.arp(b.address, mac, { cached = true })
+		end
+	end
+end
+
+-- The address Composer's Network page shows for a binding: what the project
+-- file holds. A driver's write under c4.binding_write = "memory_only" is not
+-- in it; nil for none.
+function fake.network_page(env, binding)
+	local b = env.C4.network[binding]
+	if not b then return nil end
+	if b.stored == nil then return b.address end
+	return b.stored or nil
+end
+
+-- Time and messages ----------------------------------------------------------
+
+-- fake.delay(ms): the asynchronous mode of SendToDevice and
+-- OnNetworkBindingChanged. A message is delivered ms after it was sent, by
+-- fake.run or a fake.pump once the time has come, and a binding callback ms
+-- after the change, by the next c4.advance past it. fake.delay() is the older
+-- mode again (messages wait for fake.pump, an edit's callback comes inside the
+-- call). Only messages and callbacks sent after the call are affected.
+function fake.delay(ms)
+	assert(ms == nil or ms == false or (type(ms) == "number" and ms >= 0), "fake.delay(ms): milliseconds, 0 or more")
+	msgmode.delay = ms or nil
+end
+
+-- fake.lose_messages(rule): the SendToDevice messages sent from now on that
+-- never arrive, in c4.lost: true (all), a number n (the next n), a
+-- function(message) -> true, or { COMMAND = true } (those command names); nil
+-- or false stops. [assumed: K8 and AFK1 measure whether messages are lost.]
+function fake.lose_messages(rule)
+	msgmode.lose, msgmode.lost_n = rule, 0
+end
+
+-- fake.drop_empty_params(true): a value that is the empty string is dropped
+-- from a message unless the sender passed allowEmpty, so an absent parameter
+-- means empty (the SDK's SendToDevice page, which AFK1a checks on the
+-- controller). Off by default, as before: values arrive as sent.
+function fake.drop_empty_params(on)
+	msgmode.drop_empty = on and true or false
+end
+
+-- Move time forward `ms` for every loaded runtime together, firing their
+-- timers, Director's deliveries and the transport's events in time order, and
+-- delivering the SendToDevice messages that fall due on the way (c4.advance
+-- does not pump messages, and without fake.delay a message is due as soon as it
+-- is sent). The runtimes' clocks move in step; a deleted runtime's clock too, so
+-- a message it sent from OnDriverDestroyed still falls due. Errors in a
+-- callback reach the spec.
+function fake.run(ms)
+	assert(type(ms) == "number" and ms >= 0, "fake.run: milliseconds to move forward, 0 or more")
+	local left = ms
+	for _ = 1, 100000 do
+		local step = math.max(left, 0)
+		for _, env in ipairs(envs) do
+			local c4 = env.C4
+			if not c4.removed then
+				local d = c4.next_due_in()
+				if d and d < step then step = d end
+			end
+			for _, m in ipairs(c4.outbox) do
+				if m.due ~= nil then
+					local d = math.max(0, m.due - c4.now_ms)
+					if d < step then step = d end
+				end
+			end
+		end
+		for _, env in ipairs(envs) do
+			if env.C4.removed then
+				env.C4.now_ms = env.C4.now_ms + step
+			else
+				fake.as(env, env.C4.advance, step)
+			end
+		end
+		fake.pump()
+		left = left - step
+		if left <= 0 then
+			local busy = false
+			for _, env in ipairs(envs) do
+				local c4 = env.C4
+				if not c4.removed and c4.next_due_in() == 0 then busy = true end
+				for _, m in ipairs(c4.outbox) do
+					if m.due == nil or m.due <= c4.now_ms then busy = true end
+				end
+			end
+			if not busy then return end
+		end
+	end
+	error("fake.run: more than 100000 steps; a timer or a message that keeps coming due now?")
 end
 
 return fake

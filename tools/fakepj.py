@@ -9,7 +9,11 @@ every other command but `conform` drives the running fake through that API, foun
   serve [--pj SPEC]... [--live] [--bind ADDRESS] [--control-port 8095] [--state-dir DIR]
         [--time-scale X] [--start on|standby|off] [--set SWITCH=VALUE]... [--notify HOST:PORT]
         [--wol-port N]... [--quiet]
-      SPEC: PROFILE[,id=ID][,mac=MAC][,pjlink=PORT][,k01=PORT][,udp=PORT][,wol=PORT]
+      SPEC: PROFILE[,id=ID][,mac=MAC][,host=ADDRESS][,also=ADDRESS[+ADDRESS]...][,pjlink=PORT][,k01=PORT]
+            [,udp=PORT][,wol=PORT]
+            host: the address LABEL the projector answers at (what the socket bridge's routes and `state` call
+            it; default 10.0.2.160, a placeholder), also: more labels of a dual-homed one, joined with +; the
+            sockets still bind --bind
       Without --live everything binds 127.0.0.1: one ltv3500pro on 4352 (TCP), 4660, 4352 (UDP) and
       Wake-on-LAN 8096 unless SPEC gives ports (0: any free one). --wol-port gives the Wake-on-LAN ports of
       every projector whose SPEC has none. --set adds a dotted override (switches.wol.from_off=true).
@@ -17,10 +21,21 @@ every other command but `conform` drives the running fake through that API, foun
   set PATH VALUE [--pj ID]                 event NAME [KEY=VALUE]... [--pj ID]
   fault KIND [KEY=VALUE]... [--server S] [--count N] [--match M] [--pj ID]
   fault clear [KIND] [--pj ID]             profile [NAME] [--set SWITCH=VALUE]... [--pj ID]
+  inject FROM DATA [--from-port N] [--port N] [--session S] [--pj ID]
   log [--pj ID] [-n 50] [--since SEQ] [--server S] [--kind K] [--json] [--follow]
   count [--pj ID] [--kind K] [--server S] [--cmd C] [--frame F] [--action A] [--since SEQ]
   wait PATH VALUE [--timeout 30] [--pj ID]   mark LABEL   projectors   stop
   conform record|diff ...                  (§8; forwards to fakepj.conformance.main)
+
+`event address host=10.0.2.161 down_s=2 notify=true` moves the projector to a new address (the socket bridge's
+routes follow, the old address goes silent; its link is down for down_s, then it notifies from the new address
+unless notify is false or the switch udp.lkup_on_address_change is off; `ports={...}` moves the listeners; a fake
+started with --live is refused a new host, its sockets stay bound to their own address; a `reset` puts the address and
+the routes back; an address another projector is routed at, or no projector's at all, is refused).
+`inject` is a forged datagram (PU8): the driver's UDP port (4352) hears DATA from FROM,
+a host label that need not be any projector's; DATA is written as the log writes bytes (a backslash then r, n or
+a second backslash, or backslash x and two hex digits); it reaches the sessions of the socket bridge that listen
+on that port and nothing else (address-follow DS21, FW14).
 
 VALUE and KEY=VALUE values are JSON when they parse (2, true, "x", {...}), else text. --state-dir (default
 build/fakepj) may come before or after the command. Exit 0 on success, 1 on a refusal or an unreachable fake (the
@@ -28,6 +43,7 @@ message says which), 2 on usage. Standard library only; runs under python3 -I.
 """
 
 import argparse
+import base64
 import ipaddress
 import json
 import os
@@ -47,7 +63,7 @@ DEFAULT_PORTS = {"pjlink": 4352, "k01": 4660, "udp": 4352}
 DEFAULT_WOL_PORT = 8096
 DEFAULT_CONTROL_PORT = 8095
 DEFAULT_STATE_DIR = os.path.join(ROOT, "build", "fakepj")
-SPEC_KEYS = ("id", "mac", "pjlink", "k01", "udp", "wol")
+SPEC_KEYS = ("id", "mac", "host", "also", "pjlink", "k01", "udp", "wol")
 FOLLOW_EVERY_S = 0.2
 
 
@@ -88,7 +104,7 @@ def parse_spec(text, index):
     parts = [p.strip() for p in str(text).split(",")]
     if not parts[0] or "=" in parts[0]:
         raise UsageError("a --pj SPEC starts with its profile: %r" % text)
-    spec = {"profile": parts[0], "id": "pj%d" % index, "mac": None, "ports": {}, "wol": None}
+    spec = {"profile": parts[0], "id": "pj%d" % index, "mac": None, "ports": {}, "wol": None, "host": None, "also": []}
     for part in parts[1:]:
         if "=" not in part:
             raise UsageError("%r in --pj %s is not KEY=VALUE" % (part, text))
@@ -101,11 +117,23 @@ def parse_spec(text, index):
             spec["id"] = value
         elif key == "mac":
             spec["mac"] = value
+        elif key == "host":
+            spec["host"] = _label(value, "host")
+        elif key == "also":
+            spec["also"] = [_label(item, "also") for item in value.split("+")]
         elif key == "wol":
             spec["wol"] = [_port(value, "wol")]
         else:
             spec["ports"][key] = _port(value, key)
     return spec
+
+
+def _label(text, what):
+    """An address label of a --pj SPEC: an IPv4 literal (the bridge resolves no names)."""
+    try:
+        return str(ipaddress.IPv4Address(text))
+    except ValueError:
+        raise UsageError("--pj %s must be an IPv4 address, not %r" % (what, text)) from None
 
 
 def _host_port(text, what):
@@ -173,6 +201,8 @@ def start_fleet(args, specs, bind, notify, state_dir):
                 "live": bool(args.live),
                 "ports": dict(spec["ports"]),
                 "wol_ports": list(spec["wol"]),
+                "host": spec["host"],
+                "also_at": list(spec["also"]),
             }
         )
     fleet = server.Fleet(options, state_dir=state_dir, quiet=args.quiet)
@@ -299,6 +329,25 @@ def cmd_fault(args):
     return 0
 
 
+def cmd_inject(args):
+    from fakepj import log as fakelog
+
+    try:
+        raw = fakelog.unescape(args.data)
+    except ValueError as error:
+        raise UsageError("DATA: %s" % error) from None
+    body = {
+        "pj": args.pj,
+        "from": args.from_host,
+        "data_b64": base64.b64encode(raw).decode("ascii"),
+        "port": args.port,
+        "from_port": args.from_port,
+        "session": args.session,
+    }
+    _print(_client(args).call("POST", "/inject", body))
+    return 0
+
+
 def cmd_profile(args):
     body = {"pj": args.pj, "name": args.name, "set": _pairs(args.set, "SWITCH=VALUE") or None}
     _print(_client(args).call("POST", "/profile", body))
@@ -411,8 +460,8 @@ def build_parser():
     parser.add_argument("--state-dir", default=DEFAULT_STATE_DIR, help="where server.json lives (%(default)s)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    def command(name, func, help_text):
-        p = sub.add_parser(name, help=help_text, parents=[common])
+    def command(name, func, help_text, aliases=()):
+        p = sub.add_parser(name, help=help_text, parents=[common], aliases=list(aliases))
         p.set_defaults(func=func)
         return p
 
@@ -453,6 +502,14 @@ def build_parser():
     fault.add_argument("--server", default=None)
     fault.add_argument("--count", type=int, default=None)
     fault.add_argument("--match", default=None)
+
+    inject = with_pj(command("inject", cmd_inject, "a forged UDP datagram the driver hears"))
+    inject.set_defaults(port=None, from_port=None)
+    inject.add_argument("from_host", metavar="FROM", help="the host label it seems to come from (an IPv4 address)")
+    inject.add_argument("data", metavar="DATA", help="the bytes, escaped as the log does (\\r, \\n, \\xNN)")
+    inject.add_argument("--port", type=int, default=None, help="the driver's UDP port that hears it (4352)")
+    inject.add_argument("--from-port", type=int, default=None, help="the source port it seems to come from (4352)")
+    inject.add_argument("--session", default=None, help="one bridge session (default: every one listening on it)")
 
     profile = with_pj(command("profile", cmd_profile, "switch the profile or patch switches live"))
     profile.add_argument("name", nargs="?", default=None)

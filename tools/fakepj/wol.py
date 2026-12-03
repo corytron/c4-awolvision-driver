@@ -95,7 +95,12 @@ class WolListener:
     def _bind(host, port):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # An ephemeral port (0) is bound without SO_REUSEADDR: two UDP sockets that both set it may share a
+            # port, and the kernel does not count them as taken when it picks an ephemeral one, so a fake and
+            # another process of the same VM (a parallel test, another fake) could be given the same port and
+            # each hear the other's datagrams. A port that was asked for by number keeps the option.
+            if port:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((host, port))
         except OSError:
             sock.close()

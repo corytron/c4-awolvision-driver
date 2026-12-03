@@ -250,9 +250,14 @@ stage_tracked() {
 # AllowExecute(true) call in any of its spellings (C4:AllowExecute(true),
 # C4.AllowExecute(C4, true), pcall(C4.AllowExecute, C4, true)) or
 # gIsDevelopmentVersionOfDriver, which dp3 --allowexecute appends with it. The
-# call that locks the window, pcall(C4.AllowExecute, C4, false), passes. It
-# reads the package's contents, not the manifest's dev flag, and prints what
-# is wrong, never a file's contents.
+# call that locks the window, pcall(C4.AllowExecute, C4, false), passes. Every
+# module a packaged .lua loads with a literal require("x.y") must be in the
+# package as x/y.lua or x/y/init.lua, or the driver fails at its first require
+# on the controller: a new module that was never added to git is left out of
+# the stage (stage_tracked) and would otherwise ship a package that cannot
+# load. A release build is excused only the development-only names it strips
+# itself. It reads the package's contents, not the manifest's dev flag, and
+# prints what is wrong, never a file's contents.
 check_package() {
 	python3 -I - "$@" <<'PY'
 import os
@@ -269,6 +274,9 @@ OPENS_WINDOW = re.compile(
     rb"AllowExecute\s*\(\s*(?:C4\s*,\s*)?true|AllowExecute\s*,\s*C4\s*,\s*true|gIsDevelopmentVersionOfDriver"
 )
 BUILD_KIND = "common/build_kind.lua"
+BLOCK_COMMENT = re.compile(rb"--\[(=*)\[.*?\]\1\]", re.DOTALL)
+LINE_COMMENT = re.compile(rb"--[^\n]*")
+REQUIRE = re.compile(rb"""\brequire\s*\(?\s*(["'])([A-Za-z0-9_.]+)\1""")
 
 
 def canonical(data, stamp=None):
@@ -337,6 +345,20 @@ for name in sorted(set(packed) & set(staged)):
             problems.append("%s opens the Lua command window (AllowExecute(true) or gIsDevelopmentVersionOfDriver)" % name)
         if MARKER.search(data):
             problems.append("%s carries a DEV-ONLY marker" % name)
+# The require closure: a literal require("x.y") of a packaged .lua names a file of the package. Comments are
+# not code (a block comment, then each line's --), and a require whose argument is not a literal (the driver's
+# pcall(require, name) of the optional dev loop) names nothing here.
+for name in sorted(packed):
+    if not name.endswith(".lua"):
+        continue
+    code = LINE_COMMENT.sub(b"", BLOCK_COMMENT.sub(b"", packed[name]))
+    for module in sorted({m.group(2).decode() for m in REQUIRE.finditer(code)}):
+        path = module.replace(".", "/")
+        if path + ".lua" in packed or path + "/init.lua" in packed:
+            continue
+        if kind == "release" and any(DEV_ONLY.match(part) for part in path.split("/")):
+            continue
+        problems.append("%s requires %s, which is not in the package as %s.lua" % (name, module, path))
 # Every icon driver.xml takes from the package (image_source="c4z") must be
 # in it under www/ (FUND 19_driver_icon_management; icons-design 8.5, V57).
 if "driver.xml" in packed:

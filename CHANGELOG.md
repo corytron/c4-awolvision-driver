@@ -15,24 +15,17 @@ listed; what a prerelease brought is in the release that follows it.
 ## Unreleased
 
 ### Added
-- A first, empty driver, `awol_projector.c4z`: it shows its Driver Version
-  and a Debug Mode setting, and its Documentation tab says that it is not
-  ready for use. It does not talk to a projector yet (#1).
-- The driver controls an AWOL Vision LTV-3500 Pro over the local network:
-  it speaks the PJLink protocol on the projector's port 4352, uses the
-  projector's second control port (4660), wakes it with Wake-on-LAN, and
-  never needs the internet. Add the device to the projector's room and type
-  the projector's address under Connections ▸ Network; the Documentation
+- The driver, `awol_projector.c4z`, controls an AWOL Vision LTV-3500 Pro over
+  the local network: it speaks the PJLink protocol on the projector's port
+  4352, uses the projector's second control port (4660), wakes it with
+  Wake-on-LAN, and never needs the internet. Add the device to the
+  projector's room; the driver finds the projector's address by itself when
+  it can, or you type it under Connections ▸ Network, and the Documentation
   tab says what to switch on in the projector's menu first (#10).
 - Every command lands the first time and says so: one command at a time,
   each on its own short connection, and Last Action shows whether it
   landed, was accepted, failed, was refused or was cancelled by a later
   one, with the reason (#10).
-- The device has its own icon in Composer, a pixel-art take on the film's
-  Voight-Kampff machine whose eye-lens throws a projector's beam, and four
-  new settings, inactive until the features behind them land: Find And
-  Follow Address, Power On Delay (s), Input Switch Delay (s) and a
-  read-only Power-On Timing (#10).
 - Power on by Wake-on-LAN, then the input Control4 asked for, read back
   from the projector; power off by the standby of the remote's power key,
   sent once and confirmed when the projector stops answering. Power State
@@ -59,6 +52,34 @@ listed; what a prerelease brought is in the release that follows it.
   Command Failed, Needs Attention, Attention Cleared), five variables and
   four conditionals for programming. Changes made with the projector's own
   remote show in Control4 and are never switched back (#10).
+- Power-on timing for a chain of devices that Control4 powers on together.
+  Two new settings, both 0 until you change them: Power On Delay (s) holds
+  back, in a power-on Control4 started, the message that tells Control4 the
+  projector is on (the Power State row, the variables and the Powered On
+  event never wait), and Input Switch Delay (s) adds seconds before the
+  driver switches the input. A new read-only row, Power-On Timing, shows
+  each stage of the last power-on with its time, so you can choose them
+  (#24).
+- The input after a power-on is more reliable: the driver reads the input
+  first and sends nothing when the projector already shows it, switches
+  only when a read says it must, repeats after every read that disagrees
+  (up to 12 times in 60 seconds, no faster than every 5 seconds) and ends
+  the power-on as failed, with the reason, when the projector switches
+  away by itself afterwards. Setting the projector's Default Source to the
+  room's input, now in the manual's setup steps, makes it land soonest
+  (#24).
+- The driver finds the projector's address by itself when a device is added
+  with no address and it is the project's only device, and follows the
+  projector when its address changes, as long as it can check that it is
+  the same projector. An address changed under Connections is never
+  overwritten, clearing it stops the search, and the new setting Find And
+  Follow Address turns it all off. It acts by itself only on controller
+  software that has been checked; elsewhere it offers. Find Projector lists
+  every projector with its class, and a new action, Use This Address, sets
+  the address the driver offers on your click (#25).
+- The device has its own icon in Composer's tree and lists, a pixel-art
+  machine whose lens throws a beam of light the way a projector's does, in
+  place of Control4's stock TV icon (#27).
 - The Documentation tab is the manual: setting up the projector, adding it
   in Composer, the connections, every property, action and programming
   item, troubleshooting, and moving from AWOL's own driver step by step,
@@ -70,9 +91,12 @@ listed; what a prerelease brought is in the release that follows it.
   them do nothing. Let the room's receiver or soundbar own the sound (#10).
 - The projector cannot say it is in standby: Off means it does not answer,
   so a standby, a power cut and an unplugged cable look the same (#10).
-- The driver does not follow the projector to a new address by itself; it
-  says where the projector answers now. Give the projector a DHCP
-  reservation (#10).
+- A projector in standby is silent, so the driver finds it only while it is
+  on with PJLink switched on, and only on the controller's own network
+  segment. One that moved while in standby and was then switched on with
+  its own remote is found at the next power-on from Control4 or Find
+  Projector. A DHCP reservation for the projector is recommended, no longer
+  required (#25).
 - A power-on in the first 30 seconds after a Director restart does not wake
   a projector that is off, so a power cut at night never switches it on
   (#10).

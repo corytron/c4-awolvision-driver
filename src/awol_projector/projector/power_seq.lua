@@ -1,7 +1,8 @@
--- The sequences of the power machine, its evidence and its polling (docs/v1-design.md §6.1, §6.6),
--- split from projector/power.lua, whose object they extend: power.lua's header holds the contract,
--- the rules and the interface. install(P) adds these methods to power's object; nothing here is
--- called from outside power.lua.
+-- The sequences of the power machine and its polling (docs/v1-design.md §6.1, §6.6; power-timing-design.md
+-- §4, §7), split from projector/power.lua, whose object they extend: power.lua's header holds the
+-- contract, the rules and the interface. The evidence is in power_evidence.lua and the hold of the
+-- proxy ON in power_hold.lua. install(P) adds these methods to power's object; nothing here is called
+-- from outside power.lua.
 
 local pjlink = require("projector.pjlink")
 
@@ -35,6 +36,11 @@ function S:begin_wake()
 		return self:end_intent("failed", "wake_not_sent", { why = why }, EV.ON_FAILED)
 	end
 	self.wake_failed_at, self.wake_started = nil, self:now()
+	self:stage_reset("wake")   -- the timeline of the Power-On Timing row runs from the first packet
+	self:stage_mark("wake")
+	self.wake_open = true
+	self:addr("proven")        -- a state-changing line goes out (AF4)
+	self:addr("wake_started")  -- T2's two searches
 	self:set_state("WAKING", { reason = "wake" })
 	self:arm("wake", math.min(window, it.deadline - self:now()), S.wake_window_end)
 	self:poll_now()
@@ -44,22 +50,20 @@ function S:wake_window_end()
 	local it = self.intent
 	if self.obs ~= "WAKING" or not it or it.kind ~= "on" then return end
 	local packets = self:obj("wol", "count")
-	self:obj("wol", "stop", "no answer in the wake window")
+	self:wake_over("no answer in the wake window")   -- also ends the address module's wake searches
 	local seen = self:bump_wake("failed")
 	self.wake_failed_at = self:epoch()
 	-- the command ends now; a boot within LATE_ADOPT_MS is still taken as this On's (§6.1)
 	self.late = { until_ms = self:now() + self.cfg.LATE_ADOPT_MS, intent = it }
-	local id = self.ctx.identity
-	if id and id.locate then self:obj("identity", "locate") end   -- EP A1: one search
 	self:set_state("OFF", { reason = "wake_failed" })
 	self:end_intent("failed", "no_answer", { after_ms = self:now() - self.wake_started, packets = packets,
 		woke_before = (tonumber(seen.ok) or 0) > 0 }, EV.ON_FAILED)
 end
 
 -- The projector answers after a silence (or at a start).
-function S:came_up(from)
+function S:came_up(from, pj_answered)
 	if from == "WAKING" then
-		self:obj("wol", "stop", "a server answered")
+		self:wake_over("a server answered")
 		self:bump_wake("ok")
 	end
 	local it = self.intent
@@ -71,16 +75,22 @@ function S:came_up(from)
 		self.log.info("power: the projector came up after the failed wake: taken as that On's")
 	end
 	self.outside = not ours
-	if from == "UNKNOWN" and self:ready_now() then return self:become_ready("found") end
+	if from == "UNKNOWN" and self:found_now() then return self:become_ready("found") end
+	-- the timeline: a wake keeps its own start; any other boot is timed from its first answer (§4.2)
+	if not (from == "WAKING" and self.stage_kind == "wake") then self:stage_reset("first_answer") end
+	self:stage_mark("up")
+	if pj_answered then self:stage_mark("pjlink") end
 	self:set_state("BOOTING", { reason = from == "WAKING" and "answer" or "came_up", outside = self.outside })
 	self:check_ready()
 end
 
+-- Ready by readiness.decide (§4.20): the rule says now, or says when it can change by itself; with only
+-- evidence able to change it the next contact asks again.
 function S:check_ready()
 	if self.obs ~= "BOOTING" or not self.first_up then return end
-	local wait = self.first_up + self.cfg.BOOT_SETTLE_MS - self:now()
-	if wait > 0 then return self:arm("settle", wait, S.check_ready) end
-	if self:ready_now() then self:become_ready("ready") end
+	local ready, x = self:ready_now()
+	if ready then return self:become_ready(x) end
+	if x and x > 0 then self:arm("settle", x, S.check_ready) end
 end
 
 -- BOOT_WINDOW_MS in BOOTING with 4660 up and PJLink never answering: ready by 4660.
@@ -106,6 +116,7 @@ function S:become_ready(reason)
 	end
 	self.announced = true
 	if it and it.kind == "on" then it.powered = not r or it.woke end
+	self:stage_mark("ready")
 	self:set_state("ON", { reason = reason, events = evs, outside = self.outside })
 	-- the outside record goes with Turned On Outside Control4, never with a Control4 On's own change
 	if evs[2] == EV.ON_OUTSIDE then
@@ -121,7 +132,9 @@ end
 function S:apply_steps(it, done)
 	local function input_step()
 		if it.input == nil then return done(nil) end
-		self:obj("inputs", "apply", it.from == "resume" and "resume" or "power", done)
+		-- the power-on profile of PT6 (inputs.lua); the dealer's Input Switch Delay, read when the On was received,
+		-- goes with it (power-timing §10.3: pre_set_ms = INPUT_AFTER_READY_MS + it.input_ms)
+		self:obj("inputs", "apply", it.from == "resume" and "resume" or "power", done, { input_ms = it.input_ms or 0 })
 	end
 	if it.powered ~= false and self.cfg.UNBLANK_ON_POWER_ON and self.ctx.picture then
 		local called = false
@@ -143,16 +156,48 @@ function S:apply_on()
 		if self:obj("identity", "held") then return self:end_intent("refused", "identity_held", nil, EV.ON_FAILED) end
 		if not it.powered then it.powered = false end
 		self:apply_steps(it, function(res, detail)
-			if self.intent ~= it or self.stopped then return end
+			if self.intent ~= it or self.stopped or it.cancelling then return end
+			it.step_done = true
 			local d = { woke = it.woke or false, input = it.what, input_result = res, input_detail = detail }
+			local info = { input = it.what, input_result = res }
+			local landed_at
+			if type(detail) == "table" then
+				d.sets, d.held, d.seen = detail.sets, detail.held, detail.seen
+				landed_at = tonumber(detail.landed_at)   -- the read-back's own time (inputs.lua), not the hold read's
+				if detail.reverted ~= nil then d.reverted, info.reverted = detail.reverted, detail.reverted end
+			end
+			-- a revert landed first: the row says the input came, then went
+			if res == "landed" or d.reverted ~= nil then
+				self:stage_mark("input_landed", landed_at, info)
+			elseif res ~= nil then
+				self:stage_note(info)
+			end
+			if d.reverted ~= nil then   -- the hold read saw another input: nothing is sent again (V43)
+				return self:end_intent("failed", "input_reverted", d, EV.ON_FAILED)
+			end
 			if res == nil or res == "landed" then
 				-- an On resumed after an update woke the projector before it (V20): ready, not already on
-				return self:end_intent("landed", (it.woke or it.from == "resume") and "ready" or "already_on", d)
+				local reason = (it.woke or it.from == "resume") and "ready" or "already_on"
+				d.report_s = it.report_s   -- the release came before the input did (PE10): the delay is named here
+				if self.hold then   -- landed waits for the release; accepted and failed end at once
+					it.landed_wait = { reason = reason, detail = d }
+					return
+				end
+				return self:end_intent("landed", reason, d)
 			end
 			if res == "accepted" then return self:end_intent("accepted", "input_not_confirmed", d) end
 			self:end_intent("failed", "input_failed", d, EV.ON_FAILED)
 		end)
 	end)
+end
+
+-- The input step ends because of what this machine decided: inputs:cancel tells the step's own caller
+-- ("failed", cancelled) at once, which must not end the On with the step's reason before the reason that
+-- cancelled it does.
+function S:inputs_cancel(it, why)
+	it.cancelling = true
+	self:obj("inputs", "cancel", why)
+	it.cancelling = nil
 end
 
 -- Identity before action (EP rule 4): a state-changing step waits for the check after a silence.
@@ -215,9 +260,19 @@ end
 function S:fresh_read(it)
 	it.reads = (it.reads or 0) + 1
 	if it.reads > 2 then
-		-- cause: the reads' reason key (PJLink held, switched off, a password), for the text (§10.2)
-		return self:end_intent("failed", "no_fresh_answer", { reads = it.reads - 1, cause = it.read_reason,
-			path = self.cfg.POWER_OFF_PATH }, EV.OFF_FAILED)
+		-- AF26: an Off whose reads failed while a follow is under way waits for it instead of failing; the
+		-- contact record then restarted (forget moved the generation), so the Off reads again once, from the start
+		local gen = self.gen
+		return self:settled_then(function()
+			if self.stopped or self.intent ~= it then return end
+			if self.gen ~= gen and not it.followed then
+				it.followed, it.reads, it.busy = true, 0, false
+				return self:drive()
+			end
+			-- cause: the reads' reason key (PJLink held, switched off, a password), for the text (§10.2)
+			self:end_intent("failed", "no_fresh_answer", { reads = it.reads - 1, cause = it.read_reason,
+				path = self.cfg.POWER_OFF_PATH }, EV.OFF_FAILED)
+		end)
 	end
 	self:submit({ op = "input_read", kind = "query", prio = "user", key = "power_fresh",
 		pjlink = pjlink.line("INPT_Q"), changes_state = false, done = function(result, info)
@@ -262,7 +317,7 @@ function S:off_done(it, result, info)
 		self:disarm("deadline")
 		self.log.info("power: the off was written (%s): watching for silence; never sent again", tostring(result.outcome))
 		self:arm("offwin", self.cfg.OFF_WINDOW_MS, S.off_window_end)
-		self:arm("hold", self.cfg.OFF_MIN_HOLD_MS, S.check_off_done)
+		self:arm("offhold", self.cfg.OFF_MIN_HOLD_MS, S.check_off_done)
 		if self.next then self:refresh("will_wake") end
 		return self:schedule_poll()
 	end
@@ -301,73 +356,6 @@ function S:off_window_end()
 	self:end_intent("failed", "still_answering", detail, EV.OFF_FAILED)
 end
 
--- Evidence -----------------------------------------------------------------------------------
-
-function S:note(result)
-	if self.stopped or type(result) ~= "table" then return end
-	local ok, e = pcall(self.classify, result)
-	e = ok and e or "none"
-	if e == "refused" and self.cfg.STANDBY_LOOKS == "refused" then e = "silent" end
-	local now, server = self:now(), result.server
-	if e == "answer" or e == "up" then return self:contact_up(e, server, now) end
-	if e == "silent" then return self:contact_silent(server, now) end
-	if e == "refused" then return self:contact_refused(server, now) end
-end
-
-function S:contact_up(e, server, now)
-	self.quiet, self.confirmed, self.refused_since, self.last_up = nil, false, nil, now
-	if e == "answer" then self.last_answer = now end
-	if server == "k01" then self.k01_up = true end
-	if server == "pjlink" then
-		self.pj_refused = false
-		if e == "answer" then self.last_pj_answer = now end
-	end
-	if not self.first_up then
-		self.first_up = now
-		self:check_identity()
-	end
-	if server == "pjlink" and e == "answer" and not self.strings_done then self:read_strings() end
-	local obs = self.obs
-	if obs == "UNKNOWN" or obs == "OFF" or obs == "UNREACHABLE" or obs == "WAKING" then return self:came_up(obs) end
-	if obs == "BOOTING" then return self:check_ready() end
-	-- an Off that waited for an answer (its fresh read found the projector going quiet) goes on
-	if obs == "ON" and self.intent and self.intent.kind == "off" and not self.intent.busy then return self:drive() end
-end
-
-function S:contact_silent(server, now)
-	if server == "k01" then self.k01_up = false end
-	if not self.quiet then
-		self.quiet = now
-		return
-	end
-	if not self.confirmed and now - self.quiet >= self.cfg.CONFIRM_SILENCE_MS then
-		self.confirmed = true
-		self:silence_confirmed()
-	end
-end
-
-function S:contact_refused(server, now)
-	if server == "k01" then self.k01_up = false else self.pj_refused = true end
-	self.refused_since = self.refused_since or now
-	local obs = self.obs
-	if (obs == "UNKNOWN" or obs == "OFF" or obs == "BOOTING") and now - self.refused_since >= self.cfg.BOOT_WINDOW_MS then
-		self:set_state("UNREACHABLE", { reason = "refused" })
-		local it = self.intent
-		if it then
-			if it.applying then self:obj("inputs", "cancel", "the projector is not answering") end
-			self:end_intent("failed", "not_answering", nil, it.kind == "off" and EV.OFF_FAILED or EV.ON_FAILED)
-		end
-	end
-end
-
-function S:silence_confirmed()
-	self:obj("identity", "reset")
-	self.first_up, self.strings_done, self.k01_up = nil, false, false
-	local obs = self.obs
-	if obs == "SHUTTING_DOWN" then return self:check_off_done() end
-	if obs == "UNKNOWN" or obs == "BOOTING" or obs == "ON" or obs == "UNREACHABLE" then return self:went_off(obs) end
-end
-
 function S:went_off(from)
 	local it = self.intent
 	local ours = it ~= nil and it.kind == "off"
@@ -397,7 +385,7 @@ function S:went_off(from)
 			{ path = it.written and self.cfg.POWER_OFF_PATH or nil })
 	end
 	if from == "BOOTING" or from == "ON" then   -- EP R3: turned off again; not a wake to repeat
-		if it.applying then self:obj("inputs", "cancel", "the projector went off") end
+		if it.applying then self:inputs_cancel(it, "the projector went off") end
 		return self:end_intent("failed", "turned_off_again", nil, EV.ON_FAILED)
 	end
 	self:drive()
@@ -431,35 +419,53 @@ function S:poll_soon()
 	self:poll_now()
 end
 
-function S:poll_job()
+-- Which exchange reads the projector now, with no side effect: PJLink's INPT ? while the state expects it to
+-- answer, usable and not refusing; else a 4660 probe. Shared by the poll and by probe_now (G11).
+function S:read_pjlink()
 	local obs = self.obs
-	local prio = self.intent and "seq" or "poll"
-	local read = self:usable("pjlink", "input_read") and not self.pj_refused
-	if obs == "OFF" or obs == "WAKING" or obs == "UNREACHABLE" then
-		read = false
-	elseif obs == "UNKNOWN" then
-		self.alt = not self.alt
-		read = read and self.alt
-	end
-	if read then
+	if obs == "OFF" or obs == "WAKING" or obs == "UNREACHABLE" then return false end
+	return self:usable("pjlink", "input_read") and not self.pj_refused
+end
+
+function S:read_job(by_pjlink, prio)
+	prio = prio or (self.intent and "seq" or "poll")
+	if by_pjlink then
 		return { op = "input_read", kind = "query", prio = prio, key = "power_read", pjlink = pjlink.line("INPT_Q"),
 			changes_state = false }
 	end
+	return { op = "probe", kind = "probe", prio = prio, key = "power_probe", k01 = "probe", changes_state = false }
+end
+
+-- The poll's own read; what belongs to the poll alone is here: UNKNOWN alternates the two, a probe lets the
+-- next poll try PJLink again, and a watched Off closes the kept link to see the standby.
+function S:poll_job()
+	local obs = self.obs
+	local read = self:read_pjlink()
+	if obs == "UNKNOWN" then
+		self.alt = not self.alt
+		read = read and self.alt
+	end
+	if read then return self:read_job(true) end
 	self.pj_refused = false   -- the next poll reads PJLink again
 	local it = self.intent
 	if obs == "SHUTTING_DOWN" and it and it.written and not it.job then
 		-- a probe on the kept link proves nothing: a fresh connect shows whether the standby took
 		self:obj("transport", "k01_close", "a fresh connect to see the off")
 	end
-	return { op = "probe", kind = "probe", prio = prio, key = "power_probe", k01 = "probe", changes_state = false }
+	return self:read_job(false)
 end
 
 function S:poll_now()
 	if self.stopped or not self.started or self.poll_busy or not self:address() then return end
 	self:disarm("poll")
 	local job = self:poll_job()
+	local gen = self.poll_gen
 	self.poll_busy, self.poll_started = true, self:now()
-	job.done = function(result) self:poll_done(result) end
+	-- a read begun before an address change or a follow is over for the poll (its result is dropped as another
+	-- host's by note when the transport says so)
+	job.done = function(result)
+		if gen == self.poll_gen then self:poll_done(result) end
+	end
 	self:submit(job)
 end
 

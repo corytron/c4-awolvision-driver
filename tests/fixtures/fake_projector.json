@@ -79,8 +79,11 @@
         "pjlink.malformed_with_password":
           "server_dies",
         "input.from_android": "switches",
+        "input.boot_stale_source": false,
         "udp.srch_reply_to": "4352",
         "udp.srch_delay_ms": 0,
+        "udp.lkup_on_address_change": true,
+        "udp.srch_filtered": false,
         "udp.mac_case": "upper",
         "udp.ackn_terminator": "",
         "udp.notify_from": "ephemeral",
@@ -98,6 +101,10 @@
         "k01.idle_timeout_s": null,
         "k01.accept_pause_ms": 100,
         "k01.ack_before_effect": true,
+        "k01.ack_volume": true,
+        "mute.shared": true,
+        "avmt10.unmutes": false,
+        "volume.reachable_while_muted": true,
         "av.laser_after_source_change": "keep",
         "av.laser_after_resume": "on",
         "volume.max": 100,
@@ -176,6 +183,25 @@
     "other_line": {
       "base": "fixed",
       "set": {"identity.inf2": "Aetherion", "switches.k01.enabled": false}
+    },
+    "other_brand": {
+      "base": "fixed",
+      "set": {
+        "identity.mac": "00:00:5e:00:53:02",
+        "identity.inf1": "OTHERBRAND",
+        "identity.inf2": "OB-1000",
+        "identity.info": "Lamp Projector",
+        "identity.sver": "1.0",
+        "identity.rres": "1920 1080",
+        "identity.inst": "11 12 21 22",
+        "settings.name": "OB",
+        "switches.k01.enabled": false,
+        "switches.udp.srch_delay_ms": [0, 10000]
+      }
+    },
+    "imitator": {
+      "base": "ltv3500pro",
+      "set": {"identity.mac": "00:00:5e:00:53:02", "switches.k01.enabled": false}
     }
   },
   "k01_table": [

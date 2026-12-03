@@ -9,6 +9,7 @@ in any command's output.
 Run: python3 -B -m unittest discover -s tools/tests -p test_fakepj_cli.py -v
 """
 
+import base64
 import contextlib
 import importlib.util
 import io
@@ -25,6 +26,10 @@ import unittest
 from unittest import mock
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, TOOLS)
+
+from fakepj import control  # noqa: E402
+
 ROOT = os.path.dirname(TOOLS)
 CLI = os.path.join(TOOLS, "fakepj.py")
 SPEC = "ltv3500pro,pjlink=0,k01=0,udp=0,wol=0"
@@ -280,6 +285,34 @@ class ServeRefusalsTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(d, "server.json")))
 
 
+class HostLabelsTest(unittest.TestCase):
+    def test_serve_reports_the_labels_of_each_projector(self):
+        fake = Serve.__new__(Serve)  # Serve takes one fixed --pj: start two projectors by hand
+        fake.dir = tempfile.mkdtemp(prefix="fakepj-cli-")
+        self.addCleanup(shutil.rmtree, fake.dir, True)
+        state = os.path.join(fake.dir, "state")
+        out = open(os.path.join(fake.dir, "serve.out"), "w+", encoding="utf-8")  # noqa: SIM115
+        self.addCleanup(out.close)
+        proc = subprocess.Popen(
+            [sys.executable, "-I", CLI, "--state-dir", state, "serve", "--control-port", "0", "--time-scale", SCALE,
+             "--quiet", "--pj", "ltv3500pro,id=pj1,host=10.0.2.160,pjlink=0,k01=0,udp=0,wol=0",
+             "--pj", "ltv3500pro,id=pj2,mac=00:00:5e:00:53:02,host=10.0.2.162,also=10.0.2.161,pjlink=0,k01=0,udp=0"],
+            stdout=out, stderr=subprocess.STDOUT, cwd=ROOT,
+        )  # fmt: skip
+        self.addCleanup(lambda: (proc.terminate(), proc.wait(10)))
+        deadline = time.monotonic() + 20
+        while not os.path.exists(os.path.join(state, "server.json")):
+            self.assertIsNone(proc.poll(), "serve exited")
+            self.assertLess(time.monotonic(), deadline, "serve did not start")
+            time.sleep(0.05)
+        rc, text, err = run(state, "state", "--pj", "pj2")
+        self.assertEqual(rc, 0, err)
+        document = json.loads(text)
+        self.assertEqual((document["host"], document["hosts"]), ("10.0.2.162", ["10.0.2.161", "10.0.2.162"]))
+        rc, text, _ = run(state, "state", "--pj", "pj1", "--path", "hosts")
+        self.assertEqual((rc, json.loads(text)["value"]), (0, ["10.0.2.160"]))
+
+
 class TwoServesTest(unittest.TestCase):
     def test_two_fakes_with_their_own_state(self):
         one, two = Serve(self), Serve(self, "--start", "standby")
@@ -288,6 +321,89 @@ class TwoServesTest(unittest.TestCase):
         self.assertEqual((rc, json.loads(out)["value"]), (0, "on"))
         rc, out, _ = run(two.state, "state", "--path", "power")
         self.assertEqual((rc, json.loads(out)["value"]), (0, "standby"))
+
+
+class AddressCliTest(unittest.TestCase):
+    """The address event and a forged datagram from the command line (2026-12-03, address-follow §12.7)."""
+
+    OLD, NEW, SECOND = "10.0.2.160", "10.0.2.161", "10.0.2.162"
+
+    def setUp(self):
+        self.fake = Serve(self)
+        self.client = control.Client(self.fake.state)
+        self.session = self.client.call("POST", "/bridge/open")["session"]
+        self.client.call("POST", "/bridge/route", {"session": self.session, "host": self.OLD, "pj": "pj1"})
+        self.client.call("POST", "/bridge/udp_listen", {"session": self.session, "port": 4352})
+
+    def cli(self, *args, code=0):
+        rc, out, err = run(self.fake.state, *args)
+        self.assertEqual(rc, code, "fakepj.py %s -> %d\nstdout: %s\nstderr: %s" % (" ".join(args), rc, out, err))
+        self.assertNotIn(self.fake.info["token"], out + err)
+        return out, err
+
+    def datagrams(self, until, timeout=5.0):
+        seen, end = [], time.monotonic() + timeout
+        while time.monotonic() < end:
+            events = self.client.call("POST", "/bridge/poll", {"session": self.session, "wait_ms": 100})["events"]
+            seen += [e for e in events if e["kind"] == "datagram"]
+            if until(seen):
+                break
+        return [(base64.b64decode(e["data_b64"]), e["from_host"], e["from_port"], e["port"]) for e in seen]
+
+    def test_event_address_with_down_s_and_notify(self):
+        out, _ = self.cli("event", "address", "host=" + self.NEW, "down_s=1", "notify=true")
+        self.assertEqual(json.loads(out)["state"]["host"], self.NEW)
+        got = self.datagrams(bool)  # each notification leaves a socket of its own: the source port is not 4352
+        self.assertEqual([(data, host, port) for data, host, _from_port, port in got],
+                         [(b"%2LKUP=00:00:5E:00:53:01\r", self.NEW, 4352)])  # fmt: skip
+
+    def test_event_address_with_a_host_alone_notifies_nothing(self):
+        self.cli("event", "address", "host=" + self.NEW)
+        self.assertEqual(self.datagrams(bool, timeout=0.5), [])
+
+    def test_event_address_refusals_are_exit_1(self):
+        out, err = self.cli("event", "address", "host=pj.example", code=1)
+        self.assertIn("IPv4", err)
+        for number in ("5", "true", "2130706433"):  # JSON on the command line: a number is no address
+            out, err = self.cli("event", "address", "host=" + number, code=1)
+            self.assertIn("IPv4", err)
+        out, err = self.cli("inject", "5", "x", code=1)
+        self.assertIn("IPv4", err)
+        self.cli("event", "address", "down_s=1", code=1)
+
+    def test_inject(self):
+        out, _ = self.cli("inject", self.SECOND, "%2LKUP=00:00:5E:00:53:01\\r")
+        self.assertEqual(json.loads(out), {"delivered": 1, "ok": True})
+        self.assertEqual(self.datagrams(bool), [(b"%2LKUP=00:00:5E:00:53:01\r", self.SECOND, 4352, 4352)])
+        self.cli("inject", self.SECOND, "\\x00\\xffA", "--from-port", "40000", "--port", "4352")
+        self.assertEqual(self.datagrams(bool), [(b"\x00\xffA", self.SECOND, 40000, 4352)])
+        out, _ = self.cli("inject", self.SECOND, "x", "--port", "5000")
+        self.assertEqual(json.loads(out)["delivered"], 0, "nobody listens on 5000")
+        out, _ = self.cli("inject", self.SECOND, "y", "--session", self.session, "--pj", "pj1")
+        self.assertEqual(json.loads(out)["delivered"], 1)
+        self.assertEqual(self.datagrams(bool), [(b"y", self.SECOND, 4352, 4352)])
+        # PU8: each forgery is one `control` entry; none is a datagram the projector sent
+        rc, out, _ = run(self.fake.state, "count", "--kind", "control", "--server", "control")
+        self.assertGreaterEqual(int(out), 4, "each forgery is in the log")
+        rc, out, _ = run(self.fake.state, "log", "--kind", "control", "-n", "100")
+        self.assertEqual(out.count("inject from %s" % self.SECOND), 4)
+        rc, out, _ = run(self.fake.state, "count", "--kind", "datagram_out", "--server", "udp")
+        self.assertEqual((rc, int(out)), (0, 0), "the projector sent none of them")
+
+    def test_there_is_one_name_for_the_forged_datagram(self):
+        rc, _, err = run(self.fake.state, "inject-datagram", self.SECOND, "x")
+        self.assertEqual(rc, 2, err)
+        self.assertIn("invalid choice", err)
+
+    def test_inject_usage(self):
+        rc, _, err = run(self.fake.state, "inject", self.SECOND, "bad\\q")
+        self.assertEqual(rc, 2, err)
+        self.assertIn("DATA", err)
+        rc, _, err = run(self.fake.state, "inject", "a name", "x")
+        self.assertEqual(rc, 1, err)
+        self.assertIn("IPv4", err)
+        rc, _, _ = run(self.fake.state, "inject", self.SECOND)
+        self.assertEqual(rc, 2, "DATA is needed")
 
 
 class InProcessTest(unittest.TestCase):
@@ -301,12 +417,19 @@ class InProcessTest(unittest.TestCase):
         self.assertEqual(
             spec,
             {"profile": "fixed", "id": "b", "mac": "00:00:5e:00:53:02",
-             "ports": {"pjlink": 0, "k01": 14660, "udp": 0}, "wol": [9]},
+             "ports": {"pjlink": 0, "k01": 14660, "udp": 0}, "wol": [9], "host": None, "also": []},
         )  # fmt: skip
         self.assertEqual(self.cli.parse_spec("ltv3500pro", 2)["id"], "pj2")
         for bad in ("", "pjlink=0", "ltv3500pro,id=", "ltv3500pro,id=a b", "ltv3500pro,pjlink", "x,k01=-1"):
             with self.assertRaises(self.cli.UsageError):
                 self.cli.parse_spec(bad, 1)
+
+    def test_spec_host_labels(self):
+        spec = self.cli.parse_spec("ltv3500pro,id=pj2,host=10.0.2.162,also=10.0.2.161+10.0.2.170", 2)
+        self.assertEqual((spec["host"], spec["also"]), ("10.0.2.162", ["10.0.2.161", "10.0.2.170"]))
+        for bad in ("host=pj.example", "host=", "also=10.0.2.161+x", "also=", "host=10.0.2.1621"):
+            with self.subTest(bad=bad), self.assertRaises(self.cli.UsageError):
+                self.cli.parse_spec("ltv3500pro," + bad, 1)
 
     def test_values_are_json_when_they_parse(self):
         self.assertEqual(

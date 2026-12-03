@@ -5,20 +5,24 @@
 -- (docs/research/08-firmware-reread.md R1.2, cited "08"); the ids are the
 -- fake projector's (tests/fixtures/fake_projector.json, k01_table).
 --
--- v1's rows only: the power key, four inputs and eight keys. There is no
--- query row: no frame sent to 4660 reaches a status query in this build
+-- v1's rows: the power key, four inputs and eight keys, and (V52, built dormant
+-- until the audio gate, v1 §3.12) the two volume steps and the mute key. There
+-- is no query row: no frame sent to 4660 reaches a status query in this build
 -- (08 R1.1). The safety property (V23): frame() cannot build anything else,
 -- whatever it is given. It only looks bytes up in FRAMES, a closed table of
 -- named ops; an unknown name is refused, so a frame of the never-send list
--- (key 202, the stubs, the rows without a handler, the inputs this model
--- lacks, and every lock, restore-defaults, language, clock and setup-wizard
--- function, whose bytes appear nowhere in this repository) cannot be asked
--- for. ROWS is a copy for reading: changing it changes nothing here. Every
--- frame must also pass check(), or this module refuses to load.
+-- (key 202, the stubs that never reply: every `P` frame with a value but the
+-- two steps, `Q001` and `Q000`; the rows without a handler, the inputs this
+-- model lacks, and every lock, restore-defaults, language, clock and
+-- setup-wizard function, whose bytes appear nowhere in this repository)
+-- cannot be asked for. ROWS is a copy for reading: changing it changes
+-- nothing here. Every frame must also pass check(), or this module refuses to
+-- load.
 --
 -- Pure: no C4 call, no state between calls.
 --
 --   k01.ROWS              id -> { frame, kind }   kind: "toggle" | "absolute" | "key"
+--                         (vol_up, vol_down: key; mute_key: toggle; all three audio frame only)
 --   k01.frame(id)         -> bytes | nil, "never send"
 --   k01.check(bytes)      -> true | nil, why       (V23 as a rule)
 --   k01.allowed(bytes)    -> id | nil              (bytes exactly a frame of FRAMES)
@@ -50,19 +54,29 @@ local FRAMES = {
 	key_menu = { frame = "k01sU006\r", kind = "key" },
 	key_back = { frame = "k01sU007\r", kind = "key" },
 	key_settings = { frame = "k01sU008\r", kind = "key" },
+	-- Android's volume keys 24 and 25 (the fake's volume_up and volume_down), acknowledged while
+	-- the key is in flight (08 R1.2, R3.2; the acknowledgements are FW only until H30). One index
+	-- a key, so a step is a key: written at most once per request, never repeated (V52, §5.7).
+	vol_up = { frame = "k01sP201\r", kind = "key" },
+	vol_down = { frame = "k01sP200\r", kind = "key" },
+	-- Android's volume-mute key (the fake's key_mute): a toggle, acknowledged (08 R1.2). Written at
+	-- most once per request. Whether it flips the same mute as AVMT 21 is H31's question (V52).
+	mute_key = { frame = "k01sU009\r", kind = "toggle" },
 }
 
 -- V23 as a rule on bytes, stated apart from FRAMES, which must pass it: the
--- shapes of the power key, the four inputs this model has (§3.4) and the
--- eight keys, each exactly 9 bytes with its CR. Everything else, U005 (the
--- input key), U009 (the mute toggle), every other B row and every other
--- letter after "k01s", is outside them.
+-- shapes of the power key, the four inputs this model has (§3.4), the eight
+-- keys, the two volume steps and the mute key, each exactly 9 bytes with its
+-- CR. Everything else, U005 (the input key), every other U and B row, the
+-- `P` stubs with any other value (the absolute volume, 08 R1.2) and every
+-- other letter after "k01s", is outside them.
 local SHAPES = {
 	"^k01s`000\r$",
 	"^k01sB0[123]4\r$",
 	"^k01sB001\r$",
 	"^k01sU00[0-4]\r$",
-	"^k01sU00[6-8]\r$",
+	"^k01sU00[6-9]\r$",
+	"^k01sP20[01]\r$",
 }
 
 function M.check(bytes)

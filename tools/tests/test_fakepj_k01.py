@@ -137,6 +137,36 @@ class K01Test(unittest.TestCase):
         self.assertEqual(pj.get("volume"), self.ref.volume)
         self.assertEqual(pj.get("sdr_mode"), self.ref.sdr_mode)
 
+    def test_the_volume_steps_are_acknowledged_unless_k01_ack_volume_says_not(self):
+        # 2026-12-03 (AV9, H30): whether every step is acknowledged is unknown; the step happens either way.
+        pj = self.start(set={"switches.k01.ack_volume": False})
+        k = self.conn(pj)
+        for chunk, volume in ((b"k01sP201\r", 21), (b"k01sP201\r", 22), (b"k01sP200\r", 21)):
+            want = self.check(k, chunk)
+            self.assertIsNone(want.reply, chunk)
+            self.assertTrue(wait_for(lambda want=volume: pj.get("volume") == want), (chunk, pj.get("volume")))
+        self.assertEqual(self.check(k, b"k01sU008\r").reply, b"k01y\r", "every other frame still answers")
+        self.assertEqual(pj.count(kind="tx", server="k01"), 1)
+        pj.set_profile(set={"k01.ack_volume": True})
+        k.write(b"k01sP201\r")
+        self.assertEqual(k.read(1, until=b"k01y\r"), b"k01y\r")
+
+    def test_a_volume_step_while_muted_does_nothing_with_the_switch_and_is_still_acknowledged(self):
+        pj = self.start(set={"switches.volume.reachable_while_muted": False})
+        k = self.conn(pj)
+        k.write(b"k01sU009\r")  # the mute key
+        self.assertEqual(k.read(1, until=b"k01y\r"), b"k01y\r")
+        self.assertTrue(wait_for(lambda: pj.get("muted") is True))
+        k.write(b"k01sP201\r")
+        self.assertEqual(k.read(1, until=b"k01y\r"), b"k01y\r")
+        self.assertEqual(pj.get("volume"), 20)
+        self.assertEqual((pj.get("muted_key"), pj.get("muted_avmt")), (True, True), "one state while shared")
+        k.write(b"k01sU009\r")
+        self.assertEqual(k.read(1, until=b"k01y\r"), b"k01y\r")
+        k.write(b"k01sP201\r")
+        self.assertEqual(k.read(1, until=b"k01y\r"), b"k01y\r")
+        self.assertTrue(wait_for(lambda: pj.get("volume") == 21))
+
     def test_actions_are_logged_when_they_run(self):
         # #16, as the Lua fake: what a chunk did follows its rx at once, whatever the model's order; the reply is
         # logged as tx when it is sent.

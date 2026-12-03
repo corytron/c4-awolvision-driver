@@ -21,6 +21,13 @@ marked **pending** expects the contract's default and names the hardware
 or Composer check that may change it
 ([`v1-design.md`](v1-design.md#115-the-hardware-session-of-2026-12-03)).
 
+**Amended 2026-12-03** for the amendments of the contract (power-on timing,
+#24; address finding and following, #25; audio, built dormant, #26; the
+device icon, #27): steps 3, 4, 6, 7, 8, 12, 20, 26 and 32 gain what the
+amendments change, and **section I** (steps 38 to 48) holds the new ones. No step
+number moved. Steps that need the VM's fake projector say so; the others
+are for the house's projector, with the room free.
+
 ## Before you start
 
 - **Release builds.** A release reaches the house from GitHub
@@ -84,18 +91,30 @@ one: while AWOL's device holds the PJLink port, expect `PJLink: busy …` in
    manufacturer AWOL Vision, model "LTV-3500 Pro (community driver, local
    network)", listed apart from AWOL's own "AWOL Projector". Double-click it
    into the room (Example Room in the cutover, step 32). Expect the device
-   named "AWOL LTV-3500 Pro"; `Status` `No address: identify the projector
-   under Connections ▸ Network`; `Power State` `Unknown`; no `[ERROR]` in
-   its Lua tab; nothing sent to the projector (nothing in the Lua output
-   with Debug Mode On). Read the room's end points at once and record
-   whether Composer made the new device the Video End Point (K6); set them
-   back if it did. **Pending K12:** the proxy name and how the device shows
+   named "AWOL LTV-3500 Pro" and showing its own pixel-art icon (step 42);
+   `Status` `No address yet: looking for the projector on the network` when
+   no address was ever set on the device and `Find And Follow Address` is
+   `On` (step 43), otherwise `No address: identify the projector under
+   Connections ▸ Network`; `Power State` `Unknown`; no `[ERROR]` in its Lua
+   tab; nothing that changes the projector sent (the Lua output with Debug
+   Mode On shows at most a search and identity reads, which are reads
+   only). At the cutover (step 32) the address is typed all the same: the
+   driver may already have searched before it is typed, and that search and
+   its identity reads do reach the house projector; a typed address always
+   wins, and a MAC the driver adopted that no command relied on is
+   forgotten (address-follow AF4); and with AWOL's device armed the
+   driver's own checks are slow (v1 section 9.2 C1). Read the room's end
+   points at once and record whether Composer made the new device the Video
+   End Point (K6); set them back if it did. **Pending K12:** the proxy name and how the device shows
    in the tree follow the proxy K12 chooses.
    - **Open.**
 4. **Type the address.** Connections ▸ Network: the device's "Projector
    Network" row. Record Composer's exact wording for entering an address
    (the Documentation tab's section 3 is corrected to it). Enter
-   `10.0.2.160`. Expect within seconds `Status` `Reading the projector at
+   `10.0.2.160` (or, for a device that looked by itself, read what it set:
+   `Last Action` `<hh:mm> Found the projector at 10.0.2.160 (MAC …:53:01; it
+   was the only one that answered) and set the address`, step 43). Expect
+   within seconds `Status` `Reading the projector at
    10.0.2.160…`, then the state (`On, HDMI <n>` or `Off since <hh:mm>`);
    `Projector Address` `10.0.2.160`; `Projector` `LTV-3500Pro, firmware
    V1.00.1A.20250506, name <the projector's name>`; `Control Ports`
@@ -114,10 +133,13 @@ one: while AWOL's device holds the PJLink port, expect `PJLink: busy …` in
    change.
    - **Open.**
 6. **Find Projector.** Actions ▸ **Find Projector**: within 5 s `Found
-   Projectors` `10.0.2.160 00:00:5e:00:53:01 (this projector)` and `Last
-   Action` `<hh:mm> Find Projector: 1 answer`; the address on the Network
-   tab unchanged. (The search is a broadcast every
-   PJLink projector on the segment answers: a read.)
+   Projectors` `10.0.2.160 00:00:5e:00:53:01 (this projector)` (each answer
+   with its class: this projector, used by device N, LTV-3500Pro not used,
+   another unit, another LTV model, not an AWOL LTV, outside this network,
+   PJLink busy, password set, not answering on TCP) and `Last Action` `<hh:mm>
+   Find Projector: 1 answer`; the address on the Network tab unchanged. (The
+   search is a broadcast every PJLink projector on the segment answers: a
+   read.)
    - **Open.**
 
 ## C. Properties, actions and programming
@@ -132,14 +154,21 @@ one: while AWOL's device holds the PJLink port, expect `PJLink: busy …` in
    answer), `MAC Address
    Override` (empty), `PJLink Password` (empty, asterisks when set),
    `Found Projectors`, `Inputs` (`HDMI 1: nothing bound · …`, the
-   receiver's name on the input it feeds once step 34 is done). Only
-   `Debug Mode`, `MAC Address Override` and `PJLink Password` are
-   editable. No `Dev Server` in a release build. **Pending H7:** a `Power
+   receiver's name on the input it feeds once step 34 is done), then the
+   four rows of the amendments: `Find And Follow Address` (`On`), `Power On
+   Delay (s)` (`0`), `Input Switch Delay (s)` (`0`) and `Power-On Timing` (`No
+   power-on seen since the driver started`). Only `Debug Mode`, `MAC Address
+   Override`, `PJLink Password`, `Find And Follow Address`, `Power On Delay
+   (s)` and `Input Switch Delay (s)` are editable. No `Dev Server` in a
+   release build. **Pending PTK1, PTK2:** `Power On Delay (s)` is withheld
+   (and `Powered On Delay (s)` takes its place) if PTK1 fails, and `Input
+   Switch Delay (s)` goes if PTK2 shows the native elements do the job (v1
+   V39). **Pending H7:** a `Power
    Off Method` row exists only if H7 found that Wake-on-LAN wakes the
    projector from both offs.
    - **Open.**
-8. **The Actions tab:** four actions, in this order: Test Connection, Find
-   Projector, Use This Projector, Use Previous Projector.
+8. **The Actions tab:** five actions, in this order: Test Connection, Find
+   Projector, Use This Address, Use This Projector, Use Previous Projector.
    - **Open.**
 9. **The Programming view**, under the device. Events, in this order:
    Powered On, Powered Off, Turned On Outside Control4, Turned Off Outside
@@ -175,8 +204,9 @@ device is disarmed (step 33) or the cutover is done.
     confirmed)`; the receiver's picture on the screen; the event Powered On
     once (a test programming line that sets a variable, removed
     afterwards). Note the seconds from the press to the picture.
-    **Pending Q1:** whether Control4 shows the projector on at `Starting`
-    or only at `On`.
+    Control4 is told the projector is on at its first answer (`Starting`),
+    after `Power On Delay (s)` if one is set (steps 39 and 41); Powered On
+    waits for `On`.
     - **Open.**
 13. **Off, from the Navigator.** Room Off. Expect `Power State` `Turning
     Off`, then `Off`; `Status` `Turning off (<n> s)`, then `Off since
@@ -235,7 +265,9 @@ device is disarmed (step 33) or the cutover is done.
     Navigator and the remote change the receiver, as before; nothing
     reaches the projector. Any volume command that does reach the device
     ends in `Last Action` `<hh:mm> Not supported by the projector: the
-    room's receiver or soundbar controls volume`.
+    room's receiver or soundbar controls volume`. This is the fallback frame
+    the build carries until the audio gate passes; the audio frame is step
+    48.
     - **Open.**
 
 ## F. Changes made elsewhere
@@ -284,8 +316,9 @@ device is disarmed (step 33) or the cutover is done.
     answering as a projector at …` only after 3 minutes: not a step.)
     - **Open.**
 26. **The address cleared:** `Status` `No address: identify the projector
-    under Connections ▸ Network`, the row offline, nothing sent, `MAC
-    Address` kept. Type it back.
+    under Connections ▸ Network`, `Projector Address` `none (stopped)`, the
+    row offline, nothing sent and nothing searched, `MAC Address` kept. Type
+    it back (step 45 for what the driver does by itself afterwards).
     - **Open.**
 27. **A PJLink password: not run on the house** (the contract's Q7): a
     malformed line while a password is set can kill the projector's PJLink
@@ -337,7 +370,15 @@ way back named.
     and Set back one value of AWOL's device and confirm it reads as before.
     - **Open.**
 32. **C1, this device added** (steps 3 to 6) in Example Room, its inputs
-    unbound, not an end point. Way back: delete this device.
+    unbound, not an end point, **its address typed**. The driver may have
+    searched before the address is typed (a search and three identity
+    reads, no command; the first search goes 5 to 19 s after the device
+    starts, which no sitting can beat); a typed address always wins and an
+    adopted MAC that nothing relied on is forgotten (address-follow AF4,
+    AF5, AF8). Type it anyway: with AWOL's device armed the driver's own
+    checks are slow, and a second device of this driver stops the driver
+    picking by itself (v1 V46 and section 9.2 C1). Way back: delete this
+    device.
     - **Open.**
 33. **C2, AWOL's device disarmed.** Clear its Network tab address, its `IP
     Address` and its `MAC Address` (Set each). From the VM, three PJLink
@@ -360,6 +401,179 @@ way back named.
 37. **C6, a later sitting.** Delete the old lines, then AWOL's device;
     back up. Way back: load C0's backup.
     - **Open.**
+
+## I. Power-on timing, the address and the icon (added 2026-12-03)
+
+The checks of the amendments ([`v1-design.md`](v1-design.md), V33 to V58;
+[`power-timing-design.md`](power-timing-design.md),
+[`address-follow-design.md`](address-follow-design.md),
+[`icons-design.md`](icons-design.md)). Steps 43 to 47 need the VM's live fake
+projector and an alias address on the VM (steps 25 and
+[`release-checklist.md`](release-checklist.md) section 1): a dev build ships
+the address features off, and the check sets `MAC Address Override` to the
+fake's MAC first and then turns them on through the Lua command window
+(v1 §11.4). Never run them with the house's projector as the only
+candidate: it answers a search too.
+
+38. **The first update that adds a property (PE3).** Moot before the first
+    install. After it, the first update that adds a property to an installed
+    device (a later release adding a row, say): read the new row in
+    Composer at once. Expect it empty or at its default (an empty `Power On
+    Delay (s)` or `Input Switch Delay (s)` counts as 0, an empty `Find And
+    Follow Address` as On), the other rows unchanged, and no "Restart
+    Director?" (a property is not a capability). Record Composer's exact
+    wording and whether the row showed without re-opening the device.
+    ASSUMED until seen (power-timing PE3; `edge-cases-control4.md` F4, F5).
+    - **Open.**
+39. **Power On Delay (s) in a real power-on** (room free; after step 12;
+    **pending PTK1, PTK2**). Set `Power On Delay (s)` to `15`, the projector
+    in standby, pick the room's source. Expect at the projector's first
+    answer `Power State` `Starting` and `Status` `Projector starting (<n>
+    s); Control4 told it is on at <hh:mm:ss>` (that time is 15 s after the
+    first answer); `Powered On` fires at ready and `IS_ON` is true from the
+    first answer, neither waiting; then Composer's and Navigator's device
+    lists show the projector on at the time named; `Last Action` `<hh:mm> On:
+    landed in <n> s (HDMI <n> confirmed; Control4 told after the 15 s Power On
+    Delay)`. Repeat, and press Room Off 7 s after the first answer: the
+    projector ends off, `Last Action` ends the power-on cancelled by the
+    off, and no Turned On Outside Control4 fires (v1 PE5; PTK1's probe
+    result is what the real device now confirms). Record whether the room's
+    other devices got their `ON` later than at 0 (the three outcomes of v1
+    V39). Set the delay back to `0`.
+    - **Open.**
+40. **The input step after a boot** (room free; **pending PTH2**), Debug
+    Mode On and Off again after. (a) With the projector's Default Source on
+    the room's input: a power-on lands with no input set (the Lua output
+    shows a fresh `INPT ?` equal to the wanted input and no `INPT 3x` line;
+    `Power-On Timing` shows `HDMI <n> landed`). (b) With Default Source on
+    Home (the owner, in the menu; put back afterwards): the Lua output shows
+    the fresh read answering `ERR3`, about 1 s of waiting, a second read, then
+    the switch, read-backs 2 s after it and repeats no closer than 5 s while
+    a read disagrees; the power-on lands, or ends `On: the projector is on,
+    HDMI <n> not confirmed after 12 tries (Android home in front?)`. (c)
+    `Input Switch Delay (s)` `10`: the first switch goes about 10 s later
+    than at 0; back to `0`. (d) Optional, only if the owner can cause it
+    safely: the projector switching input within 3 s after the landing ends
+    the power-on `On: the projector is on, HDMI <n> did not stay: it switched
+    to <what> (not switched back; its Default Source, or someone's remote?)`
+    with Power On Failed and no further `INPT` line. Ends on the input the
+    receiver feeds.
+    - **Open.**
+41. **Power-On Timing.** After step 12 the row reads `<hh:mm> from
+    Wake-on-LAN: port answers <n> s · PJLink <n> s · ready <n> s · HDMI <n>
+    landed <n> s · Control4 told <n> s` (a stage that did not come says so,
+    `TV app not seen` among them) and fills in as the stages come; after a
+    power-on by the projector's own remote (step 22) `<hh:mm> from the first
+    answer (turned on outside Control4): PJLink <n> s · ready <n> s ·
+    Control4 told <n> s`; after a Director restart or an update in place
+    (step 16) `No power-on seen since the driver started`. Paste the row
+    after each of the three cycles of step 14 and of step 35: they are
+    samples for PTH2's rule (v1 V41).
+    - **Open.**
+42. **The icon (K17).** The device shows its own pixel-art icon, a machine
+    whose lens throws a beam (16 px small, 32 px large), not Control4's
+    stock TV icon, in the Composer tree, the lists and the Items pane. Open a Navigator with the device in a room
+    and record whether it shows a picture of the device (a larger Navigator
+    picture needs the Navigator set, which does not ship before K17). After
+    the first update that changes the image files (an art commit), the
+    device's icon follows without re-adding it, since the pair was declared
+    in the first build (v1 V55). **Pending K17.**
+    - **Open.**
+43. **Adoption** (the fake; a device that is the project's only one of this
+    driver, never given an address, `Find And Follow Address` `On`, on
+    controller software the checks measured; **pending K3, K8, K16**). With
+    the fake on: `Status` `No address yet: looking for the projector on the
+    network`; within about 40 s (the first search goes 5 to 19 s after the
+    device starts, then a 5 s window, the reads and the ARP confirmation of
+    up to 10 s) `Projector Address` `<its address>`, `Last
+    Action` `<hh:mm> Found the projector at <address> (MAC …:53:01; it was
+    the only one that answered) and set the address`, `MAC Address` `…
+    (learned <date> from the projector's own report)` once the controller's
+    ARP table has confirmed it, no state-changing line in the fake's log, no
+    Needs Attention. With the fake in standby: `Status` `No address yet: no
+    projector answered at <hh:mm> (it answers only while on, with PJLink
+    switched on); searching again at <hh:mm>`, the retries 5 s, 1, 2, 5 and
+    10 minutes apart, then every 15; found at the next search after it is on.
+    With a second device in the project, the switch `Off`, a typed `MAC
+    Address Override` naming another unit, a second fake or a PJLink
+    password: the device does not pick, and `Status` is the matching row of
+    v1 §10.6 (paste each text).
+    - **Open.**
+44. **A follow** (the fake and an alias address on the VM; the device
+    addressed to the fake and verified, steps 4 and 5; **pending K3**). The
+    fake's `address` event moves it to the alias: `Status` `Moving to
+    <alias>: checking that it is the same projector`, then `Projector
+    Address` `<alias>` and `Last Action` `<hh:mm> Followed the projector from
+    <old> to <alias> (MAC …:53:01)`; no Powered Off, no Powered On, no
+    Attention item and no Needs Attention; a source pick just after the move
+    lands (it waits for the follow and is never refused). With the controller's
+    network table not showing the stored MAC at the alias: `Last Action`
+    `<hh:mm> Not followed to <alias>: the controller's ARP table does not
+    show the projector there; the address is <old> again` and `Attention`
+    `<alias> answered as a projector but the controller's ARP table does not
+    show it there (MAC …): not followed`. Three moves in an hour, then a
+    fourth: `Attention` `The projector moved 3 times in an hour: not
+    following until <hh:mm>. Reserve an address for it in the router, or
+    click Use This Address`.
+    - **Open.**
+45. **A typed address, clearing and the switch** (the fake). (a) Change the
+    address on the Network tab to another by hand while the fake sits
+    elsewhere: `Last Action` `<hh:mm> Address changed to <typed> (not moved
+    automatically until the projector answers there)`, `Projector Address`
+    `<typed> (not moved automatically)`; when the fake announces itself, the
+    address stays the typed one and `Attention` reads `The projector
+    announced itself at <address>, not at <typed>: the address was changed to
+    <typed> at <hh:mm>. Click Use This Address, or type it in Connections ▸
+    Network (and reserve it in the router)`; a Director restart keeps it
+    pending. (b) Clear the address: `Projector Address` `none (stopped)`, and
+    through two search steps of the ladder no search and no write reach the
+    fake. (c) `Find And Follow Address` `Off`: no search and no read in the
+    fake's log, an announced address still offered; `On` resumes. (d) Type
+    another address right after an adoption that no command relied on: `Last
+    Action` `<hh:mm> Address changed to <address>: the projector found earlier
+    (MAC …:53:01) had not been used yet, so it was forgotten`, and no hold to
+    click away.
+    - **Open.**
+46. **Use This Address** (the fake). With the offer left by step 45 (c), or
+    the one eligible answer of a Find Projector less than 10 minutes old:
+    click it. Expect `Last Action` `<hh:mm> Use This Address: now <new> (was
+    <old>)`, the address changed and the pending state cleared; no ARP
+    confirmation and no undo (the identity check then decides). Each refusal
+    with its text: `… not done (nothing to use: run Find Projector)`, `…
+    (the projector found is another unit: type its address and use Use This
+    Projector)`, `… (device <id> uses that address)`, `… (that answer is
+    older than 10 min: run Find Projector again)`. Each click is an action's
+    record and counts in the history like every action's.
+    - **Open.**
+47. **Two devices of this driver** (the fake and a second fake at another
+    address, in a scratch room). With a second device in the project the
+    first no longer adopts: `Status` `No address: a projector answered at
+    <address> (LTV-3500Pro) but this driver does not pick it by itself (other
+    devices of this driver exist); click Use This Address, or type the
+    address`; an address device 1 uses is never taken by device 2 (`No address:
+    the only projector found is controlled by device <id> (<room>)`). UDP
+    4352: with the hub off, the second device reads `Attention` `Instant
+    updates and automatic address finding are off: another driver holds UDP
+    4352 on this controller` and polls; with the hub on (**pending K8, K9a,
+    AFK1**) `Control Ports` `UDP 4352: listening (hub for 2 devices; last
+    <hh:mm>)` on one and `UDP 4352: via device <id> (last <hh:mm>)` on the
+    other, a datagram heard by one reaches both, and deleting the device that
+    listens hands the port to the other within about a minute.
+    - **Open.**
+48. **Volume steps and mute (only if the audio frame ships; pending H30,
+    H31, K19, K13).** Not run until the gate passes. Then: after adding the
+    device read the room's Audio End Point and set it back to the soundbar
+    or receiver if Composer chose the projector (K19); a volume tap, a
+    held key and the slider on a room whose audio end point is the
+    projector: `Last Action` `<hh:mm> Volume: 7 steps up accepted`, a held
+    key a short bounded run; mute: `<hh:mm> Mute on: accepted (the projector
+    stored it; the sound is not read)` or `<hh:mm> Mute toggle: accepted, not
+    confirmed`; a level command `<hh:mm> Not supported: the projector sets
+    volume in steps only`; Picture Blank Toggle from an unknown laser state
+    `<hh:mm> Picture blank Toggle: not sent (the laser state is not known:
+    choose Blank On or Off)`. The house's receiver room is unaffected (step
+    20 reads as before).
+    - **Not run until the audio gate passes.**
 
 ## What to paste back
 

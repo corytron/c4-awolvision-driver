@@ -16,6 +16,12 @@ Dotted paths: in a path that starts with "switches.", the rest is one key, becau
 its mark (the value no longer comes from that source). The 4660 queries carry their own "source" (§3.4) and so
 may a 4660 table row.
 
+The switches added on 2026-12-03 (v1-design.md §11.1; input.boot_stale_source, udp.lkup_on_address_change,
+udp.srch_filtered, mute.shared, avmt10.unmutes, volume.reachable_while_muted, k01.ack_volume) are listed in
+ADDED_SWITCHES with their defaults: a root profile that lacks one of them takes the default, so a fixture
+written before them still loads. udp.srch_delay_ms is one number of milliseconds or a range [low, high] (an
+`other_brand` projector answers a search after a seeded random delay inside it; `srch_delay_range` reads it).
+
 Refused (ProfileError, a ValueError): an unknown key, a value of the wrong type, a switch value outside its
 list, an unknown base, a cycle of bases, a fixture that is not version 1, and a non-null 4660 query frame in
 the fixture file without its "source" ("R1" or "H1", §3.4). A run's own `set` may carry a stand-in query frame
@@ -34,6 +40,7 @@ API
   check_value(value, spec, where)           one value against one type spec of this module
   flatten(profile) -> {path: value}         every leaf of the sections as a dotted path ("switches.<key>")
   parse_mac(text) -> 6 bytes;  format_mac(text_or_bytes, case="lower") -> "00:00:5e:00:53:01"
+  srch_delay_range(value) -> (low_ms, high_ms)   udp.srch_delay_ms as a range (a number is low = high)
 
 4660 table rows: {id, frame, match, action, ack, mark[, source]}. The words the Lua fake reads the same way:
   match   exact (the whole chunk, its CR included), digits3 (5 fixed bytes + 3 value bytes), any2 (6 + 2)
@@ -72,7 +79,8 @@ SECTIONS = ("identity", "settings", "factory", "start", "timing", "switches", "k
 OPTIONAL_KEYS = ("name", "sources", "k01_table")
 
 # Type specs: ("bool",), ("str",), ("choice", VALUES), ("int", LOW, HIGH or None), ("number", LOW),
-# ("number_or_null", LOW), ("str_or_null",), ("mac",), ("signal",), ("dict", SCHEMA, OPTIONAL KEYS).
+# ("number_or_null", LOW), ("number_or_range", LOW), ("str_or_null",), ("mac",), ("signal",),
+# ("dict", SCHEMA, OPTIONAL KEYS).
 BOOL = ("bool",)
 STR = ("str",)
 SECONDS = ("number", 0)
@@ -150,7 +158,7 @@ SWITCHES = {
     "pjlink.malformed_with_password": ("choice", ("server_dies", "erra")),
     "input.from_android": ("choice", ("switches", "ignored")),
     "udp.srch_reply_to": ("choice", ("source", "4352", "notify_port")),  # notify_port: tests on loopback
-    "udp.srch_delay_ms": SECONDS,
+    "udp.srch_delay_ms": ("number_or_range", 0),  # one number, or [low, high]: a seeded random delay inside it
     "udp.mac_case": ("choice", ("lower", "upper")),
     "udp.ackn_terminator": ("choice", ("", "\r")),
     "udp.notify_from": ("choice", ("ephemeral", "4352")),
@@ -168,10 +176,29 @@ SWITCHES = {
     "k01.idle_timeout_s": ("number_or_null", 0),
     "k01.accept_pause_ms": SECONDS,
     "k01.ack_before_effect": BOOL,
+    # Added 2026-12-03 (v1-design.md §11.1): an unknown is a switch with a default that a hardware check sets.
+    "input.boot_stale_source": BOOL,  # INPT ? answers the stored source while the boot's foreground is `boot`
+    "udp.lkup_on_address_change": BOOL,  # the address event sends the network-up notifications (AFH1)
+    "udp.srch_filtered": BOOL,  # a broadcast search never arrives (address-follow FM1)
+    "mute.shared": BOOL,  # the 4660 and remote mute key and AVMT's mute are one state (true) or two (H31)
+    "avmt10.unmutes": BOOL,  # writing AVMT 10 also clears the mute (H31)
+    "volume.reachable_while_muted": BOOL,  # a volume step changes the volume while muted (H30)
+    "k01.ack_volume": BOOL,  # the 4660 volume steps are acknowledged (k01y) (H30)
     "av.laser_after_source_change": ("choice", ("keep", "on")),
     "av.laser_after_resume": ("choice", ("on", "keep")),
     "volume.max": ("int", 1, None),
     "volume.step": ("int", 1, None),
+}
+# The switches added on 2026-12-03 and their defaults (the ones v1-design.md §11.1 and the contracts it folds name):
+# a root profile without one of them takes the default.
+ADDED_SWITCHES = {
+    "input.boot_stale_source": False,
+    "udp.lkup_on_address_change": True,
+    "udp.srch_filtered": False,
+    "mute.shared": True,
+    "avmt10.unmutes": False,
+    "volume.reachable_while_muted": True,
+    "k01.ack_volume": True,
 }
 # Switch values that are port numbers in text; a whole number from a command line is taken for its text.
 NUMERIC_TEXT_SWITCHES = ("udp.srch_reply_to", "udp.notify_from")
@@ -234,6 +261,25 @@ def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value  # not NaN
 
 
+def _is_range(value, low):
+    """A number from `low`, or a list of two such numbers in order (udp.srch_delay_ms)."""
+    if _is_number(value):
+        return value >= low
+    return (
+        isinstance(value, list)
+        and len(value) == 2
+        and all(_is_number(item) and item >= low for item in value)
+        and value[0] <= value[1]
+    )
+
+
+def srch_delay_range(value):
+    """(low, high) of udp.srch_delay_ms in milliseconds: a number n is (n, n)."""
+    if isinstance(value, (list, tuple)):
+        return float(value[0]), float(value[1])
+    return float(value), float(value)
+
+
 def check_value(value, spec, where):
     """Raise ProfileError unless `value` fits `spec` (one of this module's type specs)."""
     kind = spec[0]
@@ -259,6 +305,9 @@ def check_value(value, spec, where):
     elif kind == "number_or_null":
         ok = value is None or (_is_number(value) and value > spec[1])
         wanted = "null or a number above %s" % spec[1]
+    elif kind == "number_or_range":
+        ok = _is_range(value, spec[1])
+        wanted = "a number of milliseconds, or [low, high] with 0 <= low <= high"
     elif kind == "mac":
         ok = isinstance(value, str) and MAC_RE.fullmatch(value) is not None
         wanted = "a MAC address (00:00:5e:00:53:01)"
@@ -511,7 +560,12 @@ def _chain(profiles, name, seen):
     if not isinstance(raw, dict):
         raise ProfileError("profiles.%s: wanted an object" % name)
     if "base" not in raw:
-        return copy.deepcopy(raw)
+        root = copy.deepcopy(raw)
+        switches = root.get("switches")
+        if isinstance(switches, dict):
+            for key, default in ADDED_SWITCHES.items():
+                switches.setdefault(key, default)
+        return root
     _check_keys(raw, ("base",), ("set",), "profiles." + name)
     base = _chain(profiles, raw["base"], seen + [name])
     return _apply(base, raw.get("set", {}), "profiles.%s.set" % name)

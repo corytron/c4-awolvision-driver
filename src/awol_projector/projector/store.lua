@@ -1,5 +1,5 @@
 -- The driver's persisted keys, schema 1 (docs/v1-design.md §3.11, §4.15;
--- docs/edge-cases-control4.md T1 to T9).
+-- docs/address-follow-design.md §5.1; docs/edge-cases-control4.md T1 to T9).
 --
 --   local s = store.new({ get = fn(key), set = fn(key, value), delete = fn(key), log = log })
 --   s:load() -> { [key] = value }   every key of §3.11, read once; a malformed value is logged and
@@ -7,7 +7,7 @@
 --   s:get(key) -> value | nil        a copy of the value in memory (EC T6: never re-read)
 --   s:put(key, value) -> true | false | nil, why   true written, false unchanged (nothing written),
 --                                    nil refused (not a key of §3.11, or a value of the wrong shape)
---   s:delete(key) -> true | false | nil, why
+--   s:delete(key) -> true | false | nil, why   the whole key, whatever it holds
 --   s:schema() -> n | nil, newer     the stored schema version; newer = true when it is above 1
 --   s:stop()
 --
@@ -16,7 +16,9 @@
 --   set    = C4:PersistSetValue(key, value)  (API 26.5_persistence/_4-PersistSetValue.md)
 --   delete = C4:PersistDeleteValue(key)      (API 26.5_persistence/_2-PersistDeleteValue.md)
 -- PersistSetValue takes numbers, strings, booleans and tables of those; it does not remove a
--- value when given an empty one, so put(key, nil) deletes instead (same page).
+-- value when given an empty one, so put(key, nil) deletes instead (same page): the known fields go, and a
+-- table that also holds fields this version does not know (a newer driver's) is rewritten with those alone,
+-- the key itself going only when there are none. s:delete(key) always removes the whole key.
 --
 -- Rules:
 -- * Only the keys of §3.11 exist. Nothing else can be written, so no desired state (a last
@@ -34,6 +36,15 @@
 -- * Strict writes: a put whose known fields are malformed is refused and logged (a bug, not data).
 -- * Writes only on change (deep compare); values kept in memory, the store read once (EC T6).
 -- * Never raises: a failing get, set or delete is logged.
+-- * `awol.address` (address-follow §5.1, V46) records what the driver did and what the dealer did with the
+--   Network page's address, never a desired state: every field is optional, `{ ever = true,
+--   pending = { address, at }, wrote = { address, from, mac, at, how, confirmed },
+--   adopted = { address, mac, at, proven }, last_seen = { address, at }, follows = { epoch, ... } }`.
+--   A nested record is read and written as a whole: one without its address (an adopted one without its
+--   MAC too) is dropped on a read and refused on a write; a malformed optional field of it is dropped on
+--   a read and refused on a write. `ever` is `true` or absent (never `false`); `follows` holds at most
+--   FOLLOWS_MAX epochs. Unknown top-level fields are kept and carried over by every put, as for the other
+--   keys; the nested records are the address module's to rewrite whole.
 --
 -- Persists nothing of its own but the schema version.
 
@@ -45,7 +56,7 @@ M.SCHEMA = 1
 M.SCHEMA_KEY = "awol.schema"
 M.KEYS = {
 	"awol.schema", "awol.identity", "awol.seen", "awol.controller", "awol.intent",
-	"awol.unsupported", "awol.debug_until", "awol.wake_seen",
+	"awol.unsupported", "awol.debug_until", "awol.wake_seen", "awol.address",
 }
 
 -- The longest an update resume may last after the command was received (seconds). V20's
@@ -56,6 +67,8 @@ M.MAX_INTENT_S = 3600
 local MAX_DEPTH = 6        -- nesting accepted in a persisted value
 local EPOCH_MAX = 1e10     -- seconds; far beyond any controller clock
 local HISTORY_MAX = 3      -- awol.identity's history (§3.11)
+local ADDRESS_MAX = 255    -- the longest address or host name accepted in awol.address
+local FOLLOWS_MAX = 100    -- awol.address's follows: the caps hold a handful (FOLLOW_MAX_PER_DAY), this bounds a bug
 
 -- Field checks: value -> cleaned value | nil (malformed) ------------------------------
 
@@ -109,6 +122,73 @@ local function history(v)
 	return out
 end
 
+-- awol.address (address-follow §5.1) ----------------------------------------------------
+
+-- A host as the Network page holds it: a dotted address or a host name, never empty.
+local function host(v)
+	if type(v) ~= "string" or v == "" or #v > ADDRESS_MAX or v:find("%c") then return nil end
+	return v
+end
+
+local function only_true(v)
+	if v == true then return true end
+	return nil
+end
+
+local function boolean(v)
+	if type(v) == "boolean" then return v end
+	return nil
+end
+
+local ADDRESS_HOW = oneof({ "adopt", "follow", "click", "reapply" })
+
+-- A nested record: fields = { name = check }, required = { name, ... }. Returns the cleaned record, or nil
+-- when `v` is not a table or lacks a required field. Lenient (a read) drops a malformed optional field;
+-- strict (a write) refuses the whole record for one.
+local function record(fields, required)
+	return function(v, strict)
+		if type(v) ~= "table" then return nil end
+		local out = {}
+		for name, check in pairs(fields) do
+			local raw = v[name]
+			if raw ~= nil then
+				local c = check(raw)
+				if c == nil then
+					if strict then return nil end
+				else
+					out[name] = c
+				end
+			end
+		end
+		for _, name in ipairs(required) do
+			if out[name] == nil then return nil end
+		end
+		return out
+	end
+end
+
+-- The epochs of the follows of the last 24 hours (the flap guard, AF11): a list of times.
+local function follows(v, strict)
+	if type(v) ~= "table" then return nil end
+	local out = {}
+	for _, e in ipairs(v) do
+		local t = epoch(e)
+		if t == nil then
+			if strict then return nil end
+		else
+			out[#out + 1] = t
+		end
+	end
+	if #out > FOLLOWS_MAX then
+		if strict then return nil end
+		-- a read keeps the newest: the list is in time order
+		local keep = {}
+		for i = #out - FOLLOWS_MAX + 1, #out do keep[#keep + 1] = out[i] end
+		out = keep
+	end
+	return out
+end
+
 local function opset(v)
 	if type(v) ~= "table" then return nil end
 	local out = {}
@@ -135,6 +215,15 @@ local SPECS = {
 	["awol.unsupported"] = { kind = "table", fields = { sver = text(128), pjlink = opset, k01 = opset } },
 	["awol.debug_until"] = { kind = "number", check = epoch },
 	["awol.wake_seen"] = { kind = "table", fields = { ok = count, failed = count, last_ok = epoch } },
+	["awol.address"] = { kind = "table", fields = {
+		ever = only_true,
+		pending = record({ address = host, at = epoch }, { "address" }),
+		wrote = record({ address = host, from = host, mac = mac, at = epoch, how = ADDRESS_HOW, confirmed = boolean },
+			{ "address" }),
+		adopted = record({ address = host, mac = mac, at = epoch, proven = boolean }, { "address", "mac" }),
+		last_seen = record({ address = host, at = epoch }, { "address" }),
+		follows = follows,
+	} },
 }
 
 local function is_key(key)
@@ -190,7 +279,7 @@ local function validate(key, value, strict)
 	for field, check in pairs(spec.fields) do
 		local raw = value[field]
 		if raw ~= nil then
-			local v = check(raw)
+			local v = check(raw, strict)
 			if v == nil then
 				bad = bad or field
 			else
@@ -285,7 +374,7 @@ function S:put(key, value)
 		return nil, "unknown key"
 	end
 	if key == M.SCHEMA_KEY then return nil, "the schema version is the store's own" end
-	if value == nil then return self:delete(key) end
+	if value == nil then return self:clear(key) end
 	if not plain(value, 0) then
 		self.log.warn("store: refused a write of %s: not plain data", key)
 		return nil, "not plain data"
@@ -307,6 +396,28 @@ function S:put(key, value)
 	if not self:call("set", key, merged) then return nil, "write failed" end
 	self.raw[key], self.clean[key] = merged, clean
 	return true
+end
+
+-- put(key, nil): the known fields go. A table that holds fields this version does not know keeps them (a
+-- newer driver's data survives an older driver emptying the record; the same rule as every other put); get then
+-- answers what a restart would read of them, an empty record for a key whose fields are all optional. Anything
+-- else is deleted.
+function S:clear(key)
+	local old = self.raw[key]
+	local known = SPECS[key].fields
+	if known ~= nil and type(old) == "table" then
+		local rest = {}
+		for field, x in pairs(old) do
+			if known[field] == nil then rest[field] = copy(x) end
+		end
+		if next(rest) ~= nil then
+			if equal(rest, old) then return false end
+			if not self:call("set", key, rest) then return nil, "write failed" end
+			self.raw[key], self.clean[key] = rest, (validate(key, rest, false))
+			return true
+		end
+	end
+	return self:delete(key)
 end
 
 function S:delete(key)

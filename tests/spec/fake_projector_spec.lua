@@ -1250,4 +1250,727 @@ describe("the fake projector", function()
 			assert.equal(2, pj:count({ kind = "rx", server = "k01", verdict = "ok" }))
 		end)
 	end)
+
+	-- The additions of 2026-12-03 (docs/v1-design.md §11.1, V63; docs/address-follow-design.md §12.7;
+	-- docs/power-timing-design.md §10.8; docs/av-compliance-review.md §5.5).
+	describe("the 2026-12-03 additions", function()
+		local HOST2, HOST3 = "10.0.2.161", "10.0.2.162"
+		local MAC2, MAC2_UPPER = "00:00:5e:00:53:02", "00:00:5E:00:53:02"
+
+		-- A datagram to one address of the network (or the fake), the replies within `ms`.
+		local function udp_to(pj, host, data, opts, ms)
+			local got = {}
+			pj:udp_send(host, 4352, data, opts or { source_port = 50123 })
+			drive(pj, ms or 100, function(ev) if ev.kind == "datagram" then got[#got + 1] = ev end end)
+			return got
+		end
+
+		describe("new switches", function()
+			it("takes the new switches at their own values, a [lo, hi] pair for the search delay, nothing else", function()
+				local pj = FP.new({ set = { ["switches.udp.srch_delay_ms"] = { 100, 900 },
+					["switches.udp.lkup_on_address_change"] = false, ["switches.udp.srch_filtered"] = true,
+					["switches.input.boot_stale_source"] = true, ["switches.mute.shared"] = false,
+					["switches.avmt10.unmutes"] = true, ["switches.volume.reachable_while_muted"] = false,
+					["switches.k01.ack_volume"] = false } })
+				local sw = pj:state().switches
+				assert.same({ 100, 900 }, sw["udp.srch_delay_ms"])
+				assert.is_false(sw["udp.lkup_on_address_change"])
+				assert.is_true(sw["udp.srch_filtered"])
+				assert.is_true(sw["input.boot_stale_source"])
+				assert.is_false(sw["mute.shared"])
+				assert.is_true(sw["avmt10.unmutes"])
+				assert.is_false(sw["volume.reachable_while_muted"])
+				assert.is_false(sw["k01.ack_volume"])
+				local ltv = FP.resolve(nil, "ltv3500pro").switches
+				assert.same({ 0, true, false, false, true, false, true, true },
+					{ ltv["udp.srch_delay_ms"], ltv["udp.lkup_on_address_change"], ltv["udp.srch_filtered"],
+						ltv["input.boot_stale_source"], ltv["mute.shared"], ltv["avmt10.unmutes"],
+						ltv["volume.reachable_while_muted"], ltv["k01.ack_volume"] }, "the defaults")
+				for _, bad in ipairs({ { 5, 1 }, { 1 }, { 1, 2, 3 }, { -1, 4 }, { "a", "b" }, "soon" }) do
+					assert.has_error(function() FP.new({ set = { ["switches.udp.srch_delay_ms"] = bad } }) end)
+				end
+				assert.has_error(function() FP.new({ set = { ["switches.mute.shared"] = "yes" } }) end)
+				assert.has_error(function() FP.new({ set = { ["switches.udp.srch_filtered"] = 1 } }) end)
+			end)
+
+			it("takes them at runtime through set and profile", function()
+				local pj = FP.new()
+				pj:set("switches.udp.srch_filtered", true)
+				assert.is_true(pj:get("switches.udp.srch_filtered"))
+				pj:profile("ltv3500pro", { ["switches.mute.shared"] = false })
+				assert.is_false(pj:get("switches.mute.shared"))
+				assert.has_error(function() pj:set("switches.udp.srch_delay_ms", { 9, 1 }) end)
+			end)
+		end)
+
+		describe("the profiles other_brand and imitator (ID4, PU8)", function()
+			it("other_brand is a standard Class 2 projector: CLSS 2, spec replies, no 4660 app", function()
+				local pj = FP.new({ profile = "other_brand" })
+				assert.equal("%1CLSS=2\r", pjlink(pj, "%1CLSS ?\r").reply)
+				assert.equal("%1INF1=OTHERBRAND\r", pjlink(pj, "%1INF1 ?\r").reply)
+				assert.equal("%1INF2=OB-1000\r", pjlink(pj, "%1INF2 ?\r").reply)
+				assert.equal("%1POWR=1\r", pjlink(pj, "%1POWR ?\r").reply)
+				assert.equal("%1NAME=OB\r", pjlink(pj, "%1NAME ?\r").reply)
+				assert.equal(MAC2, pj:get("identity.mac"))
+				assert.equal("refused", pj:get("ports.k01"), "no 4660 app")
+				assert.same({ 0, 10000 }, pj:get("switches.udp.srch_delay_ms"))
+			end)
+
+			it("other_brand answers a search with its MAC in lower case and a CR, after a seeded random 0 to 10 s", function()
+				local pj = FP.new({ profile = "other_brand", seed = 7 })
+				local delays = {}
+				for i = 1, 6 do
+					local start = pj:now_ms()
+					local replies = {}
+					pj:udp_send(HOST, 4352, "%2SRCH\r", { source_port = 50123 })
+					local waited = 0
+					while #replies == 0 and waited <= 10000 do
+						drive(pj, 100, function(ev) if ev.kind == "datagram" then replies[#replies + 1] = ev end end)
+						waited = waited + 100
+					end
+					assert.equal(1, #replies, "search " .. i)
+					assert.same({ 50123, "%2ACKN=" .. MAC2 .. "\r" }, { replies[1].port, replies[1].data })
+					delays[#delays + 1] = pj:now_ms() - start
+				end
+				local distinct = {}
+				for _, d in ipairs(delays) do
+					assert.is_true(d >= 0 and d <= 10100, "within 0 to 10 s: " .. d)
+					distinct[d] = true
+				end
+				local n = 0
+				for _ in pairs(distinct) do n = n + 1 end
+				assert.is_true(n > 1, "a random delay: not the same every time")
+				local again = FP.new({ profile = "other_brand", seed = 7 })
+				local start = again:now_ms()
+				again:udp_send(HOST, 4352, "%2SRCH\r", { source_port = 50123 })
+				local got
+				while not got do
+					drive(again, 100, function(ev) if ev.kind == "datagram" then got = ev end end)
+				end
+				assert.equal(delays[1], again:now_ms() - start, "the same seed, the same delays")
+			end)
+
+			it("a pair [lo, lo] is a fixed delay", function()
+				local pj = FP.new({ set = { ["switches.udp.srch_delay_ms"] = { 400, 400 } } })
+				pj:udp_send(HOST, 4352, "%2SRCH\r", { source_port = 50123 })
+				local got = {}
+				drive(pj, 399, function(ev) got[#got + 1] = ev end)
+				assert.equal(0, #got)
+				drive(pj, 1, function(ev) got[#got + 1] = ev end)
+				assert.equal(1, #got)
+			end)
+
+			it("imitator passes for an LTV with its own MAC, CLASS2 and the product name, and has no 4660", function()
+				local pj = FP.new({ profile = "imitator" })
+				assert.equal("%1CLSS=CLASS2\r", pjlink(pj, "%1CLSS ?\r").reply)
+				assert.equal("%1INF2=LTV-3500Pro\r", pjlink(pj, "%1INF2 ?\r").reply)
+				assert.equal("%2SVER=V1.00.1A.20250506\r", pjlink(pj, "%2SVER ?\r").reply)
+				local got = datagram(pj, 4352, "%2SRCH\r")
+				assert.equal("%2ACKN=" .. MAC2_UPPER, got[1].data)
+				assert.equal("refused", pj:get("ports.k01"))
+			end)
+		end)
+
+		describe("the address event (PW13)", function()
+			it("with only a host moves instantly and silently, as before: the old address goes silent", function()
+				local pj = noisy()
+				pj:event("address", { host = HOST2 })
+				assert.equal(HOST2, pj:get("host"))
+				assert.same({ HOST2 }, pj:get("hosts"))
+				assert.equal("silent", pjlink(pj, "%1POWR ?\r", { host = HOST }).connect)
+				assert.equal("ok", pjlink(pj, "%1POWR ?\r", { host = HOST2 }).connect)
+				assert.same({}, notified(pj, 20000))
+			end)
+
+			it("with down_s: the link is down, then a network-up from the new address sends %2LKUP only", function()
+				local pj = noisy()
+				pj:event("address", { host = HOST2, down_s = 5 })
+				assert.equal("silent", pj:get("ports.pjlink"))
+				drive(pj, 4999)
+				assert.same({}, notified(pj), "nothing while the link is down")
+				assert.equal("silent", pj:get("ports.pjlink"))
+				drive(pj, 1)
+				assert.equal("serve", pj:get("ports.pjlink"))
+				local from = {}
+				drive(pj, 10, function(ev) if ev.kind == "datagram" then from[#from + 1] = ev.from_host end end)
+				assert.same({ "%2LKUP=" .. MAC_UPPER .. "\r" }, notified(pj), "%2POWR=1 only the first time of a process")
+				assert.equal("ok", pjlink(pj, "%1POWR ?\r", { host = HOST2 }).connect)
+				assert.equal("silent", pjlink(pj, "%1POWR ?\r", { host = HOST }).connect)
+			end)
+
+			it("the notification comes from the new host", function()
+				local pj = noisy()
+				local from = {}
+				pj:event("address", { host = HOST2, down_s = 1 })
+				drive(pj, 1100, function(ev) if ev.kind == "datagram" then from[#from + 1] = ev.from_host end end)
+				assert.same({ HOST2 }, from)
+			end)
+
+			it("sends %2POWR=1 as well when the process has not yet (notify.powr_once_per_process off)", function()
+				local pj = noisy({ set = { ["switches.notify.powr_once_per_process"] = false } })
+				pj:event("address", { host = HOST2, down_s = 0 })
+				assert.same({ "%2POWR=1\r", "%2LKUP=" .. MAC_UPPER .. "\r" }, notified(pj, 100))
+			end)
+
+			it("down_s of 0 is a network-up at once, the old address already silent", function()
+				local pj = noisy()
+				pj:event("address", { host = HOST2, down_s = 0 })
+				assert.same({ "%2LKUP=" .. MAC_UPPER .. "\r" }, notified(pj, 50))
+				assert.equal("silent", pjlink(pj, "%1POWR ?\r", { host = HOST }).connect)
+			end)
+
+			it("udp.lkup_on_address_change off: an IP change is no connectivity change, nothing is sent", function()
+				local pj = noisy({ set = { ["switches.udp.lkup_on_address_change"] = false } })
+				pj:event("address", { host = HOST2, down_s = 2 })
+				assert.same({}, notified(pj, 20000))
+				assert.equal(HOST2, pj:get("host"))
+				assert.equal("ok", pjlink(pj, "%1POWR ?\r", { host = HOST2 }).connect)
+			end)
+
+			it("notify = false: the move and the outage, no notification", function()
+				local pj = noisy()
+				pj:event("address", { host = HOST2, down_s = 1, notify = false })
+				assert.same({}, notified(pj, 20000))
+				pj:event("address", { host = HOST3, down_s = 1 })
+				assert.same({ "%2LKUP=" .. MAC_UPPER .. "\r" }, notified(pj, 2000), "the next one notifies again")
+			end)
+
+			it("abandons the connections open to the old address, and re-arms Wake-on-LAN at the network-up", function()
+				local pj = noisy()
+				local k = k01(pj)
+				pj:event("address", { host = HOST2, down_s = 1 })
+				k:write("k01sU008\r")
+				assert.equal("", k:wait(500), "nobody answers on the old connection")
+				assert.equal(1, pj:count({ kind = "end", how = "abandon" }))
+			end)
+
+			it("flapping: every move is a network-up from where the unit is then", function()
+				local pj = noisy()
+				local from = {}
+				local function seen(ev) if ev.kind == "datagram" then from[#from + 1] = ev.from_host end end
+				for _, host in ipairs({ HOST2, HOST, HOST3 }) do
+					pj:event("address", { host = host, down_s = 1 })
+					drive(pj, 1500, seen)
+				end
+				assert.same({ HOST2, HOST, HOST3 }, from)
+				assert.same({ "%2LKUP=" .. MAC_UPPER .. "\r", "%2LKUP=" .. MAC_UPPER .. "\r", "%2LKUP=" .. MAC_UPPER .. "\r" },
+					notified(pj))
+			end)
+
+			it("a unit that is asleep moves too, and its notifications come with its next boot", function()
+				local pj = noisy({ start = "standby" })
+				pj:event("address", { host = HOST2 })
+				assert.equal("silent", pjlink(pj, "%1POWR ?\r", { host = HOST2 }).connect)
+				pj:key("power")
+				drive(pj, 10000)
+				assert.same({ "%2LKUP=" .. MAC_UPPER .. "\r" }, notified(pj), "%2POWR=1 was sent before")
+			end)
+		end)
+
+		describe("UDP 4352 across addresses (PU7, PU8)", function()
+			it("udp.srch_filtered: a broadcast search never arrives, a unicast one does, a magic packet does", function()
+				local pj = FP.new({ start = "standby", set = { ["switches.udp.srch_filtered"] = true } })
+				pj:key("power")
+				drive(pj, 6000)
+				assert.same({}, udp_to(pj, "10.0.2.255", "%2SRCH\r", { broadcast = true, source_port = 50123 }))
+				assert.same({}, udp_to(pj, "255.255.255.255", "%2SRCH\r", { broadcast = true, source_port = 50123 }))
+				assert.equal(1, #udp_to(pj, HOST, "%2SRCH\r"))
+				assert.equal(1, pj:count({ kind = "datagram_in" }), "the filtered ones left no trace")
+				local asleep = FP.new({ start = "standby", set = { ["switches.udp.srch_filtered"] = true } })
+				local _, verdict = asleep:udp_send("255.255.255.255", 9, FP.magic_packet(MAC), { broadcast = true })
+				assert.equal("woke", verdict)
+			end)
+
+			it("without the filter a broadcast search is answered", function()
+				local pj = FP.new()
+				assert.equal(1, #udp_to(pj, "10.0.2.255", "%2SRCH\r", { broadcast = true, source_port = 50123 }))
+			end)
+
+			it("pj:inject_datagram sends a forged datagram from any host to the controller's UDP 4352", function()
+				local pj = noisy()
+				local got = {}
+				pj:inject_datagram(HOST3, "%2LKUP=" .. MAC_UPPER .. "\r", 40001)
+				drive(pj, 0, function(ev) got[#got + 1] = ev end)
+				assert.equal(1, #got)
+				assert.same({ 4352, "%2LKUP=" .. MAC_UPPER .. "\r", HOST3, 40001 },
+					{ got[1].port, got[1].data, got[1].from_host, got[1].from_port })
+				assert.same({}, pj:notifications(), "it is no notification of the unit's")
+				local last = pj:log({ kind = "control", n = 1 })[1]
+				assert.truthy(last.note:find("inject from " .. HOST3, 1, true))
+				assert.has_error(function() pj:inject_datagram(nil, "x") end)
+			end)
+		end)
+
+		describe("a dual-homed unit (ID4)", function()
+			local function dual()
+				return FP.new({ also_at = { [HOST2] = { arp_mac = "00:00:5e:00:53:99" } } })
+			end
+
+			it("answers PJLink at both addresses and reports its wired MAC in the search from each", function()
+				local pj = dual()
+				assert.equal("%1POWR=1\r", pjlink(pj, "%1POWR ?\r", { host = HOST }).reply)
+				assert.equal("%1POWR=1\r", pjlink(pj, "%1POWR ?\r", { host = HOST2 }).reply)
+				assert.equal("silent", pjlink(pj, "%1POWR ?\r", { host = HOST3 }).connect)
+				local a, b = udp_to(pj, HOST, "%2SRCH\r"), udp_to(pj, HOST2, "%2SRCH\r")
+				assert.same({ HOST, "%2ACKN=" .. MAC_UPPER }, { a[1].from_host, a[1].data })
+				assert.same({ HOST2, "%2ACKN=" .. MAC_UPPER }, { b[1].from_host, b[1].data },
+					"the wired MAC from the other address")
+			end)
+
+			it("a broadcast search is heard once per address", function()
+				local pj = dual()
+				local got = udp_to(pj, "10.0.2.255", "%2SRCH\r", { broadcast = true, source_port = 50123 })
+				assert.equal(2, #got)
+				local from = { got[1].from_host, got[2].from_host }
+				table.sort(from)
+				assert.same({ HOST, HOST2 }, from)
+				assert.equal(got[1].data, got[2].data)
+			end)
+
+			it("has a per-address ARP MAC and answers none when the unit is not up", function()
+				local pj = dual()
+				assert.equal(MAC, pj:arp(HOST), "the wired MAC by default, in lower case")
+				assert.equal("00:00:5e:00:53:99", pj:arp(HOST2), "the Wi-Fi MAC")
+				assert.is_nil(pj:arp(HOST3))
+				assert.same({ HOST, HOST2 }, pj:get("hosts"))
+			end)
+		end)
+
+		describe("the projector's ARP answer (the fake runtime's transport method)", function()
+			it("answers while up, not in standby, off, updating, at the mains off or with the link down", function()
+				local pj = FP.new()
+				assert.equal(MAC, pj:arp(HOST))
+				pj:event("connectivity_change", { down_s = 5 })
+				assert.is_nil(pj:arp(HOST), "link down")
+				drive(pj, 5000)
+				assert.equal(MAC, pj:arp(HOST))
+				pj:key("power")
+				drive(pj, 100)
+				assert.equal(MAC, pj:arp(HOST), "the shutdown has not closed the ports yet")
+				drive(pj, 5000)
+				assert.is_nil(pj:arp(HOST), "standby")
+				pj:key("power")
+				drive(pj, 2000)
+				assert.is_nil(pj:arp(HOST), "booting before network_s")
+				drive(pj, 2000)
+				assert.equal(MAC, pj:arp(HOST), "booting from network_s")
+				pj:event("mains_off")
+				assert.is_nil(pj:arp(HOST))
+				local asleep = FP.new({ start = "standby", arp_standby = true })
+				assert.equal(MAC, asleep:arp(HOST), "opts.arp_standby: the card answers in standby")
+			end)
+
+			it("serves the fake runtime's ARP model: a connect teaches the controller the MAC, standby teaches none", function()
+				local c4, env = fake.install_c4()
+				local pj = FP.new():attach(fake)
+				fake.identify_network(env, 6001, HOST)
+				c4.arp_mode = "tracks"
+				assert.is_nil(c4:GetDeviceMAC(6001), "no traffic yet")
+				c4:CreateTCPClient():Connect(HOST, 4352)
+				assert.equal(MAC, c4:GetDeviceMAC(6001))
+				pj:set("power", "standby")
+				fake.arp_flush()
+				c4:CreateTCPClient():Connect(HOST, 4352)
+				assert.is_nil(c4:GetDeviceMAC(6001), "a unit in standby answers no ARP")
+			end)
+		end)
+
+		describe("several projectors on one network (ID4)", function()
+			local function lan(opts)
+				opts = opts or {}
+				local one = FP.new({ id = "pj1", set = { ["settings.notify_ip"] = CONTROLLER } })
+				local two = FP.new({ id = "pj2", host = HOST2, start = opts.start2,
+					set = { ["identity.mac"] = MAC2, ["settings.notify_ip"] = CONTROLLER } })
+				local net = FP.network({ one, two })
+				if not opts.silent_runtime then net:udp_listen(4352) end
+				return net, one, two
+			end
+
+			it("routes a connect to the unit at that address; an address nobody holds stays silent", function()
+				local net = lan()
+				assert.equal("%1INF2=LTV-3500Pro\r", pjlink(net, "%1INF2 ?\r", { host = HOST }).reply)
+				local second = pjlink(net, "%1NAME ?\r", { host = HOST2 })
+				assert.equal("%1NAME=AWOL\r", second.reply)
+				assert.equal("silent", pjlink(net, "%1POWR ?\r", { host = HOST3 }).connect)
+				assert.equal(1, net:unit(1):count({ kind = "rx", cmd = "INF2 ?" }))
+				assert.equal(0, net:unit(2):count({ kind = "rx", cmd = "INF2 ?" }))
+				assert.equal(1, net:unit(2):count({ kind = "rx", cmd = "NAME ?" }))
+			end)
+
+			it("a broadcast search reaches every unit, each answers with its own MAC; a unicast one only that unit", function()
+				local net = lan()
+				local got = udp_to(net, "10.0.2.255", "%2SRCH\r", { broadcast = true, source_port = 50123 })
+				local data = {}
+				for _, ev in ipairs(got) do data[#data + 1] = ev.from_host .. " " .. ev.data end
+				table.sort(data)
+				assert.same({ HOST .. " %2ACKN=" .. MAC_UPPER, HOST2 .. " %2ACKN=" .. MAC2_UPPER }, data)
+				local only = udp_to(net, HOST2, "%2SRCH\r")
+				assert.same({ HOST2, "%2ACKN=" .. MAC2_UPPER }, { only[1].from_host, only[1].data })
+				assert.equal(1, #only)
+			end)
+
+			it("a magic packet wakes the unit whose MAC it carries, the other says other_mac", function()
+				local net, one, two = lan({ start2 = "standby" })
+				net:udp_send("255.255.255.255", 9, FP.magic_packet(MAC2), { broadcast = true })
+				assert.equal("woke", two:log({ kind = "wol" })[1].verdict)
+				assert.equal("other_mac", one:log({ kind = "wol" })[1].verdict)
+				drive(net, 8000)
+				assert.equal("on", two:get("power"))
+				assert.equal("on", one:get("power"))
+			end)
+
+			it("moves one unit away and another takes its address: the old address reaches the other unit", function()
+				local net, one, two = lan()
+				two:event("address", { host = HOST3 })
+				one:event("address", { host = HOST2, down_s = 1 })
+				two:event("address", { host = HOST })
+				drive(net, 2000)
+				assert.equal("%1INF2=LTV-3500Pro\r", pjlink(net, "%1INF2 ?\r", { host = HOST2 }).reply)
+				assert.equal(1, #udp_to(net, HOST, "%2SRCH\r"))
+				assert.equal(MAC2_UPPER, udp_to(net, HOST, "%2SRCH\r")[1].data:match("=(.+)$"), "the other unit now sits there")
+			end)
+
+			it("delivers notifications from each unit's own address to the one listener, in time order", function()
+				local net, one, two = lan()
+				local from = {}
+				local function seen(ev) if ev.kind == "datagram" then from[#from + 1] = ev.from_host end end
+				two:event("address", { host = HOST3, down_s = 0 })
+				drive(net, 10, seen)
+				one:event("address", { host = HOST2, down_s = 0 })
+				drive(net, 10, seen)
+				assert.same({ HOST3, HOST2 }, from)
+				assert.is_nil(net:udp_listen(4352), "one listener per port")
+			end)
+
+			it("attached to the fake runtime: TCP, datagrams and ARP reach the right unit, on the runtime's clock", function()
+				local c4, env = fake.install_c4()
+				local net, one, two = lan({ silent_runtime = true })
+				net:attach(fake)
+				local data = {}
+				env.OnServerDataIn = function(_, d, from) data[#data + 1] = d .. "<" .. from end
+				assert.is_true(c4:CreateServer(4352, "", true))
+				c4:SendBroadcast("%2SRCH\r", 4352)
+				c4.advance(10)
+				table.sort(data)
+				assert.same({ "%2ACKN=" .. MAC_UPPER .. "<" .. HOST, "%2ACKN=" .. MAC2_UPPER .. "<" .. HOST2 }, data)
+				c4.arp_mode = "tracks"
+				fake.identify_network(env, 6001, HOST2)
+				c4:CreateTCPClient():Connect(HOST2, 4352)
+				assert.equal(MAC2, c4:GetDeviceMAC(6001), "the second unit's ARP MAC")
+				fake.identify_network(env, 6001, HOST3)
+				c4:CreateTCPClient():Connect(HOST3, 4352)
+				assert.is_nil(c4:GetDeviceMAC(6001), "no unit at the third address")
+				assert.equal(c4.now_ms, one.c4.now_ms)
+				assert.equal(c4.now_ms, two.c4.now_ms)
+			end)
+
+			it("the same switches reach every unit through its own object", function()
+				local net, _, two = lan()
+				two:set("switches.udp.srch_filtered", true)
+				local got = udp_to(net, "10.0.2.255", "%2SRCH\r", { broadcast = true, source_port = 50123 })
+				assert.equal(1, #got, "only the unit that is not filtered")
+				assert.equal(HOST, got[1].from_host)
+				assert.has_error(function() FP.network({}) end)
+			end)
+		end)
+
+		-- fake.restart hands the transport to the new runtime (t:rebind); without that the unit read the clock
+		-- of a runtime that no longer moved (every spec of a restart with a projector attached depends on it).
+		describe("a runtime restarted with the projector attached (fake.restart, t:rebind)", function()
+			local DRIVER = "awol_projector"
+
+			-- The same boot with and without a restart half-way: what the projector reports at each step.
+			local function boot_timeline(restart)
+				local env, c4 = fake.load_driver(DRIVER, {})
+				local pj = FP.new({ start = "standby" }):attach(fake)
+				c4:SendWOL(MAC)
+				c4.advance(2000)
+				if restart then
+					c4 = select(2, fake.restart(env, { init = false, gap_ms = 1500 }))
+				else
+					c4.advance(1500)
+				end
+				local rows = {}
+				for _ = 1, 30 do
+					c4.advance(500)
+					rows[#rows + 1] = pj:get("power") .. "@" .. pj:get("clock_s")
+				end
+				local actions = {}
+				for _, a in ipairs(pj:actions()) do actions[#actions + 1] = a.action .. "@" .. a.t_ms end
+				return rows, actions, pj, c4
+			end
+
+			it("reads the new runtime's clock, and moves it when the unit is advanced", function()
+				local _, _, pj, c4 = boot_timeline(true)
+				assert.equal(c4.now_ms, pj:now_ms())
+				local before = c4.now_ms
+				pj:advance(500)
+				assert.equal(before + 500, c4.now_ms, "the unit advances the runtime it is attached to now")
+				assert.equal(c4.now_ms, pj:now_ms())
+			end)
+
+			it("has the unit current through the gap at once, before anything advances", function()
+				local env, c4 = fake.load_driver(DRIVER, {})
+				local pj = FP.new({ start = "standby" }):attach(fake)
+				c4:SendWOL(MAC)
+				c4.advance(1000)
+				assert.equal("booting", pj:get("power"))
+				local _, c4b = fake.restart(env, { init = false, gap_ms = 6000 })
+				assert.equal("on", pj:get("power"), "the boot finished in the gap, and the unit says so now")
+				assert.equal(c4b.now_ms, pj:now_ms())
+			end)
+
+			it("goes on with a boot in progress exactly as it would have, timestamps included", function()
+				local with_rows, with_actions = boot_timeline(true)
+				local rows, actions = boot_timeline(false)
+				assert.same(rows, with_rows)
+				assert.same(actions, with_actions)
+				assert.equal("booting", with_rows[1]:match("^(%a+)"), "the restart came in mid-boot")
+				assert.equal("on", with_rows[#with_rows]:match("^(%a+)"), "and the boot finished")
+			end)
+
+			it("takes the same time to shut down after a restart as without one", function()
+				local function shutdown(restart)
+					local env, c4 = fake.load_driver(DRIVER, {})
+					local pj = FP.new({ start = "on" }):attach(fake)
+					c4.advance(30000)
+					if restart then c4 = select(2, fake.restart(env, { init = false, gap_ms = 6000 })) end
+					c4.advance(6000)
+					pj:key("power")
+					for i = 1, 400 do
+						c4.advance(100)
+						if pj:get("power") == "standby" then return i * 100, pj:now_ms() - c4.now_ms end
+					end
+				end
+				local plain = shutdown(false)
+				local after, skew = shutdown(true)
+				assert.equal(plain, after)
+				assert.equal(0, skew)
+				assert.truthy(plain > 100, "a shutdown takes its time")
+			end)
+
+			it("loses a datagram the unit sends while no runtime listens, and delivers the later ones", function()
+				local env, c4 = fake.load_driver(DRIVER, { })
+				local pj = FP.new({ start = "standby", set = { ["settings.notify_ip"] = CONTROLLER } }):attach(fake)
+				assert.is_true(c4:CreateServer(4352, "", true))
+				c4:SendWOL(MAC)
+				c4.advance(1000)
+				local env2, c4b = fake.restart(env, { init = false, gap_ms = 6000 })
+				local data = {}
+				env2.OnServerDataIn = function(_, d, from) data[#data + 1] = d .. "<" .. from end
+				assert.is_true(c4b:CreateServer(4352, "", true))
+				c4b.advance(100)
+				assert.same({}, data, "the %2LKUP of the boot was sent at 3 s, in the gap: nobody heard it")
+				assert.equal("on", pj:get("power"))
+				tracked_client(c4b, {}, { read = "\r", on_read = function(c, d)
+					if d:find("^PJLINK") then
+						c:Write("%1INPT 33\r")
+						c:ReadUntil("\r")
+					end
+				end }):Connect(HOST, 4352)
+				c4b.advance(3000)
+				assert.same({ "%2INPT=33\r<" .. HOST }, data, "a datagram sent while the runtime listens arrives")
+			end)
+
+			it("hands a network of projectors to the new runtime too", function()
+				local env, c4 = fake.load_driver(DRIVER, {})
+				local one = FP.new({ id = "pj1" })
+				local two = FP.new({ id = "pj2", host = "10.0.2.161", set = { ["identity.mac"] = "00:00:5e:00:53:02" } })
+				local net = FP.network({ one, two }):attach(fake)
+				c4.advance(1000)
+				local _, c4b = fake.restart(env, { init = false, gap_ms = 2500 })
+				assert.equal(c4b.now_ms, net:now_ms())
+				assert.equal(c4b.now_ms, one:now_ms())
+				assert.equal(c4b.now_ms, two:now_ms())
+				local before = c4b.now_ms
+				net:advance(100)
+				assert.equal(before + 100, c4b.now_ms, "the network advances the new runtime")
+			end)
+
+			it("leaves a unit alone that is attached to another runtime", function()
+				local a = fake.load_driver(DRIVER, {})
+				local b = fake.load_driver(DRIVER, {})
+				fake.pair(a, b, {})
+				local pj = FP.new():attach(fake, a.C4)
+				local _, c4b = fake.restart(b, { init = false })
+				assert.equal(a.C4.now_ms, pj:now_ms())
+				local before, b_before = a.C4.now_ms, c4b.now_ms
+				pj:advance(100)
+				assert.equal(before + 100, a.C4.now_ms, "still a's clock")
+				assert.equal(b_before, c4b.now_ms, "b's own clock did not move with it")
+			end)
+		end)
+
+		describe("a network's UDP listener and its verdicts", function()
+			it("a released listener hears no notification, a taken one does again", function()
+				local one = FP.new({ id = "pj1", set = { ["settings.notify_ip"] = CONTROLLER } })
+				local net = FP.network({ one })
+				assert.is_true(net:udp_listen(4352))
+				local seen = {}
+				local function see(ev) if ev.kind == "datagram" then seen[#seen + 1] = ev.data end end
+				net:udp_unlisten(4352)
+				one:event("address", { host = HOST, down_s = 0 })
+				drive(net, 200, see)
+				assert.same({}, seen, "nobody listens: the projector's network-up notifications go nowhere")
+				assert.is_true(net:udp_listen(4352), "the port is free to take again")
+				one:event("address", { host = HOST, down_s = 0 })
+				drive(net, 200, see)
+				assert.truthy(#seen >= 1, "listening again: the %2LKUP of the network-up arrives")
+				assert.equal("%2LKUP=" .. MAC_UPPER .. "\r", seen[#seen])
+			end)
+
+			it("answers a datagram with the verdict of the unit that took it: woke wins, else the first", function()
+				local one = FP.new({ id = "pj1" })
+				local two = FP.new({ id = "pj2", host = "10.0.2.161", start = "standby",
+					set = { ["identity.mac"] = "00:00:5e:00:53:02" } })
+				local net = FP.network({ one, two })
+				local ok, verdict = net:udp_send("255.255.255.255", 9, FP.magic_packet("00:00:5e:00:53:02"), { broadcast = true })
+				assert.is_true(ok)
+				assert.equal("woke", verdict)
+				ok, verdict = net:udp_send("255.255.255.255", 9, FP.magic_packet("00:00:5e:00:53:99"), { broadcast = true })
+				assert.is_true(ok)
+				assert.equal("other_mac", verdict, "no unit has that MAC")
+				ok, verdict = net:udp_send("10.0.2.250", 9, FP.magic_packet("00:00:5e:00:53:02"))
+				assert.is_true(ok)
+				assert.is_nil(verdict, "an address nobody holds: silent")
+			end)
+		end)
+
+		describe("INPT ? at boot (PJ18, power-timing §10.8)", function()
+			it("answers ERR3 until the picture by default, the stored source's code with input.boot_stale_source", function()
+				local function boot(set)
+					local pj = FP.new({ start = "standby", set = set })
+					pj:key("power")
+					drive(pj, 4500)   -- resume: serving from 4 s, the picture at 5 s
+					return pj
+				end
+				local early = boot()
+				assert.equal("boot", early:get("foreground"))
+				assert.equal("%1INPT=ERR3\r", pjlink(early, "%1INPT ?\r").reply)
+				local stale = boot({ ["switches.input.boot_stale_source"] = true })
+				assert.equal("%1INPT=31\r", pjlink(stale, "%1INPT ?\r").reply, "the stored source: the stale answer")
+				drive(stale, 1000)
+				assert.equal("livetv", stale:get("foreground"))
+				assert.equal("%1INPT=31\r", pjlink(stale, "%1INPT ?\r").reply)
+			end)
+
+			it("sets stay lost during the boot with input.from_android ignored, the stale answer says otherwise", function()
+				local pj = FP.new({ start = "standby", set = { ["switches.input.boot_stale_source"] = true,
+					["switches.input.from_android"] = "ignored", ["settings.default_source"] = "hdmi2" } })
+				pj:key("power")
+				drive(pj, 4500)
+				assert.equal("%1INPT=OK\r", pjlink(pj, "%1INPT 33\r").reply)
+				assert.equal("hdmi1", pj:get("source"), "the set was lost")
+				assert.equal("%1INPT=31\r", pjlink(pj, "%1INPT ?\r").reply)
+				drive(pj, 1000)
+				assert.equal("hdmi2", pj:get("source"), "the picture switched to default_source")
+				assert.equal("%1INPT=32\r", pjlink(pj, "%1INPT ?\r").reply)
+			end)
+		end)
+
+		describe("mute and volume (AV9, av-compliance §5.5)", function()
+			it("mute.shared (default): the key and AVMT are one state", function()
+				local pj = FP.new()
+				pj:key("mute")
+				assert.same({ true, true, true }, { pj:get("muted"), pj:get("muted_key"), pj:get("muted_avmt") })
+				pjlink(pj, "%1AVMT 20\r")
+				assert.is_false(pj:get("muted"), "AVMT 20 unmutes what the key muted")
+				pjlink(pj, "%1AVMT 21\r")
+				assert.is_true(pj:get("muted"))
+				pj:key("mute")
+				assert.is_false(pj:get("muted"), "the key toggles the one state")
+			end)
+
+			it("mute.shared off: two states, the sound is muted while either is", function()
+				local pj = FP.new({ set = { ["switches.mute.shared"] = false } })
+				pj:key("mute")
+				assert.same({ true, true, false }, { pj:get("muted"), pj:get("muted_key"), pj:get("muted_avmt") })
+				pjlink(pj, "%1AVMT 20\r")
+				assert.same({ true, true, false }, { pj:get("muted"), pj:get("muted_key"), pj:get("muted_avmt") },
+					"AVMT 20 does not touch the key's mute")
+				pjlink(pj, "%1AVMT 21\r")
+				assert.same({ true, true, true }, { pj:get("muted"), pj:get("muted_key"), pj:get("muted_avmt") })
+				pj:key("mute")
+				assert.same({ true, false, true }, { pj:get("muted"), pj:get("muted_key"), pj:get("muted_avmt") },
+					"the key toggles its own")
+				pjlink(pj, "%1AVMT 20\r")
+				assert.same({ false, false, false }, { pj:get("muted"), pj:get("muted_key"), pj:get("muted_avmt") })
+			end)
+
+			it("avmt10.unmutes: AVMT 10 also unmutes, and only a mute that is there", function()
+				local pj = FP.new({ set = { ["switches.avmt10.unmutes"] = true } })
+				pjlink(pj, "%1AVMT 21\r")
+				local mark = pj:mark("before")
+				pjlink(pj, "%1AVMT 10\r")
+				assert.is_false(pj:get("muted"))
+				assert.same({ "laser:on", "mute:off", "avmt_store:10" }, (function()
+					local out = {}
+					for _, a in ipairs(pj:actions(mark)) do out[#out + 1] = a.action end
+					return out
+				end)())
+				mark = pj:mark("again")
+				pjlink(pj, "%1AVMT 10\r")
+				assert.is_false(pj:get("muted"))
+				for _, a in ipairs(pj:actions(mark)) do assert.not_equal("mute:off", a.action, "nothing to unmute") end
+				local keep = FP.new()
+				pjlink(keep, "%1AVMT 21\r")
+				pjlink(keep, "%1AVMT 10\r")
+				assert.is_true(keep:get("muted"), "default: AVMT 10 leaves the mute alone")
+			end)
+
+			it("avmt10.unmutes with the two states unmutes only the AVMT one, and logs a mute:off for that one only", function()
+				local pj = FP.new({ set = { ["switches.avmt10.unmutes"] = true, ["switches.mute.shared"] = false } })
+				local function actions_since(mark)
+					local out = {}
+					for _, a in ipairs(pj:actions(mark)) do out[#out + 1] = a.action end
+					return out
+				end
+				pj:key("mute")
+				local mark = pj:mark("only the key's mute stands")
+				pjlink(pj, "%1AVMT 10\r")
+				assert.same({ "laser:on", "avmt_store:10" }, actions_since(mark), "no mute:off: the AVMT state is not muted")
+				assert.same({ true, true, false }, { pj:get("muted"), pj:get("muted_key"), pj:get("muted_avmt") })
+				pjlink(pj, "%1AVMT 21\r")
+				mark = pj:mark("both stand")
+				pjlink(pj, "%1AVMT 10\r")
+				assert.same({ "laser:on", "mute:off", "avmt_store:10" }, actions_since(mark), "one mute:off, for the AVMT state")
+				assert.same({ true, true, false }, { pj:get("muted"), pj:get("muted_key"), pj:get("muted_avmt") })
+			end)
+
+			it("volume.reachable_while_muted off: a step while muted changes nothing and is logged", function()
+				local pj = FP.new({ set = { ["switches.volume.reachable_while_muted"] = false } })
+				pj:key("vol_up")
+				assert.equal(21, pj:get("volume"))
+				pj:key("mute")
+				pj:key("vol_up")
+				pjlink(pj, "%2SVOL 1\r")
+				assert.equal(21, pj:get("volume"), "unchanged while muted")
+				local note = "ignored: a volume step while muted (volume.reachable_while_muted)"
+				assert.equal(2, pj:count({ kind = "control", note = note }))
+				pj:key("mute")
+				pj:key("vol_up")
+				assert.equal(22, pj:get("volume"))
+				local reach = FP.new()
+				reach:key("mute")
+				reach:key("vol_up")
+				assert.equal(21, reach:get("volume"), "default: reachable while muted")
+			end)
+
+			it("k01.ack_volume off: the volume steps are not acknowledged, every other frame still is", function()
+				local pj = FP.new({ set = { ["switches.k01.ack_volume"] = false } })
+				local k = k01(pj)
+				k:write("k01sP201\r")
+				assert.equal("", k:wait())
+				assert.equal(21, pj:get("volume"), "the step happened")
+				k:write("k01sP200\r")
+				assert.equal("", k:wait())
+				k:write("k01sU008\r")
+				assert.equal("k01y\r", k:wait())
+				local on = FP.new()
+				local k2 = k01(on)
+				k2:write("k01sP201\r")
+				assert.equal("k01y\r", k2:wait(), "default: acknowledged")
+			end)
+		end)
+	end)
 end)

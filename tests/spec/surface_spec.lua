@@ -2,7 +2,9 @@
 -- rows and variables written only on change, events by id and only for real
 -- changes (at start-up only when the persisted state differs), TestCondition,
 -- and the network binding's indicator (docs/v1-design.md sections 3.5 to
--- 3.9, 4.15 and 6.5). Against tests/helpers/fake_c4.lua.
+-- 3.9, 4.15 and 6.5); the amendments of 2026-12-03: the Power-On Timing and Found Projectors rows, the
+-- Status row's precomputed text, the address records with their own ring (V46, V61, V66; section 10.6),
+-- and Surface:power unchanged for a held ON (power-timing section 10.3). Against tests/helpers/fake_c4.lua.
 
 local fake = require("helpers.fake_c4")
 local surface = require("projector.surface")
@@ -407,5 +409,284 @@ describe("projector.surface", function()
 		local sf = new(nil)
 		sf:status({ address = nil })
 		assert.equal("No address: identify the projector under Connections ▸ Network", Properties["Status"])
+	end)
+
+	describe("the rows of 2026-12-03", function()
+		local sf
+		before_each(function()
+			surface.add_variables(c4, nil, by_code)
+			sf = new(nil)
+		end)
+
+		it("sf:status writes texts.status of the table rows.lua builds, the address states included, on change", function()
+			local text = "No address yet: looking for the projector on the network"
+			assert.is_true(sf:status({ address = nil, find = { kind = "looking" } }))
+			assert.equal(text, Properties["Status"])
+			assert.is_false(sf:status({ address = nil, find = { kind = "looking" } }))
+			assert.is_true(sf:status({ address = "10.0.2.161", following = "10.0.2.161" }))
+			assert.equal("Moving to 10.0.2.161: checking that it is the same projector", Properties["Status"])
+			assert.is_true(sf:status({ address = "10.0.2.160", power = "UNREACHABLE", since = os.time({ year = 2026,
+				month = 12, day = 3, hour = 14, min = 2 }), changed_at = os.time({ year = 2026, month = 12, day = 3,
+				hour = 21, min = 2 }) }))
+			assert.equal("Not answering as a projector at 10.0.2.160 since 14:02 (the address was changed at 21:02; not "
+				.. "moved automatically)", Properties["Status"])
+			assert.is_true(sf:status({ address = "10.0.2.160", power = "OFF", since = os.time({ year = 2026, month = 12,
+				day = 3, hour = 21, min = 14 }) }))
+			assert.equal("Off since 21:14", Properties["Status"])
+			assert.equal(4, count("UpdateProperty"))
+		end)
+
+		it("sf:timing writes the Power-On Timing row on change only, and nothing after stop", function()
+			local none = "No power-on seen since the driver started"
+			local line = "21:02 from Wake-on-LAN: port answers 8 s · PJLink 9 s · ready 13 s"
+			assert.is_true(sf:timing(none))
+			assert.is_false(sf:timing(none))
+			assert.equal(none, Properties["Power-On Timing"])
+			assert.is_true(sf:timing(line))
+			assert.is_true(sf:timing(line .. " · Control4 told 18 s"))
+			assert.equal(3, count("UpdateProperty"))
+			assert.same({}, events(), "a timing row fires no event")
+			sf:stop()
+			assert.is_false(sf:timing("x"))
+			assert.equal(3, count("UpdateProperty"))
+		end)
+
+		it("sf:timing and sf:found leave their row as it is for nil, never blanking it (rows.found answers nil)", function()
+			assert.is_true(sf:timing("21:02 from Wake-on-LAN: port answers 8 s"))
+			assert.is_true(sf:found("10.0.2.160 00:00:5e:00:53:01 (this projector)"))
+			local writes = count("UpdateProperty")
+			assert.is_false(sf:timing(nil))
+			assert.is_false(sf:found(nil))
+			assert.equal("21:02 from Wake-on-LAN: port answers 8 s", Properties["Power-On Timing"])
+			assert.equal("10.0.2.160 00:00:5e:00:53:01 (this projector)", Properties["Found Projectors"])
+			assert.equal(writes, count("UpdateProperty"), "no write for nil")
+			assert.is_true(sf:found(""), "an empty text is still a text: it is written")
+			assert.equal("", Properties["Found Projectors"])
+			-- nil must not have been remembered as the shown text either
+			assert.is_true(sf:found("No answers in 5 s"))
+		end)
+
+		it("sf:found writes the Found Projectors row on change only", function()
+			local text = "10.0.2.160 00:00:5e:00:53:01 (this projector) · 10.0.2.162 00:00:5e:00:53:02 (LTV-3500Pro, not used)"
+			assert.is_true(sf:found(text))
+			assert.is_false(sf:found(text))
+			assert.equal(text, Properties["Found Projectors"])
+			assert.is_true(sf:found("No answers in 5 s"))
+			sf:stop()
+			assert.is_false(sf:found("x"))
+			assert.equal(2, count("UpdateProperty"))
+		end)
+	end)
+
+	describe("address records: Last Action and a ring of their own (section 10.6)", function()
+		local t = os.time({ year = 2026, month = 12, day = 3, hour = 21, min = 2 })
+		local real = require("projector.texts")
+		local WHATS = { "adopted", "followed", "undone", "edit", "forgotten" }
+		local lines, logger
+		local function new_surface(config)
+			lines = {}
+			logger = { error = function() end, debug = function() end,
+				info = function(fmt, ...) lines[#lines + 1] = "info " .. string.format(fmt, ...) end,
+				warn = function(fmt, ...) lines[#lines + 1] = "warn " .. string.format(fmt, ...) end }
+			return surface.new({ c4 = c4, log = logger, config = config })
+		end
+		local function record(what, fields)
+			local r = { cmd = "address", from = "driver", what = what, at = t, address = "10.0.2.161", was = "10.0.2.160",
+				mac = "00:00:5e:00:53:01" }
+			for k, v in pairs(fields or {}) do r[k] = v end
+			return r
+		end
+		before_each(function()
+			surface.add_variables(c4, nil, by_code)
+		end)
+
+		it("writes Last Action with texts.last_action's text, returns it, and logs one line in the fixed form", function()
+			local s = new_surface()
+			for i, what in ipairs(WHATS) do
+				local r = record(what)
+				local text = s:address_outcome(r)
+				assert.equal(real.last_action(r), text, what)
+				assert.equal(text, Properties["Last Action"], what)
+				local line = lines[#lines]
+				assert.equal(string.format("warn Address #%d %s: %s", i, what, text), line)
+			end
+			assert.equal(#WHATS, #lines, "one line per record")
+		end)
+
+		it("logs every address record at warn, the level the default threshold lets through (undone included)", function()
+			-- common/log.lua drops info unless Debug Mode is on: an adoption, a follow, an undo or a dealer's edit
+			-- is the only trace of what the driver did to the address by itself, and must not vanish with it
+			local s = new_surface()
+			for _, what in ipairs({ "adopted", "followed", "undone", "edit", "forgotten", "reapplied" }) do
+				s:address_outcome(record(what))
+			end
+			assert.equal(6, #lines)
+			for _, line in ipairs(lines) do
+				assert.is_truthy(line:find("^warn Address #%d"), line)
+			end
+		end)
+
+		it("reaches the real logger at its default threshold, with Debug Mode off", function()
+			local common_log = require("common.log")
+			local sink, written = common_log.sink, {}
+			common_log.sink = function(line) written[#written + 1] = line end
+			common_log.set_debug(false)
+			local ok, err = pcall(function()
+				local s = surface.new({ c4 = c4, log = common_log })
+				s:address_outcome(record("followed"))
+				s:address_outcome(record("undone"))
+			end)
+			common_log.sink = sink
+			assert.is_true(ok, err)
+			assert.equal(2, #written, "both lines pass the default threshold")
+			assert.is_truthy(written[1]:find("^%[WARN%] .*Address #1 followed: "))
+			assert.is_truthy(written[2]:find("^%[WARN%] .*Address #2 undone: "))
+		end)
+
+		it("fires no event and counts nothing, whatever the record says", function()
+			local s = new_surface()
+			for _, what in ipairs(WHATS) do
+				s:address_outcome(record(what))
+			end
+			-- a record that looks like a failure of a command is still not one
+			s:address_outcome(record("undone", { result = "failed", reason = "no_answer", event = 5 }))
+			s:address_outcome(record("followed", { result = "refused", cmd = "address", event = 6 }))
+			assert.same({}, events())
+			assert.same({}, s:counts())
+			assert.same({}, s:history())
+			assert.equal(0, count("FireEventByID"))
+		end)
+
+		it("never enters the 50-record history and never takes a number of the outcome sequence", function()
+			local s = new_surface({ HISTORY_MAX = 50, ADDRESS_HISTORY_MAX = 10 })
+			local first = { cmd = "key", what = "up", result = "accepted", at = t }
+			s:outcome(first)
+			s:address_outcome(record("followed"))
+			s:address_outcome(record("undone"))
+			local second = { cmd = "key", what = "down", result = "accepted", at = t }
+			s:outcome(second)
+			assert.same({ 1, 2 }, { first.seq, second.seq }, "no gap, no number lent to an address record")
+			assert.same({ accepted = 2 }, s:counts())
+			local h = s:history()
+			assert.equal(2, #h)
+			assert.same({ "key", "key" }, { h[1].cmd, h[2].cmd })
+			local a = s:address_history()
+			assert.same({ 1, 2 }, { a[1].seq, a[2].seq }, "its own numbers")
+			assert.same({ "followed", "undone" }, { a[1].what, a[2].what })
+			assert.equal(Properties["Last Action"], real.last_action(second), "Last Action shows the latest of either kind")
+		end)
+
+		it("keeps the last ADDRESS_HISTORY_MAX records with their texts, as copies, oldest first", function()
+			local s = new_surface({ HISTORY_MAX = 50, ADDRESS_HISTORY_MAX = 3 })
+			for i = 1, 5 do
+				s:address_outcome(record("followed", { address = "10.0.2." .. (160 + i), was = "10.0.2." .. (159 + i) }))
+			end
+			local a = s:address_history()
+			assert.equal(3, #a)
+			assert.same({ 3, 4, 5 }, { a[1].seq, a[2].seq, a[3].seq })
+			assert.equal("10.0.2.163", a[1].address)
+			assert.equal(real.last_action(record("followed", { address = "10.0.2.165", was = "10.0.2.164" })), a[3].text)
+			a[3].seq = 99
+			a[3].address = "changed by the caller"
+			assert.equal(5, s:address_history()[3].seq, "copies")
+			assert.equal("10.0.2.165", s:address_history()[3].address)
+			assert.equal(10, new_surface().address_history_max, "ADDRESS_HISTORY_MAX of config.lua by default")
+		end)
+
+		it("uses the contract's ring size by default", function()
+			local config = require("projector.config")
+			local s = new_surface()
+			for _ = 1, config.ADDRESS_HISTORY_MAX + 4 do s:address_outcome(record("edit")) end
+			assert.equal(config.ADDRESS_HISTORY_MAX, #s:address_history())
+		end)
+
+		it("does not change the record it is given, and writes Last Action only when the text changes", function()
+			local s = new_surface()
+			local r = record("followed")
+			local before = { cmd = r.cmd, what = r.what, at = r.at, address = r.address, was = r.was }
+			s:address_outcome(r)
+			assert.is_nil(r.seq)
+			assert.is_nil(r.text)
+			assert.same(before, { cmd = r.cmd, what = r.what, at = r.at, address = r.address, was = r.was })
+			s:address_outcome(record("followed"))
+			assert.equal(1, count("UpdateProperty"), "the same text twice: the row once, the ring both")
+			assert.equal(2, #s:address_history())
+		end)
+
+		it("takes the words from the texts it was given and survives a record it cannot describe", function()
+			local stub = setmetatable({ last_action = function(r) return "stub " .. tostring(r.what) end },
+				{ __index = real })
+			local s = surface.new({ c4 = c4, log = quiet, texts = stub })
+			assert.equal("stub adopted", s:address_outcome(record("adopted")))
+			assert.equal("stub adopted", Properties["Last Action"])
+			assert.equal("stub adopted", s:address_history()[1].text)
+			assert.is_nil(s:address_outcome(nil))
+			assert.is_nil(s:address_outcome("followed"))
+			assert.has_no.errors(function() new_surface():address_outcome({}) end)
+			assert.equal(1, #s:address_history())
+		end)
+
+		it("a failing UpdateProperty is logged and the ring still has the record", function()
+			local s = new_surface()
+			c4.UpdateProperty = function() error("boom") end
+			assert.has_no.errors(function() s:address_outcome(record("followed")) end)
+			assert.equal(1, #s:address_history())
+		end)
+
+		it("writes nothing after stop", function()
+			local s = new_surface()
+			s:stop()
+			assert.is_nil(s:address_outcome(record("followed")))
+			assert.same({}, s:address_history())
+			assert.equal(0, count("UpdateProperty"))
+			assert.same({}, lines)
+		end)
+	end)
+
+	describe("Surface:power is unchanged for a held ON (power-timing section 10.3)", function()
+		-- power.lua holds the proxy's ON back for the Power On Delay: the observed state goes on, Powered On and
+		-- the variables follow it at once, and the release later calls on_state(ON, ON, { reason = "report_released",
+		-- proxy = "ON", events = {} }), which writes nothing new and fires nothing.
+		it("fires Powered On with the observed ON, and the release re-writes nothing and fires nothing", function()
+			surface.add_variables(c4, { power = "off" }, by_code)
+			local sf = new({ power = "off" })
+			sf:power("WAKING", "OFF", { events = {} })
+			sf:power("BOOTING", "WAKING", { events = {} })
+			sf:power("ON", "BOOTING", { events = { 1 }, held = true })
+			assert.same({ 1 }, events())
+			assert.equal("On", Properties["Power State"])
+			assert.equal("1", c4.variables.IS_ON.value)
+			local writes = count("UpdateProperty") + count("SetVariable")
+			sf:power("ON", "ON", { reason = "report_released", proxy = "ON", events = {} })
+			assert.same({ 1 }, events(), "no event at the release")
+			assert.equal(writes, count("UpdateProperty") + count("SetVariable"), "the observed word and IS_ON are unchanged")
+			-- the same release without the events list (power's own table always has one) does not fire either
+			sf:power("ON", "ON", { reason = "report_released", proxy = "ON" })
+			assert.same({ 1 }, events())
+			assert.equal(writes, count("UpdateProperty") + count("SetVariable"))
+		end)
+
+		it("a hold cancelled by an Off fires nothing and leaves the state words as the observed state says", function()
+			surface.add_variables(c4, { power = "off" }, by_code)
+			local sf = new({ power = "off" })
+			sf:power("BOOTING", "OFF", { events = {} })
+			assert.equal("Starting", Properties["Power State"])
+			assert.equal("1", c4.variables.IS_ON.value, "IS_ON is 1 in Starting, held or not")
+			sf:power("BOOTING", "BOOTING", { reason = "report_cancelled", events = {} })
+			assert.same({}, events())
+			sf:power("OFF", "BOOTING", { events = {} })
+			assert.same({}, events(), "a boot turned off again before it was ready fires nothing")
+			assert.equal("0", c4.variables.IS_ON.value)
+		end)
+
+		it("an ON released after the observed ON still ends the next off with Powered Off, once", function()
+			surface.add_variables(c4, { power = "off" }, by_code)
+			local sf = new({ power = "off" })
+			sf:power("ON", "BOOTING", { events = { 1 } })
+			sf:power("ON", "ON", { reason = "report_released", proxy = "ON", events = {} })
+			sf:power("OFF", "ON", { events = { 2 } })
+			assert.same({ 1, 2 }, events())
+			assert.equal("Off", Properties["Power State"])
+		end)
 	end)
 end)

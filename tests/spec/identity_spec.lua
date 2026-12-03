@@ -74,20 +74,40 @@ local function new_world(opts)
 		arp = opts.arp, override = opts.override, address = opts.address or HOST,
 		listening = opts.listening ~= false, search_result = opts.search_result,
 		searches = 0, arp_reads = 0, changes = {}, project = opts.project,
+		settling = false, waiters = {}, candidates = {}, owners = {},
 	}
 	w.store = store.new(w.db.ctx)
 	w.store:load()
 	function w.new()
-		return identity.new({
+		local ctx = {
 			log = w.log, epoch = w.clock.epoch, timer = w.clock.timer, config = config, store = w.store,
 			arp = function() w.arp_reads = w.arp_reads + 1 return w.arp end,
 			override = function() return w.override or "" end,
-			search = function() w.searches = w.searches + 1 return w.search_result end,
+			search = function(owner)
+				w.searches = w.searches + 1
+				w.owners[#w.owners + 1] = owner
+				return w.search_result
+			end,
 			listening = function() return w.listening end,
 			address = function() return w.address end,
 			project = function() return w.project end,
+			settling = function() return w.settling end,
+			on_candidate = function(ip, mac, source) w.candidates[#w.candidates + 1] = { ip, mac, source } end,
 			on_change = function(verdict, info) w.changes[#w.changes + 1] = { verdict = verdict, info = info } end,
-		})
+		}
+		-- address:when_settled(fn): fn runs once, at the end of the settle (opts.poll leaves it out, so a
+		-- parked check has to poll settling()).
+		if not opts.poll then
+			ctx.when_settled = function(fn) w.waiters[#w.waiters + 1] = fn end
+		end
+		return identity.new(ctx)
+	end
+	-- The settle ends: settling() turns false and every waiter is called, as address:when_settled does.
+	function w.release()
+		w.settling = false
+		local list = w.waiters
+		w.waiters = {}
+		for _, fn in ipairs(list) do fn() end
 	end
 	w.id = w.new()
 	return w
@@ -341,7 +361,7 @@ describe("projector.identity", function()
 		w.clock.advance(60000)
 		assert.same({ "mismatch" }, check(w), "inside the gap: no search, ARP alone holds")
 		assert.equal(first + 1, w.searches)
-		assert.is_false(w.id:locate(), "nor one after a failed wake")
+		assert.is_nil(w.id.locate, "locate is gone: the address module owns the searches after a failed wake")
 		w.clock.advance(config.SRCH_MIN_GAP_MS)
 		w.id:reset()
 		check(w)
@@ -350,11 +370,11 @@ describe("projector.identity", function()
 
 	it("never moves the address: the MAC in use reported from another address only says where it is (A1)", function()
 		local w = learned_world({ arp = nil })
-		assert.is_true(w.id:locate())
 		w.id:report(HOST2, MAC_UPPER)
 		assert.equal(HOST2, w.id:info().moved)
 		assert.equal(HOST, w.address)
-		assert.is_true(w.log.has("now answers at " .. HOST2 .. ", not " .. HOST .. ": the address is left as it is"))
+		assert.is_true(w.log.has("announced itself at " .. HOST2 .. ", not at " .. HOST))
+		assert.same({}, w.store:get("awol.identity").history[2] or {}, "nothing was learned from it")
 		w.id:report(HOST2, MAC2_UPPER)
 		assert.equal(HOST2, w.id:info().moved, "another projector's report changes nothing")
 		w.address = HOST2
@@ -543,6 +563,487 @@ describe("projector.identity", function()
 			assert.equal(MAC, C4:PersistGetValue("awol.identity").history[1].mac)
 			assert.same({}, c4.calls_to("SetBindingAddress"))
 			assert.same({}, pj:actions(), "nothing that changes the projector was sent")
+		end)
+	end)
+
+	describe("the pieces of finding and following the address (V46, address-follow §12.3)", function()
+		-- A device that has never held an address: no MAC, no ARP entry until the write.
+		local function armed_world(opts)
+			opts = opts or {}
+			opts.address = opts.address or HOST
+			return new_world(opts)
+		end
+
+		it("asks the listener for its search under the owner name identity", function()
+			local w = learned_world({ arp = MAC2_UPPER })
+			check(w)
+			assert.same({ "identity" }, w.owners)
+		end)
+
+		it("arp_now is a pure read: normalised, no verdict, nothing recorded", function()
+			local w = learned_world({ arp = MAC2_UPPER })
+			local n = #w.changes
+			assert.equal(MAC2, w.id:arp_now())
+			assert.is_nil(w.id:info().arp, "not remembered as the last check's ARP MAC")
+			assert.equal("unknown", w.id:verdict())
+			assert.equal(n, #w.changes, "and nobody was told")
+			w.arp = nil
+			assert.is_nil(w.id:arp_now())
+		end)
+
+		it("takes an adopted MAC as tentative: in memory, how ackn, never persisted before it is settled", function()
+			local w = armed_world({ arp = nil })
+			assert.is_true(w.id:adopt(MAC2_UPPER))
+			assert.same({ MAC2, "ackn" }, { w.id:mac() })
+			local info = w.id:info()
+			assert.equal(MAC2, info.tentative)
+			assert.is_nil(info.stored, "nothing is stored yet")
+			assert.is_nil(w.store:get("awol.identity"), "a restart in the middle loses it; the address record restores it")
+			assert.is_true(w.log.has("adopting MAC \226\128\166:53:02"))
+			assert.equal(MAC2, w.changes[#w.changes].info.tentative, "the surface is told")
+			assert.same({ nil, "not a MAC address" }, { w.id:adopt("nonsense") })
+		end)
+
+		it("refuses to adopt another MAC for a device that has one, and accepts the same one", function()
+			local w = learned_world({ arp = MAC_UPPER })
+			assert.same({ nil, "this device already has a MAC" }, { w.id:adopt(MAC2) })
+			assert.is_nil(w.id:info().tentative)
+			assert.is_true(w.id:adopt(MAC), "the override that names the unit can be adopted")
+			assert.same({ MAC, "arp" }, { w.id:mac() }, "the stored MAC still outranks it")
+		end)
+
+		it("takes back the vouches for a MAC it adopts: the Wi-Fi allowance does not apply to an adoption", function()
+			local w = learned_world({ arp = MAC2_UPPER })
+			check(w)
+			w.id:report(HOST, MAC_UPPER)
+			assert.is_true(w.id:vouched(MAC, MAC2))
+			w.id:reset()
+			assert.is_true(w.id:adopt(MAC))
+			assert.is_false(w.id:vouched(MAC, MAC2))
+			assert.same({ "mismatch" }, check(w), "ARP shows another MAC and the pair is no longer vouched for")
+		end)
+
+		it("checks a tentative MAC strictly: ARP equal confirms it, another MAC is a mismatch, never learned", function()
+			local w = armed_world({ arp = MAC2_UPPER })
+			w.id:adopt(MAC2)
+			assert.same({ "same" }, check(w))
+			assert.is_false(w.id:held())
+			local other = armed_world({ arp = "00:00:5E:00:53:03" })
+			other.id:adopt(MAC2)
+			local searches = other.searches
+			assert.same({ "mismatch" }, check(other), "decided at once: no search, no waiting for a report")
+			assert.equal(searches, other.searches)
+			assert.is_true(other.id:held())
+			assert.is_false(other.id:info().checking)
+			assert.is_nil(other.id:info().stored, "the wrong host is never learned")
+			assert.is_nil(other.store:get("awol.identity"))
+			assert.is_true(other.log.has("state-changing commands held"))
+		end)
+
+		it("calls a tentative MAC unverified, not a hold, while ARP has no entry (the projector in standby, CT3)",
+			function()
+			local w = armed_world({ arp = nil })
+			w.id:adopt(MAC2)
+			assert.same({ "unverified" }, check(w))
+			assert.is_false(w.id:held())
+			assert.same({ MAC2, "ackn" }, { w.id:mac() }, "kept, so the next check at the address decides")
+		end)
+
+		it("never vouches for a tentative MAC: the report from the address under test changes nothing (AF7, AF12)",
+			function()
+			local w = armed_world({ arp = "00:00:5E:00:53:03" })
+			w.id:adopt(MAC2)
+			w.id:report(HOST, MAC2_UPPER)             -- a forger's report: the very address being tested
+			assert.same({ "mismatch" }, check(w))
+			assert.is_false(w.id:vouched(MAC2, "00:00:5e:00:53:03"))
+			assert.is_false(w.id:info().wifi, "it is not shown as another interface either")
+			w.id:reset()
+			w.id:report(HOST, MAC2_UPPER)
+			assert.same({ "mismatch" }, check(w), "still strict with the report in hand")
+			assert.is_true(w.id:held())
+		end)
+
+		it("settles an adopted MAC: persisted with how ackn, history as a first learning, no verdict of its own",
+			function()
+			local w = armed_world({ arp = MAC2_UPPER })
+			assert.same({ nil, "nothing was adopted" }, { w.id:settle_adopted() })
+			w.id:adopt(MAC2)
+			assert.is_true(w.id:settle_adopted())
+			local saved = w.store:get("awol.identity")
+			assert.equal(MAC2, saved.mac)
+			assert.equal("ackn", saved.how)
+			assert.equal(T0, saved.at)
+			assert.same({ { ["until"] = T0 } }, saved.history, "undoable like a learned MAC")
+			assert.is_nil(w.id:info().tentative)
+			assert.same({ MAC2, "ackn" }, { w.id:mac() })
+			assert.equal("unknown", w.id:verdict(), "the address module resets and checks next")
+			assert.same({ "same" }, check(w))
+			assert.same({ nil, "nothing was adopted" }, { w.id:settle_adopted() }, "once only")
+		end)
+
+		it("drops a tentative MAC the dealer's own address outranks: back to no MAC, the hold gone", function()
+			local w = armed_world({ arp = "00:00:5E:00:53:03" })
+			w.id:adopt(MAC2)
+			check(w)
+			assert.is_true(w.id:held())
+			assert.is_false(w.id:drop_adopted("00:00:5e:00:53:09"), "another MAC is not this adoption")
+			assert.is_true(w.id:held())
+			assert.is_true(w.id:drop_adopted(MAC2_UPPER))
+			assert.is_nil(w.id:mac())
+			assert.is_false(w.id:held())
+			assert.equal("unknown", w.id:verdict())
+			assert.same({ "learned" }, check(w), "the dealer's address is learned as for any device (A8)")
+			assert.same({ "00:00:5e:00:53:03", "arp" }, { w.id:mac() })
+		end)
+
+		it("takes a settled adopted MAC back, keeps it in history, and Use Previous Projector brings it back", function()
+			local w = armed_world({ arp = MAC2_UPPER })
+			w.id:adopt(MAC2)
+			w.id:settle_adopted()
+			assert.is_true(w.id:drop_adopted(MAC2))
+			assert.is_nil(w.id:mac())
+			local saved = w.store:get("awol.identity")
+			assert.is_nil(saved.mac)
+			assert.equal(MAC2, saved.history[1].mac, "history is kept")
+			assert.same({ mac = MAC2, previous = nil }, w.id:use_previous())
+			assert.same({ MAC2, "accepted" }, { w.id:mac() })
+			assert.is_false(w.id:drop_adopted(), "an accepted MAC is never dropped: only an adopted one is")
+			assert.is_false(armed_world({}).id:drop_adopted(), "nothing to drop")
+		end)
+
+		it("never drops a learned MAC, and a typed override keeps the verdict it outranks", function()
+			local w = learned_world({ arp = MAC_UPPER })
+			assert.is_false(w.id:drop_adopted(MAC))
+			assert.same({ MAC, "arp" }, { w.id:mac() })
+			local o = armed_world({ arp = MAC2_UPPER })
+			o.override = MAC2
+			o.id:adopt(MAC2)
+			assert.same({ "same" }, check(o))
+			assert.is_true(o.id:drop_adopted(MAC2))
+			assert.equal("same", o.id:verdict(), "the override is still the MAC in use")
+			assert.same({ MAC2, "override" }, { o.id:mac() })
+		end)
+
+		it("parks a check while the address settles, and runs it when the settle ends (AF26)", function()
+			local w = learned_world({ arp = MAC_UPPER })
+			w.settling = true
+			local reads = w.arp_reads
+			local got = check(w)
+			assert.same({}, got)
+			assert.equal(reads, w.arp_reads, "nothing is read from the host that is not yet verified")
+			assert.is_true(w.id:info().parked)
+			assert.is_false(w.id:held(), "a parked check does not hold: the queue parks the jobs itself")
+			local more = check(w)
+			assert.equal(1, #w.waiters, "one wake-up for every check that came meanwhile")
+			w.release()
+			assert.same({ "same" }, got)
+			assert.same({ "same" }, more)
+			assert.equal(reads + 1, w.arp_reads, "one check, not two")
+			assert.is_false(w.id:info().parked)
+		end)
+
+		it("keeps a parked check across reset, and runs it against what ARP shows then", function()
+			local w = learned_world({ arp = MAC2_UPPER, search_result = false })
+			w.settling = true
+			local got = check(w)
+			w.id:reset()
+			assert.same({}, got)
+			w.arp = MAC_UPPER                         -- the write is confirmed: ARP shows the stored MAC
+			w.release()
+			assert.same({ "same" }, got)
+		end)
+
+		it("polls settling() when the address module offers no when_settled, and gives up after SETTLE_MAX_MS",
+			function()
+			local w = learned_world({ arp = MAC_UPPER, poll = true })
+			w.settling = true
+			local got = check(w)
+			w.clock.advance(identity.SETTLE_POLL_MS * 3)
+			assert.same({}, got)
+			w.settling = false
+			w.clock.advance(identity.SETTLE_POLL_MS)
+			assert.same({ "same" }, got)
+			local stuck = learned_world({ arp = MAC_UPPER, poll = true })
+			stuck.settling = true
+			local late = check(stuck)
+			stuck.clock.advance(config.SETTLE_MAX_MS - identity.SETTLE_POLL_MS)
+			assert.same({}, late)
+			stuck.clock.advance(identity.SETTLE_POLL_MS)
+			assert.same({ "same" }, late, "never parked for ever")
+		end)
+
+		it("runs a parked check at once when when_settled calls back at once, and polls when it raises", function()
+			local w = learned_world({ arp = MAC_UPPER })
+			local id = identity.new({
+				log = w.log, epoch = w.clock.epoch, timer = w.clock.timer, config = config, store = w.store,
+				arp = function() return MAC_UPPER end, address = function() return HOST end,
+				settling = function() return true end,
+				when_settled = function(fn) fn() end,
+			})
+			local got = {}
+			id:check(function(v) got[#got + 1] = v end)
+			assert.same({ "same" }, got, "the settle had already ended")
+			assert.is_false(id:info().parked)
+			local broken = identity.new({
+				log = w.log, epoch = w.clock.epoch, timer = w.clock.timer, config = config, store = w.store,
+				arp = function() return MAC_UPPER end, address = function() return HOST end,
+				settling = function() return w.settling end,
+				when_settled = function() error("boom") end,
+			})
+			w.settling = true
+			local later = {}
+			broken:check(function(v) later[#later + 1] = v end)
+			assert.is_true(w.log.has("when_settled failed"))
+			w.settling = false
+			w.clock.advance(identity.SETTLE_POLL_MS)
+			assert.same({ "same" }, later, "the poll took over")
+		end)
+
+		it("drops a parked check silently when it is stopped", function()
+			local w = learned_world({ arp = MAC_UPPER })
+			w.settling = true
+			local got = check(w)
+			w.id:stop()
+			w.release()
+			assert.same({}, got)
+			local p = learned_world({ arp = MAC_UPPER, poll = true })
+			p.settling = true
+			local polled = check(p)
+			p.id:stop()
+			p.clock.advance(60000)
+			assert.same({}, polled)
+		end)
+
+		it("does not take a report from the bound address as evidence while the address settles (AF21)", function()
+			local w = learned_world({ arp = MAC2_UPPER })
+			w.settling = true
+			w.id:report(HOST, MAC_UPPER)               -- from the host that has just been written: unverified
+			assert.is_nil(w.id:info().reported)
+			assert.is_true(w.log.has("ignored while the address is settling"))
+			w.release()
+			local before = w.searches
+			assert.same({}, check(w), "no report in hand: it asks for one itself")
+			assert.equal(before + 1, w.searches)
+			assert.is_false(w.id:vouched(MAC, MAC2), "nothing was vouched for")
+		end)
+
+		describe("a doubt that is waiting when the address starts to settle (AF21, AF26)", function()
+			-- A Wi-Fi unit: ARP shows another MAC than the one in use, the report will say it is the same one.
+			local function doubt(opts)
+				local w = learned_world(opts or { arp = MAC2_UPPER })
+				local got = check(w)
+				assert.is_true(w.id:info().checking, "a doubt is out, with its search")
+				w.settling = true                          -- the address module has begun to write
+				return w, got
+			end
+
+			it("is not ended as a mismatch for want of a report that could not have counted: it waits, held", function()
+				local w, got = doubt()
+				local searches = w.searches
+				w.id:report(HOST, MAC_UPPER)               -- ignored as evidence, and kept for the end of the settle
+				assert.is_nil(w.id:info().reported)
+				w.clock.advance(config.IDENTITY_REPORT_MS)
+				assert.same({}, got, "no verdict while the settle runs")
+				assert.is_true(w.id:held(), "and the hold of a doubt stays")
+				assert.is_true(w.id:info().checking)
+				assert.is_true(w.log.has("the doubt about"))
+				w.clock.advance(10 * 60000)
+				assert.same({}, got, "it waits for the settle, not for a clock")
+				w.release()
+				assert.same({ "same" }, got, "the address is the one the doubt began at: the report counts now")
+				assert.is_false(w.id:held())
+				assert.equal(MAC, w.id:info().reported)
+				assert.is_true(w.id:vouched(MAC, MAC2), "an address the dealer chose: the pair is remembered")
+				assert.equal(searches, w.searches, "and no second search was needed (the 300 s gap would have refused it)")
+			end)
+
+			it("ends as the mismatch it would have been when no report came, with no new search", function()
+				local w, got = doubt()
+				w.clock.advance(config.IDENTITY_REPORT_MS)
+				assert.same({}, got)
+				local searches = w.searches
+				w.release()
+				assert.same({ "mismatch" }, got)
+				assert.is_true(w.id:held())
+				assert.equal(searches, w.searches)
+			end)
+
+			it("takes a report that is not the MAC in use, or that came from another address, as no report", function()
+				local w, got = doubt()
+				w.id:report(HOST, MAC2_UPPER)              -- another projector's MAC, from the bound address
+				w.clock.advance(config.IDENTITY_REPORT_MS)
+				w.release()
+				assert.same({ "mismatch" }, got, "a report of another MAC decides: not this projector")
+				local other, got2 = doubt()
+				other.id:report(HOST2, MAC_UPPER)          -- from another address: a candidate, never this doubt's answer
+				other.clock.advance(config.IDENTITY_REPORT_MS)
+				other.release()
+				assert.same({ "mismatch" }, got2)
+				assert.equal(HOST2, other.candidates[1][1])
+			end)
+
+			it("makes no verdict when the address changed meanwhile: the doubt was about another host", function()
+				local w, got = doubt()
+				w.id:report(HOST, MAC_UPPER)
+				w.clock.advance(config.IDENTITY_REPORT_MS)
+				w.address = HOST2                          -- a write that stayed
+				w.release()
+				assert.same({ "unknown" }, got)
+				assert.is_false(w.id:held(), "nothing is held for a host nobody checked")
+				assert.is_nil(w.id:info().reported)
+				assert.is_false(w.id:vouched(MAC, MAC2))
+			end)
+
+			it("gives up after SETTLE_MAX_MS without a when_settled, and never trusts the report then", function()
+				local w, got = doubt({ arp = MAC2_UPPER, poll = true })
+				w.id:report(HOST, MAC_UPPER)
+				w.clock.advance(config.IDENTITY_REPORT_MS)
+				assert.same({}, got)
+				w.clock.advance(config.SETTLE_MAX_MS)
+				assert.same({ "mismatch" }, got, "the settle never ended: the host stays unverified")
+				assert.is_false(w.id:vouched(MAC, MAC2))
+				local ends, got2 = doubt({ arp = MAC2_UPPER, poll = true })
+				ends.id:report(HOST, MAC_UPPER)
+				ends.clock.advance(config.IDENTITY_REPORT_MS)
+				ends.settling = false
+				ends.clock.advance(identity.SETTLE_POLL_MS)
+				assert.same({ "same" }, got2, "the poll saw it end")
+			end)
+
+			it("is ended silently by reset and by stop, and a settle that ends later finds nothing to do", function()
+				local w, got = doubt()
+				w.clock.advance(config.IDENTITY_REPORT_MS)
+				w.id:reset()
+				assert.same({ "unknown" }, got, "reset ends a doubt as it always did")
+				assert.is_false(w.id:info().checking)
+				w.release()
+				assert.same({ "unknown" }, got)
+				local s, got2 = doubt({ arp = MAC2_UPPER, poll = true })
+				s.clock.advance(config.IDENTITY_REPORT_MS)
+				s.id:stop()
+				s.clock.advance(config.SETTLE_MAX_MS + 1000)
+				assert.same({}, got2)
+				local t, got3 = doubt()
+				t.clock.advance(config.IDENTITY_REPORT_MS)
+				t.id:stop()
+				t.release()
+				assert.same({}, got3)
+			end)
+
+			it("keeps what a report from an address the driver wrote says to itself: no vouch is remembered", function()
+				local w, got = doubt()
+				w.id:set_chosen(false)
+				w.id:report(HOST, MAC_UPPER)
+				w.clock.advance(config.IDENTITY_REPORT_MS)
+				w.release()
+				assert.same({ "same" }, got)
+				assert.is_false(w.id:vouched(MAC, MAC2))
+				assert.is_true(w.log.has("not remembered, the address is not one the dealer chose"))
+			end)
+		end)
+
+		it("remembers a vouch only while the address is one the dealer chose (address-follow AF7, AF19)", function()
+			local w = learned_world({ arp = MAC2_UPPER })
+			assert.is_true(w.id:info().chosen, "v1's rule until the address module says otherwise")
+			w.id:set_chosen(false)
+			assert.is_false(w.id:info().chosen)
+			check(w)
+			w.id:report(HOST, MAC_UPPER)
+			assert.is_false(w.id:vouched(MAC, MAC2), "an address the driver wrote: the report decides this check only")
+			assert.is_false(w.id:held())
+			w.id:reset()
+			w.clock.advance(config.SRCH_MIN_GAP_MS)
+			local before = w.searches
+			assert.same({}, check(w), "so the next check asks again")
+			assert.equal(before + 1, w.searches)
+			w.id:set_chosen(true)                      -- the dealer clicked Use This Address, or typed one
+			w.id:report(HOST, MAC_UPPER)
+			assert.is_true(w.id:vouched(MAC, MAC2))
+			w.id:set_chosen(false)
+			assert.is_true(w.id:vouched(MAC, MAC2), "what was recorded at an address the dealer chose stays")
+			w.id:set_chosen(nil)
+			assert.is_true(w.id:info().chosen, "anything but false is true")
+		end)
+
+		it("counts a search as sent only when the callback ran: a missing or raising one sent nothing", function()
+			local w = learned_world({ arp = MAC2_UPPER })
+			local mode, sends = "raise", 0
+			local function make(search)
+				return identity.new({
+					log = w.log, epoch = w.clock.epoch, timer = w.clock.timer, config = config, store = w.store,
+					arp = function() return MAC2_UPPER end, address = function() return HOST end,
+					listening = function() return true end, search = search,
+				})
+			end
+			local id = make(function()
+				if mode == "raise" then error("boom") end
+				sends = sends + 1
+				if mode == "false" then return false end
+			end)
+			local got = {}
+			id:check(function(v) got[#got + 1] = v end)
+			assert.same({ "mismatch" }, got, "nothing went out: no wait for a reply that cannot come")
+			assert.is_false(id:info().checking)
+			assert.is_true(w.log.has("search failed"))
+			local none = make(nil)
+			local got2 = {}
+			none:check(function(v) got2[#got2 + 1] = v end)
+			assert.same({ "mismatch" }, got2, "no search callback at all: the same")
+			assert.is_false(none:info().checking)
+			-- the failed calls took no slot of SRCH_MIN_GAP_MS: the next check searches at once
+			mode = "false"
+			id:reset()
+			id:check(function() end)
+			assert.equal(1, sends, "the callback was asked again, at once, and said no")
+			mode = "nil"                               -- a callback that answers nothing has sent it
+			id:reset()
+			local third = {}
+			id:check(function(v) third[#third + 1] = v end)
+			assert.equal(2, sends)
+			assert.is_true(id:info().checking, "a doubt waits for the reply to the search that went out")
+			assert.same({}, third)
+		end)
+
+		it("tells which pairs a report vouched for, and only those", function()
+			local w = learned_world({ arp = MAC2_UPPER })
+			assert.is_false(w.id:vouched(MAC, MAC2))
+			check(w)
+			w.id:report(HOST, MAC_UPPER)
+			assert.is_true(w.id:vouched(MAC, MAC2))
+			assert.is_true(w.id:vouched(MAC_UPPER, MAC2_UPPER), "either case")
+			assert.is_false(w.id:vouched(MAC, "00:00:5e:00:53:03"))
+			assert.is_false(w.id:vouched("nonsense", MAC2))
+			assert.is_false(w.id:vouched(MAC, nil))
+		end)
+
+		it("reports the MAC in use from another address to the address module, and nothing else", function()
+			local w = learned_world({ arp = MAC_UPPER })
+			w.id:report(HOST2, MAC_UPPER)
+			assert.same({ { HOST2, MAC, "ackn" } }, w.candidates)
+			assert.equal(HOST2, w.id:info().moved, "info.moved stays as evidence")
+			w.id:report(HOST2, MAC2_UPPER)             -- another projector's report is not this one's candidate
+			w.id:report(HOST, MAC_UPPER)               -- from the bound address: not a candidate
+			assert.equal(1, #w.candidates)
+			local none = armed_world({ arp = nil })
+			none.id:report(HOST2, MAC_UPPER)
+			assert.same({}, none.candidates, "no MAC in use: nothing to match")
+			none.override = MAC_UPPER
+			none.id:report(HOST2, MAC_UPPER)
+			assert.same({ { HOST2, MAC, "ackn" } }, none.candidates, "a typed override is a MAC in use")
+		end)
+
+		it("keeps working when the address module's callbacks fail", function()
+			local w = learned_world({ arp = MAC_UPPER })
+			local id = identity.new({
+				log = w.log, epoch = w.clock.epoch, timer = w.clock.timer, config = config, store = w.store,
+				arp = function() return MAC_UPPER end, address = function() return HOST end,
+				on_candidate = function() error("boom") end,
+				settling = function() error("boom") end,
+			})
+			id:report(HOST2, MAC_UPPER)
+			local got = {}
+			id:check(function(v) got[#got + 1] = v end)
+			assert.same({ "same" }, got, "a callback that raises is a callback that says no")
 		end)
 	end)
 
