@@ -766,7 +766,10 @@ class Projector:
                 return LineResult(None, "keep" if kept else "fin", base, "act_first", None, "auth_failed", [])
             if not session["auth"]:
                 password = session["password"] if session["password"] is not None else self.settings["password"]
-                expected = hashlib.md5((seed + password).encode("utf-8")).hexdigest()
+                # PJLink Class 1 authentication is MD5 of the greeting's random number and the
+                # password by specification: the fake computes what the projector computes, and
+                # stores nothing. Not a choice of hash for protecting a password.
+                expected = hashlib.md5((seed + password).encode("utf-8"), usedforsecurity=False).hexdigest()
                 if self.switches["pjlink.header"] == "loose":
                     at = text.find("%")
                     if at < 0 and self.switches["pjlink.malformed_with_password"] == "server_dies":

@@ -27,7 +27,10 @@ second line after the reply and C11 its two lines in one write, as the probes th
 
 The sockets: PJLink and 4660 through tools/fakepj/wire.py (pjlink_exchange, K01Conn; §7.4); the search
 through two UDP sockets of this script, because C12 also listens on this VM's UDP 4352 and times the
-replies, which wire.udp_exchange does not.
+replies, which wire.udp_exchange does not. They bind one local address, never the wildcard: the one the
+system routes to the projector (read from a UDP socket connected to it, which sends nothing), 127.0.0.1 for
+the fake. The search reply comes back unicast to UDP 4352 of that address (08 R2.4); when that port is
+taken there, the transcript says the listener was unavailable.
 
 Transcript (JSON): {format, version, meta, exchanges, summary}. Each exchange: id (C3.2), probe, channel,
 line (the allow-listed writes), sent, connect, t_connect_ms, greeting, t_greeting_ms, reply, t_reply_ms,
@@ -340,18 +343,19 @@ def _wire():
 
 
 class Net:
-    """One run's sockets: host and the port of each channel (pjlink, k01, udp) where they really are.
+    """One run's sockets: host and the port of each channel (pjlink, k01, udp) where they really are, and
+    `local`, the one local address its sockets bind: never the wildcard (safety.check_bind_address).
 
-    A real run's Net is make_real_net(host): the projector's own ports. The fake's: loopback and the ports
-    the fake's servers got. The Guard checks each exchange against the projector's ports (safety.PORTS);
-    the Net only says where those are.
+    A real run's Net is make_real_net(host): the projector's own ports, and the local address the system
+    routes to it (local_address_for). The fake's: loopback, 127.0.0.1 and the ports the fake's servers got.
+    The Guard checks each exchange against the projector's ports (safety.PORTS); the Net only says where
+    those are.
     """
 
-    def __init__(self, host, ports, *, bind_host, listen_host, listen_port, wire=None):
+    def __init__(self, host, ports, *, local, listen_port, wire=None):
         self.host = host
         self.ports = dict(ports)
-        self.bind_host = bind_host
-        self.listen_host = listen_host
+        self.local = safety.check_bind_address(local)
         self.listen_port = listen_port
         self._wire = wire
 
@@ -393,16 +397,18 @@ class Net:
         return result
 
     def search(self, data, opts):
-        """C12: the datagram from a port the system picks; replies to it and to the listener, timed."""
+        """C12: the datagram from a port the system picks on the local address; replies to it and to the
+        listener on that address's UDP 4352 (where 08 R2.4's reply goes), timed. A listener port already
+        taken there is "unavailable", never a reason to bind anything wider."""
         result = {"sent": b"", "replies": [], "others": 0, "listener": "off"}
         sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         listener = None
         try:
-            sender.bind((self.bind_host, 0))
+            sender.bind((self.local, 0))
             if self.listen_port is not None:
                 listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 try:
-                    listener.bind((self.listen_host, self.listen_port))
+                    listener.bind((self.local, self.listen_port))
                     result["listener"] = "ok"
                 except OSError as error:
                     listener.close()
@@ -445,7 +451,7 @@ class Net:
         result = {"sent": b"", "greeting": None, "reply": None, "end": None}
         start = time.monotonic()
         try:
-            conn = self.wire.K01Conn(self.host, self.ports["k01"], timeout=opts.connect_timeout_s)
+            conn = self.wire.K01Conn(self.host, self.ports["k01"], timeout=opts.connect_timeout_s, bind_host=self.local)
         except ConnectionRefusedError:
             result.update(connect="refused", t_connect_ms=_ms(start))
             return result
@@ -493,13 +499,25 @@ class Net:
             got += data
 
 
+def local_address_for(host):
+    """The local address the system routes to host: a UDP socket connected to it, read back with
+    getsockname (a UDP connect sends no packet). OSError when there is no route; Refused for the wildcard."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect((host, safety.SEARCH_PORT))
+        address = probe.getsockname()[0]
+    finally:
+        probe.close()
+    return safety.check_bind_address(address)
+
+
 def make_real_net(host, opts):
-    """The projector's own ports at host; nothing on the command line changes them."""
+    """The projector's own ports at host, bound on the local address routed to it; nothing on the command
+    line changes either."""
     return Net(
         host,
         {"pjlink": safety.PJLINK_PORT, "k01": safety.K01_PORT, "udp": safety.SEARCH_PORT},
-        bind_host="0.0.0.0",
-        listen_host="0.0.0.0",
+        local=local_address_for(host),
         listen_port=opts.listen_port,
     )
 
@@ -768,7 +786,12 @@ def record(opts, *, net_factory=None, fake_factory=None, clock=time.monotonic, s
     log = lambda text: print(text, file=out)  # noqa: E731
     try:
         if real:
-            net = (net_factory or make_real_net)(host, opts)
+            try:
+                net = (net_factory or make_real_net)(host, opts)
+            except OSError as error:
+                print("no route to %s: %s; nothing sent, nothing written" % (host, safety.errno_name(error)), file=err)
+                return 1
+            redactor.add_address(net.local, safety.PLACEHOLDER_VM)  # this VM's own address stays out too
             entries, skipped, stopped, run_notes = run(exchanges, net, guard, redactor, opts, log)
         else:
             try:
@@ -789,8 +812,7 @@ def record(opts, *, net_factory=None, fake_factory=None, clock=time.monotonic, s
                 net = Net(
                     "127.0.0.1",
                     {"pjlink": ports["pjlink"], "k01": ports["k01"], "udp": ports["udp"]},
-                    bind_host="127.0.0.1",
-                    listen_host="127.0.0.1",
+                    local="127.0.0.1",
                     listen_port=opts.listen_port,
                 )
                 entries, skipped, stopped, run_notes = run(exchanges, net, guard, redactor, opts, log)

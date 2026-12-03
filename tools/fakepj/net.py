@@ -20,7 +20,14 @@ silent_supported false.
 The queue length comes from TCP_INFO on the listening socket (Linux reports a listener's accept queue in
 tcpi_unacked and its limit in tcpi_sacked).
 
+Addresses. Nothing of the fake binds the wildcard address ('' or 0.0.0.0) except the two live-mode listeners that
+must hear broadcasts (pjlink.search_listen_address, wol.listen_address): bind_address() is the check every other
+bind goes through, and senders bind the one address that routes to their peer (source_address) or nothing at all.
+
 API:
+  bind_address(host, live=False) -> host, or ValueError for the wildcard (always) or for anything but 127.0.0.1
+      without live
+  source_address(host) -> the local address that routes to `host` (127.0.0.1 for a loopback host)
   silent_supported() -> bool (cached)
   rst_close(sock); unread(sock) -> True when the kernel holds bytes the server never read (its close is an RST)
   TcpPort(host, port=0, *, silent=None)
@@ -42,8 +49,38 @@ SELF_TEST_S = 0.3
 FILLER_WAIT_S = 0.5
 MODES = ("serve", "backlog", "refused", "silent")
 
+LOOPBACK = "127.0.0.1"
+WILDCARDS = ("", "0.0.0.0")
+
 _self_test = {}
 _self_test_lock = threading.Lock()
+
+
+def bind_address(host, live=False):
+    """The one address a socket of the fake may bind: never the wildcard; without `live`, only 127.0.0.1."""
+    host = "" if host is None else str(host)
+    if host in WILDCARDS:
+        raise ValueError("refusing to bind every interface (%r): the fake binds one address" % host)
+    if not live and host != LOOPBACK:
+        raise ValueError("binding %s needs live=True (tests and every other run bind 127.0.0.1)" % host)
+    return host
+
+
+def is_loopback(host):
+    return host == "localhost" or str(host).startswith("127.")
+
+
+def source_address(host):
+    """The local address that routes to `host`, for a sender that must bind one: connecting a UDP socket only looks
+    the route up (nothing is sent). 127.0.0.1 for a loopback host."""
+    if is_loopback(host):
+        return LOOPBACK
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect((host, 9))
+        return probe.getsockname()[0]
+    finally:
+        probe.close()
 
 
 def rst_close(sock):
@@ -112,11 +149,8 @@ def _bind_holder(host, port):
 
 
 def _connect_filler(listener):
-    """Connect to `listener` from 127.0.0.1-or-its-host; the client socket once the handshake completed, else
-    None."""
-    host, port = listener.getsockname()[:2]
-    if host in ("0.0.0.0", ""):
-        host = "127.0.0.1"
+    """Connect to `listener` at its address; the client socket once the handshake completed, else None."""
+    host, port = listener.getsockname()[:2]  # one address: listeners never bind the wildcard (bind_address)
     filler = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     filler.setblocking(False)
     try:
@@ -169,7 +203,7 @@ class TcpPort:
     """One TCP port and its mode. set_mode, accept and move may be called from different threads."""
 
     def __init__(self, host, port=0, *, silent=None):
-        self.host = host
+        self.host = bind_address(host, live=True)
         self._lock = threading.Lock()
         self._silent_ok = silent_supported() if silent is None else bool(silent)
         self.listener = _bind_listener(host, port)

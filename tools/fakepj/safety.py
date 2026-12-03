@@ -24,7 +24,9 @@ exchange.
 4. UDP: only SEARCH_DATAGRAMS, to UDP 4352, never broadcast; there is no Wake-on-LAN code here or in
    the script, and a magic packet is refused on every channel.
 5. Addresses: a real target is an IPv4 literal (no name, so no DNS packet) on a private network, and
-   never loopback, unspecified, multicast, reserved or broadcast (check_real_host).
+   never loopback, unspecified, multicast, reserved or broadcast (check_real_host). Locally the script
+   binds one address, the one routed to the target (127.0.0.1 for the fake), never the wildcard
+   (check_bind_address).
 6. Privacy: Redactor turns the projector's address into 10.0.2.160, every MAC into the documentation
    MAC 00:00:5e:00:53:01 in the letter case it arrived in (that case is itself a finding), and a NAME
    other than AWOL into <name>; assert_clean refuses to write text that still holds the address or a
@@ -55,6 +57,7 @@ MAX_GREETING_WAIT_S = 60.0  # a held PJLink thread lets go after 30 s on the uni
 MAX_EXCHANGES = 48  # the whole plan is 35 exchanges
 
 PLACEHOLDER_HOST = "10.0.2.160"
+PLACEHOLDER_VM = "192.0.2.7"  # this VM, the local end of a real run
 PLACEHOLDER_MAC = "00:00:5e:00:53:01"  # the n-th distinct MAC of a run ends in n (two digits, hex)
 PLACEHOLDER_NAME = "<name>"
 DEFAULT_NAME = "AWOL"  # ST5: the firmware's default name stays as it is
@@ -297,6 +300,18 @@ def check_real_host(text):
     return str(address)
 
 
+def check_bind_address(address):
+    """The normalised local IPv4 address a socket may bind: one interface's, never the wildcard ('' or
+    0.0.0.0, which would also take what reaches every other interface), a multicast or broadcast address."""
+    try:
+        parsed = ipaddress.IPv4Address(address)
+    except (TypeError, ValueError):
+        raise Refused("bind %r: one local IPv4 address, never the wildcard" % (address,)) from None
+    if parsed.is_unspecified or parsed.is_multicast or parsed == ipaddress.IPv4Address("255.255.255.255"):
+        raise Refused("bind %s: one local IPv4 address, never the wildcard" % parsed)
+    return str(parsed)
+
+
 def check_real_options(pace_s, budget_s, greeting_wait_s):
     """Refused when a real run's options would go past the limits above."""
     if pace_s < MIN_PACE_S:
@@ -419,6 +434,12 @@ class Redactor:
         self._host_re = re.compile(r"(?<![0-9.])%s(?![0-9])" % re.escape(host)) if host else None
         self.macs = {}  # 12 lower-case hex digits -> its placeholder's 12 hex digits
         self.mac_case = None  # of the first MAC seen
+        self.addresses = []  # (compiled pattern, placeholder): other local addresses kept out (add_address)
+
+    def add_address(self, address, placeholder):
+        """Also replace this address (this VM's own, for one) by placeholder; loopback needs no hiding."""
+        if address and not ipaddress.IPv4Address(address).is_loopback and address != placeholder:
+            self.addresses.append((re.compile(r"(?<![0-9.])%s(?![0-9])" % re.escape(address)), placeholder))
 
     def _placeholder(self, hex12):
         if hex12 not in self.macs:
@@ -445,6 +466,8 @@ class Redactor:
             text = bare.sub(lambda m, d=digits: d.upper() if letter_case(m.group(1)) == "upper" else d, text)
         if self._host_re is not None:
             text = self._host_re.sub(PLACEHOLDER_HOST, text)
+        for pattern, placeholder in self.addresses:
+            text = pattern.sub(placeholder, text)
         return NAME_RE.sub(self._name, text)
 
     @staticmethod
@@ -469,6 +492,8 @@ class Redactor:
         out, or a MAC this run saw in any form (bare, dashes, colons)."""
         if self.host and self._host_re.search(text):
             raise Refused("refusing to write: the projector's address is still in the transcript")
+        if any(pattern.search(text) for pattern, _ in self.addresses):
+            raise Refused("refusing to write: this VM's address is in the transcript")
         placeholders = {_hex12(PLACEHOLDER_MAC)} | set(self.macs.values())
         for match in MAC_RE.finditer(text):
             if _hex12(match.group(0)) not in placeholders:

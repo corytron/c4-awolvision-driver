@@ -17,15 +17,20 @@ pjlink_exchange(host, port, line, *, password=None, digest=None, then_send=None,
       t_reply_ms (the first reply byte), end ("fin", "rst", "open"), t_end_ms,
     and two more: replies (the reply cut after each CR, escaped) and seed (the greeting's, or None).
     Times are milliseconds from the start of the connect.
-K01Conn(host, port, *, timeout=1) - a kept 4660 connection: .write(data) (one sendall), .read(timeout=1, until=None)
-    -> the bytes that arrived (None when nothing came in time; b"" at the end of the connection, .end then
-    "fin" or "rst"), .close(rst=False); a context manager.
+K01Conn(host, port, *, timeout=1, bind_host=None) - a kept 4660 connection: .write(data) (one sendall),
+    .read(timeout=1, until=None) -> the bytes that arrived (None when nothing came in time; b"" at the end of the
+    connection, .end then "fin" or "rst"), .close(rst=False); a context manager.
 udp_exchange(host, port, data, timeout=1, bind_port=0, *, bind_host=None, count=None)
     -> [(data, (host, port)), ...]: the datagrams that came back to the sending socket within `timeout` (all of
     them, or the first `count`).
 magic_packet(mac) -> the 102 bytes; send_magic(host, port, mac, *, bind_host=None) -> the bytes sent.
 digest(seed, password) -> the 32 hex digits PJLink authentication sends.
 escape, unescape: log.escape and log.unescape.
+
+Binding: no client binds the wildcard address. To a loopback host every socket binds 127.0.0.1; to another host the
+TCP clients and send_magic bind nothing (the operating system picks the source that routes there) and udp_exchange,
+whose socket must receive the replies, binds the one local address that routes to the host (net.source_address).
+A bind_host of '' or 0.0.0.0 is refused (ValueError) before any socket opens.
 """
 
 import hashlib
@@ -34,6 +39,7 @@ import select
 import socket
 import time
 
+from . import net
 from .log import escape, unescape
 from .wol import magic_packet
 
@@ -54,7 +60,9 @@ MAX_READ = 65536
 def digest(seed, password):
     if isinstance(seed, bytes):
         seed = seed.decode("ascii")
-    return hashlib.md5((seed + password).encode("utf-8")).hexdigest()
+    # PJLink Class 1 authentication is, by specification, the MD5 of the greeting's random number and the password;
+    # the fake (and this client) must compute what the projector computes. Nothing is stored.
+    return hashlib.md5((seed + password).encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 def _loopback(host):
@@ -64,8 +72,25 @@ def _loopback(host):
         return host == "localhost"
 
 
+def _checked(bind_host):
+    """A bind address a caller named: never the wildcard (a client has no reason to bind every interface)."""
+    if bind_host in net.WILDCARDS:
+        raise ValueError("a client never binds every interface (%r): name one address or none" % (bind_host,))
+    return bind_host
+
+
 def _default_bind(host):
-    return "127.0.0.1" if _loopback(host) else ""
+    """The address a client binds to reach `host`: 127.0.0.1 for a loopback host, else the one local address that
+    routes there (never the wildcard)."""
+    return net.LOOPBACK if _loopback(host) else net.source_address(host)
+
+
+def _sender_bind(host, bind_host):
+    """What a sender that needs no particular source binds: the caller's address, 127.0.0.1 for a loopback host, or
+    None (no bind: the operating system picks the source address that routes to `host`)."""
+    if bind_host is not None:
+        return _checked(bind_host)
+    return net.LOOPBACK if _loopback(host) else None
 
 
 def _ms(t0):
@@ -100,12 +125,11 @@ def _recv(sock, timeout):
 
 
 def _connect(host, port, timeout, bind_host=None):
+    local = _sender_bind(host, bind_host)
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    if bind_host is None:
-        bind_host = _default_bind(host)
-    if bind_host:
-        sock.bind((bind_host, 0))
+    if local is not None:
+        sock.bind((local, 0))
     sock.settimeout(timeout)
     try:
         sock.connect((host, port))
@@ -310,11 +334,11 @@ class K01Conn:
 
 
 def udp_exchange(host, port, data, timeout=1, bind_port=0, *, bind_host=None, count=None):
+    # The replies come back to this socket, so it binds before it sends: one address, never the wildcard.
+    local = _checked(bind_host) if bind_host is not None else _default_bind(host)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        if bind_host is None:
-            bind_host = _default_bind(host)
-        sock.bind((bind_host, bind_port))
+        sock.bind((local, bind_port))
         sock.sendto(_as_bytes(data), (host, port))
         got = []
         deadline = time.monotonic() + timeout
@@ -337,12 +361,11 @@ def udp_exchange(host, port, data, timeout=1, bind_port=0, *, bind_host=None, co
 
 def send_magic(host, port, mac, *, bind_host=None):
     packet = magic_packet(mac)
+    local = _sender_bind(host, bind_host)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        if bind_host is None:
-            bind_host = _default_bind(host)
-        if bind_host:
-            sock.bind((bind_host, 0))
+        if local is not None:
+            sock.bind((local, 0))
         return sock.sendto(packet, (host, port))
     finally:
         sock.close()

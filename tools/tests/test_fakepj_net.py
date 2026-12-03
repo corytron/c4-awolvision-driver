@@ -21,7 +21,7 @@ from unittest import mock
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, TOOLS)
 
-from fakepj import net, server, wire  # noqa: E402
+from fakepj import net, pjlink, server, wire, wol  # noqa: E402
 
 HOST = "127.0.0.1"
 SILENT = net.silent_supported()
@@ -207,6 +207,55 @@ class TcpPortTest(unittest.TestCase):
             self.assertEqual(connect(port.port)[0], "refused")
         finally:
             port.close()
+
+
+class AddressTest(unittest.TestCase):
+    """Nothing binds the wildcard address unless it must hear broadcasts in a live run."""
+
+    def test_bind_address(self):
+        for wildcard in ("", "0.0.0.0", None):
+            for live in (False, True):
+                with self.subTest(host=wildcard, live=live), self.assertRaises(ValueError):
+                    net.bind_address(wildcard, live)
+        self.assertEqual(net.bind_address(HOST), HOST)
+        with self.assertRaises(ValueError):
+            net.bind_address("192.0.2.7")
+        self.assertEqual(net.bind_address("192.0.2.7", live=True), "192.0.2.7")
+        with self.assertRaises(ValueError):
+            net.TcpPort("0.0.0.0", 0)
+
+    def test_a_fake_refuses_the_wildcard(self):
+        for wildcard in ("", "0.0.0.0"):
+            for live in (False, True):
+                with self.subTest(bind=wildcard, live=live), self.assertRaises(ValueError):
+                    server.ProjectorServer(bind=wildcard, live=live)
+        with self.assertRaises(ValueError):
+            server.ProjectorServer(bind="192.0.2.7")
+
+    def test_only_the_live_broadcast_listeners_take_the_wildcard(self):
+        for where in (pjlink.search_listen_address, wol.listen_address):
+            with self.subTest(where=where.__name__):
+                self.assertEqual(where(HOST, False), HOST)
+                for wildcard in ("", "0.0.0.0"):
+                    with self.assertRaises(ValueError):
+                        where(wildcard, False)
+                self.assertEqual(where("192.0.2.7", True), "0.0.0.0")  # live: it must hear a broadcast
+
+    def test_clients_never_bind_the_wildcard(self):
+        self.assertEqual(wire._default_bind(HOST), HOST)
+        self.assertEqual(net.source_address(HOST), HOST)
+        with server.start() as pj:
+            for wildcard in ("", "0.0.0.0"):
+                with self.subTest(bind_host=wildcard):
+                    with self.assertRaises(ValueError):
+                        wire.K01Conn(HOST, pj.ports["k01"], bind_host=wildcard)
+                    with self.assertRaises(ValueError):
+                        wire.udp_exchange(HOST, pj.ports["udp"], b"%2SRCH\r", timeout=0, bind_host=wildcard)
+                    with self.assertRaises(ValueError):
+                        wire.send_magic(HOST, pj.ports["wol"][0], "00:00:5e:00:53:01", bind_host=wildcard)
+            self.assertEqual(pj.count(kind="accept"), 0)
+            self.assertEqual(pj.count(kind="datagram_in"), 0)
+            self.assertEqual(pj.count(kind="wol"), 0)
 
 
 class HelpersTest(unittest.TestCase):

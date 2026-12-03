@@ -30,6 +30,7 @@ Run: python3 -m unittest tools.tests.test_fakepj_conformance -v
 
 import contextlib
 import copy
+import errno
 import io
 import ipaddress
 import itertools
@@ -291,9 +292,7 @@ class ScriptedProjector:
         return {"pjlink": self.pj.getsockname()[1], "k01": self.k01.getsockname()[1], "udp": self.udp.getsockname()[1]}
 
     def net(self, listen_port=None):
-        return conformance.Net(
-            "127.0.0.1", self.ports, bind_host="127.0.0.1", listen_host="127.0.0.1", listen_port=listen_port
-        )
+        return conformance.Net("127.0.0.1", self.ports, local="127.0.0.1", listen_port=listen_port)
 
     def stop(self):
         self.stop_event.set()
@@ -423,6 +422,10 @@ class RecordingSocket(socket.socket):
     def connect(self, address):
         self._note("connect", self.serial, address)
         return super().connect(address)
+
+    def bind(self, address):
+        self._note("bind", self.serial, tuple(address))
+        return super().bind(address)
 
     def sendall(self, data, *args):
         self._note("send", self.serial, bytes(data))
@@ -722,7 +725,7 @@ class RefusedBeforeSocketTest(TempDirTest):
             run_main(["record", "--target", "real", "--host", HOST, "--confirm", HOST, "--out", out, "--only", "C2"])
         self.assertIn("make_real_net", calls)
         opts = real_options(out)
-        net = conformance.Net(HOST, dict(safety.PORTS), bind_host="0.0.0.0", listen_host="0.0.0.0", listen_port=None)
+        net = conformance.Net(HOST, dict(safety.PORTS), local=safety.PLACEHOLDER_VM, listen_port=None)
         for run in (lambda: net.pjlink((b"%1POWR ?\r",), opts), lambda: net.search(b"%2SRCH\r", opts)):
             with no_network() as calls, self.assertRaises(AssertionError):
                 run()
@@ -735,6 +738,8 @@ class RefusedBeforeSocketTest(TempDirTest):
         reached = []
 
         class RecordingNet:
+            local = "127.0.0.1"
+
             def run(self, exchange, opts):
                 reached.append(exchange.writes)
                 return {"connect": "ok", "greeting": b"PJLINK 0 \r", "reply": b"", "end": "fin", "sent": b""}
@@ -1038,7 +1043,8 @@ class RealPathTest(TempDirTest):
         self.assertEqual(code, 0)
         self.assertEqual(len(doc["exchanges"]), len(conformance.plan()))
         kinds = {entry[0] for entry in log}
-        self.assertLessEqual(kinds, {"socket", "connect", "send", "sendto", "setsockopt"})
+        self.assertLessEqual(kinds, {"socket", "connect", "bind", "send", "sendto", "setsockopt"})
+        self.assertEqual({e[2][0] for e in log if e[0] == "bind"}, {"127.0.0.1"}, "only the address routed there")
         self.assertFalse([e for e in log if e[0] == "socket" and e[3] not in (socket.SOCK_STREAM, socket.SOCK_DGRAM)])
         self.assertFalse([e for e in log if e[0] == "setsockopt" and e[3] == socket.SO_BROADCAST])
         datagrams = [(e[2], e[3]) for e in log if e[0] == "sendto"]
@@ -1216,6 +1222,198 @@ class RedactionTest(TempDirTest):
         self.assertEqual(code, 1)
         self.assertIn("refusing to write", stderr)
         self.assertEqual(self.files(), [])
+
+
+# --- never the wildcard ---------------------------------------------------------------------------------------
+
+LOCAL = ".".join(["10", "9", "8", "7"])  # the "VM's own address" the paper network routes to HOST (built: no literal)
+
+
+class PaperSocket:
+    """socket.socket with no network under it: records every bind, connect and send. A socket connected
+    without a bind reads back LOCAL, the address the system would route to the target (or the wildcard,
+    with route_to_wildcard); binds to a port in refuse_bind fail with that errno; connects fail with
+    ENETUNREACH while unreachable."""
+
+    log = []
+    serials = itertools.count(1)
+    refuse_bind = {}
+    unreachable = False
+    route_to_wildcard = False
+
+    @classmethod
+    def reset(cls, **settings):
+        cls.log = []
+        cls.refuse_bind = settings.get("refuse_bind", {})
+        cls.unreachable = settings.get("unreachable", False)
+        cls.route_to_wildcard = settings.get("route_to_wildcard", False)
+
+    def __init__(self, family=-1, type=-1, proto=-1, fileno=None):  # noqa: A002 - socket.socket's own names
+        self.serial = next(PaperSocket.serials)
+        self.type = type
+        self.name = ("0.0.0.0", 0)
+        PaperSocket.log.append(("socket", self.serial, type))
+
+    def bind(self, address):
+        PaperSocket.log.append(("bind", self.serial, tuple(address)))
+        code = PaperSocket.refuse_bind.get(address[1])
+        if code:
+            raise OSError(code, os.strerror(code))
+        self.name = (address[0], address[1] or 40000 + self.serial)
+
+    def connect(self, address):
+        PaperSocket.log.append(("connect", self.serial, self.type, tuple(address)))
+        if PaperSocket.unreachable:
+            raise OSError(errno.ENETUNREACH, os.strerror(errno.ENETUNREACH))
+        if self.name[0] == "0.0.0.0" and not PaperSocket.route_to_wildcard:
+            self.name = (LOCAL, 50000 + self.serial)
+
+    def getsockname(self):
+        return self.name
+
+    def sendto(self, data, *args):
+        PaperSocket.log.append(("sendto", self.serial, bytes(data), args[-1]))
+        return len(data)
+
+    def sendall(self, data, *args):
+        PaperSocket.log.append(("send", self.serial, bytes(data)))
+
+    def send(self, data, *args):
+        PaperSocket.log.append(("send", self.serial, bytes(data)))
+        return len(data)
+
+    def setsockopt(self, *args):
+        PaperSocket.log.append(("setsockopt", self.serial) + args[:2])
+
+    def settimeout(self, timeout):
+        pass
+
+    def setblocking(self, flag):
+        pass
+
+    def recv(self, size, *args):
+        raise BlockingIOError
+
+    def recvfrom(self, size, *args):
+        raise BlockingIOError
+
+    def fileno(self):
+        return -1
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def paper_select(readers, writers, errors, timeout=None):
+    """select.select for a paper network: nothing is ever ready; the wait still passes, briefly."""
+    time.sleep(min(max(timeout or 0.0, 0.0), 0.01))
+    return [], [], []
+
+
+@contextlib.contextmanager
+def paper_network():
+    """The socket module's socket replaced by PaperSocket (and select by paper_select): nothing can reach a
+    network, whatever the code under test does. Its other entry points are tripwires."""
+    calls = []
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch.object(socket, "socket", PaperSocket))
+        stack.enter_context(mock.patch.object(select, "select", paper_select))
+        for name in ("create_connection", "getaddrinfo", "gethostbyname", "socketpair", "fromfd"):
+            stack.enter_context(mock.patch.object(socket, name, Tripwire(calls, "socket." + name)))
+        stack.enter_context(mock.patch.object(safety, "MIN_PACE_S", 0.01))
+        yield calls
+
+
+def paper_options(out, **changes):
+    quick = {"pace_s": 0.01, "greeting_wait_s": 0.05, "udp_wait_s": 0.05, "k01_watch_s": 0.05}
+    quick.update(listen_port=safety.SEARCH_PORT, **changes)
+    return real_options(out, **quick)
+
+
+class NoWildcardBindTest(TempDirTest):
+    """The script never binds '' or 0.0.0.0, whatever its arguments: only the address routed to the target."""
+
+    def test_the_wildcard_is_never_a_bind_address(self):
+        for address in ("", "0.0.0.0", "0", "::", "255.255.255.255", "224.0.0.1", "localhost", None, 0):
+            with self.subTest(address=address):
+                with self.assertRaisesRegex(safety.Refused, "never the wildcard"):
+                    safety.check_bind_address(address)
+                with self.assertRaises(safety.Refused):
+                    conformance.Net(HOST, dict(safety.PORTS), local=address, listen_port=None)
+        self.assertEqual(safety.check_bind_address("127.0.0.1"), "127.0.0.1")
+        self.assertEqual(safety.check_bind_address(LOCAL), LOCAL)
+
+    def test_a_routed_placeholder_target_binds_only_the_address_routed_to_it(self):
+        PaperSocket.reset()
+        out = self.path("real.json")
+        with paper_network() as calls:
+            code, _, err = record_quietly(paper_options(out))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(calls, [])
+        log = list(PaperSocket.log)
+        lookup = [e for e in log if e[0] == "connect" and e[2] == socket.SOCK_DGRAM]
+        self.assertEqual([e[3] for e in lookup], [(HOST, 4352)], "one route lookup, a UDP connect (no packet)")
+        self.assertFalse([e for e in log if e[0] in ("send", "sendto") and e[1] == lookup[0][1]])
+        binds = [e[2] for e in log if e[0] == "bind"]
+        self.assertFalse([b for b in binds if b[0] in ("", "0.0.0.0")], binds)
+        self.assertEqual({b[0] for b in binds}, {LOCAL})
+        self.assertIn((LOCAL, 4352), binds, "the listener, on the address the reply comes back to")
+        self.assertIn((LOCAL, 0), binds, "the sender and the 4660 connection")
+        self.assertEqual([(e[2], e[3]) for e in log if e[0] == "sendto"], [(b"%2SRCH\r", (HOST, 4352))])
+        with open(out, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertNotIn(LOCAL, text)
+        self.assertNotIn(HOST, text)
+        [search] = [e for e in json.loads(text)["exchanges"] if e["probe"] == "C12"]
+        self.assertEqual(search["listener"], "ok")
+
+    def test_a_taken_listener_port_is_reported_and_nothing_wider_is_bound(self):
+        PaperSocket.reset(refuse_bind={4352: errno.EADDRINUSE})
+        out = self.path("real.json")
+        with paper_network():
+            code, _, err = record_quietly(paper_options(out, only=("C12",)))
+        self.assertEqual(code, 0, err)
+        binds = [e[2] for e in PaperSocket.log if e[0] == "bind"]
+        self.assertEqual([b for b in binds if b[1] == 4352], [(LOCAL, 4352)], "tried once, on that address only")
+        self.assertFalse([b for b in binds if b[0] in ("", "0.0.0.0")])
+        self.assertEqual(load(out)["exchanges"][0]["listener"], "unavailable: EADDRINUSE")
+
+    def test_no_route_or_a_wildcard_route_stops_the_run_before_any_bind(self):
+        for settings, message in (({"unreachable": True}, "no route"), ({"route_to_wildcard": True}, "wildcard")):
+            PaperSocket.reset(**settings)
+            out = self.path("real.json")
+            with self.subTest(settings=settings), paper_network():
+                code, _, err = record_quietly(paper_options(out))
+                self.assertEqual(code, 1)
+                self.assertIn(message, err)
+                self.assertFalse([e for e in PaperSocket.log if e[0] in ("bind", "send", "sendto")])
+                self.assertFalse(os.path.exists(out))
+
+    def test_a_loopback_target_binds_only_127_0_0_1(self):
+        taken = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)  # another tool on the listener's port
+        taken.bind(("127.0.0.1", 0))
+        self.addCleanup(taken.close)
+        for listen_port, listener in ((0, "ok"), (taken.getsockname()[1], "unavailable: EADDRINUSE")):
+            fake = start_test_fake("ltv3500pro")  # started before the recording class: its own binds are not ours
+            self.addCleanup(fake.stop)
+            RecordingSocket.log = []
+            out = self.path("fake-%d.json" % listen_port)
+            with self.subTest(listen_port=listen_port), mock.patch.object(socket, "socket", RecordingSocket):
+                code, _, err = record_quietly(
+                    fake_options(out, listen_port=listen_port), fake_factory=lambda p, f=fake: f
+                )
+            self.assertEqual(code, 0, err)
+            binds = [e[2] for e in RecordingSocket.log if e[0] == "bind"]
+            self.assertTrue(binds)
+            self.assertEqual({b[0] for b in binds}, {"127.0.0.1"}, binds)
+            [search] = [e for e in load(out)["exchanges"] if e["probe"] == "C12"]
+            self.assertEqual(search["listener"], listener)
 
 
 # --- §9.3 on the real fake ------------------------------------------------------------------------------------

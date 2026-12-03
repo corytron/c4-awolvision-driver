@@ -366,6 +366,16 @@ class PJLinkServer:
             net.quiet_close(sock)
 
 
+def search_listen_address(bind, live):
+    """Where UDP 4352 listens. Live: the wildcard 0.0.0.0, the one wildcard bind of the PJLink side, because it must
+    receive the search a client broadcasts (PU2, `%2SRCH` to 255.255.255.255): Linux delivers a datagram sent to the
+    limited broadcast address only to sockets bound to INADDR_ANY (or to that broadcast address), never to one bound
+    to the host's own unicast address. Otherwise the run's one address (127.0.0.1)."""
+    if live:
+        return "0.0.0.0"
+    return net.bind_address(bind, live)
+
+
 class UdpServer:
     """UDP 4352 of one projector: reads every datagram; replies and notifications go out through send()."""
 

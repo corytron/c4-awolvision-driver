@@ -146,8 +146,7 @@ class ProjectorServer:
         clock=None,
         search_reply_port=None,
     ):
-        if bind != LOOPBACK and not live:
-            raise ValueError("binding %s needs live=True (tests bind 127.0.0.1 only)" % bind)
+        bind = net.bind_address(bind, live)  # never the wildcard; without live, only 127.0.0.1
         if not time_scale or time_scale <= 0:
             raise ValueError("the time scale must be a positive number")
         self.id = pj_id
@@ -229,13 +228,14 @@ class ProjectorServer:
             self._seen_actions = self._seen_history = 0
             if self.notify:
                 self._set_notify_locked(self.notify)
-        udp_host = "0.0.0.0" if self.live else self.bind
         try:
             for name in TCP_SERVERS:
                 self.tcp[name] = net.TcpPort(self.bind, self.requested_ports[name], silent=self.silent_supported)
-            self.udp = pjlink.UdpServer(self, udp_host, self.requested_ports["udp"])
+            search_host = pjlink.search_listen_address(self.bind, self.live)
+            self.udp = pjlink.UdpServer(self, search_host, self.requested_ports["udp"])
+            wol_host = wol.listen_address(self.bind, self.live)
             for port in self.requested_wol:
-                self.wol.append(wol.WolListener(udp_host, port, self._wol_datagram, name="wol-%s" % self.id))
+                self.wol.append(wol.WolListener(wol_host, port, self._wol_datagram, name="wol-%s" % self.id))
         except OSError:
             self._close_ports()
             for part in [self.udp] + self.wol:
@@ -295,8 +295,8 @@ class ProjectorServer:
 
     @property
     def client_host(self):
-        """Where the fake's own clients (the holder) connect to reach its ports."""
-        return LOOPBACK if self.bind in ("0.0.0.0", "") else self.bind
+        """Where the fake's own clients (the holder) connect to reach its ports: the one address they listen on."""
+        return self.bind
 
     @property
     def ports(self):
@@ -875,7 +875,10 @@ class ProjectorServer:
             import hashlib
 
             head = data[:32].decode("latin-1").lower()
-            ok = password is not None and head == hashlib.md5((seed + password).encode()).hexdigest()
+            # PJLink Class 1 authentication is, by specification, the MD5 of the greeting's random number and the
+            # password; the fake must compute what the projector computes. Nothing is stored.
+            digest = hashlib.md5((seed + password).encode(), usedforsecurity=False).hexdigest() if password else None
+            ok = password is not None and head == digest
         if len(data) < 32:
             ok = False
         return ("<digest ok>" if ok else "<digest wrong>") + escape(data[32:])
@@ -937,7 +940,8 @@ class ProjectorServer:
 
                 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 try:
-                    sock.bind(("0.0.0.0" if self.live else self.bind, 0))
+                    # A sender binds the one address that routes to its peer (live), else the run's 127.0.0.1.
+                    sock.bind((net.source_address(dest[0]) if self.live else self.bind, 0))
                     sock.sendto(payload, dest)
                     src_port = sock.getsockname()[1]
                 finally:

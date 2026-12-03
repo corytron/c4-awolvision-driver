@@ -21,6 +21,8 @@ import select
 import socket
 import threading
 
+from . import net
+
 SYNC = b"\xff" * 6
 MAGIC_LEN = 6 + 16 * 6
 MAX_DATAGRAM = 65535
@@ -65,6 +67,16 @@ def classify(data, mac):
     if not macs:
         return "not_magic"
     return "magic" if parse_mac(mac) in macs else "other_mac"
+
+
+def listen_address(bind, live):
+    """Where the Wake-on-LAN listeners bind. Live: the wildcard 0.0.0.0, the one wildcard bind of the Wake-on-LAN
+    side, because a magic packet is a broadcast (WL1; C4:SendWOL sends to 255.255.255.255): Linux delivers a datagram
+    sent to the limited broadcast address only to sockets bound to INADDR_ANY (or to that broadcast address), never to
+    one bound to the host's own unicast address. Otherwise the run's one address (127.0.0.1)."""
+    if live:
+        return "0.0.0.0"
+    return net.bind_address(bind, live)
 
 
 class WolListener:
