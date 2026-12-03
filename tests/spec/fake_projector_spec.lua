@@ -777,9 +777,11 @@ describe("the fake projector", function()
 			local k = k01(pj)
 			k:write("k01s`000\r")
 			assert.equal("k01y\r", k:wait(10))
-			local acks = pj:log({ kind = "tx", server = "k01" })
-			local execs = pj:log({ kind = "exec", action = "power:standby_key" })
-			assert.truthy(acks[1].seq < execs[1].seq, "the ACK before the effect")
+			local rx = pj:log({ kind = "rx", server = "k01" })[1]
+			local ack = pj:log({ kind = "tx", server = "k01" })[1]
+			local exec = pj:log({ kind = "exec", action = "power:standby_key" })[1]
+			assert.equal(rx.seq + 1, exec.seq, "the effect is logged as it runs, right after the read")
+			assert.equal(rx.t_ms, ack.t_ms, "the ACK goes at once, before the injection's time (reply_first)")
 			drive(pj, 2000, k.on_event)
 			assert.equal("standby", pj:get("power"))
 			assert.same({ pjlink = "silent", k01 = "silent", udp = "silent" }, pj:get("ports"))
@@ -1039,6 +1041,49 @@ describe("the fake projector", function()
 			assert.equal("silent", pjlink(pj, "%1POWR ?\r", { wait_ms = 60000 }).greeting and "greeted" or "silent")
 			pj:clear()
 			assert.equal("%1POWR=1\r", pjlink(pj, "%1POWR ?\r").reply)
+		end)
+
+		it("logs what a command did when it ran, whatever then happens to its reply (every server and fault)", function()
+			-- 4660: the power key's ACK delayed past the standby, which closes the port: no ACK, one action.
+			local pj = FP.new()
+			local k = k01(pj)
+			pj:fault("reply_delay", { server = "k01", match = "power_off", ms = 8000 })
+			k:write("k01s`000\r")
+			drive(pj, 100, k.on_event)
+			assert.equal(1, pj:count({ kind = "exec", action = "power:standby_key" }), "logged at once")
+			assert.equal(0, pj:log({ kind = "exec", action = "power:standby_key" })[1].t_ms - pj:log({ kind = "rx",
+				server = "k01" })[1].t_ms)
+			drive(pj, 3000, k.on_event)
+			assert.same({ "standby", "", "rst" }, { pj:get("power"), k.got, k.events[#k.events] == "reset" and "rst" })
+			assert.equal(1, pj:count({ kind = "exec", action = "power:standby_key" }))
+			assert.equal(0, pj:count({ kind = "tx", server = "k01" }), "and separately: nothing was sent")
+			-- PJLink: POWR 0's reply delayed past the port's close; lose_reply and reset_mid_reply on a reply_first line.
+			for _, fault in ipairs({ { "reply_delay", { match = "POWR", ms = 3000 } },
+				{ "lose_reply", { match = "POWR", ["then"] = "rst" } }, { "reset_mid_reply", { match = "POWR", bytes = 2 } } }) do
+				local p = FP.new()
+				p:fault(fault[1], fault[2])
+				local r = pjlink(p, "%1POWR 0\r", { wait_ms = 5000 })
+				assert.equal(1, p:count({ kind = "exec", action = "power:shutdown" }), fault[1])
+				assert.equal("rst", r["end"], fault[1])
+				assert.not_equal("%1POWR=OK\r", r.reply, fault[1])
+			end
+			-- before_action holds the whole command: nothing ran, so nothing is logged, until it runs.
+			local held = FP.new()
+			held:fault("reply_delay", { match = "POWR", ms = 3000, phase = "before_action" })
+			local id = new_id()
+			held:tcp_connect({ id = id, host = HOST, port = 4352 })
+			drive(held, 10)
+			held:tcp_send(id, "%1POWR 0\r")
+			drive(held, 2900)
+			assert.same({ 0, "on" }, { held:count({ action = "power:shutdown" }), held:get("power") })
+			drive(held, 200)
+			assert.same({ 1, "shutting_down" }, { held:count({ action = "power:shutdown" }), held:get("power") })
+			-- An input's notification is logged with the line, though its reply is lost.
+			local n = noisy()
+			n:fault("lose_reply", { match = "INPT" })
+			pjlink(n, "%1INPT 32\r")
+			assert.same({ "%2INPT=32\r" }, notified(n))
+			assert.equal(1, n:count({ kind = "exec", action = "source:hdmi2" }))
 		end)
 
 		it("greeting_delay, reply_delay, lose_reply and reset_mid_reply alter one exchange each", function()

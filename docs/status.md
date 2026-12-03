@@ -1,10 +1,23 @@
-# Status of the AWOL projector driver (2026-12-02)
+# Status of the AWOL projector driver (2026-12-03)
 
 The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this
 page disagree about the present, this page and the code win.
 
-**Scaffolded on 2026-12-02; nothing to install yet.** The repository
+**Version 1 is built against a fake projector and has not yet met the real
+one; nothing to install yet.** The driver of
+[`v1-design.md`](v1-design.md) is written and its specs pass: every module,
+the driver that wires them, and 143 end-to-end cases that turn the owner's
+complaint into tests (one press lands the first time after idle gaps of 0 s,
+31 s, 5 minutes and an hour; another client holding the projector's PJLink
+thread; a late or lost reply never repeating a key or the standby toggle;
+nothing sent at start-up). All of it runs against the fake projector of
+[`fake-projector-design.md`](fake-projector-design.md), in fake time. What the
+research could not settle is a switch with a default, and the hardware and
+Composer checks of the contract's section 11.5 settle each: until they have
+run, the frame of `driver.xml` is not final and no build goes on the house.
+
+**Scaffolded on 2026-12-02.** The repository
 `corytron/c4-awolvision-driver` (public, Apache-2.0) was created on
 2026-12-02 and is being set up with the process and tooling of the author's
 Hue driver, adapted the way his Modern Forms driver adapted it first (issue
@@ -12,11 +25,7 @@ Hue driver, adapted the way his Modern Forms driver adapted it first (issue
 for this machine and CI, the four required CI jobs, attested releases from
 `main`, the house's desired state in
 [`deploy/house.yaml`](../deploy/house.yaml), the changelog, the link check,
-the dev loop and the Windows session's Composer automation. The driver in
-`src/awol_projector/` is a skeleton that proves that pipeline (Driver
-Version and Debug Mode properties, a Documentation tab that says the driver
-is not ready); it is never installed on the house. There is no release, and
-no build of this driver has run on a controller.
+the dev loop and the Windows session's Composer automation. There is no release, and no build of this driver has run on a controller.
 
 ## What runs on the house
 
@@ -58,7 +67,7 @@ no build of this driver has run on a controller.
 ## Open
 
 Every open item is an issue (`gh issue list --state open`); this list says
-where each stands on 2026-12-02.
+where each stands on 2026-12-03.
 
 - **#1** The scaffold: closed, merged in #3. Left from it: the first triage
   of the code scanning alerts and the first Discussion.
@@ -66,19 +75,21 @@ where each stands on 2026-12-02.
   AWOL's own driver, PJLink and Wake-on-LAN, the firmware and the Control4
   side are in [`research/`](research/00-summary.md), and the edge cases in
   [`edge-cases-projector.md`](edge-cases-projector.md) and
-  [`edge-cases-control4.md`](edge-cases-control4.md). Still to come under
-  this issue: the Control4 AV guidelines checklist, the design of a fake
-  projector for tests, the hardware and Composer checks, and the v1
-  contract; [`design.md`](design.md) then records the decisions under its
-  open headings.
-- **The hardware tests the research left open** (`CLAUDE.md`, "Things to
-  settle before designing"): which control server is primary, the standby
-  matrix, the `tv` or `projector` proxy by two skeletons, the networking
-  call and the UDP notifications, whether the long holds seen on the
-  projector's PJLink port are AWOL's driver, and the minimum OS. They change
-  the projector's state, so they run when the owner says the room is free.
-- **The v1 contract**, written from the research before any driver code,
-  with the move from AWOL's own driver as its own part.
+  [`edge-cases-control4.md`](edge-cases-control4.md), the checklist in
+  [`c4-av-guidelines.md`](c4-av-guidelines.md), and a second read of the
+  firmware in [`research/08-firmware-reread.md`](research/08-firmware-reread.md)
+  (the second control port reads nothing back). Still open under this
+  issue: the hardware and Composer checks.
+- **#8** The fake projector: closed, merged in #9 (and #11, a race in it,
+  in #12).
+- **#10** Version 1: the contract and the driver are written and pass
+  against the fake. Open: the hardware session
+  ([`v1-design.md`](v1-design.md), section 11.5), run with
+  `tools/hwcheck.py`, the conformance script and the Composer probe
+  packages when the owner says the room is free; then the pending rows of
+  the contract (the power-off path, the proxy, the connections, the key
+  list, the timings) are settled in one pull request, the manual's
+  `PENDING` markers with them, and `1.0-beta.1` follows.
 - **The 1.0 codename** and its blurb, before the first build:
   `.github/codenames.json` and `.github/codename-notes.json` are `{}` until
   then, and the release tooling refuses a release whose X.Y has neither.

@@ -1,0 +1,122 @@
+-- Every constant, switch and route of the driver, in one place
+-- (docs/v1-design.md, sections 4.5 and 6.4), so that the result of a hardware
+-- or Composer check is a change to this file and nothing else.
+--
+-- The modules read this table and never change it. The values marked
+-- "pending" are the defaults the code is built with until the check named
+-- beside them has run on the projector or the controller.
+--
+-- Pure: no C4 call, no state.
+
+local M = {}
+
+-- Exchange deadlines, in milliseconds.
+M.CONNECT_MS = 3000 -- pending K14, C14
+M.PROBE_CONNECT_MS = 1500
+M.GREETING_MS = 3000 -- pending H4, C1
+-- An idle projector greets at once. When an exchange of the driver's own has
+-- waited this long for its greeting, PJLink counts as occupied for a new
+-- command: one that has a second route takes it instead of queueing behind.
+M.GREETING_SLOW_MS = 500 -- pending H4
+M.REPLY_MS = 5000 -- pending C14
+M.KEY_REPLY_MS = 5000 -- pending G1
+M.K01_REPLY_MS = 3000 -- pending G6
+
+-- PJLink (TCP 4352) health: how often "busy" before resting, and the rests.
+M.PJLINK_BUSY_LIMIT = 2
+M.PJLINK_REST_MS = 30000
+M.PJLINK_REST_MAX_MS = 300000
+M.PJLINK_OFF_RETRY_MS = 300000
+
+-- The 4660 server: unanswered frames in a row, within the span, before it is
+-- called mute; and how long it stays mute before one frame is tried again
+-- (only an answer ends mute, and nothing is sent while mute, so without the
+-- retry a mute server could never recover).
+M.K01_MUTE_LIMIT = 3
+M.K01_MUTE_SPAN_MS = 60000
+M.K01_MUTE_RETRY_MS = 60000
+
+-- Polling.
+M.POLL_ON_MS = 30000 -- pending H7
+M.POLL_OFF_MS = 60000 -- pending H7
+M.POLL_TRANSITION_MS = 2000
+M.POLL_BACKOFF_MS = 60000
+M.POLL_BACKOFF_MAX_MS = 300000
+
+-- What "off" looks like and how long silence must last to count.
+M.CONFIRM_SILENCE_MS = 5000 -- pending H7
+M.STANDBY_LOOKS = "silent" -- or "refused"; pending H7
+M.FRESH_READ_MS = 3000
+
+-- Wake-on-LAN.
+M.WOL_PORTS = { 9, 7 } -- pending H7
+M.WOL_BURST = 3
+M.WOL_BURST_GAP_MS = 500
+M.WOL_REPEAT_MS = 2000
+
+-- Power sequences.
+M.WAKE_WINDOW_MS = 180000 -- pending H7
+M.BOOT_WINDOW_MS = 180000 -- pending H7
+M.BOOT_SETTLE_MS = 5000 -- pending H7, H15
+M.LATE_ADOPT_MS = 300000
+M.OFF_MIN_HOLD_MS = 5000 -- pending H7
+M.OFF_WINDOW_MS = 60000 -- pending H7
+
+-- Inputs.
+M.INPUT_SETTLE_MS = 2000 -- pending H15, G2
+M.INPUT_TRIES = 3
+M.INPUT_WINDOW_MS = 30000
+
+-- Keys.
+M.KEY_REPEAT_MS = 250 -- pending G1
+M.KEY_HOLD_MAX_MS = 10000
+
+-- UDP 4352: datagrams taken per minute, bind retry, gap between searches.
+M.HINTS_PER_MIN = 10
+M.LISTEN_RETRY_MS = 3600000
+M.SRCH_MIN_GAP_MS = 300000 -- pending K9, C12
+
+-- Identity: how long to wait for the projector's own report of its MAC.
+M.IDENTITY_REPORT_MS = 3000 -- pending C12, H2
+
+-- After a Director start, an ON inside this window does not wake a
+-- projector that is off (switch GUARD_STARTUP_ON).
+M.STARTUP_REPLAY_MS = 30000 -- pending K10
+
+-- Debug Mode turns itself off after this many hours.
+M.DEBUG_HOURS = 8
+
+-- How many outcome records the surface keeps (one per command, numbered).
+M.HISTORY_MAX = 50
+
+-- Switches.
+M.POWER_OFF_PATH = "standby" -- or "shutdown"; pending H7 (section 6.6)
+M.K01_KEEP = true -- one kept 4660 connection; pending H6, H21
+M.CLOSE_FROM_TIMER = false -- close a socket from a timer, not in its callback; pending K14
+M.LISTEN_UDP = true -- pending K9, G7
+M.UNBLANK_ON_POWER_ON = true -- pending H16, owner question Q3
+M.GUARD_STARTUP_ON = true -- pending owner question Q5, K10
+
+-- Routes, by op. `servers` lists the servers to try, the first usable one
+-- first; a later one is tried only when nothing was written on an earlier
+-- one. `kind` says how the op may be repeated:
+--   "query"     a read; safe to repeat
+--   "absolute"  sets a value; safe to repeat, confirmed by a read-back
+--   "one_way"   cannot be undone by repeating it, and repeating does no harm
+--   "toggle"    repeating it undoes it: written at most once per request
+--   "key"       a key press: written at most once per request
+--   "probe"     a connect that sends nothing
+-- `except[name]`, where present, replaces `servers` for that one key name.
+M.ROUTES = {
+	power_off = { kind = "toggle", servers = { "k01" } },
+	power_off_full = { kind = "one_way", servers = { "pjlink" } },
+	input_set = { kind = "absolute", servers = { "pjlink", "k01" } },
+	input_read = { kind = "query", servers = { "pjlink" } },
+	blank_set = { kind = "absolute", servers = { "pjlink" } },
+	blank_read = { kind = "query", servers = { "pjlink" } },
+	key = { kind = "key", servers = { "pjlink", "k01" }, except = { home = { "pjlink" } } },
+	identity_read = { kind = "query", servers = { "pjlink" } },
+	probe = { kind = "probe", servers = { "k01" } },
+}
+
+return M

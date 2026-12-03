@@ -11,16 +11,14 @@ OS upgrade); every line is a check with its expected result. Results go into
 the build's issue (hardware findings as comments), and
 [`status.md`](status.md) sums them up.
 
-**A skeleton until the v1 contract.** Section 0, "Naming", "How a release is
-cut", "Deploy to the house" and "Prerelease" are complete: they are the
-tooling the scaffold ships. Sections 1 to 4 name what must be checked on the
-hardware (power that always lands, the input, the projector's own keys,
-changes made with the remote, the projector offline, a firmware update) and
-leave the property names, actions and exact texts to the v1 contract, which
-fills them in here and in [`composer-checklist.md`](composer-checklist.md).
-Until then the driver is a skeleton that is never installed on the house
-([`scaffold-design.md`](scaffold-design.md), section 8), and the house runs
-AWOL's own driver.
+**Filled in from the v1 contract (2026-12-02, #10).** Section 0, "Naming",
+"How a release is cut", "Deploy to the house" and "Prerelease" are the
+tooling the scaffold ships; sections 1 to 5 are the projector's, written
+from [`v1-design.md`](v1-design.md) (sections 1.3, 3, 10, 11.4 and 11.5),
+with the exact texts in [`composer-checklist.md`](composer-checklist.md),
+whose step numbers they cite. No v1 build has been installed yet, and the
+house runs AWOL's own driver until the cutover (composer-checklist section
+H).
 
 Two rules hold for every pass on the house (`CLAUDE.md`): nothing that needs
 more than about a minute of waiting blocks a build (the projector's boot and
@@ -51,8 +49,10 @@ as it found it.
   module, and no release `driver.xml` a `DEV-ONLY` block (`tools/build.sh`
   refuses to package a release stage that still has one). Each dev package
   has the dev loop, carries the dev key as `common/devkey.lua` and is
-  written 0600. The v1 contract adds the number of actions each build shows
-  (`unzip -p build/awol_projector.c4z driver.xml | grep -c '<action>'`).
+  written 0600. A release build shows the four actions of the v1 contract
+  (`unzip -p build/awol_projector.c4z driver.xml | grep -c '<action>'` is
+  4: Test Connection, Find Projector, Use This Projector, Use Previous
+  Projector).
   `build/manifest.json` names the build, the commit, `"dev": false` or
   `true`, and each package's checksum and size. Afterwards run
   `tools/build.sh` once more, so that no dev package stays in `build/`.
@@ -70,6 +70,36 @@ as it found it.
   `TEST-PASSWORD-NOT-REAL`), RFC 7042's documentation range of MACs, and
   e-mail addresses at the documentation domains are the only ones allowed
   (`.gitleaks.toml` names every exception and why).
+- The ledger spec (`tests/spec/ledger_spec.lua` with
+  `tests/fixtures/ledger.lua`) passes: the frame of the v1 contract's
+  section 3 (proxy, connection ids and classes, capabilities, event ids and
+  names, variable order, conditional and command names and LIST items,
+  writable properties and their types) matches `driver.xml`. Adding to the
+  frame is allowed; a change or removal fails it, and never ships.
+
+### The frame, before the first install of a version
+
+What the first device on the house freezes can never be changed afterwards
+([`v1-design.md`](v1-design.md#3-the-release-1-frame) section 3), so before
+the first install of v1 (its first beta included), and of any later version
+that adds to the frame:
+
+1. Every row the v1 contract marks pending in section 3 is settled by its
+   check, or left out where adding it later is allowed, in one pull request
+   that also sets `projector/config.lua` from the hardware session (section
+   6.4) and the off path (section 6.6): the proxy (K12), connection 6001's
+   ports (K1), the audio connections and the eARC output (K13), the `Send
+   Key` items (G1), the Navigator transports (K12 and G1), the `Power Off
+   Method` property (H7), the input codes (H23).
+2. The Documentation tab carries no stale `PENDING` marker: `grep -n
+   'PENDING' src/awol_projector/www/documentation.html` lists only markers
+   whose check is still open, and a release (not a beta) has none. Each
+   settled marker's text was made true to its check's result, and so were
+   the `## Unreleased` lines of [`CHANGELOG.md`](../CHANGELOG.md) that
+   depend on it (the off path, the 30-second guard after a Director
+   start).
+3. A build that changes `<capabilities>` is deployed with `tools/deploy.py
+   start --note` naming the reboot, and the changelog says so for dealers.
 
 ## 1. Dev loop on the house (a dev build)
 
@@ -84,33 +114,60 @@ recorded afterwards with `python3 tools/deploy.py record ... --no-manifest`
 below). The device's `Driver Version` reads `<N>-dev`. `tools/devserver.py`
 running (port 8082), the device's `Dev Server` set to the `host:port` it
 prints, and `tools/devctl.py status` showing the driver polling
-([`dev-loop.md`](dev-loop.md)). Then, through `tools/devctl.py run`, with
-the shipped log as the evidence (the v1 contract names the lines, and the
-dev-loop regression pass, `tools/regress.sh`, written with v1, scripts what
-it can):
+([`dev-loop.md`](dev-loop.md)).
 
-1. Startup: the driver reaches the projector and reads its state and
-   identity; with `Debug Mode` On the log shows each exchange.
-2. Power on from the projector's off state: Wake-on-LAN, the wait for the
-   control port, the input; the booting state shown meanwhile, and the
-   projector on, on the right input, at the end. The first press lands.
-3. Power off: the standby that Wake-on-LAN undoes; the shutting-down state
-   shown, then off. The first press lands.
-4. Commands while booting and shutting down: queued or refused with a
-   reason, as the v1 contract decides; never lost without a word.
-5. Each other command of the v1 scope (input, the navigation keys, laser
-   blank, picture mode): one exchange each, confirmed by the projector's own
-   answer, retried at most once.
-6. A change made with the projector's remote or its menu reaches Control4's
-   state (the v1 contract sets how promptly).
-7. Connection: the projector unplugged from the network, then back → the
-   driver reports it offline and recovers by itself; an address that no
-   longer answers as this projector is reported, never taken for another
-   projector.
-8. AWOL's own driver, if it is still in the project, does not block this
-   driver's commands (the v1 contract says which driver holds the
-   projector during a test).
-9. No error line in the log through the whole session.
+This pass never talks to the projector
+([`v1-design.md`](v1-design.md#114-dev-loop-checks) section 11.4). The dev
+device sits in a scratch room, never in the room of AWOL's device or of the
+release device, and is addressed to the VM's live fake projector:
+`tools/fakepj.py serve --live --bind 192.0.2.7 --notify 10.0.2.10:4352
+--wol-port 8096` ([`fake-projector-design.md`](fake-projector-design.md)
+section 7.2), `WOL_PORTS` set to `{ 8096 }` through `tools/devctl.py set`
+in the dev build only, and `MAC Address Override` set to the fake's MAC, so
+the controller's ARP table (the VM's MAC) and the fake's search reply
+disagree and the identity check's second source is exercised. The fake
+answers PJLink searches on the LAN, so the pass runs with the room free.
+Then, through `tools/devctl.py run`, with the shipped log and the fake's own
+log as the evidence:
+
+1. **Startup.** `Status` `Reading the projector at 192.0.2.7…`, then the
+   fake's state; `MAC Address` `… (typed in MAC Address Override)`;
+   `Control Ports` `PJLink: answering · 4660: answering · UDP 4352:
+   listening …`. With `Debug Mode` On the log shows each exchange with its
+   outcome and times. The fake's log shows no driver connection on 4352
+   that ended without a line, and nothing state-changing.
+2. **Power on.** A source pick in the scratch room with the fake off: in
+   the fake's log one Wake-on-LAN burst on port 8096, probes, then one
+   `%1INPT 3x` and one `%1INPT ?`; `Last Action` `<hh:mm> On: landed in <n>
+   s (HDMI <n> confirmed)`; the event Powered On once. The first press
+   lands.
+3. **Power off.** Room Off: one off in the fake's log (the 4660 standby
+   frame, or `%1POWR 0` when `POWER_OFF_PATH` is `shutdown`) and never a
+   second; `Last Action` `<hh:mm> Off: landed in <n> s`.
+4. **During a power change.** Room Off while waking, a pick while turning
+   off, a key while starting: as composer-checklist step 15; every command
+   ends with one outcome.
+5. **The other commands.** An input, each key of the `Send Key` list, and
+   Picture Blank On, Off and Toggle: one exchange each in the fake's log;
+   keys never sent twice, also with the fake's `lose_reply` fault on
+   (`<hh:mm> Key <name>: no answer in 5 s: it may have been pressed; not
+   repeated`).
+6. **Another client holds PJLink.** The fake's `holder` fault on: an input
+   goes through 4660 within 5 s and ends `accepted by the projector, not
+   confirmed (PJLink held by another system)`; Picture Blank fails with the
+   reason; `Attention` names the holder; fault off: the item clears after
+   PJLink answers twice.
+7. **A reset projector.** The fake's `factory_reset` event: `Attention`
+   with the settings-reset item, Needs Attention once; nothing re-applied
+   to the fake.
+8. **A restart.** An update in place of the same dev build: nothing
+   state-changing in the fake's log; `Last Action` `<hh:mm> Updated to
+   build <N>; projector …`.
+9. **No error line** in the log through the whole session.
+10. **Ending.** `MAC Address Override` cleared (or Use Previous Projector),
+    the address cleared, `WOL_PORTS` back to its default; then a release
+    build ends the dev loop, and `deploy.py record` says what was
+    installed.
 
 ## 2. Release build on the house (Windows session, Composer)
 
@@ -118,64 +175,95 @@ Install the release files from the GitHub release through `tools/deploy.py
 start` and the brief it writes ("Deploy to the house" below); no "Restart
 Director?" unless a capability changed (then the owner reboots the
 controller from System Manager). The first install of the driver is not an
-update: it adds the device beside AWOL's own and follows the migration
-contract of the v1 work, which says what the Windows session redoes and in
-which order. Read:
+update: it adds the device beside AWOL's own and follows the cutover of
+[`composer-checklist.md`](composer-checklist.md) section H (the v1
+contract's section 9.2), which disarms AWOL's device before this one is
+tested. Read:
 
 1. `Driver Version` on every device of this driver = the build (a value
    ending in `-dev` is a development build, not the release); `Debug Mode`
    reads Off (a dev-loop session often leaves it On, and Director keeps the
    value through the release install).
 2. The Properties page: no development-only rows (those between the
-   `DEV-ONLY` markers of `driver.xml`, `Dev Server` among them); the rows
-   and texts the v1 contract lists.
-3. The Actions tab: the release's actions only, as many as section 0
-   counts.
+   `DEV-ONLY` markers of `driver.xml`, `Dev Server` among them); the rows of
+   composer-checklist step 7, in that order; after an update, `MAC Address`
+   still the learned one and `Projector Address` unchanged.
+3. The Actions tab: the four actions of section 0, in that order.
 4. The Documentation tab opens, shows the manual and ends with the
    changelog.
 5. The Lua tab of the device during the install: no `[ERROR]` line.
 6. Connections and programming: every binding and every programming line
-   that names the device are still there after the update in place.
+   that names the device are still there after the update in place, and
+   the update sent the projector nothing (it does not change; `Last Action`
+   `<hh:mm> Updated to build <N>; projector …`).
 
 ## 3. The owner, on the remote, the Navigator and the projector
 
+With the room free:
+
 1. Power on and off from a Navigator, from a Control4 remote and from
-   programming: each lands the first time, and the screen agrees with what
-   Control4 shows.
-2. The input and the projector's own keys from the Navigator and the
-   remote, as the v1 contract lists them.
-3. A change made with the projector's own remote or menu shows in Control4.
-4. The receiver's sources and volume still work as before (the projector
-   driver does not take them over).
+   programming, then three cycles of a source pick and Room Off with random
+   pauses (the v1 contract's AC9, composer-checklist steps 12 to 14): each
+   lands the first time, `Last Action` shows each landed, and the screen
+   agrees with what Control4 shows.
+2. The input after a power-on, the Home key and back to the source, and
+   the keys of the `Send Key` list from the Navigator and the remote
+   (composer-checklist steps 17 and 18): each key accepted once, the menu
+   moving once per press.
+3. The projector's own remote: power off, power on and an input change
+   each show in Control4 (composer-checklist steps 21 to 23), and the
+   driver switches nothing back.
+4. The receiver's sources and volume still work as before (composer-checklist
+   step 20): the projector driver does not take them over.
 
 ## 4. After a projector firmware update
 
 A projector on plain TCP has no certificate to pin, so the Hue project's
 after-upgrade pinning check has no counterpart here. What a projector
 firmware update can break instead: AWOL's updates have been reported to
-reset the projector to its factory settings, which would switch its network
-control and Wake-on-LAN off again (the research notes in `docs/research/`;
-that the switches go off is assumed until seen). Once per new firmware,
-before a build is called good on it:
+reset the projector to its factory settings, which would switch PJLink off,
+empty its remote IP and password, and perhaps switch Wake-on-LAN off (the
+research notes in `docs/research/`; that the switches go off is assumed
+until seen). Once per new firmware, before a build is called good on it:
 
-1. The projector's menu: network control (PJLink) and Wake-on-LAN switched
-   on, no password unless the owner set one, the network settings as
-   before. The owner's hands, or a photo of the menu.
-2. The driver reports the new firmware build and, if a reset switched the
-   network control or Wake-on-LAN off, says so plainly rather than
-   reporting the projector offline (the v1 contract writes the texts).
-3. Sections 1 and 3 on the new firmware, power on from the projector's off
-   state first.
-4. The firmware build and the result go into the build's issue and
+1. Before anyone touches the projector, the device's rows
+   (composer-checklist step 28): with PJLink switched off by the update,
+   the `Attention` PJLink switched-off item and the event Needs Attention,
+   the projector shown on, never merely off (the firmware is read over
+   PJLink, so a reset cannot be told from PJLink switched off until PJLink
+   answers again); with PJLink on, `Projector` shows the new firmware, and
+   a reset adds the settings-reset item.
+2. The projector's menu, read and put back by the owner: PJLink on, its
+   remote IP the controller, no password unless the owner set one,
+   Wake-on-LAN, Default Source, CEC off, the sleep timer off (the
+   Documentation tab's section 2). The owner's hands, or a photo of the
+   menu.
+3. Once PJLink answers again, `Projector` shows the new firmware (and,
+   after a reset, `Attention` the settings-reset item until the menu is
+   put back); Test Connection reports the new firmware, and `Attention`
+   reads `None` once PJLink answers and a datagram arrives.
+4. Section 3 on the new firmware, power on from the projector's off state
+   first; then section 1 if the firmware changed anything the fake
+   projector models (its profile is updated first,
+   [`fake-projector-design.md`](fake-projector-design.md) section 8.5).
+5. The firmware build and the result go into the build's issue and
    [`status.md`](status.md).
 
 ## 5. After a controller OS upgrade
 
 Once per new controller OS version, before a build is called good on it:
-sections 1 to 3 on the new OS. Note the OS version and the result in the
-build's issue and in [`status.md`](status.md). The v1 contract adds what
-else a new OS must be checked for (the networking call it picks, and
-Wake-on-LAN from the controller).
+
+1. `Driver Version` shows the build, not `<N>: needs controller OS 3.3.0 or
+   later`.
+2. The controller-side checks of the v1 contract's section 11.5 again,
+   with the throwaway probe `awol_probe_net` in a scratch room (deleted
+   afterwards): K14 (a `C4:CreateTCPClient` write, a read and a close, and
+   the `OnError` codes), K9 (a driver can listen on UDP 4352 and a datagram
+   arrives), K15 (MD5 among the controller's digests) and K16 (Wake-on-LAN
+   and the PJLink search reach the VM).
+3. Sections 1 to 3 on the new OS.
+4. The OS version and the result go into the build's issue and
+   [`status.md`](status.md).
 
 A build passes when every line reads as expected; anything else becomes an
 issue naming the build number ([`status.md`](status.md) "Open" points at

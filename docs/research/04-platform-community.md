@@ -169,6 +169,19 @@ All VERIFIED from the `PjLink.apk` bytecode unless marked otherwise. The package
 
 ### 2.2 NetControlCommand — TCP 4660 (the "k01s" protocol)
 
+> **Superseded in part (2026-12-02)** by the second read of the same firmware,
+> [`08-firmware-reread.md`](08-firmware-reread.md), which wins where the two
+> differ: **no query is reachable** (none of the query handlers has a frame in
+> `customer.prop`, R1.1), so the "Queries" row and the "text plus LF" replies
+> below never occur; **absolute volume (`k01sP###`) and mute on/off
+> (`Q001`/`Q000`) are empty stubs** with no reply; **the picture-mode frames
+> `M@00`–`M@09` have no handler**, and the SDR mode command acts but always
+> answers `k01n` (R1.2); the key-202 rows send no reply and are assumed to do
+> nothing (R1.3); the 5-byte lookup is a pure prefix with no digit, length or
+> CR check (R3.1); and the handler behind each name, assumed below, was read
+> and verified (R1.2). `Power_Off` is a short press of the power key,
+> configured as "sleep" (R1.4).
+
 VERIFIED from `NetControlCommand.apk`: package `com.fanzc`.
 
 - Starts on `BOOT_COMPLETED` and on every connectivity change, **unconditionally**: I found no menu switch.
@@ -311,6 +324,15 @@ ProjectorCentral, AWOL/VAVA community sites, and reviews. I found remarkably lit
 
 ## Control channels at a glance
 
+> **Superseded in part (2026-12-02)** by [`08-firmware-reread.md`](08-firmware-reread.md):
+> on the 4660 row, absolute volume, mute on/off, picture modes and status
+> queries do nothing (R1.1, R1.2); what works there is the standby, the
+> inputs, the ten keys, volume steps and a mute toggle key, and nothing on
+> 4660 reads anything back. On the PJLink rows, `SVOL` never replies (and
+> `SVOL ?` turns the volume down), the audio mute shares one stored value
+> with the laser blank, and `%2POWR=1` is sent once per start of the app
+> while `%2LKUP=` comes at every network-up (R2.2–R2.4).
+
 | Control channel | What it can do | Evidence | Confidence |
 |---|---|---|---|
 | PJLink TCP 4352 (menu switch on) | Power off (full shutdown), power query (always 1 when reachable), inputs 31–34, input query (ERR3 outside LiveTV), AV-mute incl. **laser off**, volume step, **9 nav keys via `RCNC`**, identity. One command per connection; one client at a time | `PjLink.apk` bytecode | High (VERIFIED) |
@@ -325,6 +347,14 @@ ProjectorCentral, AWOL/VAVA community sites, and reviews. I found remarkably lit
 | AirPlay, DLNA, eShare | Media casting only | APK presence | Not a control channel |
 
 ## Recommendation: which channel for what
+
+> **Superseded in part (2026-12-02)** by [`08-firmware-reread.md`](08-firmware-reread.md):
+> item 5's 4660 absolute volume and mute (`k01sP###`, `Q00x`) and item 6's
+> picture presets (`k01sM@0x`) do nothing (R1.2), and no channel reads the
+> volume back (R1.5), so the v1 driver offers neither volume nor presets;
+> 4660 is kept for the standby, as a fallback for inputs and keys, and as
+> the "awake" probe. The same holds for the Summary's third and last
+> bullets. The v1 contract (`../v1-design.md`) records the decisions.
 
 Ranked best first. Every TCP command uses **its own connection: open, read the greeting, send one line,
 read the reply, close.** Connections are serialised per projector, with a timeout of about 3–4 s.

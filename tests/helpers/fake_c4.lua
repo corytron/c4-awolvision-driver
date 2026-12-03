@@ -1375,8 +1375,10 @@ local function new_c4(env)
 
 	-- Returns deviceId -> driver <name>, or nil when nothing is bound
 	-- [verified: API 32/_3; hardware for the name]. A protocol driver's proxy
-	-- binding answers from the project.
+	-- binding answers from the project. A device id of 0 is this device [API
+	-- 32/_3, its usage note and example C4:GetBoundConsumerDevices(0, 5001)].
 	function c4:GetBoundConsumerDevices(device, binding)
+		if device == 0 then device = c4.device_id end
 		local out, any = {}, false
 		for _, b in ipairs(c4.bindings) do
 			if b.provider == device and b.provider_binding == binding then
@@ -1398,6 +1400,7 @@ local function new_c4(env)
 	-- Nothing bound answers nil here; OS 3.4.2 answers the number 0 [verified:
 	-- hardware, the Hue project], which a spec models by replacing this.
 	function c4:GetBoundProviderDevice(device, binding)
+		if device == 0 then device = c4.device_id end   -- this device [API 32/_4, usage note]
 		for _, b in ipairs(c4.bindings) do
 			if b.consumer == device and b.consumer_binding == binding then
 				return b.provider

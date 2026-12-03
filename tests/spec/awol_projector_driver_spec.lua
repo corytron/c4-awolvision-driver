@@ -1,7 +1,11 @@
--- The AWOL Vision LTV-3500 Pro driver as the scaffold leaves it: its
--- driver.xml, its two rows, the build kind (the Hue project's I-4 to I-6) and
--- the dev loop's hook, which has the Modern Forms fan driver's shape. The
--- checks every driver passes are in drivers_spec.lua. Ported from the
+-- The AWOL Vision LTV-3500 Pro driver's own entry points and wiring
+-- (docs/v1-design.md section 4.18): its driver.xml as the release-1 frame
+-- leaves it (the ledger, tests/spec/ledger_spec.lua, holds every id), late
+-- init, Debug Mode's automatic Off, the address, the routing to the modules
+-- and the teardown; the build kind (the Hue project's I-4 to I-6) and the dev
+-- loop's hook, which has the Modern Forms fan driver's shape. The checks every
+-- driver passes are in drivers_spec.lua; the driver end to end against the
+-- fake projector in complaint_spec.lua and lifecycle_spec.lua. Ported from the
 -- owner's Modern Forms project's scaffold spec
 -- (corytron/c4-modernforms-driver, tests/spec/fan_driver_spec.lua at 8c47453).
 
@@ -103,51 +107,78 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 		local xml = read("src/" .. DRIVER .. "/driver.xml")
 		local bare = xml:gsub("<!%-%-.-%-%->", "")
 
-		it("is the scaffold: a combo driver with 3.3.0 as a stand-in minimum OS", function()
+		it("is the release-1 frame: the tv proxy on 5001, no combo, 3.3.0 (docs/v1-design.md section 3.1)", function()
 			assert.equal(NAME, field(bare, "name"))
 			assert.equal("AWOL Vision", field(bare, "manufacturer"))
 			assert.equal("IP", field(bare, "controlmethod"))
-			assert.equal("true", field(bare, "combo"))
-			assert.truthy(bare:find('<proxy name="' .. NAME .. '">awol_projector</proxy>', 1, true))
+			assert.is_nil(field(bare, "combo"), "the scaffold's combo element is removed")
+			assert.truthy(bare:find('<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro">tv</proxy>', 1,
+				true))
 			assert.equal("3.3.0", field(bare, "minimum_os_version"))
-			assert.truthy(xml:find("stand-in", 1, true), "the comment says the design contract decides it")
+			assert.equal("Audio/Video", field(field(bare, "composer_categories") or "", "category"))
+			assert.truthy(bare:find("<id>6001</id>", 1, true))
 		end)
 
-		it("leaves the Control4 proxy to the design, and says why", function()
-			for _, proxy in ipairs({ ">tv<", ">projector<", "proxybindingid" }) do
-				assert.is_nil(bare:find(proxy, 1, true), proxy)
-			end
-			assert.truthy(xml:find("can never change its proxy", 1, true), "the comment gives the reason")
-		end)
-
-		it("has no connections, capabilities, events, actions, commands, conditionals or icons yet", function()
-			for _, tag in ipairs({ "connections", "capabilities", "events", "actions", "commands", "conditionals",
-				"small", "large" }) do
-				assert.is_nil(bare:find("<" .. tag, 1, true), tag)
+		it("marks every row a check must still settle with PENDING and the check's name", function()
+			for _, check in ipairs({ "K12", "K1", "K13", "G1", "Q11", "H7" }) do
+				assert.truthy(xml:find("PENDING " .. check, 1, true), check)
 			end
 		end)
 
-		it("declares Driver Version and Debug Mode, and Dev Server in development builds only", function()
+		it("declares the 16 rows of section 3.5 in order, and Dev Server in development builds only", function()
 			local names = {}
 			for body in bare:gmatch("<property>(.-)</property>") do names[#names + 1] = field(body, "name") end
-			assert.same({ "Driver Version", "Debug Mode", "Dev Server" }, names)
+			assert.same({ "Driver Version", "Debug Mode", "Status", "Last Action", "Attention", "Power State",
+				"Current Input", "Picture", "Control Ports", "Projector", "Projector Address", "MAC Address",
+				"MAC Address Override", "PJLink Password", "Found Projectors", "Inputs", "Dev Server" }, names)
 			local block = xml:match("<!%-%- DEV%-ONLY BEGIN.-<!%-%- DEV%-ONLY END %-%->")
 			assert.truthy(block and block:find("<name>Dev Server</name>", 1, true))
+			local password = bare:match("<property>%s*<name>PJLink Password</name>(.-)</property>")
+			assert.equal("true", field(password, "password"))
 		end)
 	end)
 
 	describe("startup", function()
-		it("does nothing before late init, then shows its version with Debug Mode off", function()
+		it("adds the five variables in OnDriverInit, seeded from awol.seen, and nothing else", function()
+			local env, c4 = fake.load_driver(DRIVER, {})
+			c4.persist["awol.seen"] = { power = "on", input = "32", blank = "11" }
+			env.OnDriverInit("DIT_STARTUP")
+			local names = {}
+			for _, call in ipairs(c4.calls) do
+				assert.truthy(call.name == "AddVariable" or call.name == "PersistGetValue", call.name)
+				if call.name == "AddVariable" then names[#names + 1] = call.args[1] end
+			end
+			assert.same({ "POWER_STATE", "IS_ON", "CURRENT_INPUT", "PICTURE_BLANKED", "ATTENTION" }, names)
+			assert.same({ "On", "1", "HDMI 2", "1", "" }, { c4.variables.POWER_STATE.value, c4.variables.IS_ON.value,
+				c4.variables.CURRENT_INPUT.value, c4.variables.PICTURE_BLANKED.value, c4.variables.ATTENTION.value })
+			assert.same({}, c4.calls_to("PersistSetValue"), "OnDriverInit writes nothing")
+		end)
+
+		it("shows its version and its rows at late init with no address, and contacts nothing", function()
 			local env, c4 = fake.load_driver(DRIVER, {})
 			env.OnDriverInit("DIT_ADDING")
-			-- UpdateProperty, SetTimer and GetDriverConfigInfo are not safe
-			-- before late init [API 22_miscellaneous/_25.2-SafeUsageTable.md].
-			assert.same({}, c4.calls)
 			env.OnDriverLateInit("DIT_ADDING")
 			assert.equal("1", env.Properties["Driver Version"])
-			assert.same({ { "Driver Version", "1" } }, c4.calls_to("UpdateProperty"))
+			assert.equal("No address: identify the projector under Connections ▸ Network", env.Properties["Status"])
+			assert.equal("Unknown", env.Properties["Power State"])
+			assert.equal("Unknown", env.Properties["Current Input"])
+			assert.equal("None", env.Properties["Attention"])
+			assert.equal("Not known yet", env.Properties["MAC Address"])
+			assert.equal("", env.Properties["Projector Address"])
+			assert.equal("HDMI 1: nothing bound · HDMI 2: nothing bound · HDMI 3: nothing bound · AV In: nothing bound",
+				env.Properties["Inputs"])
 			assert.is_false(log.enabled("debug"))
 			assert.same({}, c4.active_timers())
+			for _, name in ipairs({ "CreateTCPClient", "SendWOL", "SendBroadcast", "SendToProxy", "NetConnect" }) do
+				assert.same({}, c4.calls_to(name), name)
+			end
+			assert.same({ { 4352, "", true } }, (function()
+				local out = {}
+				for _, args in ipairs(c4.calls_to("CreateServer")) do out[#out + 1] = { args[1], args[2], args[3] } end
+				return out
+			end)(), "UDP 4352 bound with no delimiter (V18)")
+			assert.equal(1, c4.persist["awol.schema"])
+			assert.equal("10.0.2.10", c4.persist["awol.controller"])
 		end)
 
 		it("applies a Debug Mode already On at late init, and follows its changes", function()
@@ -219,30 +250,112 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			assert.has_no.errors(function() env.OnDriverDestroyed("DIT_UPDATING") end, "nothing pending is fine")
 		end)
 
-		it("ignores commands, proxy messages and properties it has no handler for", function()
+		it("says so on Driver Version and Status on a controller older than 3.3.0, and runs on (V3)", function()
 			local env, c4 = fake.load_driver(DRIVER, {})
+			c4.director_version = "3.2.3.501234"
+			env.OnDriverLateInit("DIT_ADDING")
+			assert.equal("1: needs controller OS 3.3.0 or later", env.Properties["Driver Version"])
+			assert.equal("Needs controller OS 3.3.0 or later", env.Properties["Status"])
+			c4.director_version = table.concat({ 4, 0, 0, 1 }, ".") -- an OS version, not an address
+			env.OnDriverLateInit("DIT_UPDATING")
+			assert.equal("1", env.Properties["Driver Version"])
+		end)
+
+		it("ignores commands and messages no handler knows, and never logs the PJLink password", function()
+			local env, c4 = fake.load_driver(DRIVER, { ["Debug Mode"] = "On" })
 			env.OnDriverLateInit("DIT_STARTUP")
 			c4.calls = {}
 			local lines = capture_log()
 			assert.has_no.errors(function()
-				env.ExecuteCommand("LUA_ACTION", { ACTION = "Some Action" })
 				env.ExecuteCommand("DEV_RELOAD", {})
-				env.ReceivedFromProxy(5001, "ON", {})
+				env.ReceivedFromProxy(9999, "ON", {})
 				env.OnPropertyChanged("Driver Version")
+				env.Properties["PJLink Password"] = "TEST-PASSWORD-NOT-REAL"
+				env.OnPropertyChanged("PJLink Password")
 			end)
-			assert.same({}, c4.calls)
-			assert.same({}, lines)
+			for _, call in ipairs(c4.calls) do
+				assert.truthy(call.name == "GetBindingAddress" or call.name == "GetTime", call.name)
+			end
+			for _, line in ipairs(lines) do
+				assert.is_nil(line:find("TEST-PASSWORD-NOT-REAL", 1, true), line)
+			end
 		end)
+	end)
 
-		it("makes no network call: no url transfer, no connection, nothing sent", function()
+	describe("wiring (section 4.18)", function()
+		it("follows the address on the Network tab: the row, the reads, and no address at all", function()
 			local env, c4 = fake.load_driver(DRIVER, {})
 			env.OnDriverInit("DIT_ADDING")
 			env.OnDriverLateInit("DIT_ADDING")
-			assert.same({}, c4.transfers)
-			for _, name in ipairs({ "CreateNetworkConnection", "NetConnect", "SendToNetwork", "SendToDevice",
-				"SendToProxy" }) do
-				assert.same({}, c4.calls_to(name), name)
-			end
+			fake.identify_network(env, 6001, "10.0.2.160")
+			assert.equal("10.0.2.160", env.Properties["Projector Address"])
+			assert.equal("Reading the projector at 10.0.2.160…", env.Properties["Status"])
+			c4.advance(10)
+			assert.truthy(#c4.calls_to("CreateTCPClient") >= 1, "a read at the new address")
+			fake.identify_network(env, 6001, nil)
+			assert.equal("", env.Properties["Projector Address"])
+			assert.equal("No address: identify the projector under Connections ▸ Network", env.Properties["Status"])
+			assert.equal("offline", c4.binding_status[6001])
+			assert.same({}, c4.calls_to("SendWOL"))
+		end)
+
+		it("routes the proxy, actions, commands, TestCondition and OnServerDataIn to the modules", function()
+			local env, c4 = fake.load_driver(DRIVER, {})
+			c4.persist["awol.seen"] = { power = "on" }
+			env.OnDriverInit("DIT_STARTUP")
+			env.OnDriverLateInit("DIT_STARTUP")
+			assert.is_true(env.TestCondition("IS_ON", { VALUE = "True" }))
+			assert.is_true(env.TestCondition("POWER_STATE", { LOGIC = "EQUAL", VALUE = "On" }))
+			assert.is_false(env.TestCondition("NO_SUCH", {}))
+			env.ReceivedFromProxy(5001, "PULSE_VOL_UP", {})
+			c4.advance(10)
+			assert.truthy(env.Properties["Last Action"]:find("Not supported by the projector: the room's receiver", 1, true))
+			env.ExecuteCommand("Send Key", { Key = "Nope" })
+			assert.truthy(env.Properties["Last Action"]:find("Key Nope: not sent", 1, true))
+			env.ExecuteCommand("LUA_ACTION", { ACTION = "TestConnection" })
+			assert.truthy(env.Properties["Last Action"]:find("Test Connection: not done (no address)", 1, true))
+			assert.has_no.errors(function() env.OnServerDataIn(101, "%2INPT=31\r", "10.0.2.160", 40321) end)
+		end)
+
+		it("turns Debug Mode off after DEBUG_HOURS, keeping the deadline across a restart (V28, EC T7)", function()
+			local config = require("projector.config")
+			local env, c4 = fake.load_driver(DRIVER, {})
+			env.OnDriverLateInit("DIT_ADDING")
+			env.Properties["Debug Mode"] = "On"
+			env.OnPropertyChanged("Debug Mode")
+			assert.is_true(log.enabled("debug"))
+			local deadline = c4.persist["awol.debug_until"]
+			assert.equal(os.time() + config.DEBUG_HOURS * 3600, deadline)
+			assert.same({ config.DEBUG_HOURS * 3600000 }, delays(c4))
+			-- a restart keeps the deadline
+			env.OnDriverDestroyed("DIT_UPDATING")
+			env.OnDriverLateInit("DIT_UPDATING")
+			assert.equal(deadline, c4.persist["awol.debug_until"])
+			assert.equal(1, #delays(c4))
+			c4.fire_timers()
+			assert.is_false(log.enabled("debug"))
+			assert.equal("Off", env.Properties["Debug Mode"])
+			assert.is_nil(c4.persist["awol.debug_until"])
+			assert.truthy(env.Properties["Last Action"]:find("Debug Mode turned itself off after 8 hours", 1, true))
+			-- a deadline already past at late init turns it off at once
+			c4.persist["awol.debug_until"] = os.time() - 1
+			env.Properties["Debug Mode"] = "On"
+			env.OnDriverLateInit("DIT_STARTUP")
+			assert.is_false(log.enabled("debug"))
+			assert.equal("Off", env.Properties["Debug Mode"])
+		end)
+
+		it("closes every socket and the listener at destroy and stops every timer, sending nothing", function()
+			local env, c4 = fake.load_driver(DRIVER, {})
+			env.OnDriverInit("DIT_ADDING")
+			env.OnDriverLateInit("DIT_ADDING")
+			fake.identify_network(env, 6001, "10.0.2.160")
+			c4.advance(10)
+			env.OnDriverDestroyed("DIT_UPDATING")
+			assert.same({}, c4.active_timers())
+			assert.same({ { 4352 } }, c4.calls_to("DestroyServer"))
+			assert.truthy(#c4.calls_to("TCPClient:Close") >= 1, "the read's client closed")
+			assert.same({}, c4.calls_to("SendWOL"))
 		end)
 	end)
 
@@ -282,11 +395,12 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			with_build_kind("release", function()
 				local env, c4 = fake.load_driver(DRIVER, {})
 				env.OnDriverInit("DIT_ADDING")
-				assert.same({ { "AllowExecute", false } }, (function()
-					local out = {}
-					for _, call in ipairs(c4.calls) do out[#out + 1] = { call.name, call.args[1] } end
-					return out
-				end)(), "AllowExecute, which is safe in OnDriverInit, and nothing else")
+				local first = c4.calls[1]
+				assert.same({ "AllowExecute", false }, { first.name, first.args[1] }, "AllowExecute first")
+				for i = 2, #c4.calls do
+					local name = c4.calls[i].name
+					assert.truthy(name == "AddVariable" or name == "PersistGetValue", "then only the variables: " .. name)
+				end
 				env.OnDriverLateInit("DIT_ADDING")
 				assert.equal("1", env.Properties["Driver Version"])
 			end)

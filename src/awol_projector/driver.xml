@@ -12,28 +12,207 @@
 	<modified>12/02/2026 12:00 PM</modified>
 	<!-- tools/build.sh stamps the git commit count here in the staged copy. -->
 	<version>1</version>
+	<!-- The release-1 frame of docs/v1-design.md section 3. What the first
+	     device on the house freezes: connections, commands, events and LIST
+	     items can be added later but never changed or removed (Fundamentals
+	     14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md), and
+	     tests/fixtures/ledger.lua with tests/spec/ledger_spec.lua holds every
+	     id, name and type here to the contract. Each row a check of section
+	     11.5 must still settle is marked "PENDING <check>": it is built at the
+	     contract's default and changes before the first install if the check
+	     goes the other way. Element names and nesting follow the XML reference
+	     (docs-driverworks-xml 7_xml_data_hierarchy/_0-header.md); each
+	     section below names its page. -->
 	<control>lua_gen</control>
 	<controlmethod>IP</controlmethod>
 	<driver>DriverWorks</driver>
-	<!-- The scaffold: a combo driver, its own UI in Composer and no Control4
-	     proxy [verified: Fundamentals 5_important_concepts_and_terminology/
-	     _2.5-COMBODRIVER.md: the combo element and a proxy entry naming the
-	     driver itself]. The research recommends the tv proxy over the projector
-	     proxy (docs/research/05-control4-side.md, section 1.2), but a released
-	     driver can never change its proxy, so the choice waits for a check of
-	     both in Composer and on a Navigator, and the design contract that
-	     follows it. No icons, connections, capabilities, actions or events yet. -->
-	<combo>true</combo>
-	<!-- 3.3.0 is a stand-in, the floor of the owner's Hue and Modern Forms
-	     drivers; the design contract replaces it with the minimum it picks and
-	     justifies. The element is documented as a top-level devicedata tag
-	     giving the minimum OS for an automatic driver update [verified:
+	<!-- XML 15_common_xml/_100-composercatagories.md. -->
+	<composer_categories>
+		<category>Audio/Video</category>
+	</composer_categories>
+	<!-- 3.3.0, the floor of the owner's Hue and Modern Forms drivers: every
+	     call the driver makes is 2.10.0 or older but sort_order (3.3.0), and
+	     driver.lua checks the controller's version at run time (V3). The
+	     element gives the minimum OS for an automatic driver update [verified:
 	     Fundamentals 14_updating_released_drivers/_1-UPDATINGRELEASEDDRIVERS.md];
 	     what it does for a manual install is not documented. -->
 	<minimum_os_version>3.3.0</minimum_os_version>
+	<!-- No icons in v1: the tv proxy's own (V32). PENDING Q11 -->
+	<!-- The tv proxy on 5001 (V2). PENDING K12: if K12 shows the projector
+	     proxy gives something tv does not, the proxy text and 5001's class
+	     change here, before the first device exists; no Lua changes
+	     (projector/proxy.lua handles both proxies' commands). XML
+	     15_common_xml/_31-proxies.md, _32-proxy.md. -->
+	<proxies>
+		<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro">tv</proxy>
+	</proxies>
+	<!-- Section 3.2; the names are those of the TV example in XML
+	     15_common_xml/_33-capabilities.md. Declared only what works: no
+	     audio, volume or mute in v1 (V15, departure D3), no channels or tone.
+	     throttled_vol_ms_rate, has_feedback and transports are never
+	     declared. Transports (DPAD): PENDING K12 + G1 (V30), left out. -->
+	<capabilities>
+		<has_discrete_input_select>True</has_discrete_input_select>
+		<has_toad_input_select>False</has_toad_input_select>
+		<has_audio>False</has_audio>
+		<has_up_down_volume_control>False</has_up_down_volume_control>
+		<has_discrete_mute_control>False</has_discrete_mute_control>
+		<has_toggle_mute_control>False</has_toggle_mute_control>
+		<has_discrete_volume_control>False</has_discrete_volume_control>
+		<has_discrete_channel_select>False</has_discrete_channel_select>
+		<has_channel_up_down>False</has_channel_up_down>
+		<requires_channel_after_input>False</requires_channel_after_input>
+		<has_discrete_bass_control>False</has_discrete_bass_control>
+		<has_up_down_bass_control>False</has_up_down_bass_control>
+		<has_discrete_treble_control>False</has_discrete_treble_control>
+		<has_up_down_treble_control>False</has_up_down_treble_control>
+		<has_discrete_balance_control>False</has_discrete_balance_control>
+		<has_up_down_balance_control>False</has_up_down_balance_control>
+		<has_discrete_loudness_control>False</has_discrete_loudness_control>
+		<has_toggle_loudness_control>False</has_toggle_loudness_control>
+		<video_consumer_count>4</video_consumer_count>
+		<!-- PENDING K13: the four audio inputs 3000-3003, default included. -->
+		<audio_consumer_count>4</audio_consumer_count>
+		<!-- PENDING K13: 1 (optical 4000), 2 if K13 settles the eARC output 4001. -->
+		<audio_provider_count>1</audio_provider_count>
+		<video_provider_count>0</video_provider_count>
+	</capabilities>
 	<config>
 		<script jit="1" file="driver.lua"/>
 		<documentation file="www/documentation.html"/>
+		<!-- Section 3.6 (free to change later): set-up actions, each with a
+		     unique sort_order (sort_order is 3.3.0). XML 30_actions/_10-action.md;
+		     the command is what ExecuteCommand's LUA_ACTION carries
+		     (projector/actions.lua). -->
+		<actions>
+			<action>
+				<name>Test Connection</name>
+				<command>TestConnection</command>
+				<sort_order>0</sort_order>
+			</action>
+			<action>
+				<name>Find Projector</name>
+				<command>FindProjector</command>
+				<sort_order>1</sort_order>
+			</action>
+			<action>
+				<name>Use This Projector</name>
+				<command>UseThisProjector</command>
+				<sort_order>2</sort_order>
+			</action>
+			<action>
+				<name>Use Previous Projector</name>
+				<command>UsePreviousProjector</command>
+				<sort_order>3</sort_order>
+			</action>
+		</actions>
+		<!-- Section 3.10: names, parameters and LIST items final. XML
+		     35_commands_xml/ (_10-command.md, _20-description.md, _25-sortorder.md,
+		     _35-param.md); Fundamentals 9_commands/_1-COMMANDS.md. -->
+		<commands>
+			<command>
+				<name>Picture Blank</name>
+				<description>Set the picture blank of NAME to PARAM1 (acts on the projector directly)</description>
+				<sort_order>0</sort_order>
+				<params>
+					<param>
+						<name>State</name>
+						<type>LIST</type>
+						<items>
+							<item>On</item>
+							<item>Off</item>
+							<item>Toggle</item>
+						</items>
+					</param>
+				</params>
+			</command>
+			<!-- PENDING G1: only the keys G1 saw work ship in this LIST. -->
+			<command>
+				<name>Send Key</name>
+				<description>Press PARAM1 on NAME (acts on the projector directly)</description>
+				<sort_order>1</sort_order>
+				<params>
+					<param>
+						<name>Key</name>
+						<type>LIST</type>
+						<items>
+							<item>Up</item>
+							<item>Down</item>
+							<item>Left</item>
+							<item>Right</item>
+							<item>OK</item>
+							<item>Back</item>
+							<item>Menu</item>
+							<item>Settings</item>
+							<item>Home</item>
+						</items>
+					</param>
+				</params>
+			</command>
+		</commands>
+		<!-- Section 3.9: names, types and LIST items final; the ids,
+		     statements, descriptions and BOOL texts are the ledger's
+		     (tests/fixtures/ledger.lua). Answered in TestCondition
+		     (projector/surface.lua). XML 25_conditionals_xml/; Fundamentals
+		     10_conditionals/_3-EXAMPLECONDITIONALXMLCODE.md. Static lists:
+		     dynamic conditionals are OS 4.1 only (_2.5-DYNAMICCONDITIONAL.md). -->
+		<conditionals>
+			<conditional>
+				<id>0</id>
+				<name>IS_ON</name>
+				<type>BOOL</type>
+				<condition_statement>Projector is on or starting</condition_statement>
+				<description>NAME is on or starting is STRING</description>
+				<true_text>True</true_text>
+				<false_text>False</false_text>
+			</conditional>
+			<conditional>
+				<id>1</id>
+				<name>POWER_STATE</name>
+				<type>LIST</type>
+				<condition_statement>Power State</condition_statement>
+				<description>NAME Power State is LOGIC STRING</description>
+				<items>
+					<item>Off</item>
+					<item>Waking</item>
+					<item>Starting</item>
+					<item>On</item>
+					<item>Turning Off</item>
+					<item>Not Answering</item>
+					<item>Unknown</item>
+				</items>
+			</conditional>
+			<conditional>
+				<id>2</id>
+				<name>CURRENT_INPUT</name>
+				<type>LIST</type>
+				<condition_statement>Current Input</condition_statement>
+				<description>NAME Current Input is LOGIC STRING</description>
+				<items>
+					<item>HDMI 1</item>
+					<item>HDMI 2</item>
+					<item>HDMI 3</item>
+					<item>AV In</item>
+					<item>Android home or app</item>
+				</items>
+			</conditional>
+			<conditional>
+				<id>3</id>
+				<name>PICTURE_BLANKED</name>
+				<type>BOOL</type>
+				<condition_statement>Picture is blanked</condition_statement>
+				<description>NAME picture blanked is STRING</description>
+				<true_text>True</true_text>
+				<false_text>False</false_text>
+			</conditional>
+		</conditionals>
+		<!-- Section 3.5, in this order. Writable rows are frozen in name and
+		     type; the read-only rows may change later. XML 20_properties/;
+		     the password property as Fundamentals
+		     15_composerpro_interface_into_the_sdk/_1-PROPERTIES.md shows it
+		     (it hides the text in Composer, it does not protect it). The
+		     Power Off Method row ships only if H7 shows a wake from both offs
+		     (V24, PENDING H7): not declared. -->
 		<properties>
 			<property>
 				<name>Driver Version</name>
@@ -50,6 +229,94 @@
 				</items>
 				<default>Off</default>
 				<readonly>false</readonly>
+				<tooltip>On logs every exchange with the projector (never the password); it turns itself Off after 8 hours</tooltip>
+			</property>
+			<property>
+				<name>Status</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Last Action</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Attention</name>
+				<default>None</default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Power State</name>
+				<default>Unknown</default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Current Input</name>
+				<default>Unknown</default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Picture</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Control Ports</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Projector</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Projector Address</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>MAC Address</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>MAC Address Override</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+				<tooltip>Empty, or the projector's wired MAC address (00:00:5e:00:53:01), used for Wake-on-LAN instead of the learned one</tooltip>
+			</property>
+			<property>
+				<name>PJLink Password</name>
+				<default></default>
+				<type>STRING</type>
+				<password>true</password>
+				<readonly>false</readonly>
+				<tooltip>Empty unless a PJLink password is set on the projector</tooltip>
+			</property>
+			<property>
+				<name>Found Projectors</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+			</property>
+			<property>
+				<name>Inputs</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
 			</property>
 			<!-- DEV-ONLY BEGIN: tools/build.sh strips this block from release
 				 builds (docs/dev-loop.md); development builds keep it. -->
@@ -62,7 +329,302 @@
 			<!-- DEV-ONLY END -->
 		</properties>
 	</config>
-	<proxies>
-		<proxy name="AWOL Vision LTV-3500 Pro (community)">awol_projector</proxy>
-	</proxies>
+	<!-- Section 3.7: ids final, from 1, sort_order equal to the id, NAME in
+	     each description. XML 40_events_xml/; Fundamentals
+	     12.5_Events/_10-SORTINGEVENTSINCOMPOSERPRO.md. Fired with
+	     C4:FireEventByID (projector/surface.lua). -->
+	<events>
+		<event>
+			<id>1</id>
+			<name>Powered On</name>
+			<description>When NAME is powered on and ready</description>
+			<sort_order>1</sort_order>
+		</event>
+		<event>
+			<id>2</id>
+			<name>Powered Off</name>
+			<description>When NAME is powered off</description>
+			<sort_order>2</sort_order>
+		</event>
+		<event>
+			<id>3</id>
+			<name>Turned On Outside Control4</name>
+			<description>When NAME is turned on outside Control4</description>
+			<sort_order>3</sort_order>
+		</event>
+		<event>
+			<id>4</id>
+			<name>Turned Off Outside Control4</name>
+			<description>When NAME is turned off outside Control4</description>
+			<sort_order>4</sort_order>
+		</event>
+		<event>
+			<id>5</id>
+			<name>Power On Failed</name>
+			<description>When a power-on of NAME fails</description>
+			<sort_order>5</sort_order>
+		</event>
+		<event>
+			<id>6</id>
+			<name>Power Off Failed</name>
+			<description>When a power-off of NAME fails</description>
+			<sort_order>6</sort_order>
+		</event>
+		<event>
+			<id>7</id>
+			<name>Input Changed</name>
+			<description>When the input of NAME changes</description>
+			<sort_order>7</sort_order>
+		</event>
+		<event>
+			<id>8</id>
+			<name>Command Failed</name>
+			<description>When a command to NAME fails</description>
+			<sort_order>8</sort_order>
+		</event>
+		<event>
+			<id>9</id>
+			<name>Needs Attention</name>
+			<description>When NAME needs attention</description>
+			<sort_order>9</sort_order>
+		</event>
+		<event>
+			<id>10</id>
+			<name>Attention Cleared</name>
+			<description>When nothing about NAME needs attention any more</description>
+			<sort_order>10</sort_order>
+		</event>
+	</events>
+	<!-- Section 3.3; XML 15_common_xml/_34-connections.md (whose TV example
+	     gives the class names) to _51-keepconnection.md. -->
+	<connections>
+		<!-- PENDING K12: the class follows the proxy. -->
+		<connection>
+			<id>5001</id>
+			<facing>6</facing>
+			<connectionname>AWOL LTV-3500 Pro</connectionname>
+			<type>2</type>
+			<consumer>False</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TV</classname>
+				</class>
+			</classes>
+		</connection>
+		<!-- The address only (V4): the dealer types it on Connections ▸
+		     Network, and C4:GetDeviceMAC(6001) has a binding to look up. The
+		     driver never connects this binding (it opens its own sockets with
+		     C4:CreateTCPClient, route C), so every port flag is False, the
+		     connection events are suppressed (API 7_event/_8-SupressingSystemEvents.md;
+		     keep_alive as NetPortOptions describes it, API
+		     32_serial_network_device/_25-NetPortOptions.md) and there is no
+		     delimiter. PENDING K1: if K1 shows Director connects a static port
+		     whose flags are False, this connection declares TCP 4660 only. -->
+		<connection>
+			<id>6001</id>
+			<facing>6</facing>
+			<connectionname>Projector Network</connectionname>
+			<type>4</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>TCP</classname>
+					<ports>
+						<port>
+							<number>4352</number>
+							<auto_connect>False</auto_connect>
+							<monitor_connection>False</monitor_connection>
+							<keep_connection>False</keep_connection>
+							<keep_alive>False</keep_alive>
+							<suppress_connection_events>True</suppress_connection_events>
+						</port>
+					</ports>
+					<ports>
+						<port>
+							<number>4660</number>
+							<auto_connect>False</auto_connect>
+							<monitor_connection>False</monitor_connection>
+							<keep_connection>False</keep_connection>
+							<keep_alive>False</keep_alive>
+							<suppress_connection_events>True</suppress_connection_events>
+						</port>
+					</ports>
+				</class>
+			</classes>
+		</connection>
+		<!-- The input table of section 3.4: programming and pathing name
+		     inputs by these binding ids, so they never move. -->
+		<connection proxybindingid="5001">
+			<id>1000</id>
+			<facing>6</facing>
+			<connectionname>HDMI 1</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<!-- HDMI 2 is the eARC port (docs/research/01-vendor-docs.md section 1.4). -->
+		<connection proxybindingid="5001">
+			<id>1001</id>
+			<facing>6</facing>
+			<connectionname>HDMI 2</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>1002</id>
+			<facing>6</facing>
+			<connectionname>HDMI 3</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>1003</id>
+			<facing>6</facing>
+			<connectionname>AV In</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>COMPOSITE</classname>
+				</class>
+			</classes>
+		</connection>
+		<!-- Audio inputs, paired by name with the video inputs, and the
+		     optical output at 4000 (PP 30.5_tv_proxy_events/_0-HEADER.md):
+		     routing only, no projector volume in v1. PENDING K13: whether
+		     Composer routes a source's audio through them with has_audio
+		     False; default included. The eARC output 4001 is left out unless
+		     K13 settles its class (it can be added later). -->
+		<connection proxybindingid="5001">
+			<id>3000</id>
+			<facing>6</facing>
+			<connectionname>HDMI 1</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>3001</id>
+			<facing>6</facing>
+			<connectionname>HDMI 2</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>3002</id>
+			<facing>6</facing>
+			<connectionname>HDMI 3</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>3003</id>
+			<facing>6</facing>
+			<connectionname>AV In</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>STEREO</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>4000</id>
+			<facing>6</facing>
+			<connectionname>Optical Out</connectionname>
+			<type>6</type>
+			<consumer>False</consumer>
+			<audiosource>True</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>DIGITAL_OPTICAL</classname>
+				</class>
+			</classes>
+		</connection>
+		<!-- Id 7000 so Composer's auto-binding finds it (PP
+		     116_proxy_and_protocol_best_practices/_2-AUTOBINDINGSANDTVDRIVERS.md),
+		     with all three room classes, which can never be added to it later. -->
+		<connection proxybindingid="5001">
+			<id>7000</id>
+			<facing>6</facing>
+			<connectionname>Room Selection - Output</connectionname>
+			<type>7</type>
+			<consumer>False</consumer>
+			<audiosource>True</audiosource>
+			<videosource>True</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>VIDEO_SELECTION</classname>
+				</class>
+				<class>
+					<classname>AUDIO_SELECTION</classname>
+				</class>
+				<class>
+					<classname>AUDIO_VOLUME</classname>
+				</class>
+			</classes>
+		</connection>
+	</connections>
 </devicedata>

@@ -1,0 +1,405 @@
+<devicedata>
+	<!-- AWOL probe: projector proxy (awol_probe_projector.c4z), a throwaway package for the
+	     Composer checks K4, K5, K6, K12 and K13 of docs/v1-design.md section
+	     11.5 and docs/edge-cases-control4.md section 12; tools/probes/README.md
+	     is the runbook. It is not the real driver (src/awol_projector), lives
+	     outside src/ so tools/build.sh and the Release workflow never see it,
+	     and is packed by tools/probes/build.sh. Its file, <name>, <model> and
+	     proxy name are its own (docs/edge-cases-control4.md section 12).
+
+	     It declares the frame of docs/v1-design.md sections 3.2 and 3.3 with
+	     the projector proxy, plus the output 4001 that K13 asks about. It is
+	     tools/probes/awol_probe_tv/driver.xml with the projector proxy: the two
+	     differ only in <name>, <model> and the <proxy> element
+	     (tools/probes/build.sh checks it), and their driver.lua files are the
+	     same, so K12 compares the proxy and nothing else. The projector proxy
+	     has no capabilities chapter and documents no class for its binding:
+	     the tv capabilities and the class TV stand here, as the one projector
+	     driver research note 05 found does (docs/research/05-control4-side.md
+	     1.1, REPORTED), so that the proxy is the only difference.
+
+	     Doc paths below are relative to ~/c4-tools/reference/, each under
+	     source/includes: XML = docs-driverworks-xml, FUND =
+	     docs-driverworks-fundamentals, API = docs-driverworks-api, PP =
+	     docs-driverworks-proxyprotocol. Paraphrased, never quoted. -->
+	<copyright>Copyright 2026 Cory Fair. Licensed under the Apache License, Version 2.0 (see LICENSE). Not affiliated with AWOL Vision or Snap One.</copyright>
+	<creator>c4-awolvision-driver</creator>
+	<manufacturer>AWOL probe</manufacturer>
+	<name>AWOL probe: projector proxy (delete after the session)</name>
+	<model>AWOL probe: projector proxy, checks K4 K5 K6 K12 K13</model>
+	<created>12/02/2026 12:00 PM</created>
+	<modified>12/02/2026 12:00 PM</modified>
+	<!-- tools/probes/build.sh stamps <version> (minutes since 2026-01-01 UTC)
+	     and <modified> through dp3 [XML 15_common_xml/_25-version.md]. -->
+	<version>1</version>
+	<control>lua_gen</control>
+	<controlmethod>IP</controlmethod>
+	<driver>DriverWorks</driver>
+	<!-- [XML 15_common_xml/_100-composercatagories.md], as the real driver. -->
+	<composer_categories>
+		<category>Audio/Video</category>
+	</composer_categories>
+	<!-- The real driver's value (docs/v1-design.md V3). -->
+	<minimum_os_version>3.3.0</minimum_os_version>
+	<config>
+		<!-- LuaJIT, Lua 5.1 semantics [XML 15_common_xml/_71-script.md]. No
+		     <documentation>: a probe needs no Documentation tab. No icons
+		     (docs/v1-design.md V32: the proxy's own). -->
+		<script jit="1" file="driver.lua"/>
+		<properties>
+			<!-- [XML 20_properties/_20-type.md, _25-readonly.md, _30-tooltip.md] -->
+			<property>
+				<name>Probe</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+				<tooltip>Which probe this is, its proxy, its version and its checks; delete it after the session</tooltip>
+			</property>
+			<property>
+				<name>Last Result</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>true</readonly>
+				<tooltip>One line on the last action: what it did and what came back</tooltip>
+			</property>
+			<!-- K4b: a second room whose variables "K5 Watch Room Variables"
+			     listens to as well (its Device ID, from Composer's tooltip). -->
+			<property>
+				<name>Second Room ID</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+				<tooltip>K4b only: the device id of a second room to watch as well; empty watches this device's room only</tooltip>
+			</property>
+		</properties>
+		<!-- Every action reaches ExecuteCommand as LUA_ACTION with its <command>
+		     in ACTION [API 5_director_command/_1-ExecuteCommand.md; FUND
+		     15_composerpro_interface_into_the_sdk/_6-ACTIONS.md]; sort_order on
+		     each [XML 30_actions/_45-sortorder.md]; none has parameters. -->
+		<actions>
+			<action>
+				<name>Print Log (in 5 s)</name>
+				<command>PRINT_LOG</command>
+				<sort_order>0</sort_order>
+			</action>
+			<action>
+				<name>Clear Log</name>
+				<command>CLEAR_LOG</command>
+				<sort_order>1</sort_order>
+			</action>
+			<action>
+				<name>Show State</name>
+				<command>SHOW_STATE</command>
+				<sort_order>2</sort_order>
+			</action>
+			<action>
+				<name>K5 Notify ON</name>
+				<command>K5_ON</command>
+				<sort_order>3</sort_order>
+			</action>
+			<action>
+				<name>K5 Notify OFF</name>
+				<command>K5_OFF</command>
+				<sort_order>4</sort_order>
+			</action>
+			<action>
+				<name>K5 Notify INPUT_CHANGED 1000 (HDMI 1)</name>
+				<command>K5_INPUT_1000</command>
+				<sort_order>5</sort_order>
+			</action>
+			<action>
+				<name>K5 Notify INPUT_CHANGED 1001 (HDMI 2)</name>
+				<command>K5_INPUT_1001</command>
+				<sort_order>6</sort_order>
+			</action>
+			<action>
+				<name>K5 Watch Room Variables</name>
+				<command>K5_WATCH</command>
+				<sort_order>7</sort_order>
+			</action>
+			<action>
+				<name>K5 Stop Watching</name>
+				<command>K5_UNWATCH</command>
+				<sort_order>8</sort_order>
+			</action>
+		</actions>
+	</config>
+	<!-- The proxy under test [XML 15_common_xml/_31-proxies.md, _32-proxy.md;
+	     FUND 8_proxies_and_proxy_types/_2-MODIFYINGTHEDEFAULTNAMINGOFPROXIES.md
+	     for the name attribute, the default device name; the proxy's commands
+	     and notifications: PP 18_projector_proxy_commands/,
+	     17_projector_protocol_notifications/]. -->
+	<proxies>
+		<proxy proxybindingid="5001" primary="True" name="AWOL Probe Projector">projector</proxy>
+	</proxies>
+	<!-- docs/v1-design.md 3.2, with 4001 counted (audio_provider_count 2). The
+	     names are those of the TV example [XML 15_common_xml/_33-capabilities.md;
+	     PP 30_tv_capabilities/]. A capability is read when a device is created:
+	     changing one on an installed probe needs the owner's controller reboot
+	     from System Manager (docs/composer-remote.md, rule 10). No <transports>
+	     (docs/v1-design.md V30). -->
+	<capabilities>
+		<has_discrete_input_select>True</has_discrete_input_select>
+		<has_toad_input_select>False</has_toad_input_select>
+		<has_audio>False</has_audio>
+		<has_up_down_volume_control>False</has_up_down_volume_control>
+		<has_discrete_volume_control>False</has_discrete_volume_control>
+		<has_discrete_mute_control>False</has_discrete_mute_control>
+		<has_toggle_mute_control>False</has_toggle_mute_control>
+		<has_discrete_channel_select>False</has_discrete_channel_select>
+		<has_channel_up_down>False</has_channel_up_down>
+		<requires_channel_after_input>False</requires_channel_after_input>
+		<has_discrete_bass_control>False</has_discrete_bass_control>
+		<has_discrete_treble_control>False</has_discrete_treble_control>
+		<has_discrete_balance_control>False</has_discrete_balance_control>
+		<has_discrete_loudness_control>False</has_discrete_loudness_control>
+		<has_toggle_loudness_control>False</has_toggle_loudness_control>
+		<has_up_down_bass_control>False</has_up_down_bass_control>
+		<has_up_down_treble_control>False</has_up_down_treble_control>
+		<has_up_down_balance_control>False</has_up_down_balance_control>
+		<video_consumer_count>4</video_consumer_count>
+		<audio_consumer_count>4</audio_consumer_count>
+		<audio_provider_count>2</audio_provider_count>
+		<video_provider_count>0</video_provider_count>
+	</capabilities>
+	<!-- docs/v1-design.md 3.3, plus 4001 for K13. Ids by range, types and the
+	     elements as the TV example [FUND 11_connections/_1-OVERVIEW.md; XML
+	     15_common_xml/_34-connections.md]; the AV and room connections carry
+	     proxybindingid 5001 as there. Audio outputs start at 4000 [PP
+	     30.5_tv_proxy_events/_0-HEADER.md]; the room connection is 7000 for
+	     autobinding [PP 116_proxy_and_protocol_best_practices/_2-AUTOBINDINGSANDTVDRIVERS.md]. -->
+	<connections>
+		<!-- The proxy's binding, class TV as the TV example. -->
+		<connection>
+			<id>5001</id>
+			<facing>6</facing>
+			<connectionname>AWOL Probe Display</connectionname>
+			<type>2</type>
+			<consumer>False</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>False</linelevel>
+			<classes>
+				<class>
+					<classname>TV</classname>
+				</class>
+			</classes>
+		</connection>
+		<!-- 6001 as tools/probes/awol_probe_net/driver.xml (K1): ports 4352 and
+		     4660, every flag False, events suppressed, no delimiter. Nothing in
+		     this probe's Lua uses it. -->
+		<connection>
+			<id>6001</id>
+			<facing>6</facing>
+			<connectionname>Projector Network</connectionname>
+			<type>4</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>TCP</classname>
+					<ports>
+						<port>
+							<number>4352</number>
+							<auto_connect>False</auto_connect>
+							<monitor_connection>False</monitor_connection>
+							<keep_connection>False</keep_connection>
+							<keep_alive>False</keep_alive>
+							<suppress_connection_events>True</suppress_connection_events>
+						</port>
+					</ports>
+					<ports>
+						<port>
+							<number>4660</number>
+							<auto_connect>False</auto_connect>
+							<monitor_connection>False</monitor_connection>
+							<keep_connection>False</keep_connection>
+							<keep_alive>False</keep_alive>
+							<suppress_connection_events>True</suppress_connection_events>
+						</port>
+					</ports>
+				</class>
+			</classes>
+		</connection>
+		<!-- Video inputs 1000 to 1003 (docs/v1-design.md 3.4). -->
+		<connection proxybindingid="5001">
+			<id>1000</id>
+			<facing>6</facing>
+			<connectionname>HDMI 1</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>1001</id>
+			<facing>6</facing>
+			<connectionname>HDMI 2</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>1002</id>
+			<facing>6</facing>
+			<connectionname>HDMI 3</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>1003</id>
+			<facing>6</facing>
+			<connectionname>AV In</connectionname>
+			<type>5</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>COMPOSITE</classname>
+				</class>
+			</classes>
+		</connection>
+		<!-- K13: audio inputs 3000 to 3003, named as the video inputs they pair
+		     with (docs/v1-design.md 3.3). -->
+		<connection proxybindingid="5001">
+			<id>3000</id>
+			<facing>6</facing>
+			<connectionname>HDMI 1</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>3001</id>
+			<facing>6</facing>
+			<connectionname>HDMI 2</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>3002</id>
+			<facing>6</facing>
+			<connectionname>HDMI 3</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>3003</id>
+			<facing>6</facing>
+			<connectionname>AV In</connectionname>
+			<type>6</type>
+			<consumer>True</consumer>
+			<audiosource>False</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>STEREO</classname>
+				</class>
+			</classes>
+		</connection>
+		<!-- K13: the optical output, first at 4000, and the HDMI 2 eARC output
+		     whose class HDMI is the contract's assumption (docs/v1-design.md 3.3,
+		     row 4001), here to be tried. -->
+		<connection proxybindingid="5001">
+			<id>4000</id>
+			<facing>6</facing>
+			<connectionname>Optical Out</connectionname>
+			<type>6</type>
+			<consumer>False</consumer>
+			<audiosource>True</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>DIGITAL_OPTICAL</classname>
+				</class>
+			</classes>
+		</connection>
+		<connection proxybindingid="5001">
+			<id>4001</id>
+			<facing>6</facing>
+			<connectionname>HDMI 2 eARC Out</connectionname>
+			<type>6</type>
+			<consumer>False</consumer>
+			<audiosource>True</audiosource>
+			<videosource>False</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>HDMI</classname>
+				</class>
+			</classes>
+		</connection>
+		<!-- The room connection with all three room classes. -->
+		<connection proxybindingid="5001">
+			<id>7000</id>
+			<facing>6</facing>
+			<connectionname>Room Selection - Output</connectionname>
+			<type>7</type>
+			<consumer>False</consumer>
+			<audiosource>True</audiosource>
+			<videosource>True</videosource>
+			<linelevel>True</linelevel>
+			<classes>
+				<class>
+					<classname>VIDEO_SELECTION</classname>
+				</class>
+				<class>
+					<classname>AUDIO_SELECTION</classname>
+				</class>
+				<class>
+					<classname>AUDIO_VOLUME</classname>
+				</class>
+			</classes>
+		</connection>
+	</connections>
+</devicedata>
