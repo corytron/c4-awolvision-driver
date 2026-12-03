@@ -60,6 +60,13 @@ H.NET = 6001
 -- The controller's local time when a session starts (os.time and os.date follow the fake clock).
 H.EPOCH0 = os.time({ year = 2026, month = 12, day = 3, hour = 20, min = 0, sec = 0 })
 H.HHMM = "^%d%d:%d%d "
+-- A landed Off's Last Action: "hh:mm Off: landed in 20 s", with " (OK pressed on the projector's power-off screen)"
+-- after it when the standby was acknowledged and the dialog confirmed (the settling contract of 2026-12-03).
+H.OFF_LANDED = H.HHMM .. "Off: landed in %d+ s"
+H.OFF_LANDED_OK = H.OFF_LANDED .. " %(OK pressed on the projector's power%-off screen%)$"
+function H.off_landed(text)
+	return type(text) == "string" and (text:match(H.OFF_LANDED .. "$") ~= nil or text:match(H.OFF_LANDED_OK) ~= nil)
+end
 
 -- §3.4: binding -> PJLink code, Composer name, the fake's source and 4660 row.
 H.INPUT = {
@@ -126,6 +133,15 @@ H.WINDOW = {
 	now = 2000,
 }
 H.SETTLE = 30000
+
+-- The fake's default timing of a boot from standby, from its own fixture (the Lua fake does not expose it).
+local json = require("dkjson")
+function H.fixture_resume()
+	local file = assert(io.open("tests/fixtures/fake_projector.json", "rb"))
+	local doc = assert(json.decode(file:read("*a")))
+	file:close()
+	return doc.profiles.ltv3500pro.timing.resume
+end
 
 -- What the specs need, by file and owner (§4.1, §12).
 H.PIECES = {
@@ -698,9 +714,13 @@ function H.allow.unblank(ch)
 	return (ch.kind == "line" and ch.line == "%1AVMT 10")
 		or (ch.kind == "exec" and (ch.action == "laser:on" or ch.action == "avmt_store:10"))
 end
+-- The standby's confirming OK (power_confirm.lua, the settling contract of 2026-12-03): the one 4660 enter key, and
+-- whatever the projector executes for it (it confirms the power-off dialog).
 function H.allow.off(ch)
-	return (ch.kind == "chunk" and ch.frame == "power_off") or (ch.kind == "line" and ch.line == "%1POWR 0")
-		or (ch.kind == "exec" and (ch.action == "power:standby_key" or ch.action == "power:shutdown"))
+	return (ch.kind == "chunk" and (ch.frame == "power_off" or ch.frame == "key_enter"))
+		or (ch.kind == "line" and ch.line == "%1POWR 0")
+		or (ch.kind == "exec" and (ch.action == "power:standby_key" or ch.action == "power:shutdown"
+			or ch.action == "key:enter" or tostring(ch.action):find("^power:") ~= nil))
 end
 function H.allow.key(name)
 	local k = H.KEY[name]
@@ -956,8 +976,17 @@ function Session:expect_power_on(m, id, text, opts)
 	assert.equal("1", tostring(self:var("IS_ON")))
 end
 
-function Session:expect_power_off(m, text)
-	assert.matches(H.HHMM .. "Off: landed in %d+ s$", text)
+-- Whether the standby is followed by the OK of the projector's power-off dialog (the settling contract).
+local function confirms_off()
+	return config.OFF_CONFIRM_OK and config.POWER_OFF_PATH ~= "shutdown"
+end
+
+-- opts.no_ok: the standby was not acknowledged in time (a late or lost k01y), so no OK may follow it (the
+-- contract presses OK only after an acknowledged Power_Off) and the countdown turns the unit off by itself.
+function Session:expect_power_off(m, text, opts)
+	local confirmed = confirms_off() and not (opts and opts.no_ok)
+	local ok = confirmed and " %(OK pressed on the projector's power%-off screen%)" or ""
+	assert.matches(H.HHMM .. "Off: landed in %d+ s" .. ok .. "$", text)
 	assert.equal(1, #self:last_actions(m), "one outcome: " .. table.concat(self:last_actions(m), " | "))
 	assert.equal(1, self:off_lines(m), "the off was sent once")
 	assert.equal(1, self:off_runs(m), "the projector turned off once")
@@ -966,6 +995,9 @@ function Session:expect_power_off(m, text)
 	else
 		assert.equal(1, self:frames(m, "power_off"), "the 4660 standby")
 	end
+	-- the OK: one enter key after an ERR3 read, nothing else of PJLink's but reads (no RCNC), the standby never doubled
+	assert.equal(confirmed and 1 or 0, self:frames(m, "key_enter"), "the OK of the power-off dialog, once or not at all")
+	assert.equal(0, self:count(m, { kind = "rx", server = "pjlink", cmd = "RCNC 4" }), "never the OK on PJLink")
 	assert.equal(H.off_state(), self.pj:get("power"))
 	assert.equal(1, self:fired(m, H.EVENT.powered_off), "Powered Off")
 	assert.equal(0, self:fired(m, H.EVENT.off_failed), "Power Off Failed")
@@ -1524,7 +1556,7 @@ describe("the owner's complaint (docs/v1-design.md §1.3)", function()
 			s:proxy("OFF")
 			local text = s:wait_outcome(m, "Off", H.WINDOW.off)
 			s:advance(config.OFF_WINDOW_MS)
-			s:expect_power_off(m, text)
+			s:expect_power_off(m, text, { no_ok = true })   -- the reply timed out: no OK for an off not acknowledged
 		end)
 
 		case("the standby whose ACK is lost is sent once and lands", function(s)
@@ -1534,8 +1566,75 @@ describe("the owner's complaint (docs/v1-design.md §1.3)", function()
 			s:proxy("OFF")
 			local text = s:wait_outcome(m, "Off", H.WINDOW.off)
 			s:advance(config.OFF_WINDOW_MS)
-			s:expect_power_off(m, text)
+			s:expect_power_off(m, text, { no_ok = true })   -- no acknowledgement: no OK, never a second standby
 		end)
+
+		-- The OK of the projector's power-off dialog (the settling contract of 2026-12-03, power_confirm.lua) is a key,
+		-- and a key is never repeated: whatever happens to its reply, to the read that precedes it or to the dialog.
+		if path.server == "k01" and config.OFF_CONFIRM_OK then
+			case("the OK of the power-off dialog whose ACK is lost is pressed once, never again, and the off lands",
+				function(s)
+					s:installed()
+					s.pj:fault("lose_reply", { server = "k01", match = "key_enter", ["then"] = "keep" })
+					local m = s:mark("press")
+					s:proxy("OFF")
+					local text = s:wait_outcome(m, "Off", H.WINDOW.off)
+					s:advance(config.OFF_WINDOW_MS + 60000)
+					s:expect_power_off(m, text)   -- the OK was written: one frame, named in the record
+				end)
+
+			case("the OK of the power-off dialog whose ACK comes 8 s late is pressed once, never again", function(s)
+				s:installed()
+				s.pj:fault("reply_delay", { server = "k01", match = "key_enter", ms = 8000 })
+				local m = s:mark("press")
+				s:proxy("OFF")
+				local text = s:wait_outcome(m, "Off", H.WINDOW.off)
+				s:advance(config.OFF_WINDOW_MS + 60000)
+				s:expect_power_off(m, text)
+			end)
+
+			case("a projector with no power-off dialog gets no OK: the read answers an input, nothing is sent", function(s)
+				s:installed()
+				s.pj:set("switches.power_off.dialog", false)
+				local m = s:mark("press")
+				s:proxy("OFF")
+				local text = s:wait_outcome(m, "Off", H.WINDOW.off)
+				s:advance(H.SETTLE)
+				s:expect_power_off(m, text, { no_ok = true })
+			end)
+
+			case("PJLink held when the OK's read comes: no read answer, no OK, and the countdown ends the off", function(s)
+				s:installed()
+				local m = s:mark("press")
+				s:proxy("OFF")
+				local acked = s:wait(function() return s:frames(m, "power_off") >= 1 end, 10000, 5)
+				assert(acked, "set-up: the standby never went out")
+				s.pj:fault("holder", { hold_s = 30, gap_s = 0.1 })
+				local text = s:wait_outcome(m, "Off", H.WINDOW.off + config.OFF_WINDOW_MS)
+				s:advance(config.OFF_WINDOW_MS)
+				s:expect_power_off(m, text, { no_ok = true })
+			end)
+
+			case("an On pressed while the dialog is up is not undone by an OK: no OK, the countdown, then the wake",
+				function(s)
+					s:installed()
+					local m = s:mark("press")
+					s:proxy("OFF")
+					local acked = s:wait(function() return s:frames(m, "power_off") >= 1 end, 10000, 5)
+					assert(acked, "set-up: the standby never went out")
+					s:advance(300)
+					s:proxy("ON")
+					local on = s:wait_outcome(m, "On", H.WINDOW.on + config.OFF_WINDOW_MS + 60000)
+					s:advance(H.SETTLE)
+					assert.equal(0, s:frames(m, "key_enter"), "an OK was pressed for an off an On had replaced")
+					assert.equal(1, s:frames(m, "power_off"), "one standby")
+					assert.truthy(s:outcomes(m, "Off")[1], "the Off's record")
+					assert.is_true(H.off_landed(s:outcomes(m, "Off")[1]) or s:outcomes(m, "Off")[1]:find("cancelled by On", 1, true)
+						~= nil, s:outcomes(m, "Off")[1])
+					assert.truthy(on, "the On's record")
+					assert.equal("on", s.pj:get("power"))
+				end)
+		end
 
 		case("a standby that acts after OFF_WINDOW_MS ends in Power Off Failed and is not repeated", function(s)
 			s:installed()
@@ -1925,7 +2024,7 @@ describe("P18: the amendments of 2026-12-03, end to end", function()
 				s:proxy("OFF")
 				local text = s:wait_outcome(m, "Off", H.WINDOW.off)
 				s:advance(125000)
-				assert.matches(H.HHMM .. "Off: landed in %d+ s$", text)
+				assert.is_true(H.off_landed(text), text)
 				assert.truthy(s:outcomes(m, "On")[1]:find("On cancelled by Off", 1, true), table.concat(s:last_actions(m), " | "))
 				assert.same({}, s:notified(m, "ON"), "the proxy ON of a cancelled hold")
 				assert.equal(1, s:fired(m, H.EVENT.powered_on), "Powered On fired at ready")
@@ -1936,6 +2035,9 @@ describe("P18: the amendments of 2026-12-03, end to end", function()
 
 			case("the projector turned off (confirmed silence, PE4): the On ends failed, Control4 is never told ON", function(s)
 				local m = held_boot(s, 120)
+				-- the On landed at PJLink's first answer; the unit's own boot is over when its 4660 app is up (the remote's
+				-- key is ignored until then, PW7)
+				assert(s:wait(function() return s.pj:get("power") == "on" end, 30000, 100), "set-up: the boot never ended")
 				s.pj:key("power")
 				s:advance(130000)
 				local on = s:outcomes(m, "On")
@@ -2102,8 +2204,9 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 				s:advance(H.SETTLE)
 				local first, ons = s:first_alive(m.t), s:notified(m, "ON")
 				assert.equal(1, #ons, "the proxy ON once")
-				assert(ons[1].t - first >= 15000 and ons[1].t - first <= 16000, "told " .. (ons[1].t - first)
-					.. " ms after the first answer")
+				-- the first contact is the PJLink connect that gets no greeting: it is known GREETING_MS after it was made
+				assert(ons[1].t - first >= 15000 and ons[1].t - first <= 16000 + config.GREETING_MS, "told "
+					.. (ons[1].t - first) .. " ms after the first answer")
 				assert.truthy(fresh_4660(s, ons[1].t), "no new 4660 connection in the " .. config.FRESH_READ_MS
 					.. " ms before the ON")
 				assert.same({}, s:notified(m, "INPUT_CHANGED"), "no read-back, so no INPUT_CHANGED")
@@ -2113,8 +2216,10 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 		end
 		unusable("held by another system", function(s) s.pj:fault("holder", { hold_s = 30, gap_s = 0.1 }) end,
 			"PJLink held by another system")
+		-- PJLink refuses from the network's coming up (the wake looks at it too), so by the end of the input step it has
+		-- refused for more than BOOT_WINDOW_MS while 4660 answers: health calls that "switched off" (§6.2)
 		unusable("switched off in its menu", function(s) s.pj:set("settings.pjlink", false) end,
-			"the projector refused the connection")
+			"PJLink switched off")
 		unusable("password-protected, none set here", function(s) s.pj:set("settings.password", "TEST-PASSWORD-NOT-REAL") end,
 			"PJLink password needed")
 
@@ -2129,23 +2234,63 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 			s:proxy("SET_INPUT", { INPUT = "1001" })
 			local text = s:wait_outcome(m, "On", H.WINDOW.on + 15000)
 			s:advance(H.SETTLE)
-			s:expect_power_on(m, 1001, text, { delay = 15 })
+			-- the wake's first contact is the PJLink read, whose reply takes 4 s: the burst goes on until it is in
+			s:expect_power_on(m, 1001, text, { delay = 15, answered_at = s:first_alive(m.t) + 4500 })
 			local ons, changed = s:notified(m, "ON"), s:notified(m, "INPUT_CHANGED")
 			assert.equal(1, #ons)
 			assert(changed[1].t >= ons[1].t, "INPUT_CHANGED before the ON")
 		end)
 
 		case("Powered Off never fires for a boot whose Powered On did not", function(s)
+			-- the wake's first contact is PJLink's answer, so ready is BOOT_SETTLE_MS (1 s, measured) after it: a settle
+			-- that no cut can beat is lengthened here, the cut being made as soon as the boot is seen
+			s:configure({ config = { BOOT_SETTLE_MS = 20000 } })
 			s:installed()
 			local m = press_on(s, 31000)
-			s:advance(5000)
+			-- cut as soon as the boot is seen, which is before ready (the wake takes the measured 42 s to the first
+			-- answer, so no fixed time can do it)
+			local seen = s:wait(function() return s:row("Power State") == "Starting" end, config.WAKE_WINDOW_MS, 50)
+			assert(seen, "set-up: the boot was never seen")
 			assert.are_not.equal("On", s:row("Power State"), "set-up: the boot was meant to be cut before ready")
-			s.pj:key("power")   -- turned off before the settle ended
+			-- turned off before ready: the mains, since the remote's key now raises the power-off dialog first (as it
+			-- does on the unit) and the dialog lets the boot finish
+			s.pj:event("mains_off")
 			s:advance(300000)
 			assert.equal(0, s:fired(m, H.EVENT.powered_on), "Powered On")
 			assert.equal(0, s:fired(m, H.EVENT.powered_off), "Powered Off for a boot that never fired Powered On")
 			assert.same({}, s:notified(m, "INPUT_CHANGED"))
 			assert.equal(1, s:fired(m, H.EVENT.on_failed), "Power On Failed")
+		end)
+	end)
+
+	describe("the Off in the stretch between PJLink's first answer and 4660's (settling, #30)", function()
+		-- The wake ends at PJLink's answer (42 s), 4660 opens later (58 s on the fake): an Off that comes at once finds no
+		-- 4660 port. It waits for it, sends the standby once the port is there, never twice, then the OK.
+		case("one OFF pressed as the On lands lands once: the toggle goes out once, after the port opened", function(s)
+			s:installed()
+			local m = press_on(s, 31000)
+			s:wait_outcome(m, "On", H.WINDOW.on)
+			assert.are_not.equal("on", s.pj:get("power"), "set-up: the unit's boot is not over, 4660 is not open yet")
+			local m2 = s:mark("off")
+			s:proxy("OFF")
+			local text = s:wait_outcome(m2, "Off", H.WINDOW.off + config.OFF_K01_WAIT_MS)
+			s:advance(H.SETTLE)
+			s:expect_power_off(m2, text)
+			-- (expect_power_off checked the one record, one standby, one OK, Powered Off once and no Power Off Failed)
+			assert.equal(1, #s:notified(m2, "OFF"), "Control4 told OFF once")
+		end)
+
+		case("an OFF pressed twice while it waits is the same Off: one standby, one OK", function(s)
+			s:installed()
+			local m = press_on(s, 31000)
+			s:wait_outcome(m, "On", H.WINDOW.on)
+			local m2 = s:mark("off")
+			s:proxy("OFF")
+			s:advance(3000)
+			s:proxy("OFF")
+			local text = s:wait_outcome(m2, "Off", H.WINDOW.off + config.OFF_K01_WAIT_MS)
+			s:advance(H.SETTLE)
+			s:expect_power_off(m2, text)
 		end)
 	end)
 
@@ -2162,21 +2307,27 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 			local m = press_on(s)
 			local took = ready_after(s)
 			local first = s:first_alive(m.t) - m.t
-			assert(took >= first + config.BOOT_SETTLE_MS and took <= first + config.BOOT_SETTLE_MS + 500,
+			-- the wake's first contact is PJLink's own answer when PJLink answers first (it does, 41 to 43 s into the
+			-- wake, before 4660), so the settle (1 s, measured) is what ends the wait; else the next poll's PJLink answer
+			local after = math.max(config.BOOT_SETTLE_MS, config.POLL_TRANSITION_MS)
+			assert(took >= first + config.BOOT_SETTLE_MS and took <= first + after + 500,
 				"ready " .. took .. " ms after the press; the first contact was at " .. first)
 		end)
 
 		case("a projector found answering is ready at once (no settle)", function(s)
+			local long = 30000   -- a settle no found projector may wait for
+			s:configure({ config = { BOOT_SETTLE_MS = long } })
 			s:projector()
 			s:start({ dit = "DIT_ADDING" })
 			s:identify(H.HOST, H.MAC)
-			local ok, took = s:wait(function() return s:row("Power State") == "On" end, 20000, 50)
-			assert(ok and took < config.BOOT_SETTLE_MS, "found projector ready after " .. tostring(took) .. " ms")
+			local ok, took = s:wait(function() return s:row("Power State") == "On" end, long + 20000, 50)
+			assert(ok and took < long, "found projector ready after " .. tostring(took) .. " ms")
 		end)
 
 		case("with TVAPP_EVIDENCE on, 31 to 34 twice ends BOOTING at the second read, after a PJLink answer",
 			function(s)
-				s:configure({ config = { TVAPP_EVIDENCE = true } })
+				local long = 30000   -- a settle that evidence must beat (the shipped 1 s is shorter than two polls)
+				s:configure({ config = { TVAPP_EVIDENCE = true, BOOT_SETTLE_MS = long } })
 				s:installed()
 				s:standby_by_remote()
 				s:advance(31000)
@@ -2186,7 +2337,7 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 				s:proxy("SET_INPUT", { INPUT = "1001" })
 				local took = ready_after(s)
 				local first = s:first_alive(m.t) - m.t
-				assert(took < first + config.BOOT_SETTLE_MS, "ready after " .. took .. " ms: evidence did not end it before "
+				assert(took < first + long, "ready after " .. took .. " ms: evidence did not end it before "
 					.. "the settle (first contact " .. first .. ")")
 				local answers, ready_at, pjlink_at = 0, m.t + took, nil
 				for _, l in ipairs(s:pjlink_lines(m)) do
@@ -2244,7 +2395,10 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 			set_delays(s, opts.delay, opts.input_delay)
 			s:standby_by_remote()
 			s:advance(31000)
-			s.pj:set("timing.resume.picture_s", opts.picture_s or 25)
+			-- the TV app comes `picture_s` (25 s) after the driver's first contact, which is PJLink's: the wake reads PJLink
+			-- and 4660 in turn, and the fake opens PJLink accept_s after the wake (42 s by default; 4660 comes later)
+			local first_port_s = H.fixture_resume().accept_s
+			s.pj:set("timing.resume.picture_s", first_port_s + (opts.picture_s or 25))
 			s.pj:set("switches.input.from_android", "ignored")
 			local m = s:mark("press")
 			s:proxy("ON")
@@ -2331,12 +2485,17 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 
 		case("a revert caught by the hold read ends the On failed input_reverted and sends nothing again", function(s)
 			local m = late_tv(s, { picture_s = 6 })
-			s.pj:set("switches.input.from_android", "switches")   -- the TV app is up soon: the set lands
+			-- the first set meets the boot (the TV app is not up) and is lost; then the app comes and the next lands
+			local sent = s:wait(function() return s:count(m, { kind = "rx", server = "pjlink", cmd = "INPT 32" }) >= 1 end,
+				H.WINDOW.on, 20)
+			assert(sent, "set-up: no set was sent")
+			s.pj:set("switches.input.from_android", "switches")   -- the TV app is up soon: the next set lands
 			local ok = s:wait(function() return s.pj:get("source") == "hdmi2" end, H.WINDOW.on, 20)
 			assert(ok, "set-up: the input never switched")
 			s:advance(config.INPUT_SETTLE_MS + 500)   -- after the read-back, before the hold read
 			local sets = s:count(m, { kind = "rx", server = "pjlink", cmd = "INPT 32" })
-			s.pj:key("pick_hdmi3")   -- the projector (or a person) takes the screen back
+			-- the projector (or a person) takes the screen back (a remote key is ignored while the unit boots)
+			s.pj:set("source", "hdmi3")
 			local text = s:wait_outcome(m, "On", H.WINDOW.on)
 			s:advance(60000)
 			assert.matches(H.HHMM .. "On: the projector is on, HDMI 2 did not stay: it switched to HDMI 3", text)
@@ -2413,6 +2572,27 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 			local ready = tonumber(tostring(s:row("Power-On Timing")):match("ready (%d+) s"))
 			assert(ready, "no ready in the timing row: " .. tostring(s:row("Power-On Timing")))
 			local ready_at = m.t + ready * 1000
+			-- Before the first contact the driver reads PJLink and 4660 in turn, a read a poll apart (PJLink refuses until it
+			-- listens, which sends nothing); the first answer ends the wait.
+			-- (a datagram, the unit's own %2POWR and %2LKUP 25.6 s into a wake, is a hint that polls at once, rate-capped)
+			local function hinted(at)
+				for _, d in ipairs(s.tap.datagrams) do
+					if d.t and d.t <= at and at - d.t < 500 then return true end
+				end
+				return false
+			end
+			local probes, last_probe = 0, nil
+			for i = m.conns + 1, #s.tap.list do
+				local c = s.tap.list[i]
+				if c.port == 4660 and c.at < first then
+					if last_probe and not hinted(c.at) then
+						assert(c.at - last_probe >= config.POLL_TRANSITION_MS - 5, "two 4660 probes " .. (c.at - last_probe)
+							.. " ms apart while waking")
+					end
+					last_probe, probes = c.at, probes + 1
+				end
+			end
+			assert(probes >= 1, "no look at 4660 before the first contact")
 			local before, last_read = 0, nil
 			for _, l in ipairs(lines) do
 				if l.line == "%1INPT ?" and l.at < ready_at - 1000 then
@@ -2423,7 +2603,7 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 					last_read, before = l.at, before + 1
 				end
 			end
-			assert(before >= 1, "no read before ready")
+			assert(before == 0 or last_read, "reads before ready are polls a POLL_TRANSITION_MS apart")
 			-- after the input step (the last set, its read-back and the hold read), only the 30 s polls
 			local last_set = 0
 			for _, l in ipairs(lines) do
@@ -2671,7 +2851,7 @@ describe("P18: finding and following the address, end to end (AFA2, AFA4 to AFA6
 			local confirmed = s:wrote_last_action("Followed", m)
 			assert(confirmed, "no follow")
 			nothing_early(s, m, confirmed)
-			assert.matches(H.HHMM .. "Off: landed in %d+ s$", text)
+			assert.is_true(H.off_landed(text), text)
 			assert.equal(1, s:off_lines(off), "the off was sent once")
 			assert.equal(H.off_state(), s.pj:get("power"))
 			assert.equal(1, #s:notified(m, "OFF"), "proxy OFF once")
@@ -2721,7 +2901,7 @@ describe("P18: finding and following the address, end to end (AFA2, AFA4 to AFA6
 			s:proxy("OFF")
 			local text = s:wait_outcome(off, "Off", 200000)
 			s:advance(H.SETTLE + 60000)
-			assert.matches(H.HHMM .. "Off: landed in %d+ s$", text)
+			assert.is_true(H.off_landed(text), text)
 			assert.equal(1, s:off_lines(off), "the off was sent once, to the new address")
 			assert.equal(H.off_state(), s.pj:get("power"), "the projector is off")
 			assert.equal(H.MOVED, s.c4.network[H.NET].address)

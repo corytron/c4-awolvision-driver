@@ -522,7 +522,7 @@ class ModelPortsTest(unittest.TestCase):
 
     @NEEDS_SILENT
     def test_standby_is_silent_and_the_held_connection_is_reset_at_the_wake(self):
-        with server.start(time_scale=1) as pj:
+        with server.start(profile="round_timing", time_scale=1) as pj:
             held = socket.create_connection((HOST, pj.ports["pjlink"]), timeout=1)
             self.addCleanup(held.close)
             self.assertEqual(outcome(held), ("data", b"PJLINK 0 \r"))

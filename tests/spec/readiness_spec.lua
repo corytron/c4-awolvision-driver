@@ -71,9 +71,15 @@ describe("projector.readiness.decide", function()
 	-- only it, to the fields still at the contract's values. Every other case runs on DEFAULT's own literals
 	-- and keeps pinning the rule at those settings, whatever config.lua ships.
 	it("the pinned defaults are the ones config.lua ships (the canary)", function()
+		-- The settling PR (2026-12-03) set the two windows by measurement: DEFAULT keeps the contract's first values
+		-- (5000 and 180000) for the cases below, and config.lua ships the measured ones, pinned on their own.
 		for k, v in pairs(DEFAULT) do
-			assert.equal(v, config[k], k)
+			if k ~= "BOOT_SETTLE_MS" and k ~= "BOOT_WINDOW_MS" then
+				assert.equal(v, config[k], k)
+			end
 		end
+		assert.equal(1000, config.BOOT_SETTLE_MS)
+		assert.equal(120000, config.BOOT_WINDOW_MS)
 	end)
 
 	describe("with nothing to go on", function()

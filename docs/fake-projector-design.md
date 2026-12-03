@@ -29,6 +29,26 @@
 > or an edit in the gap of a `false_then_true` callback stands; a `memory_only`
 > write into a binding that held no address reverts to none; SC-AD-009's range
 > starts at 300 ms (§7.5 has each).
+>
+> **Settled 2026-12-03 (the settling PR, issue #30; the hardware session of that
+> day, §8.5).** The defaults of the fixture follow what the session measured, in
+> both twins through the shared scenarios: the power key (the remote's, 4660's
+> Power_Off) first raises a confirmation dialog with a 20 s countdown, `INPT ?`
+> reads `ERR3` under it, and an OK (`k01sU004`) ends it at once (new rules PW14
+> and PW15, switches `power_off.dialog` and `power_off.ok_keys`, the foreground
+> `dialog`, the actions `power:dialog_ok` and `power:dialog_timeout`); `POWR 0`
+> raises none; a standby is about 5 s of refused ports and then nothing, ARP
+> included; a wake shows the card at 18 s, the PJLink service's notifications at
+> 25.6 s, the picture at 31 s, PJLink at 42 s and 4660 16 s later (timing keys
+> `notify_s` and `k01_after_s`, PW6; the 16 s is ASSUMED, one answer of nine
+> wakes, and the profile `k01_late` and SC-MS-006 and SC-MS-007 are the late
+> worlds), and a wake works from `POWR 0`'s off
+> (`wol.from_off` true); a wake from standby sends `%2POWR=1` as well as
+> `%2LKUP=` (`notify.powr_at_resume`); `IRES` reads `null` with no signal. The
+> scenarios that only use a power change as a set-up moved to the new profile
+> `round_timing` (§1.8, §8.5 says which and why). The Lua side is
+> `tests/helpers/fake_projector.lua`, the Python side `tools/fakepj/model.py` and
+> `profiles.py`.
 
 The projector serves the house while the driver is written, and most of the
 time no packet may reach it. So the project has **a fake LTV-3500 Pro on the
@@ -60,7 +80,7 @@ runtime's business (`tests/helpers/fake_c4.lua`), never this fake's.
    machine (`tools/fakepj/model.py`) and a Lua fake for busted
    (`tests/helpers/fake_projector.lua`) implement the same rules, read the same
    profiles and 4660 table (`tests/fixtures/fake_projector.json`) and pass the
-   same 228 scenarios (`tests/fixtures/projector_scenarios.json`).
+   same 242 scenarios (`tests/fixtures/projector_scenarios.json`).
 2. **Faithful by construction where the kernel can do it.** The Python PJLink
    server is really one thread with a real listen backlog; the 4660 server
    really matches each `recv` of up to 100 bytes; the line reader really reads
@@ -149,7 +169,7 @@ imitated and not redistributed (`03 §12.1`).
 | `phase` | inside a transition: `{kind, step, since_s, next_s}`; kind `resume`, `cold`, `to_standby`, `to_off`, `update` | null | PW6 |
 | `ports` | per server (`pjlink`, `k01`, `udp`): `serve`, `backlog`, `refused`, `silent` | from `power` | §1.2 |
 | `source` | LiveTV's stored source: `hdmi1`, `hdmi2`, `hdmi3`, `av`; `other` (a source outside the four, which `INPT ?` answers with `0`) only through the control API | `hdmi1` | AV1 |
-| `foreground` | `livetv`, `home` (the Android home screen), `settings`, `app`; `boot` while a boot has not reached `picture_s` | `livetv` | AV2, PW6 |
+| `foreground` | `livetv`, `home` (the Android home screen), `settings`, `app`; `boot` while a boot has not reached `picture_s`; `dialog` while the power-off dialog is up | `livetv` | AV2, PW6, PW14 |
 | `laser` | true (lit), false (blanked) | true | AV3 |
 | `avmt_stored` | text: what `AVMT ?` answers | `pjlink.avmt_initial` | AV4 |
 | `volume`, `muted` | 0 to `volume.max`; bool (the sound is muted: the key's mute or AVMT's) | 20, false | AV5, AV9 |
@@ -183,21 +203,25 @@ TCP handshake, `refused` answers it with a reset, `silent` answers nothing):
 | State, phase | TCP 4352 (PJLink) | TCP 4660 | UDP 4352 | Mark |
 | --- | --- | --- | --- | --- |
 | `on` | `serve`; `refused` when `settings.pjlink` is off or its server died | `serve` | answers (silent when the PJLink server does not run) | UNIT (both ports open on the unit), FW (the switch, 08 R3.4; 4660 always on, 04 §2.2) |
-| booting, before `network_s` | `silent` | `silent` | silent | ASSUMED (EC §0 table) |
-| booting, `network_s` to `listen_s` | `refused` | `refused` | silent | ASSUMED |
-| booting, `listen_s` to `accept_s` | `backlog` | `backlog` | silent | ASSUMED (the `boot_silent` window, §5) |
-| booting, from `accept_s` | as `on` | as `on` | as `on` | FW (both start at boot with no delay, 08 R3.4) |
-| shutting down, before `ports_close_s` | as `on` | as `on` | as `on` | ASSUMED |
-| shutting down, `ports_close_s` to `done_s` | `refused` | `refused` | silent | ASSUMED |
-| `standby` | `standby.ports` (`silent`) | the same | silent | ASSUMED: the processes are frozen in a suspend and nothing closes them (08 R3.4); what the network shows is the kernel's, H7 |
-| `off` | `off.ports` (`silent`) | the same | silent | ASSUMED; H7c |
+| booting, before `network_s` | `silent` | `silent` | silent | UNIT (C8, C10: nothing answers before the network is up) |
+| booting, `network_s` to `listen_s` | `refused` | `refused` until 4660's own `listen_s` + `k01_after_s` | silent | ASSUMED for the refusal; the ping at `network_s` UNIT |
+| booting, `listen_s` to `accept_s` | `backlog` | `backlog` between 4660's `listen_s` + `k01_after_s` and its `accept_s` + `k01_after_s` | silent | ASSUMED (the `boot_silent` window, §5) |
+| booting, from `accept_s` | as `on` | as `on` from `accept_s` + `k01_after_s` | as `on` | UNIT for PJLink's first answer (C8, C10, C13); 4660's own start is ASSUMED at 58 s from one answer of nine wakes (the other eight showed 4660 nowhere in the 60 s window): `k01_late` and SC-MS-006 and SC-MS-007 hold the late worlds; FW that neither waits for anything (08 R3.4) |
+| shutting down, before `ports_close_s` | as `on` | as `on` | as `on` | UNIT (the dialog's countdown is served, PW14) |
+| shutting down, `ports_close_s` to `done_s` | `refused` | `refused` | silent | UNIT (C8, C9, C10: about 5 s refused, then nothing, ARP included) |
+| `standby` | `standby.ports` (`silent`) | the same | silent | UNIT (C8, C9: silent from 5 s after the ports closed, for 3 minutes; no ping, no ARP, no port) |
+| `off` | `off.ports` (`silent`) | the same | silent | UNIT (C10: the same) |
 | `updating`, `mains_off` | `silent` | `silent` | silent | ASSUMED |
 
 `08` R3.4 found that both servers start with no delay at the first boot
-broadcast and bind every address before the network is up. The fake keeps
-its separate `network_s`, `listen_s` and `accept_s` offsets (ASSUMED) until
-H7 measures what a client sees; in the default timing `listen_s` equals
-`accept_s`, so there is no `backlog` window unless `boot_silent` asks for one.
+broadcast and bind every address before the network is up. The hardware
+session of 2026-12-03 measured what a client sees (nine wakes, §8.5): the card
+answers ping and ARP at `network_s` (18 s), the PJLink service's notifications
+leave at `notify_s` (25.6 s), PJLink answers at `accept_s` (42 s) and 4660
+`k01_after_s` (16 s, ASSUMED: see PW6) later, and nothing answers before. The separate
+`network_s`, `notify_s`, `listen_s`, `accept_s` and `k01_after_s` offsets stay,
+and in the default timing `listen_s` equals `accept_s`, so there is no
+`backlog` window unless `boot_silent` asks for one.
 
 Rules:
 
@@ -205,47 +229,71 @@ Rules:
   profile's `start` values. A test shortcut, logged as such. ASSUMED.
 - **PW2 The remote's standby.** In `on`, the remote's `power` key or 4660's
   `power_off` (Android key 26) starts `shutting_down` (`to_standby`), which
-  ends in `standby`. FW: key 26 is Android's power key, a short press, and this
-  firmware configures a short press to put the device to sleep (08 R1.4); the
-  4660 server runs only while the device is awake, so from the port it means
-  standby. That it is the same suspend as the remote's key is ASSUMED (same
-  key code; H7); the durations are ASSUMED (H7).
+  ends in `standby`, after the confirmation dialog of PW14 while
+  `power_off.dialog` is on. FW: key 26 is Android's power key, a short press,
+  and this firmware configures a short press to put the device to sleep (08
+  R1.4); the 4660 server runs only while the device is awake, so from the port
+  it means standby. UNIT (C9, 2026-12-03): 4660's `power_off` raises the same
+  dialog the remote's key does, the ports close 23 s after it and the unit is
+  silent 5 s later; that the remote's own key does just the same is ASSUMED
+  (same key code; C8 started from it and its off took the same 23 s).
 - **PW3 Full shutdown.** In `on` (or `booting`), PJLink `POWR 0` sends its
-  reply, then starts `shutting_down` (`to_off`), which ends in `off`. FW (04
-  §2.1, 08 R2.2: reply first, then the full Android shutdown); durations
-  ASSUMED (H7c).
+  reply, then starts `shutting_down` (`to_off`), which ends in `off`, with **no
+  dialog**. FW (04 §2.1, 08 R2.2: reply first, then the full Android
+  shutdown); UNIT (C10, 2026-12-03): the ports close 0.3 s after the reply and
+  the unit is silent 5 s later. The first boot after such an off once came up
+  with a squashed picture (zoom Auto, the signal still read as 3840 by 2160,
+  cured by selecting Auto again; a second one was normal): the fake does not
+  model it.
 - **PW4 Resume.** In `standby`, the remote's `power` key, or a magic packet
   that wakes (§4), starts `booting` (`resume`). DOC: Wake-on-LAN is the
   documented network power-on (01 §1.2); the resume itself ASSUMED (H7).
 - **PW5 Cold boot.** In `off`, the remote's `power` key starts `booting`
-  (`cold`); a magic packet does only when `wol.from_off` is true (default
-  false: UNKNOWN in 04 §5; H7c). A cold boot starts a new PJLink process (§1.1).
+  (`cold`); a magic packet does when `wol.from_off` is true (default true since
+  2026-12-03: UNIT, C10 and C10b woke the unit from a `POWR 0` off, C8 and C9
+  from the other two). A cold boot starts a new PJLink process (§1.1).
 - **PW6 The boot timeline**, offsets from the start of the boot
-  (`timing.resume` or `timing.cold`):
+  (`timing.resume` or `timing.cold`, the same numbers since 2026-12-03:
+  UNIT, nine wakes of C8 to C13 from standby and from `POWR 0`'s off):
   - from the start of the boot until `picture_s` the foreground is `boot`, so
     a port that already serves answers `INPT ?` with ERR3 (ASSUMED: no TV app
-    in front yet);
-  - at `network_s` the network is up: the 4660 app re-arms Ethernet
-    Wake-on-LAN (ST3; FW 08 R3.4), a dead PJLink service is re-created (PJ10),
-    and the PJLink service, when switched on, notifies (PU5: `%2POWR=1` only
-    once per process, `%2LKUP=` at every network-up; a resume counts as a
-    network-up while `notify.at_resume` is true);
-  - at `listen_s` both servers listen (PJLink only when switched on), at
-    `accept_s` they serve (FW that both start at boot; the offsets ASSUMED);
-  - at `picture_s` the picture: LiveTV in front on the source
-    `settings.default_source` names (`last`: the stored source; `home`: the
-    home screen in front), after a resume as after a cold boot (AWOL calls it
-    the power-on source; DOC 01 §2, "Default Source"; that a resume obeys it
-    ASSUMED), laser lit (`av.laser_after_resume` for a resume). When that
-    changes the stored source and the network is up by then, it is a source
-    change (AV8);
-  - the boot ends, `power` = `on`, at the later of `accept_s` and `picture_s`.
-  Reference points for the defaults: about 30 s to the HDMI picture
+    in front yet; at the default offsets the picture, at 31 s, comes before
+    PJLink answers, at 42 s, so the first answer already reads the Default
+    Source: UNIT, C13);
+  - at `network_s` (18 s) the network is up: the card answers ping and ARP,
+    the 4660 app re-arms Ethernet Wake-on-LAN (ST3; FW 08 R3.4) and a dead
+    PJLink service is re-created (PJ10); the TCP ports refuse (ASSUMED);
+  - at `notify_s` (25.6 s: UNIT, C12, 17 s before PJLink accepts) the PJLink
+    service, when switched on, notifies (PU5: `%2POWR=1` once per process, at
+    every resume while `notify.powr_at_resume`, `%2LKUP=` at every network-up; a
+    resume counts as a network-up while `notify.at_resume` is true);
+  - at `listen_s` PJLink listens (only when switched on), at `accept_s` it
+    serves (42 s: UNIT, PJLink's first answer at 41.2 to 42.6 s); 4660 does the
+    same `k01_after_s` later (16 s, so 58 s: **ASSUMED**, from one answer at 58 s
+    among nine wakes, none inside the 60 s window of the other eight; FW says
+    neither server waits, 08 R3.4, which the unit did not show). The honest
+    reading is that 4660's start is late and not predictable, so no test may
+    take it for the moment the unit is ready: the 58 s is the one world of the
+    default, `k01_after_s` 58 (4660 at 100 s, SC-MS-006) and the profile
+    `k01_late` (4660 at 132 s, after every window a driver waits in, 120 s,
+    SC-MS-007) are the others, and `switches.k01.enabled` false is a unit with
+    no 4660 app at all;
+  - at `picture_s` (31 s: UNIT, the source picture at 30.1 to 32.6 s) the
+    picture: LiveTV in front on the source `settings.default_source` names
+    (`last`: the stored source; `home`: the home screen in front), after a
+    resume as after a cold boot (AWOL calls it the power-on source; DOC 01 §2,
+    "Default Source"; that a resume obeys it ASSUMED), laser lit
+    (`av.laser_after_resume` for a resume). When that changes the stored source
+    and the PJLink service has notified by then, it is a source change (AV8);
+  - the boot ends, `power` = `on`, at the latest of `picture_s`, `accept_s` and
+    (with a 4660 app) 4660's accept.
+  Reference points the numbers replace: about 30 s to the HDMI picture
   (REPORTED, 04 §5); about 90 s on average until it is controllable over the
   network (DOC, 01 §3).
 - **PW7 Transitions ignore power requests.** During `booting`,
-  `shutting_down` and `updating`, the remote's `power` key and magic packets
-  do nothing (ASSUMED; H7). A port that serves during a transition answers as
+  `shutting_down` (the dialog of PW14 included) and `updating`, the remote's
+  `power` key and magic packets do nothing (ASSUMED; H7; UNIT for a wake burst
+  while on, C7). A port that serves during a transition answers as
   in `on`: `POWR ?` still says 1 (FW).
 - **PW8 Mains.** `mains_off` (any state): every port silent at once, open
   connections abandoned (§7.1), pending notifications dropped, magic packets
@@ -289,6 +337,39 @@ Rules:
   address): every move is its own network-up. ASSUMED: whether an IP change
   with the link kept up sends `%2LKUP` (AFH1, C12b settles the switch's
   default).
+- **PW14 The power-off dialog** (2026-12-03, #30; UNIT, C8, C9). In `on`, the
+  power key of PW2 (the remote's, 4660's `power_off`, key 202 when `k01.key202`
+  says so) with `power_off.dialog` true (the default) raises a confirmation
+  dialog first: `shutting_down` (`to_standby`) starts with the foreground
+  `dialog` while every port still serves. PJLink's `INPT ?` reads `ERR3` (the
+  foreground is not LiveTV, AV2) and `IRES` answers its no-signal text (AV7).
+  A countdown of `timing.to_standby.dialog_s` (20 s, UNIT) runs; when it ends
+  (`phase.step` `dialog_end`, the action `power:dialog_timeout`) the shutdown goes
+  on by itself: the ports close `ports_close_s` (3 s) later, 23 s after the key
+  (UNIT), stay `refused` until `done_s` (8 s after the end of the dialog: the 5 s
+  of refusal are UNIT), then the unit is in `standby` (silent, and the foreground
+  is LiveTV again for the next boot). With `power_off.dialog` false (a firmware
+  with no dialog, ASSUMED) there is none, and `ports_close_s` and `done_s` count
+  from the key. The power key's action `power:standby_key` is logged when the
+  dialog is raised. Nothing is notified at the off, a dialog included (UNIT,
+  C12).
+- **PW15 Confirming the dialog** (2026-12-03, #30; UNIT, C9). While the dialog
+  is up, an OK ends the countdown: Android's `enter` (4660's `key_enter`,
+  `k01sU004`: UNIT, Power_Off and the OK 1.5 s later on the same link were both
+  acknowledged and the ports closed 5.6 s after the key) and, as
+  `power_off.ok_keys` (`enter_center`, the default, or `enter`) says,
+  `dpad_center` (the remote's `ok`, PJLink's `RCNC 4`; ASSUMED, nothing sent
+  it). `phase.step` becomes `dialog_ok`, the action `power:dialog_ok` is logged,
+  and the ports close `ok_ports_close_s` (4 s) after the OK, the unit being in
+  `standby` `ok_done_s` (9 s) after it. The dialog is modal (ASSUMED: nothing
+  was sent under it): any other key, the second power key included, a source
+  set or pick and the foreground changes (the remote's `home`, `back`,
+  `settings`, 4660's `B00A`) are recorded in `keys` and change nothing, while
+  the keys the window manager takes (volume and mute) still act; a wake burst is
+  `ignored: in a transition` and `POWR 0` replies and does nothing (PW7). An OK
+  after the countdown ended, or with no dialog, is only the Enter key. Whether
+  Back or any other action cancels the dialog is UNKNOWN and not modelled (no
+  check is planned: the driver sends OK only).
 
 ### 1.3 Source, foreground and picture
 
@@ -305,7 +386,9 @@ Rules:
   `U007`, the remote's `back`) brings LiveTV back from `home`, `settings` or
   `app` (ASSUMED). Selecting a source from any foreground brings LiveTV to the
   front on it (`input.from_android` = `switches`, ASSUMED; `ignored` leaves an
-  Android screen in front; H15).
+  Android screen in front; H15). The power-off dialog (PW14) is a screen
+  of its own, the foreground `dialog`: `INPT ?` reads `ERR3` there, and it is modal
+  (PW15). UNIT (C3, 2026-12-03): the Android home screen reads `ERR3`.
 - **AV3 Laser.** `AVMT 11` and `31` blank it, `10` and `30` light it (FW 08
   R2.2, the pairing included). A source change keeps it as it is
   (`av.laser_after_source_change` = `keep`, ASSUMED; the specification lets a
@@ -318,7 +401,8 @@ Rules:
   database answers `11` (`pjlink.avmt_initial` = `11`, FW 08 R2.3), so a
   fresh unit says "blanked" while its picture is lit. A factory reset, an
   update with reset and another unit with factory settings start it again at
-  `pjlink.avmt_initial` (ASSUMED). `fixed` starts at `30`.
+  `pjlink.avmt_initial` (ASSUMED). `fixed` starts at `30`. UNIT (C11,
+  2026-12-03): the stored code still reads `11` after an off and a wake.
 - **AV5 Audio.** `volume` 0 to `volume.max` (100: the music stream's 100
   steps, FW 08 R1.5), `muted`. PJLink `SVOL`: a line ending in `1` is one step
   up, any other line one step down, `?` included (FW 08 R2.2), and no reply
@@ -340,9 +424,11 @@ Rules:
   (`3840 2160` on `hdmi1` at start); `""` means no signal. Event `signal`
   (`source`, `timing`). With a signal the reply is `w h` (FW 08 R2.2);
   without one, or with another screen in front, the firmware answers the TV
-  banner's video-information text, which is UNKNOWN (PTH3, step C13b, required: H19
-  is that step now, V44): the fake answers
-  `pjlink.ires_unavailable`, a placeholder (`ERR3`).
+  banner's video-information text: UNIT (C0, C4, 2026-12-03) the reply is
+  `null` on a LiveTV screen with no signal, and the fake answers
+  `pjlink.ires_unavailable` (`null`) there; with another screen in front the text
+  is ASSUMED the same (PTH3, step C13b, reads the no-signal form once more:
+  H19 is that step now, V44).
 - **AV8** Every change of LiveTV's source, by any channel, the remote or a
   boot's power-on source, is a notification `%2INPT=3x` (PU5).
 - **AV9 Mute states and the audio switches** (2026-12-03, `AR` §5.5; H30, H31
@@ -439,8 +525,9 @@ Rules:
   an LTV: the `ltv3500pro` strings and PJLink, its own MAC `…:53:02`, no 4660
   app); and the **ARP** each address gives the controller (Lua only: the MAC
   it learns from a connect; the wired one or the address's own, nothing
-  while the unit is off, in standby, updating, at the mains off or with the
-  link down). The scenario file reaches the first of these through its
+  while the unit is off, in standby, updating, at the mains off, with the
+  link down or before a boot's `network_s`, and the answer goes on through a
+  shutdown until it is done: UNIT, C8 to C10). The scenario file reaches the first of these through its
   `units` key and the steps `host`, `broadcast`, `unit` and `inject` (§7.7).
 
 ### 1.6 Remote keys and house events
@@ -452,11 +539,15 @@ source menu the `input` key opens, as one step).
 
 | Key | `on` | `standby` | `off` | transitions, `mains_off` |
 | --- | --- | --- | --- | --- |
-| `power` | PW2 | PW4 | PW5 | nothing (PW7) |
+| `power` | PW2, PW14 | PW4 | PW5 | nothing (PW7) |
+| `ok` | recorded in `keys` only; PW15 while the dialog is up | nothing | nothing | nothing |
 | `home`, `settings`, `back` | AV2 | nothing | nothing | nothing |
 | `vol_up`, `vol_down`, `mute` | AV5 | nothing | nothing | nothing |
 | `pick_*` | AV1, AV8 | nothing | nothing | nothing |
 | the others | recorded in `keys` only | nothing | nothing | nothing |
+
+While the power-off dialog is up (PW14) the remote's keys reach the unit as in `on`
+and PW15 says what each does under it.
 
 The keys' existence: REPORTED and DOC (04 §6, 01 §1.5); their effects
 ASSUMED, except `power` (PW2).
@@ -487,13 +578,13 @@ added are marked "new in 08".
 
 | Switch | Default [others] | Mark | Settled by |
 | --- | --- | --- | --- |
-| `standby.ports` | `silent` [`refused`] | ASSUMED (08 R3.4: nothing closes the sockets in a suspend) | H7 |
-| `off.ports` | `silent` [`refused`] | ASSUMED | H7c |
-| `wol.from_standby` | true [false] | DOC (01 §1.2) | H7 |
-| `wol.from_off` | false [true] | UNKNOWN (04 §5); false is the pessimistic case, though AWOL's own drivers power off with `POWR 0` and on with Wake-on-LAN (02) | H7c |
+| `standby.ports` | `silent` [`refused`] | UNIT, measured 2026-12-03: about 5 s of refusal (the tail of the shutdown), then nothing, ARP included, for 3 minutes (08 R3.4 had assumed the sockets stay) | C8, C9 |
+| `off.ports` | `silent` [`refused`] | UNIT, measured 2026-12-03: as standby | C10 |
+| `wol.from_standby` | true [false] | UNIT, measured 2026-12-03 (DOC 01 §1.2): the wake works from the remote's off and from Power_Off | C8, C9 |
+| `wol.from_off` | true [false] | UNIT, measured 2026-12-03: the wake works from `POWR 0`'s off (it was false, the pessimistic case, while UNKNOWN, 04 §5) | C10, C10b |
 | `wol.rearm_at_network_up` | true [false] | FW (08 R3.4) | H12 |
 | `mains.after` | `off` [`boot`] | ASSUMED | H10 |
-| `timing.*` | §1.8 | ASSUMED; REPORTED and DOC reference points in PW6 | H7, H25 |
+| `timing.*` | §1.8 | UNIT for `timing.resume.*`, `timing.cold.*`, `timing.to_standby.*` and `timing.to_off.*`, measured 2026-12-03 (§8.5); ASSUMED for the rest | C8 to C10b, C12, C13 |
 | `timing.key_inject_ms` | 50 | ASSUMED (FW: PJLink's injection is synchronous, 08 R2.2) | G1, G6 timings |
 | `pjlink.sessions` | `one_line` [`kept`] | UNIT, FW | — (`fixed` uses `kept`) |
 | `pjlink.session_idle_s` | null [30] | FW (no socket timeout, 08 R3.3) | — (`fixed` uses 30) |
@@ -501,19 +592,19 @@ added are marked "new in 08".
 | `pjlink.powr_query` | `always_1` [`state`] | UNIT, FW | 08 R2 |
 | `pjlink.reply_class` | `firmware` [`research`, `echo`] | FW: 08 R2.2's class per command, parameter rules and order (PJ15, PJ16); `research` is this design's first reading, `echo` the specification's | 08 R2; C4, G3 confirm |
 | `pjlink.command_case` | `exact` [`insensitive`] | FW | 08 R2; C9 |
-| `pjlink.header` | `loose` [`strict`] | FW: text before the first `%` dropped, class and separator unchecked (PJ12); `strict` is the specification's | 08 R2; C9 |
+| `pjlink.header` | `loose` [`strict`] | FW: text before the first `%` dropped, class and separator unchecked (PJ12); `strict` is the specification's; UNIT (C9, 2026-12-03): `%9NAME`, `NAME?` with no space and lines ending LF or CR LF are answered | 08 R2; C9 |
 | `pjlink.undescribed_param` | `close` [`err2`] | FW, with 08 R2.2's per-command exceptions (PJ15) | 08 R2 |
 | `pjlink.avmt_initial` | `11` [`30`] | FW: a fresh database (08 R2.3) | 08 R2; C6 |
 | `pjlink.close_on_eof` | false [true] | FW (08 R2.1) | — |
 | `pjlink.seed_case` | `lower` [`upper`] | FW (08 R2.1) | 08 R2; H14 |
 | `pjlink.auth_timeout_s` | null [30] | FW: the 30 s timer starts only once a line arrived, so it never fires (08 R2.1) | 08 R2 |
-| `pjlink.ires_unavailable` | `ERR3` | a placeholder: the firmware answers the banner's text, UNKNOWN (08 R2.2) | PTH3 (C13b, required: it is H19, V44) |
+| `pjlink.ires_unavailable` | `null` | UNIT, measured 2026-12-03 (C0, C4): the reply on a screen with no signal is `null`; with another screen in front ASSUMED the same (the firmware answers the banner's text, 08 R2.2) | PTH3 (C13b, required: it is H19, V44) reads it once more |
 | `pjlink.restart_on_connectivity` | `noop` [`restart`] | FW (08 R3.4) | 08 R3; H11 |
 | `pjlink.rcnc_terminator` | CR CR [CR] | FW, new in 08: an `RCNC` reply ends in two CRs (08 R2.2) | 08 R2; G1 |
 | `pjlink.svol_reply` | `none` [`ok`] | FW, new in 08: `SVOL` never replies (08 R2.2) | 08 R2 |
 | `pjlink.malformed_with_password` | `server_dies` [`erra`] | FW, new in 08: with a password set, a line with no `%` kills the PJLink thread (08 R2.1; PJ10); never sent to the unit | 08 R2 |
 | `input.from_android` | `switches` [`ignored`] | ASSUMED | H15, G2 |
-| `input.boot_stale_source` | false [true] | ASSUMED, new 2026-12-03 (PJ18: `INPT ?` answers the stored source's code during a boot) | PTH2 (C8 to C10b, C13) |
+| `input.boot_stale_source` | false [true] | UNIT for false, measured 2026-12-03 (PJ18: at its first answer the unit already reads the Default Source, and every earliest set landed first time; `INPT ?` answering a stale code during a boot was never seen) | C8 to C10b, C13 |
 | `udp.srch_reply_to` | `4352` [`source`] | FW (08 R2.4); the Python fake also takes `notify_port`, the notification port standing in for 4352 on loopback in tests | 08 R2; C12 |
 | `udp.srch_delay_ms` | 0 | FW (08 R2.4); a number, or a `[lo, hi]` pair of milliseconds for `other_brand` (PU7: a seeded random delay per search, standard projectors' 0 to 10 s) | 08 R2 |
 | `udp.lkup_on_address_change` | true [false] | ASSUMED, new 2026-12-03 (PW13: whether an IP change with the link kept up is a connectivity change that sends `%2LKUP=`, `AF` F12) | AFH1 (C12b) |
@@ -521,7 +612,8 @@ added are marked "new in 08".
 | `udp.mac_case` | `upper` [`lower`] | FW (08 R2.4) | 08 R2; C12 |
 | `udp.ackn_terminator` | none [CR] | FW, new in 08: the search reply has no terminator (08 R2.4) | 08 R2; C12 |
 | `udp.notify_from` | `ephemeral` [`4352`] | FW: a new socket per notification (08 R2.4) | 08 R2; G7 |
-| `notify.at_resume` | true [false] | ASSUMED: whether a resume is a network change is UNKNOWN (08 R3.4) | H7 with G7 |
+| `notify.at_resume` | true [false] | UNIT, measured 2026-12-03: a wake from standby notifies, 25.6 s after it (08 R3.4 left it UNKNOWN) | C12 |
+| `notify.powr_at_resume` | true [false] | UNIT, new 2026-12-03 (PU5, PW6): a wake from standby sends `%2POWR=1` as well as `%2LKUP=`, though the process sent POWR before (`notify.powr_once_per_process`, FW, holds for every other network-up) | C12 |
 | `notify.lkup_each_network_up` | true [false] | FW, new in 08 (08 R2.4) | 08 R2; G7 |
 | `notify.powr_once_per_process` | true [false] | FW, new in 08: `%2POWR=1` only the first time in a process's life (08 R2.4) | 08 R2; G7 |
 | `notify.inpt_on_return` | true [false] | ASSUMED: the PJLink side forwards every broadcast; whether the TV app sends one is UNKNOWN (08 R2.4) | G7 |
@@ -532,18 +624,20 @@ added are marked "new in 08".
 | `k01.out_of_range` | `ignore` [`nak`, `clamp`] | FW: the volume and `M@` rows are stubs whatever the value (08 R3.1; K6) | 08 R3 |
 | `k01.query_ack` | `none` [`before`] | FW, moot: no query is reachable (08 R1.1) | 08 R1 |
 | `k01.key202` | `none` [`standby`, `toggle`] | ASSUMED from FW: nothing handles key 202 (08 R1.3); the rows send no reply whatever the value | G5 |
-| `k01.idle_timeout_s` | null | FW (08 R3.3) | 08 R3; H21 |
+| `k01.idle_timeout_s` | null | FW (08 R3.3); UNIT (H21, 2026-12-03): a connection kept idle for 5 minutes stays open, and an unmatched line on it changes nothing | 08 R3; H21 |
 | `k01.accept_pause_ms` | 100 [0] | FW, new in 08: the accept loop sleeps 100 ms after each connection (08 R3.3; K2) | 08 R3; H21 |
 | `k01.ack_before_effect` | true [false] | FW, new in 08: keys, volume steps, inputs and `power_off` ACK before their effect (08 R3.2; K6) | 08 R3 |
-| `k01.ack_volume` | true [false] | FW for the table's ACK, ASSUMED for the unit's acknowledgement of the new frames, new 2026-12-03 (AV9) | H30 (C5a) |
+| `k01.ack_volume` | true [false] | FW for the table's ACK; UNIT (H30, 2026-12-03): each volume step is acknowledged `k01y` in 25 to 35 ms, and moves the unit's own volume by exactly one level | H30 (C5a) |
+| `power_off.dialog` | true [false] | UNIT, new 2026-12-03 (PW14: the power key, the remote's or 4660's Power_Off, raises a confirmation dialog with a 20 s countdown first; `false` is a firmware with none, ASSUMED) | C8, C9 |
+| `power_off.ok_keys` | `enter_center` [`enter`] | UNIT for `enter` (PW15: 4660's OK `k01sU004` confirms the dialog), ASSUMED for `dpad_center` (the remote's ok, `RCNC 4`) | C9; none planned for the center key (the driver sends `enter` only) |
 | `mute.shared` | true [false] | ASSUMED, new 2026-12-03 (AV9: the 4660 mute key and `AVMT 21` are one state, or two) | H31 (C5b) |
 | `avmt10.unmutes` | false [true] | ASSUMED, new 2026-12-03 (AV9: `AVMT 10` also clears a mute) | H31 (C5b) |
 | `volume.reachable_while_muted` | true [false] | ASSUMED, new 2026-12-03 (AV9: a volume step while the sound is muted) | H30 (C5a) |
 | `k01_queries.<name>.frame` | null, `"source": "R1"` | FW: no frame exists in build 20250506 (08 R1.1; §3.4) | 08 R1 |
 | `k01_queries.<name>.reply` | `power`: `Now ON` + LF; others null | FW (08 R1.1): unreachable either way | 08 R1 |
-| `av.laser_after_source_change` | `keep` [`on`] | ASSUMED | G4 |
+| `av.laser_after_source_change` | `keep` [`on`] | UNIT, measured 2026-12-03: the blank survives a source change | G4 (C5) |
 | `av.laser_after_resume` | `on` [`keep`] | ASSUMED | H16 |
-| `volume.max`, `volume.step` | 100, 1 | FW for the range (08 R1.5); one index a step ASSUMED | 08 R1; H30 (C5a): G9 is retired, the volume path is the 4660 step |
+| `volume.max`, `volume.step` | 100, 1 | FW for the range (08 R1.5); UNIT for one index a step (H30, 2026-12-03: 5 to 6, 5 up to 10, 5 down to 5) | 08 R1; H30 (C5a): G9 is retired, the volume path is the 4660 step |
 
 ### 1.8 Profiles and the fixture file
 
@@ -566,10 +660,10 @@ added are marked "new in 08".
                    "volume": 20, "muted": false, "picture_mode": 0, "sdr_mode": 0, "hdr_mode": 0,
                    "signal": {"hdmi1": "3840 2160", "hdmi2": "", "hdmi3": "", "av": ""}},
       "timing": {
-        "resume":     {"network_s": 3,  "listen_s": 4,  "accept_s": 4,  "picture_s": 5},
-        "cold":       {"network_s": 40, "listen_s": 45, "accept_s": 45, "picture_s": 30},
-        "to_standby": {"ports_close_s": 0.5, "done_s": 2},
-        "to_off":     {"ports_close_s": 1,   "done_s": 10},
+        "resume":     {"network_s": 18, "notify_s": 25.6, "listen_s": 42, "accept_s": 42, "k01_after_s": 16, "picture_s": 31},
+        "cold":       {"network_s": 18, "notify_s": 25.6, "listen_s": 42, "accept_s": 42, "k01_after_s": 16, "picture_s": 31},
+        "to_standby": {"dialog_s": 20, "ports_close_s": 3, "done_s": 8, "ok_ports_close_s": 4, "ok_done_s": 9},
+        "to_off":     {"ports_close_s": 0.3, "done_s": 5.3},
         "update_s": 120, "reply_ms": 5, "key_inject_ms": 50
       },
       "switches": {"standby.ports": "silent", "...": "every switch of §1.7 at its default, flat dotted keys"},
@@ -579,6 +673,9 @@ added are marked "new in 08".
       "sources": {"switches.pjlink.reply_class": "R2", "...": "every value a research round settled"}
     },
     "fixed":       {"base": "ltv3500pro", "set": {"switches.pjlink.sessions": "kept", "...": "§2.5"}},
+    "round_timing": {"base": "ltv3500pro", "set": {"timing.resume.network_s": 3, "...": "the first design's round timeline",
+                     "switches.power_off.dialog": false}},
+    "k01_late":    {"base": "ltv3500pro", "set": {"timing.resume.k01_after_s": 90, "timing.cold.k01_after_s": 90}},
     "other_model": {"base": "ltv3500pro", "set": {"identity.inf2": "LTV-2500"}},
     "other_line":  {"base": "fixed", "set": {"identity.inf2": "Aetherion", "switches.k01.enabled": false}},
     "other_brand": {"base": "fixed", "set": {"identity.mac": "00:00:5e:00:53:02", "identity.inf1": "OTHERBRAND",
@@ -589,6 +686,15 @@ added are marked "new in 08".
 }
 ```
 
+- The timing offsets (seconds from the start of a boot, or from the key that
+  starts a standby): `network_s` the card is up (ping, ARP), `notify_s` the
+  PJLink service notifies (PW6), `listen_s` and `accept_s` PJLink listens and
+  serves, `k01_after_s` 4660 does the same that much later than PJLink,
+  `picture_s` the picture; `dialog_s` the power-off dialog's countdown, then
+  `ports_close_s` and `done_s` from its end (from the key with no dialog) and
+  `ok_ports_close_s`, `ok_done_s` from an OK that ends it (PW14, PW15). Both
+  loaders refuse a profile that lacks one of them and a `ports_close_s` after its
+  `done_s`.
 - The root profile is complete: every section and every key of each. `base`
   chains resolve first; then `set` applies dotted paths. `switches` is flat:
   in a path that starts with `switches.`, the rest is one key
@@ -613,7 +719,21 @@ added are marked "new in 08".
   4660 app, a search reply after a random 0 to 10 s; SPEC `03` §7.1, `AF` F14,
   DS8) and `imitator` (a host that passes for an LTV-3500 Pro with the MAC
   `…:53:02`, no 4660 app; `AF` DS21). ID4. The scenario file's `profile`
-  takes both names.
+  takes every name. **`round_timing`** (2026-12-03, the settling PR) is
+  `ltv3500pro` with the first version's round timeline (a resume in 5 s, a cold
+  boot in 45 s, a standby in 2 s with no dialog, an off in 10 s, notifications at
+  the network and 4660 with PJLink): the many scenarios that use a power change
+  only as a set-up, and the rules of PW6 and PW7 that are about order rather
+  than seconds, run on it and read as they always did; the measured numbers
+  are `ltv3500pro`'s own, pinned by the scenarios `SC-DG-*` and `SC-MS-*`
+  (§7.7), and the model tests of the timeline run on it too. **`k01_late`**
+  (2026-12-03, the second pass of the settling PR) is `ltv3500pro` whose 4660
+  comes up 90 s after PJLink, 132 s after the wake: PJLink is the only port for
+  the whole of a driver's wake window, so a driver that waits for 4660 (to call
+  the projector ready, to send the first input) never gets what it waits for.
+  The default's 16 s is a single observation (PW6); a spec or an e2e script that
+  needs the late world takes this profile (`--pj k01_late`), or sets
+  `timing.resume.k01_after_s` itself.
 - The factory settings are not a profile; they are what ST7 applies.
 
 ### 1.9 Not modelled
@@ -625,7 +745,11 @@ is wired; EC A6 parks it); ping (loopback cannot show it); ARP in the Python
 fake (loopback cannot show it; the bridge's routes stand in, §7.6), while the
 Lua side models it: what the controller's ARP table learns for each address of
 a unit, through the fake runtime (§7.5, ID4); the meaning of the picture presets; lamp or
-laser hours (no command anywhere, 00).
+laser hours (no command anywhere, 00). Of the 2026-12-03 session: whether Back or
+any other action cancels the power-off dialog, and how long the dialog takes to
+show (it is up at once); the AWOL boot video at 8.4 to 12.5 s; the squashed
+picture once seen after `POWR 0`; the no-signal moment of a receiver switched
+off, which lasted a few seconds (PTH3).
 
 4660 rows the firmware acts on that the table leaves out, because the driver
 never sends them: the inputs this model lacks (`B044`, `B004` and thirteen
@@ -804,7 +928,7 @@ The commands in `ltv3500pro` (every reply ends in CR, `RCNC`'s in two;
 | `%cNAME …` (7 characters or more) | `%1NAME=<settings.name>` | none | FW 08 R2.2 |
 | `%cINF1 …`, `INF2 …`, `INFO …`, `CLSS …` | `%1INF1=<identity.inf1>` and so on | none | FW 08 R2.2; `inf2` and `CLASS2` UNIT |
 | `%cSVER …` | `%2SVER=<identity.sver>` | none | FW 08 R2.2 (the form, ID2) |
-| `%cIRES …` | LiveTV in front with a signal: `%2IRES=<signal[source]>`; else `%2IRES=<pjlink.ires_unavailable>` | none | FW (`w h`); the no-signal text UNKNOWN (AV7) |
+| `%cIRES …` | LiveTV in front with a signal: `%2IRES=<signal[source]>`; else `%2IRES=<pjlink.ires_unavailable>` (`null`) | none | UNIT (`3840 2160` with a picture, `null` with none: C0, C4, 2026-12-03; the other screens' text ASSUMED the same, AV7) |
 | `%cRRES …` | `%2RRES=<identity.rres>` | none | FW 08 R2.2 |
 | `%cINST …` | `%` + c + `INST=<identity.inst>`, c echoed whatever it is | none | FW 08 R2.2 |
 | anything else, or a line PJ15 does not take | close | none | UNIT, FW (PJ14, PJ15) |
@@ -945,11 +1069,11 @@ action, even on success).
 
 | id | Frame (CR at the end) | Match | Action | Reply | Mark |
 | --- | --- | --- | --- | --- | --- |
-| `power_off` | `k01s` + 0x60 + `000` (``k01s`000``) | exact | key 26: PW2 | ACK, then the key | FW 08 R1.2, R1.4 |
+| `power_off` | `k01s` + 0x60 + `000` (``k01s`000``) | exact | key 26: PW2, PW14 | ACK, then the key (the dialog of PW14 follows) | FW 08 R1.2, R1.4; UNIT (C9) |
 | `key202_a`, `key202_b` | `k01sA000`, `k01sA001` | exact | key 202 (K8) | none | FW 08 R1.2 |
 | `input_hdmi1`, `_hdmi2`, `_hdmi3`, `_av` | `k01sB014`, `k01sB024`, `k01sB034`, `k01sB001` | exact | AV1, AV2, AV8 | ACK (before the switch, K6) | FW 08 R1.2 |
 | `input_android` | `k01sB00A` | exact | foreground `home` (AV2) | ACK (before, K6) | FW 08 R1.2 |
-| `key_up`, `_down`, `_left`, `_right`, `_enter` | `k01sU000` to `k01sU004` | exact | keys up, down, left, right, enter | ACK (before, K6) | FW 08 R1.2 |
+| `key_up`, `_down`, `_left`, `_right`, `_enter` | `k01sU000` to `k01sU004` | exact | keys up, down, left, right, enter (`enter` confirms the power-off dialog, PW15) | ACK (before, K6) | FW 08 R1.2; UNIT for `enter` on the dialog (C9) |
 | `key_input`, `key_menu` | `k01sU005`, `k01sU006` | exact | keys input, menu | ACK (before) | FW 08 R1.2 |
 | `key_back` | `k01sU007` | exact | key back (AV2) | ACK (before) | FW 08 R1.2 |
 | `key_settings` | `k01sU008` | exact | key settings (AV2) | ACK (before) | FW 08 R1.2 |
@@ -1198,8 +1322,9 @@ same rule in #16.
 ### 6.5 Actions
 
 What the model did, one string each, the same in both fakes:
-`power:standby_key`, `power:shutdown`, `power:store_1`, `power:resume`,
-`power:cold_boot`, `key:<android name>` (`up`, `down`, `left`, `right`,
+`power:standby_key` (the power key came in, a dialog raised unless
+`power_off.dialog` is off), `power:dialog_ok` (PW15), `power:dialog_timeout`
+(PW14), `power:shutdown`, `power:store_1`, `power:resume`, `power:cold_boot`, `key:<android name>` (`up`, `down`, `left`, `right`,
 `dpad_center`, `enter`, `back`, `menu`, `settings`, `home`, `input`, `mute`,
 `vol_up`, `vol_down`, `key202`), `source:<source>`, `foreground:<value>`,
 `laser:on`, `laser:off`, `avmt_store:<code>`, `mute:on`, `mute:off`,
@@ -1612,8 +1737,11 @@ script (`tools/fakepj.py serve`: one `ltv3500pro`, every port 0,
 directory), all started at once, then each script in a `lua5.1` of its own
 (`JOBS` at a time) with `E2E_STATE_DIR`, `E2E_TIME_SCALE` and `E2E_TRACE` set,
 and stops the fakes at the end. The scripts are `tests/e2e/bridge_selftest.lua`
-(a PJLink exchange, a 4660 ACK, a search, a wake and its notifications
-through the fake runtime and the bridge) and `tests/e2e/projector_e2e.lua`
+(a PJLink exchange, a 4660 ACK, a search, a standby through the power-off
+dialog and its OK, a wake and its notifications, `%2POWR=1` then `%2LKUP=`,
+through the fake runtime and the bridge; the check that holds UDP 4352 gives
+it back whatever happens, so that one failure cannot fail every check that
+listens, and its waits are long enough for the measured timeline, 120 fake s) and `tests/e2e/projector_e2e.lua`
 (the real driver's own flows: a start that only reads, an input, a key, a
 laser blank, an off, a wake with its input read back and a round of the held
 PJLink thread; `V1` §11.3). Options `--script FILE` (repeatable), `--trace`,
@@ -1624,9 +1752,9 @@ or in CI; `tools/check.sh --only e2e` runs them on the VM (§9.4).
 ### 7.7 Shared scenarios
 
 `tests/fixtures/projector_scenarios.json` turns the rules into steps both
-fakes must pass: 228 scenarios today (187 at level `model`, 41 at `server`;
-215 on `ltv3500pro`, 8 on `fixed`, two on `other_brand`, one each on
-`other_model`, `other_line` and `imitator`).
+fakes must pass: 244 scenarios today (203 at level `model`, 41 at `server`;
+181 on `ltv3500pro`, 49 on `round_timing`, one on `k01_late`, 8 on `fixed`, two on
+`other_brand`, one each on `other_model`, `other_line` and `imitator`).
 
 ```json
 {"version": 1, "scenarios": [
@@ -1854,12 +1982,15 @@ to any device; nothing extracted committed):
   accept pause and the sockets left open (K2); no start-up delay, socket
   timeout or suspend handling in either server (§1.2, PW11).
 
-What `08` leaves UNKNOWN, with its check: whether key 202 does anything (G5);
-the `IRES` text without a signal (PTH3, step C13b: H19 is that step now); whether a resume is a network change
-and so sends `%2LKUP=` (H7, G7); whether the TV app broadcasts an input change
-on re-selecting a source or on returning to the front (G7, H15); the DLP and
-MCU fields of `SVER` (C3); what the ports show during a suspend (H7); whether
-the remote's key and 4660's `power_off` reach the same standby (H7).
+What `08` left UNKNOWN, with its check, and what the session of 2026-12-03 found
+(§8.5): whether key 202 does anything (G5: not run); the `IRES` text without a
+signal (PTH3, step C13b: H19 is that step now: `null`, C0 and C4); whether a resume
+is a network change and so sends `%2LKUP=` (H7, G7: it does, with `%2POWR=1` too,
+C12); whether the TV app broadcasts an input change on re-selecting a source or on
+returning to the front (G7, H15: not recorded); the DLP and MCU fields of `SVER`
+(C3: not recorded); what the ports show during a suspend (H7: about 5 s of refusal,
+then silence, ARP included); whether the remote's key and 4660's `power_off` reach
+the same standby (H7: the same dialog and the same standby, C8 and C9).
 
 ### 8.5 From results to defaults
 
@@ -1870,39 +2001,74 @@ in one pull request; updates the scenarios whose expectations change in the
 same pull request; and both fakes must still pass. The run's report goes to
 the issue and to Discussions with placeholders.
 
-What the hardware session (`V1` §11.5) will set, by its steps:
+**The first application: the session of 2026-12-03** (issue #30, the settling
+PR; run from the VM with `tools/hwcheck.py` against the LTV-3500 Pro, firmware
+`V1.00.1A.20250506`, the owner in the room; the transcripts stay in his private
+folder, the findings are the issue's comments, placeholders only). Part A, the
+Composer probes, had not run yet. What it changed, in the fixture and in both
+fakes, and what it left:
 
-| Switch, rule or value | Today | Check (`V1` §11.5 step) |
-| --- | --- | --- |
-| `standby.ports`, `off.ports` | `silent` | H7 (C8 to C10) |
-| `wol.from_standby` | true | H7 (a), (b) (C8, C9) |
-| `wol.from_off` | false | H7 (c) (C10) |
-| `timing.resume.*`, `timing.cold.*`, `timing.to_standby.*`, `timing.to_off.*` | §1.8 | H7 (C8 to C10), H25 (C13) |
-| PW2: the remote's standby and 4660's `power_off` the same | ASSUMED | H7 (a), (b) |
-| `notify.at_resume` | true | H7 with G7 (C12) |
-| `notify.inpt_on_return`, `notify.inpt_same_source` | true, false | G7 (C12), G3 (C3), H15 (C4) |
-| `input.from_android` | `switches` | G2 (C3), H15 (C4) |
-| AV1's port labels | 31 to 34 = HDMI 1 to 3, AV | H23, H24 (C4) |
-| `av.laser_after_source_change` | `keep` | G4 (C5) |
-| `av.laser_after_resume` | `on` | H16 (C11) |
-| `k01.key202` | `none` | G5 (C6, optional) |
-| `timing.key_inject_ms`, `pjlink.rcnc_terminator` on the wire | 50, CR CR | G1 (C1), G6 (C2) |
-| K3, K4 (two frames in one write, a split frame) | FW | G6 (C2) |
-| WL3's `on` row | ignored | H9 (C7) |
-| K2 (no idle timeout, sockets kept, accept pause), K5 | FW | H21 (B3) |
-| the `holder` defaults (`hold_s` 30, `gap_s` 0.1) | UNIT | H4 (B1, B2) |
-| `identity.sver` (the DLP and MCU fields) | `V1.00.1A.20250506` | C3 (B3) |
-| R2's PJLink values (classes, terminators, case, parsing, the end of a second line), R2.4's search reply | FW | C1 to C12 (B3) |
-| `pjlink.ires_unavailable` | `ERR3` placeholder | **PTH3** (step C13b, required since V44: H19 is that step now, and the no-signal form is read there if PTH1 found the IRES read harmless) |
-| `wol.rearm_at_network_up` | true | H12 (optional, C14) |
-| ST1's `refused` | ASSUMED | H13 (optional, C14) |
-| `mains.after` | `off` | H10 (not in this session) |
-| `udp.lkup_on_address_change` | true | AFH1 (C12b, optional) |
-| `udp.srch_filtered` | false | AFC1 (B3, one broadcast search read-only) |
-| `input.boot_stale_source` | false | PTH2 (C8 to C10b, C13: `INPT ?` every 2 s through each boot) |
-| `mute.shared`, `avmt10.unmutes` | true, false | H31 (C5b) |
-| `volume.reachable_while_muted`, `k01.ack_volume`, `volume.step` | true, true, 1 | H30 (C5a); G9 is retired |
-| `pjlink.seed_case`, PJ10's password path (never the line with no `%`) | FW | H14 (not in this session) |
+| Switch, rule or value | Before | Result (2026-12-03) | Check (`V1` §11.5 step) |
+| --- | --- | --- | --- |
+| `standby.ports`, `off.ports` | `silent` | `silent`, **UNIT**: the ports refuse for about 5 s at the end of the shutdown, then nothing answers (no ping, ARP or port) for the 3 minutes watched | H7 (C8 to C10) |
+| `wol.from_standby` | true | true, **UNIT**: the wake works from the remote's off and from Power_Off | H7 (a), (b) (C8, C9) |
+| `wol.from_off` | false | **true**, UNIT: the wake works from `POWR 0`'s off (C10, C10b) | H7 (c) (C10) |
+| `timing.resume.*`, `timing.cold.*` | 3 / 4 / 4 / 5 and 40 / 45 / 45 / 30 | **one timeline, UNIT (nine wakes)**: `network_s` 18 (ping, ARP), `notify_s` 25.6, `listen_s` and `accept_s` 42 (PJLink's first answer at 41.2 to 42.6 s), `k01_after_s` 16 (**ASSUMED**: 4660 answered once, at 58 s, and not at all inside the 60 s window of the other eight; the late worlds are `k01_late` and SC-MS-006, SC-MS-007), `picture_s` 31 (the source picture at 30.1 to 32.6 s; the AWOL boot video at 8.4 to 12.5 s is not modelled); the first answer already reads the Default Source with its signal | H7 (C8 to C10b), H25 (C13) |
+| `timing.to_standby.*` | `ports_close_s` 0.5, `done_s` 2 | **UNIT**: `dialog_s` 20, `ports_close_s` 3 and `done_s` 8 after it (23 s and 28 s after the key), `ok_ports_close_s` 4 and `ok_done_s` 9 after an OK (5.6 s after a key and an OK 1.5 s later) | H7 (C9) |
+| `timing.to_off.*` | `ports_close_s` 1, `done_s` 10 | **UNIT**: 0.3 and 5.3 | H7 (C10) |
+| PW2: the remote's standby and 4660's `power_off` the same | ASSUMED | the same dialog, **UNIT** (C9; the remote's own off took the same time, C8) | H7 (a), (b) |
+| PW14, PW15 and `power_off.dialog`, `power_off.ok_keys` | none | **new, UNIT**: Power_Off raises a dialog (`INPT ?` reads `ERR3` under it, 20 s countdown); an OK, 4660's `k01sU004`, ends it at once; the center key's effect and the modal rule are ASSUMED | C9 |
+| `notify.at_resume` | true | true, **UNIT**: a wake notifies, 25.6 s after it | H7 with G7 (C12) |
+| `notify.powr_at_resume` | none | **new, UNIT**: a wake from standby sends `%2POWR=1` as well as `%2LKUP=<mac>`; nothing arrives at the off; `%2INPT=<n>` at each input change | C12 |
+| `notify.inpt_on_return`, `notify.inpt_same_source` | true, false | not settled: C12 saw `%2INPT=31` and `%2INPT=32` at each change only | G7 (C12), G3 (C3), H15 (C4) |
+| `input.from_android` | `switches` | not settled by the findings | G2 (C3), H15 (C4) |
+| AV1's port labels | 31 to 34 = HDMI 1 to 3, AV | **UNIT** for 31 and 32 (HDMI 1 and 2; `k01sB014` and `B024` select them and the selection reads back); 33 and 34 not read; `%1INST=31 32 33 34` | H23, H24 (C4) |
+| `av.laser_after_source_change` | `keep` | `keep`, **UNIT** (C5: the blank survives a source change); `AVMT 11` blanks and `10` restores | G4 (C5) |
+| `av.laser_after_resume` | `on` | not settled: C11 read `AVMT ?` (it still says `11` after an off and a wake, AV4) but not the laser | H16 (C11) |
+| `k01.key202` | `none` | not run | G5 (C6, optional) |
+| `timing.key_inject_ms`, `pjlink.rcnc_terminator` on the wire | 50, CR CR | `%2RCNC 9` answers `ERR2`; the settings, back and home keys work through PJLink and 4660; the terminator and the time are not recorded | G1 (C1), G6 (C2) |
+| K3, K4 (two frames in one write, a split frame) | FW | **UNIT**: merged or split 4660 frames are ignored (G6) | G6 (C2) |
+| WL3's `on` row | ignored | ignored, **UNIT** (C7: a wake while on does nothing) | H9 (C7) |
+| K2 (no idle timeout, sockets kept, accept pause), K5 | FW | **UNIT** for the kept link and K5: a connection kept idle for 5 minutes stays open and an unmatched line on it changes nothing (H21); the accept pause is not recorded | H21 (B3) |
+| the `holder` defaults (`hold_s` 30, `gap_s` 0.1) | UNIT | consistent: with the stock driver armed a PJLink greeting took 13.0 s and 27.5 s, and 0.01 s with its address cleared; the unit serves one PJLink client at a time | H4 (B1, B2) |
+| `identity.sver` (the DLP and MCU fields) | `V1.00.1A.20250506` | not recorded | C3 (B3) |
+| R2's PJLink values (classes, terminators, case, parsing, the end of a second line), R2.4's search reply | FW | **UNIT**: `%9NAME`, `NAME?` with no space and lines ending LF or CR LF are answered as `%1NAME`; `LAMP`, `ERST`, `FILT`, `SNUM`, `FREZ`, `INNM` and `RLMP` get no reply; a unicast `%2SRCH` and the directed broadcast each get one `%2ACKN` with the wired MAC; the MAC's letter case and the rest are not recorded | C1 to C12 (B3) |
+| `pjlink.ires_unavailable` | `ERR3` placeholder | **`null`**, UNIT: `%2IRES ?` answers `3840 2160` with a picture and `null` on a no-signal screen, and the first read (C0) drew nothing | **PTH3** (step C13b, required since V44: H19 is that step now); C0, C4 |
+| `wol.rearm_at_network_up` | true | not run | H12 (optional, C14) |
+| ST1's `refused` | ASSUMED | not run | H13 (optional, C14) |
+| `mains.after` | `off` | not run | H10 (not in this session) |
+| `udp.lkup_on_address_change` | true | not run | AFH1 (C12b, optional) |
+| `udp.srch_filtered` | false | false, **UNIT** on the house segment (AFC1: the directed broadcast got its one `%2ACKN`, no other device answered) | AFC1 (B3) |
+| `input.boot_stale_source` | false | false, **UNIT**: at its first answer the unit already reads the Default Source, and every earliest `%1INPT 31` landed on the first try (read back at 2.1 to 2.3 s, no revert in 15 s) | PTH2 (C8 to C10b, C13) |
+| `mute.shared`, `avmt10.unmutes` | true, false | not run (H31: the sound bypasses the projector in this room) | H31 (C5b) |
+| `volume.reachable_while_muted`, `k01.ack_volume`, `volume.step` | true, true, 1 | `k01.ack_volume` true and `volume.step` 1, **UNIT** (H30: each step is exactly one level and is acknowledged `k01y` in 25 to 35 ms); `volume.reachable_while_muted` not run | H30 (C5a); G9 is retired |
+| `pjlink.seed_case`, PJ10's password path (never the line with no `%`) | FW | not run | H14 (not in this session) |
+
+Also recorded, and not modelled: the first boot after `POWR 0` came up with a
+squashed picture once (zoom Auto, the signal still `3840 2160`, cured by
+selecting Auto; a second one was normal); when the receiver is switched off its
+source passes through in standby and the no-signal moment lasted a few seconds
+(PTH3 reads it); re-selecting the input already in front draws nothing; with
+the output set to eARC the 4660 volume steps show an overlay and the receiver
+does not move with CEC off.
+
+**What the scenarios did.** The rules that only use a power change as a set-up
+(49 scenarios, most of PW4 to PW13, PU, PT and FLT) moved to the profile
+`round_timing` (§1.8) without any other change, since their expectations are about
+order, not seconds; seven of them that spoke of a resume's notifications gained the
+`%2POWR=1` the unit sends (UNIT, C12), two pin `notify.powr_at_resume` false
+because their subject is the once-per-process rule, one `fixed` scenario pins the
+round timeline in its own `set`, and SC-AV-024's note was corrected. New:
+SC-DG-001 to SC-DG-009 (the dialog, its countdown, an OK, the keys that confirm
+it, no dialog, modality, an OK outside it, POWR 0 and the wake after it, and the
+driver's own off, a second after the acknowledgement) and
+SC-MS-001 to SC-MS-005 (the measured boot from standby and from off, IRES `null`,
+the notifications at each change and none at the off, `notify.powr_at_resume`),
+on `ltv3500pro`, in both fakes. The second pass added SC-MS-006 (4660 at 100 s:
+PJLink alone for 58 s, the earliest set landing at its first answer) and SC-MS-007
+(the profile `k01_late`, 4660 at 132 s, after every window a driver waits in), because
+every other scenario and profile had 4660 up exactly 16 s after PJLink, one
+observation, and a driver that waited for 4660 alone passed all of them.
 
 ---
 
@@ -1995,19 +2161,23 @@ without the owner's go-ahead.
 | **F6** conformance | `tools/fakepj/conformance.py`, `safety.py`; `tools/tests/test_fakepj_conformance.py` |
 | **P12** (2026-12-03) | the Lua side of the amendments: `tests/helpers/fake_c4.lua`, `fake_projector.lua`; `tests/fixtures/fake_projector.json`, `projector_scenarios.json`; this file; `tests/spec/fake_projector_spec.lua`, `fake_harness_spec.lua`, `projector_scenarios_spec.lua` |
 | **P13** (2026-12-03) | the Python side of the same: `tools/fakepj/` (model, profiles, control, server, pjlink, k01, net, bridge, conformance), `tools/fakepj.py`, `tests/helpers/real_net.lua`, `tests/e2e/bridge_selftest.lua`, `tools/e2e_projector.sh`, every `tools/tests/test_fakepj_*.py`, with the names of this file |
+| **Settling** (2026-12-03, #30) | both twins for the measured results of §8.5: `tests/helpers/fake_projector.lua`, `tools/fakepj/model.py`, `profiles.py`, `tests/fixtures/fake_projector.json`, `projector_scenarios.json`, `tests/spec/fake_projector_spec.lua`, `projector_scenarios_spec.lua`, `tools/tests/test_fakepj_*.py` and this file; `tests/e2e/bridge_selftest.lua` followed in the second pass (its waits are 120 fake s, its standby goes through the dialog and its OK, its first notification is `%2POWR=1`, and the check that holds UDP 4352 gives it back whatever happens), with `tools/hwcheck.py`'s mirrors of `config.lua` (`BOOT_SETTLE_S`, `INPUT_AFTER_READY_S`, `WAKE_WINDOW_S`) and `tools/tests/test_hwcheck.py` (the scenarios that need PJLink to answer before the picture or the marks run on `round_timing`, the wake that must fail sets `wol.from_off` false, `IRES` with no signal reads `null`); the late worlds of 4660 are the profile `k01_late` and SC-MS-006 and SC-MS-007 |
 | Coordinator | this file; `tools/check.sh` (the `e2e` check), `.luacheckrc` (`tests/e2e`), `docs/README.md`, `CLAUDE.md`, `docs/status.md`; `tests/e2e/projector_e2e.lua` and the driver's use of the hook came with version 1 (`V1` §11, §12) |
 
 ### 9.3 Tests
 
-**`test_fakepj_profiles.py`**: every named profile resolves and validates;
-`base` chains and dotted `set`; `sources` and their marks dropped by a
+**`test_fakepj_profiles.py`**: every named profile resolves and validates
+(`round_timing` differs from `ltv3500pro` in exactly the timing paths and
+`power_off.dialog`); `base` chains and dotted `set`; `sources` and their marks dropped by a
 `set`; refusals (unknown key, wrong type, value outside a switch's list, a
 cycle, a non-null query frame without a source); `fixed` differs from
 `ltv3500pro` in exactly §2.5's paths.
 
 **`test_fakepj_model.py`** (`ManualClock`, no sockets):
 - power: PW1 to PW12, each transition and its port modes at every timeline
-  step; `default_source` values; `mains.after` both ways; `firmware_update`
+  step (on `round_timing`, the first design's round numbers; since 2026-12-03 the
+  class `SettledHardwareTests` runs PW14, PW15 and the measured boot, notification
+  and shutdown times on `ltv3500pro` itself); `default_source` values; `mains.after` both ways; `firmware_update`
   with and without `reset`; `factory_reset`; `connectivity_change`;
 - Wake-on-LAN: WL2's parser (valid, embedded in a longer datagram, SecureOn
   tail, another MAC, too short, upper- and lower-case MAC input); WL3's table

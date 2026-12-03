@@ -73,6 +73,13 @@ end
 -- `looks` ("silent" or "refused"). Faults: ignore_off (the off is acknowledged and nothing
 -- happens), lose_reply (the off runs, its reply is lost), pjlink = "busy" | "refused" | "silent"
 -- while on, wol_from_standby / wol_from_off, wol_ignore.
+--
+-- The standby's own power-off dialog (the settling contract of 2026-12-03, measured: UNIT): with `dialog` set to
+-- a number of ms, the 4660 Power_Off of an ON projector starts "dialog" instead of "going": the ports answer as
+-- on, `%1INPT ?` reads `dialog_raw` (default ERR3, the dialog is an Android screen), and after `dialog` ms the
+-- unit is in standby by itself; the 4660 enter key (key_enter) while the dialog is up shortens what is left to
+-- 4 s (unless `ok_ignored`), its reply is lost with `ok_reply` = "no_reply". `after_off` is a table of fields laid
+-- on the simulator at the Power_Off (a PJLink gone busy, say). `oks` counts the enter keys received.
 
 local IDENT = { INF2 = "%1INF2=LTV-3500Pro\r", SVER = "%2SVER=V1.00.1A.20250506.0.0\r", NAME = "%1NAME=AWOL\r",
 	CLSS = "%1CLSS=CLASS2\r" }
@@ -80,7 +87,7 @@ local IDENT = { INF2 = "%1INF2=LTV-3500Pro\r", SVER = "%2SVER=V1.00.1A.20250506.
 local function simulator(clk, opts)
 	local s = { power = opts.start or "on", looks = "silent", pjlink = "ok", k01 = "ok", input = "31",
 		boot = { up = 15000, pj = 18000 }, going_ms = 3000, wol_from_standby = true, wol_from_off = false,
-		packets = 0, woke = 0, offs = 0, lines = {}, frames = {} }
+		packets = 0, woke = 0, offs = 0, oks = 0, lines = {}, frames = {} }
 	for k, v in pairs(opts.sim or {}) do s[k] = v end
 
 	function s.boot_now()
@@ -91,8 +98,11 @@ local function simulator(clk, opts)
 		s.power, s.go_at, s.to = "going", clk.t, to
 	end
 	function s.settle()
-		if s.power == "booting" and clk.t - s.boot_at >= s.boot.pj then s.power = "on" end
+		-- booting ends when both servers are up: PJLink at boot.pj and 4660 at boot.k01 (default: the network's
+		-- coming up, boot.up; on the unit 4660 comes after PJLink, set boot.k01 above boot.pj for that order)
+		if s.power == "booting" and clk.t - s.boot_at >= math.max(s.boot.pj, s.boot.k01 or 0) then s.power = "on" end
 		if s.power == "going" and clk.t - s.go_at >= s.going_ms then s.power = s.to end
+		if s.power == "dialog" and clk.t >= s.dialog_until then s.power = "standby" end
 	end
 	-- the mode of a server now: "ok", "busy", "refused", "silent"
 	function s.mode(server)
@@ -104,11 +114,12 @@ local function simulator(clk, opts)
 			return "silent"
 		end
 		local p = s.power
-		if p == "on" or p == "going" then return server == "pjlink" and s.pjlink or s.k01 end
+		if p == "on" or p == "going" or p == "dialog" then return server == "pjlink" and s.pjlink or s.k01 end
 		if p == "booting" then
 			local dt = clk.t - s.boot_at
 			if dt < s.boot.up then return "silent" end
-			return server == "k01" and "ok" or "refused"
+			if server == "k01" then return dt >= (s.boot.k01 or s.boot.up) and s.k01 or "refused" end
+			return dt >= s.boot.pj and s.pjlink or "refused"
 		end
 		return s.looks
 	end
@@ -164,9 +175,25 @@ local function queue_double(h)
 		if server == "k01" then
 			h.transport.link_open = true
 			sim.frames[#sim.frames + 1] = job.k01
+			if job.k01 == "key_enter" then
+				sim.oks = sim.oks + 1
+				sim.settle()
+				if sim.power == "dialog" and not sim.ok_ignored then
+					sim.dialog_until = math.min(sim.dialog_until, clk.t + 4000)
+				end
+				if sim.ok_reply == "no_reply" then
+					r.outcome = "no_reply"
+					return r, h.cfg.KEY_REPLY_MS
+				end
+			end
 			if job.k01 == "power_off" then
 				sim.offs = sim.offs + 1
-				if not sim.ignore_off and sim.power == "on" then sim.go("standby") end
+				for k, v in pairs(sim.after_off or {}) do sim[k] = v end
+				if sim.dialog and not sim.ignore_off and sim.power == "on" then
+					sim.power, sim.dialog_until = "dialog", clk.t + sim.dialog
+				elseif not sim.ignore_off and sim.power == "on" then
+					sim.go("standby")
+				end
 				if sim.lose_reply or sim.off_reply == "no_reply" then
 					r.outcome = "no_reply"
 					return r, h.cfg.K01_REPLY_MS
@@ -192,6 +219,7 @@ local function queue_double(h)
 			if not sim.ignore_off and sim.power == "on" then sim.go("off") end
 		elseif line == "%1INPT ?\r" then
 			raw = sim.android and "%1INPT=ERR3\r" or ("%1INPT=" .. sim.input .. "\r")
+			if sim.power == "dialog" then raw = sim.dialog_raw or "%1INPT=ERR3\r" end
 		elseif cmd == "INPT" then
 			sim.input = line:match("(%d%d)")
 			raw = "%1INPT=OK\r"
@@ -554,9 +582,10 @@ describe("projector.power", function()
 			assert.equal(2, h.sent_wol, "the first round at once, on both ports")
 			h.run(14000)
 			assert.equal("WAKING", h.obs(), "silent until the network is up")
-			assert.is_true(#h.jobs("probe") >= 7, "a probe every POLL_TRANSITION_MS")
-			h.run(3000)
-			assert.equal("BOOTING", h.obs(), "the first probe the projector accepts")
+			assert.is_true(#h.jobs("probe") + #h.jobs("input_read") >= 7, "a read every POLL_TRANSITION_MS")
+			assert.is_true(#h.jobs("probe") >= 3 and #h.jobs("input_read") >= 3, "the 4660 probe and PJLink's INPT ? in turn")
+			h.run(5000)
+			assert.equal("BOOTING", h.obs(), "the first read the projector accepts")
 			assert.is_false(h.wol:running(), "the burst stops at the first answer")
 			assert.same({ "OFF", "WAKING", "BOOTING" }, h.path())
 			h.run(10000)
@@ -773,11 +802,11 @@ describe("projector.power", function()
 			assert.same({ "ON", "OFF", "ON" }, h.proxy, "at the first answer after silence")
 			h.run(60000)
 			h.sim.remote_power()
-			h.run(30000)
+			h.wait_for("OFF", 120000)   -- by states and not by clock: the polls' phase moves with the settle constants
 			h.sim.remote_power()
-			h.run(60000)
+			h.wait_for("ON", 240000)
 			h.sim.remote_power()
-			h.run(60000)
+			h.wait_for("OFF", 120000)
 			assert.same({ "ON", "OFF", "ON", "OFF", "ON", "OFF" }, h.proxy)
 		end)
 
@@ -956,6 +985,53 @@ describe("projector.power", function()
 			assert.is_true(h.has_event(1))
 			assert.equal(1, #h.inputs.applies, "the input the On asked for")
 			assert.equal(1, #rec_of(h, "on"), "the command already had its one record")
+		end)
+
+		-- 4660 never opens in these (boot.k01 is far off): PJLink alone has to tell the driver the projector is up
+		local PJLINK_ONLY = { boot = { up = 15000, pj = 18000, k01 = 10000000 } }
+
+		it("WAKING | PJLink answers and 4660 never does: PJLink's answer ends WAKING, the On lands (the poll reads both)",
+			function()
+			h = harness({ start = "standby", sim = PJLINK_ONLY }).settled()
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.run(config.WAKE_WINDOW_MS)
+			assert.same({ "OFF", "WAKING", "BOOTING", "ON" }, h.path())
+			assert.equal("answer", h.states[3].why.reason)
+			local on = rec_of(h, "on")
+			assert.equal(1, #on)
+			assert.equal("landed", on[1].result, tostring(on[1].reason))
+			assert.equal(0, #h.jobs("power_off"), "nothing but reads and the input went to the projector")
+			for _, j in ipairs(h.queue.log) do
+				if j.op == "probe" then
+					assert.is_true(j.key == "power_probe" or j.key == "power_start_probe", "only the poll's probes")
+				end
+			end
+			invariants(h)
+		end)
+
+		it("OFF | a boot after the failed wake that only PJLink shows: found by the Off-state poll's PJLink read, the On's",
+			function()
+			h = harness({ start = "standby", sim = { wol_from_standby = false, boot = PJLINK_ONLY.boot } }).settled()
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.run(config.WAKE_WINDOW_MS + 1000)
+			assert.equal("OFF", h.obs())
+			assert.equal("no_answer", rec_of(h, "on")[1].reason)
+			h.sim.boot_now()   -- the remote, or a slow wake: PJLink up 18 s later, 4660 never
+			h.run(config.POLL_OFF_MS * 2 + 30000)
+			assert.equal("ON", h.obs(), "found by PJLink, with 4660 closed")
+			assert.is_false(h.has_event(3), "not Turned On Outside Control4: the late boot is that On's")
+			assert.equal(1, #h.inputs.applies, "the input the On asked for")
+			assert.equal(1, #rec_of(h, "on"), "the command already had its one record")
+		end)
+
+		it("UNREACHABLE | PJLink answers while 4660 still refuses: ON (the poll reads both)", function()
+			h = harness({ start = "standby", sim = { looks = "refused" } }).settled()
+			h.run(config.BOOT_WINDOW_MS)
+			assert.equal("UNREACHABLE", h.obs())
+			h.sim.power, h.sim.k01, h.sim.pjlink = "on", "refused", "ok"
+			h.run(config.POLL_BACKOFF_MAX_MS * 3)   -- the backoff doubles; the poll alternates the two reads
+			assert.equal("ON", h.obs())
+			assert.same({ "ON" }, h.proxy)
 		end)
 
 		it("WAKING | Control4 OFF: OFF, wol stopped; a boot within LATE_ADOPT_MS is put back off once ready", function()
@@ -1379,9 +1455,12 @@ describe("projector.power", function()
 		end)
 
 		it("a slow boot (beyond the usual) still lands inside the wake window", function()
-			h = harness({ start = "standby", sim = { boot = { up = 120000, pj = 130000 } } }).settled()
+			-- slow: 90 s to the first port and 100 s to PJLink, against the usual 15 and 18 s (measured: PJLink at
+			-- 41 to 43 s), and inside the wake window of config.lua
+			assert.is_true(config.WAKE_WINDOW_MS >= 110000)
+			h = harness({ start = "standby", sim = { boot = { up = 90000, pj = 100000 } } }).settled()
 			h.pw:request_on({ from = "proxy" })
-			h.run(150000)
+			h.run(130000)
 			assert.equal("ON", h.obs())
 			assert.equal("landed", h.last().result)
 		end)
@@ -1543,9 +1622,12 @@ describe("projector.power", function()
 			assert.equal(n + 3, #h.jobs("input_read"))
 			invariants(h)
 			h = harness({ start = "standby" }).settled()
-			n = #h.jobs("probe")
+			n = #h.jobs("probe") + #h.jobs("input_read")
+			local probes, reads = #h.jobs("probe"), #h.jobs("input_read")
 			h.run(120000)
-			assert.equal(n + 2, #h.jobs("probe"))
+			assert.equal(n + 2, #h.jobs("probe") + #h.jobs("input_read"), "one read a minute")
+			assert.equal(probes + 1, #h.jobs("probe"), "4660 and PJLink in turn: a probe in two minutes")
+			assert.equal(reads + 1, #h.jobs("input_read"), "and one INPT ?")
 		end)
 
 		it("state() and ready() say what the machine knows", function()
@@ -1813,7 +1895,7 @@ describe("projector.power", function()
 				h.wait_for("BOOTING")
 				local contact = first_at(h, "BOOTING")
 				h.pw:request_off({ from = "proxy" })
-				h.run(2000)
+				h.run(config.BOOT_SETTLE_MS / 2)   -- not ready yet: the off waits for it
 				assert.equal("BOOTING", h.obs())
 				h.pw:request_on({ from = "proxy" })
 				h.run(60000)
@@ -1905,7 +1987,8 @@ describe("projector.power", function()
 
 	describe("the release: a contact no older than FRESH_READ_MS (PT4, §4.5, PTA2)", function()
 		it("with a PJLink reply that recent the proxy ON goes at once, with no read of its own", function()
-			h = boot_on({ report_ms = 5000 })
+			-- PJLink first and 4660 much later, as measured: the first contact is PJLink's own answer
+			h = boot_on({ report_ms = 5000, sim = { boot = { up = 15000, pj = 18000, k01 = 40000 } } })
 			h.wait_for("BOOTING")
 			h.run(60000)
 			assert.same({ "OFF", "ON" }, h.proxy)
@@ -2378,10 +2461,14 @@ describe("projector.power", function()
 			assert.is_true(ready - contact < config.BOOT_SETTLE_MS + 8000)
 			assert.equal("ready", h.states[#h.states].why.reason)
 			-- PTA5: nothing before something answered but probes, and about one INPT ? per transition poll
-			local reads = 0
+			local reads, prev_op = 0, nil
 			for _, j in ipairs(h.queue.log) do
 				if j.op == "input_read" and j.at - T0 >= contact and j.at - T0 <= ready then reads = reads + 1 end
-				if j.at - T0 < contact and j.at - T0 > 15000 then assert.equal("probe", j.op, "WAKING touches no PJLink") end
+				if j.at - T0 < contact and j.at - T0 > 15000 then
+					assert.is_true(j.op == "probe" or j.op == "input_read", "WAKING reads: the probe and INPT ? only")
+					if prev_op then assert.not_equal(prev_op, j.op, "the probe and INPT ? in turn") end
+					prev_op = j.op
+				end
 			end
 			assert.is_true(reads <= (ready - contact) / config.POLL_TRANSITION_MS + 1)
 		end)
@@ -2599,16 +2686,18 @@ describe("projector.power", function()
 			local states, seen_puts, resets
 			assert.is_true(h.wol:running())
 			local waited = 0
-			while not (h.queue.inflight and h.queue.inflight.op == "probe") and waited < 5000 do
+			local function polling() return h.queue.inflight and (h.queue.inflight.op == "probe"
+				or h.queue.inflight.op == "input_read") end
+			while not polling() and waited < 5000 do
 				h.run(100)
 				waited = waited + 100
 			end
-			assert.is_truthy(h.queue.inflight, "a probe to the old address is in flight")
+			assert.is_truthy(polling(), "a read of the old address is in flight")
 			states, seen_puts, resets = #h.states, puts_of(h, "awol.seen"), h.identity.resets
 			local jobs = #h.queue.log
 			h.address = MOVED
 			h.pw:hint("address", "follow")
-			assert.equal(jobs + 1, #h.queue.log, "the probe moves to the new address at once, not after the old one ends")
+			assert.equal(jobs + 1, #h.queue.log, "the read moves to the new address at once, not after the old one ends")
 			assert.equal("WAKING", h.obs())
 			assert.equal(deadline, h.pw:state().intent.deadline)
 			assert.equal(states, #h.states, "no state change, so no event and no call")
@@ -2618,7 +2707,7 @@ describe("projector.power", function()
 			assert.is_true(h.wol:running(), "the burst goes on until a server answers")
 			h.run(1)
 			local last = h.queue.log[#h.queue.log]
-			assert.equal("probe", last.op, "the probe moves to the new address at once")
+			assert.is_true(last.op == "probe" or last.op == "input_read", "the read moves to the new address at once")
 			h.run(60000)
 			assert.equal("ON", h.obs())
 			local on = rec_of(h, "on")
@@ -3204,6 +3293,391 @@ describe("projector.power", function()
 		end)
 	end)
 
+	-- The OK that confirms the projector's power-off dialog (the settling contract of 2026-12-03, issue #30;
+	-- power_confirm.lua). The simulator's `dialog` raises the standby's own dialog (see its header); `turn_off`
+	-- returns the time at which the Power_Off's acknowledgement reached power, which is what OFF_CONFIRM_READ_MS
+	-- counts from.
+	describe("the OK of the projector's power-off dialog (settling contract 2026-12-03, #30)", function()
+		local function written(hh)
+			for i = #hh.logs, 1, -1 do
+				if hh.logs[i]:find("the off was written", 1, true) then return true end
+			end
+			return false
+		end
+		-- Sends the Off and steps a millisecond at a time to the moment power takes the standby's acknowledgement.
+		local function turn_off(hh)
+			hh.pw:request_off({ from = "proxy" })
+			for _ = 1, 9000 do   -- a lost reply is given up after K01_REPLY_MS
+				if written(hh) then break end
+				hh.run(1)
+			end
+			assert.is_true(written(hh), "the standby was acknowledged")
+			assert.equal(1, hh.sim.offs, "the standby went out")
+			return hh.clk.t
+		end
+		local function by_key(hh, key)
+			local out = {}
+			for _, j in ipairs(hh.queue.log) do if j.key == key then out[#out + 1] = j end end
+			return out
+		end
+		local function dialog_h(sim, cfg)
+			sim = sim or {}
+			if sim.dialog == nil then sim.dialog = 20000 end
+			return harness({ sim = sim, cfg = cfg }).settled()
+		end
+		local function off_record(hh)
+			local off = rec_of(hh, "off")
+			assert.equal(1, #off, "exactly one record for the off")
+			return off[1]
+		end
+
+		it("ships on, one second after the acknowledgement, on a route of 4660 alone, with the key_enter frame", function()
+			assert.is_true(config.OFF_CONFIRM_OK)
+			assert.equal(1000, config.OFF_CONFIRM_READ_MS)
+			assert.same({ kind = "key", servers = { "k01" } }, config.ROUTES.power_off_ok)
+			assert.equal("k01sU004\r", require("projector.k01").frame("key_enter"))
+			assert.equal("standby", config.POWER_OFF_PATH)
+		end)
+
+		it("an ERR3 after the acknowledgement sends the OK once, on 4660, and the unit is off in seconds, not 23 s",
+			function()
+			h = dialog_h()
+			local acked = turn_off(h)
+			h.run(config.OFF_CONFIRM_READ_MS + 200)
+			local reads = by_key(h, "power_off_dialog")
+			assert.equal(1, #reads, "one fresh read")
+			assert.equal("input_read", reads[1].op)
+			assert.equal("%1INPT ?\r", reads[1].pjlink)
+			assert.equal(acked + config.OFF_CONFIRM_READ_MS, reads[1].at, "OFF_CONFIRM_READ_MS after the acknowledgement")
+			assert.equal("user", reads[1].prio)
+			assert.is_false(reads[1].changes_state)
+			local oks = h.jobs("power_off_ok")
+			assert.equal(1, #oks)
+			assert.equal("key_enter", oks[1].k01)
+			assert.is_nil(oks[1].pjlink, "never on PJLink")
+			assert.equal("key", oks[1].kind)
+			assert.equal("user", oks[1].prio)
+			assert.is_true(oks[1].changes_state)
+			assert.equal("power_off_ok", oks[1].key)
+			assert.is_true(oks[1].deadline - oks[1].at <= config.FRESH_READ_MS, "never a late OK")
+			assert.is_true(oks[1].at > reads[1].at and oks[1].at - reads[1].at < 500, "after the read's answer")
+			assert.same({ "power_off", "key_enter" }, h.sim.frames)
+			assert.equal(1, h.sim.oks)
+			h.wait_for("OFF", 60000)
+			-- the sim's countdown is 20 s and the off is confirmed by silence about 10 s after the unit is gone: 30 s
+			-- after the acknowledgement alone; with the OK the unit is gone 4 s after it
+			assert.is_true(h.clk.t - acked < 20000, "off well before the countdown would have ended it")
+			local rec = off_record(h)
+			assert.equal("landed", rec.result)
+			assert.equal("silence", rec.reason)
+			assert.is_true(rec.detail.ok, "the record says the OK was sent")
+			assert.is_nil(rec.detail.ok_why)
+			assert.equal("standby", rec.detail.path)
+			h.run(300000)
+			assert.equal(1, #h.jobs("power_off_ok"), "never twice")
+			assert.equal(1, h.sim.oks)
+			assert.equal(1, h.sim.offs)
+			assert.equal(1, #by_key(h, "power_off_dialog"), "one read")
+		end)
+
+		it("the OK is part of the off request: no record or event of its own, and the off window keeps counting from "
+			.. "the acknowledgement", function()
+			h = dialog_h({ dialog = 10 ^ 9, ok_ignored = true })   -- the unit never turns off, whatever it is sent
+			local acked = turn_off(h)
+			h.run(config.OFF_WINDOW_MS + 2000)
+			assert.equal(1, h.sim.oks)
+			local rec = off_record(h)
+			assert.equal("failed", rec.result)
+			assert.equal("still_answering", rec.reason)
+			assert.equal(config.OFF_WINDOW_MS, rec.detail.after_ms, "from the acknowledgement, not from the OK")
+			assert.is_true(rec.detail.ok)
+			assert.same({}, rec_of(h, "key"), "a key record for the OK would count as a command (AC1)")
+			assert.equal(1, #h.outcomes(), "one command, one record")
+			assert.same({ 6 }, h.events)
+			assert.is_true(h.clk.t >= acked + config.OFF_WINDOW_MS)
+			assert.equal("ON", h.obs())
+			h.run(120000)
+			assert.equal(1, h.sim.oks, "not pressed again")
+			assert.equal(1, h.sim.offs, "not repeated")
+		end)
+
+		it("any answer but ERR3 sends nothing: an input number, another source, ERR1, ERR2, ERR4", function()
+			for _, raw in ipairs({ "%1INPT=31\r", "%1INPT=32\r", "%1INPT=0\r", "%1INPT=ERR1\r", "%1INPT=ERR2\r",
+				"%1INPT=ERR4\r" }) do
+				h = dialog_h({ dialog_raw = raw })
+				turn_off(h)
+				h.run(config.OFF_CONFIRM_READ_MS + 500)
+				assert.equal(1, #by_key(h, "power_off_dialog"), raw)
+				assert.equal(0, #h.jobs("power_off_ok"), raw)
+				assert.equal(0, h.sim.oks, raw)
+				h.wait_for("OFF", 120000)   -- the countdown turns it off by itself
+				local rec = off_record(h)
+				assert.equal("landed", rec.result, raw)
+				assert.is_false(rec.detail.ok, raw)
+				assert.equal("not_dialog", rec.detail.ok_why, raw)
+				assert.equal(0, h.sim.oks, raw)
+				assert.equal(1, #by_key(h, "power_off_dialog"), "the one read is not repeated: " .. raw)
+				invariants(h)
+				h = nil
+			end
+		end)
+
+		it("a projector that shows no dialog (the read answers an input) is turned off by its own standby, nothing more",
+			function()
+				h = harness().settled()   -- the simulator's standby goes at once: no dialog, no ERR3
+				turn_off(h)
+				h.run(config.OFF_CONFIRM_READ_MS + 500)
+				assert.equal(0, #h.jobs("power_off_ok"))
+				h.wait_for("OFF", 60000)
+				local rec = off_record(h)
+				assert.is_false(rec.detail.ok)
+				assert.equal("not_dialog", rec.detail.ok_why)
+				assert.same({ "power_off" }, h.sim.frames)
+			end)
+
+		it("no answer to the one read (busy, refused, silent, unusable, expired) sends nothing and does not read again",
+			function()
+				for _, how in ipairs({ "busy", "refused", "silent" }) do
+					h = dialog_h({ after_off = { pjlink = how } })
+					turn_off(h)
+					h.run(config.OFF_CONFIRM_READ_MS + config.CONNECT_MS + config.GREETING_MS + 500)
+					assert.equal(1, #by_key(h, "power_off_dialog"), how)
+					assert.equal(0, #h.jobs("power_off_ok"), how)
+					h.run(120000)
+					assert.equal(0, h.sim.oks, how)
+					assert.equal(1, #by_key(h, "power_off_dialog"), "one read only: " .. how)
+					local rec = off_record(h)
+					assert.is_false(rec.detail.ok, how)
+					assert.equal("no_read", rec.detail.ok_why, how)
+					h = nil
+				end
+				-- a queue that refuses the read (PJLink unusable)
+				h = dialog_h()
+				turn_off(h)
+				h.run(500)
+				h.queue.refuse = "pjlink held by another client"
+				h.run(600)
+				h.queue.refuse = nil
+				assert.equal(0, #h.jobs("power_off_ok"))
+				h.run(120000)
+				assert.equal(0, h.sim.oks)
+				assert.equal("no_read", off_record(h).detail.ok_why)
+				-- a read that is not started before its deadline expires, and the OK never goes late
+				h = dialog_h()
+				turn_off(h)
+				h.run(500)
+				h.queue.paused = true
+				h.run(config.OFF_CONFIRM_READ_MS + config.REPLY_MS + 1000)
+				h.queue.paused = false
+				h.queue.kick()
+				h.run(2000)
+				assert.equal(0, #h.jobs("power_off_ok"))
+				h.run(120000)
+				assert.equal(0, h.sim.oks)
+				assert.equal("no_read", off_record(h).detail.ok_why)
+			end)
+
+		it("a Power_Off that was not acknowledged (nak, no reply, reply timeout) sends no read and no OK", function()
+			for _, reply in ipairs({ "nak", "no_reply", "reply_timeout" }) do
+				h = dialog_h({ off_reply = reply })
+				turn_off(h)
+				h.run(60000)
+				assert.equal(0, #by_key(h, "power_off_dialog"), reply)
+				assert.equal(0, #h.jobs("power_off_ok"), reply)
+				assert.equal(0, h.sim.oks, reply)
+				assert.equal(1, h.sim.offs, "never a second Power_Off: " .. reply)
+				local rec = off_record(h)
+				assert.is_false(rec.detail.ok, reply)
+				assert.equal("no_ack", rec.detail.ok_why, reply)
+				h = nil
+			end
+		end)
+
+		it("a newer command (an On) before the read: no read, no OK; during the read: no OK", function()
+			h = dialog_h()
+			turn_off(h)
+			h.run(300)
+			h.pw:request_on({ from = "proxy" })   -- the dialog is up; the wake comes once it is off
+			h.run(config.OFF_CONFIRM_READ_MS + 500)
+			assert.equal(0, #by_key(h, "power_off_dialog"), "no read for an off that an On has replaced")
+			assert.equal(0, #h.jobs("power_off_ok"))
+			assert.equal(0, h.sim.oks)
+			h.run(120000)
+			assert.equal(0, h.sim.oks, "the countdown turned it off, and the On woke it")
+			assert.equal("ON", h.obs())
+			local off = rec_of(h, "off")
+			assert.equal(1, #off)
+			assert.is_false(off[1].detail.ok)
+			assert.equal("newer_command", off[1].detail.ok_why)
+			assert.equal(1, h.sim.offs)
+			-- the On arrives while the read is in flight (it started a millisecond after the timer, takes 40 ms)
+			h = dialog_h()
+			local acked = turn_off(h)
+			h.run(config.OFF_CONFIRM_READ_MS + 20)
+			assert.equal(1, #by_key(h, "power_off_dialog"), "the read is in flight")
+			h.pw:request_on({ from = "proxy" })
+			h.run(120000)
+			assert.equal(0, #h.jobs("power_off_ok"), "ERR3 came back, and no OK was sent for a replaced off")
+			assert.equal(0, h.sim.oks)
+			assert.equal("newer_command", rec_of(h, "off")[1].detail.ok_why)
+			assert.is_true(h.clk.t > acked)
+			-- an On and then an Off again: the Off is the last command, the OK may go
+			h = dialog_h()
+			turn_off(h)
+			h.run(300)
+			h.pw:request_on({ from = "proxy" })
+			h.pw:request_off({ from = "proxy" })
+			h.run(config.OFF_CONFIRM_READ_MS + 500)
+			assert.equal(1, #h.jobs("power_off_ok"))
+			assert.equal(1, h.sim.oks)
+		end)
+
+		it("once per off: a repeated Control4 Off folded into the running one adds no OK", function()
+			h = dialog_h()
+			turn_off(h)
+			h.pw:request_off({ from = "proxy" })
+			h.run(config.OFF_CONFIRM_READ_MS + 200)
+			h.pw:request_off({ from = "programming" })
+			h.run(60000)
+			assert.equal(1, h.sim.oks)
+			assert.equal(1, h.sim.offs)
+			assert.equal(1, #by_key(h, "power_off_dialog"))
+		end)
+
+		it("a lost reply to the OK is no reason to press it again: written means sent, and it is never repeated", function()
+			h = dialog_h({ ok_reply = "no_reply", ok_ignored = true })
+			turn_off(h)
+			h.run(config.OFF_CONFIRM_READ_MS + config.KEY_REPLY_MS + 2000)
+			assert.equal(1, h.sim.oks)
+			h.wait_for("OFF", 120000)   -- the countdown
+			assert.equal(1, h.sim.oks, "no repeat, no retry")
+			assert.equal(1, #h.jobs("power_off_ok"))
+			local rec = off_record(h)
+			assert.is_true(rec.detail.ok, "the bytes were written")
+			assert.equal(1, h.sim.offs)
+		end)
+
+		it("an OK that wrote nothing (4660 refuses it) is not retried and the record says it was not sent", function()
+			h = dialog_h({ after_off = { k01 = "refused" } })
+			turn_off(h)
+			h.run(config.OFF_CONFIRM_READ_MS + 3000)
+			assert.equal(1, #h.jobs("power_off_ok"), "one try")
+			assert.equal(0, h.sim.oks)
+			h.run(120000)
+			assert.equal(1, #h.jobs("power_off_ok"), "never retried")
+			assert.equal(0, h.sim.oks)
+			local rec = off_record(h)
+			assert.is_false(rec.detail.ok)
+			assert.equal("not_sent", rec.detail.ok_why)
+			-- and the queue refusing the key (a user key in flight, identity held, 4660 unusable)
+			h = dialog_h()
+			turn_off(h)
+			h.run(config.OFF_CONFIRM_READ_MS + 20)   -- the read is in flight: the key comes when it answers
+			assert.equal(1, #by_key(h, "power_off_dialog"))
+			h.queue.refuse = "one key in flight"
+			h.run(2000)
+			h.queue.refuse = nil
+			h.run(120000)
+			assert.equal(0, h.sim.oks)
+			assert.equal("not_sent", off_record(h).detail.ok_why)
+		end)
+
+		it("never presses OK on PJLink: no RCNC line goes out, and the key is not the user-key route", function()
+			h = dialog_h()
+			turn_off(h)
+			h.run(60000)
+			for _, line in ipairs(h.sim.lines) do
+				assert.is_nil(line:find("RCNC", 1, true), line)
+			end
+			for _, j in ipairs(h.queue.log) do
+				if j.op == "power_off_ok" then
+					assert.is_nil(j.pjlink)
+					assert.equal("key_enter", j.k01)
+				end
+				assert.is_not.equal("key", j.op, "no job of the Send Key route")
+			end
+		end)
+
+		it("is skipped when the address changed or was followed after the acknowledgement", function()
+			for _, how in ipairs({ "follow", "edit" }) do
+				h = dialog_h()
+				turn_off(h)
+				h.run(300)
+				if how == "follow" then h.pw:hint("address", "follow") else h.pw:hint("address") end
+				h.run(config.OFF_CONFIRM_READ_MS + 500)
+				assert.equal(0, #h.jobs("power_off_ok"), how)
+				assert.equal(0, h.sim.oks, how)
+				h.run(120000)
+				assert.equal(0, h.sim.oks, how)
+				h = nil
+			end
+		end)
+
+		it("a unit that is gone before the read asks gets no OK; an off that ends takes the OK's timer with it", function()
+			h = dialog_h({ dialog = 800 })   -- standby by itself 0.8 s after the Power_Off: the read finds nobody
+			turn_off(h)
+			h.run(config.OFF_CONFIRM_READ_MS + config.CONNECT_MS + 500)
+			h.run(120000)
+			assert.equal(0, h.sim.oks)
+			assert.equal(0, #h.jobs("power_off_ok"))
+			assert.equal("no_read", off_record(h).detail.ok_why)
+			-- the address cleared ends the off (refused, no address): the read and the OK never go
+			h = dialog_h()
+			turn_off(h)
+			h.run(300)
+			h.address = nil
+			h.pw:hint("address")
+			h.run(config.OFF_CONFIRM_READ_MS + 2000)
+			assert.equal(0, #by_key(h, "power_off_dialog"))
+			assert.equal(0, #h.jobs("power_off_ok"))
+			assert.equal(0, h.sim.oks)
+			-- stop() disarms the OK's timer
+			h = dialog_h()
+			turn_off(h)
+			h.pw:stop()
+			h.run(120000)
+			assert.equal(0, #by_key(h, "power_off_dialog"))
+			assert.equal(0, h.sim.oks)
+		end)
+
+		it("OFF_CONFIRM_OK off: no read and no OK, and the off's record says nothing of one", function()
+			h = dialog_h({}, { OFF_CONFIRM_OK = false })
+			turn_off(h)
+			h.run(120000)
+			assert.equal(0, #by_key(h, "power_off_dialog"))
+			assert.equal(0, #h.jobs("power_off_ok"))
+			assert.equal(0, h.sim.oks)
+			local rec = off_record(h)
+			assert.equal("landed", rec.result)
+			assert.is_nil(rec.detail.ok)
+			assert.is_nil(rec.detail.ok_why)
+		end)
+
+		it("POWER_OFF_PATH shutdown: an immediate off with no dialog, so no read, no OK, nothing in the record", function()
+			h = harness({ cfg = { POWER_OFF_PATH = "shutdown" }, sim = { dialog = 20000 } }).settled()
+			h.pw:request_off({ from = "proxy" })
+			h.run(120000)
+			assert.equal(0, #by_key(h, "power_off_dialog"))
+			assert.equal(0, #h.jobs("power_off_ok"))
+			assert.equal(0, h.sim.oks)
+			local rec = off_record(h)
+			assert.equal("landed", rec.result)
+			assert.is_nil(rec.detail.ok)
+			assert.is_nil(rec.detail.ok_why)
+		end)
+
+		it("the off of an On whose wake comes after it: the OK is not pressed for the next boot's dialog", function()
+			h = dialog_h()
+			turn_off(h)
+			h.run(300)
+			h.pw:request_on({ from = "proxy" })
+			h.run(300000)
+			assert.equal("ON", h.obs())
+			assert.equal(0, h.sim.oks)
+			assert.equal(1, h.sim.offs)
+		end)
+	end)
+
 	-- Part 2: whole sequences against the Lua fake projector ------------------------------------
 
 	describe("against the Lua fake projector, through the real transport, queue and modules", function()
@@ -3387,6 +3861,83 @@ describe("projector.power", function()
 			end
 		end
 
+		-- The settling contract of 2026-12-03 (power_confirm.lua) against the fake's own power-off dialog: the 4660
+		-- Power_Off raises it (PJLink reads ERR3 while it is up), the OK key turns the unit off in seconds.
+		local function ok_frames(s) return s.pj:count({ kind = "rx", server = "k01", cmd = "key_enter" }) end
+
+		it("the standby is followed by one OK on the fake's dialog: the unit is off in seconds, the record says so",
+			function()
+			local s = stack()
+			s.pw:start("DIT_ADDING")
+			s.wait_for("ON", 20000)
+			s.pw:request_off({ from = "proxy" })
+			s.wait_for("OFF", 90000)
+			local off = s.outcomes("off")
+			assert.equal(1, #off)
+			assert.equal("landed", off[1].result)
+			assert.is_true(off[1].detail.ok, "the record says the OK was sent")
+			-- the figure the manual and the Composer checklist state (about 20 s): the unit turns off about 4 s after the
+			-- OK on the fake (6 s on the unit), the ports refuse for 5 s more and silence takes CONFIRM_SILENCE_MS
+			assert.is_true(off[1].ms >= 15000 and off[1].ms <= 21000, "off after " .. off[1].ms .. " ms: about 19.5 s")
+			assert.equal(1, standby_offs(s), "one standby")
+			assert.equal(1, ok_frames(s), "one OK")
+			assert.equal(0, s.pj:count({ kind = "rx", server = "pjlink", cmd = "RCNC 4" }), "never the OK on PJLink")
+			s.run(120000)
+			assert.equal(1, ok_frames(s), "never again")
+			assert.equal("standby", s.pj:get("power"))
+			s.check()
+		end)
+
+		it("with OFF_CONFIRM_OK off the countdown ends the dialog by itself: no OK, and the off lands later, about 37.5 s",
+			function()
+			local s = stack({ cfg = { OFF_CONFIRM_OK = false } })
+			s.pw:start("DIT_ADDING")
+			s.wait_for("ON", 20000)
+			s.pw:request_off({ from = "proxy" })
+			s.wait_for("OFF", 90000)
+			local off = s.outcomes("off")
+			assert.equal(1, #off)
+			assert.equal("landed", off[1].result)
+			assert.is_nil(off[1].detail.ok, "an off that never reached the OK says nothing of it")
+			assert.equal(0, ok_frames(s), "no OK")
+			assert.is_true(off[1].ms >= 30000 and off[1].ms <= 45000, "off after " .. off[1].ms .. " ms: the countdown's 20 s, "
+				.. "the 5 s of refused ports and the confirmation")
+			s.check()
+		end)
+
+		it("a unit with no dialog (the standby at once) gets no OK, and the record says it was not needed", function()
+			local s = stack({ set = { ["switches.power_off.dialog"] = false } })
+			s.pw:start("DIT_ADDING")
+			s.wait_for("ON", 20000)
+			s.pw:request_off({ from = "proxy" })
+			s.wait_for("OFF", 90000)
+			local off = s.outcomes("off")
+			assert.equal(1, #off)
+			assert.equal("landed", off[1].result)
+			assert.is_false(off[1].detail.ok)
+			assert.equal("not_dialog", off[1].detail.ok_why)
+			assert.equal(0, ok_frames(s), "no OK without an ERR3")
+			assert.equal(1, standby_offs(s))
+			s.check()
+		end)
+
+		it("an OK whose reply is lost is not pressed again, and the off lands all the same", function()
+			local s = stack()
+			s.pj:fault("lose_reply", { server = "k01", match = "key_enter", ["then"] = "keep", count = 1 })
+			s.pw:start("DIT_ADDING")
+			s.wait_for("ON", 20000)
+			s.pw:request_off({ from = "proxy" })
+			s.wait_for("OFF", 120000)
+			s.run(120000)
+			local off = s.outcomes("off")
+			assert.equal(1, #off)
+			assert.equal("landed", off[1].result)
+			assert.is_true(off[1].detail.ok, "written, so sent")
+			assert.equal(1, ok_frames(s), "pressed once, never repeated")
+			assert.equal(1, standby_offs(s))
+			s.check()
+		end)
+
 		it("the owner's complaint (AC2): from standby after 0 s, 31 s and 5 min, one ON with SET_INPUT lands", function()
 			for _, gap in ipairs({ 0, 31000, 300000 }) do
 				local s = stack({ start = "standby", set = { ["settings.default_source"] = "home" },
@@ -3396,7 +3947,7 @@ describe("projector.power", function()
 				s.run(gap)
 				s.pw:request_on({ input = 1000, from = "proxy" })
 				s.pw:request_on({ from = "proxy" })
-				s.wait_for("ON", 60000)
+				s.wait_for("ON", config.WAKE_WINDOW_MS)   -- the wake takes the measured 58 s to the first port
 				s.run(30000)
 				local on = s.outcomes("on")
 				assert.equal(1, #on, "one outcome")
@@ -3406,6 +3957,144 @@ describe("projector.power", function()
 				assert.equal("hdmi1", s.pj:get("source"))
 				s.check()
 			end
+		end)
+
+		-- The wake against the settled fake (2026-12-03): the network is up at 18 s, PJLink answers at 42 s and 4660 later
+		-- (58 s by default). The poll reads PJLink and 4660 in turn, so the wake ends at PJLink's own answer.
+		local function standby_stack(opts)
+			opts = opts or {}
+			opts.start = "standby"
+			opts.persist = { ["awol.identity"] = { mac = MAC, how = "arp", at = E0 - 86400 } }
+			return stack(opts)
+		end
+
+		local function state_at(s, new)
+			for _, st in ipairs(s.states) do
+				if st.new == new then return st end
+			end
+		end
+
+		it("the wake ends at PJLink's first answer, 42 s in, not at 4660's: an On with its input lands at about 48 to 52 s",
+			function()
+			local s = standby_stack()
+			s.pw:start("DIT_ADDING")
+			s.wait_for("OFF", 30000)
+			local t0 = s.c4:GetTime() - T0
+			s.pw:request_on({ input = 1001, from = "proxy" })
+			s.wait_for("ON", 120000)
+			s.run(10000)
+			local booting = state_at(s, "BOOTING")
+			assert.equal("answer", booting.why.reason)
+			local pj_up = booting.at - t0
+			assert.is_true(pj_up >= 42000 and pj_up <= 42000 + 2 * config.POLL_TRANSITION_MS + 500,
+				"BOOTING " .. pj_up .. " ms after the On: PJLink's answer at 42 s, noticed within its poll")
+			local on = s.outcomes("on")
+			assert.equal(1, #on)
+			assert.equal("landed", on[1].result, tostring(on[1].reason))
+			-- PJLink's answer at 42 s (noticed within its 4 s poll), ready a second later, then the unblank and the input's
+			-- set and read-back; with 4660 as the first contact it could not land before 58 s plus all of that
+			assert.is_true(on[1].ms >= 44000 and on[1].ms <= 55000, "landed after " .. on[1].ms .. " ms")
+			assert.equal("hdmi2", s.pj:get("source"))
+			assert.equal(0, s.pj:count({ kind = "rx", server = "k01" })
+				- s.pj:count({ kind = "rx", server = "k01", cmd = "probe" }), "nothing but probes went to 4660")
+			s.check()
+		end)
+
+		for _, late in ipairs({ { "400 s late", { ["timing.resume.k01_after_s"] = 400 } },
+			{ "never (no 4660 app)", { ["switches.k01.enabled"] = false } } }) do
+			it("4660 " .. late[1] .. ": the On lands at PJLink's answer all the same, never failing no_answer", function()
+				local s = standby_stack({ set = late[2] })
+				s.pw:start("DIT_ADDING")
+				s.wait_for("OFF", 30000)
+				s.pw:request_on({ input = 1001, from = "proxy" })
+				s.wait_for("ON", config.WAKE_WINDOW_MS)
+				s.run(config.WAKE_WINDOW_MS)
+				local on = s.outcomes("on")
+				assert.equal(1, #on)
+				assert.equal("landed", on[1].result, tostring(on[1].reason))
+				assert.is_true(on[1].ms < 55000, "landed after " .. on[1].ms .. " ms")
+				assert.equal("hdmi2", s.pj:get("source"))
+				assert.equal("ON", s.obs(), "still on, not Not Answering, with PJLink answering")
+				s.check()
+			end)
+		end
+
+		-- The stretch between PJLink's first answer (42 s) and 4660's (58 s here): the On has landed and the standby,
+		-- a 4660 frame, has no port yet. The Off waits for it (OFF_K01_WAIT_MS) and sends the standby once.
+		local function landed_before_4660(opts)
+			local s = standby_stack(opts)
+			s.pw:start("DIT_ADDING")
+			s.wait_for("OFF", 30000)
+			s.pw:request_on({ input = 1001, from = "proxy" })
+			s.wait_for("ON", 120000)
+			local waited = 0
+			while #s.outcomes("on") == 0 and waited < 30000 do
+				s.run(500)
+				waited = waited + 500
+			end
+			assert.equal("landed", s.outcomes("on")[1].result)
+			return s
+		end
+
+		it("an Off before 4660 opens waits for it: one standby once the port is there, one OK, one record that landed",
+			function()
+			local s = landed_before_4660()
+			assert.is_true(s.pj:get("ports.k01") ~= "serve", "set-up: 4660 is not open yet")
+			local asked = s.c4:GetTime() - T0
+			s.pw:request_off({ from = "proxy" })
+			s.run(1000)
+			assert.equal(0, standby_offs(s), "nothing sent to a port that is not there")
+			assert.equal("ON", s.obs(), "nothing is turning off yet")
+			s.wait_for("OFF", 150000)
+			local off = s.outcomes("off")
+			assert.equal(1, #off, "one record")
+			assert.equal("landed", off[1].result, tostring(off[1].reason))
+			assert.is_true(off[1].detail.ok, "the OK went after the standby")
+			assert.equal(1, standby_offs(s), "one standby")
+			assert.equal(1, ok_frames(s), "one OK")
+			local first_k01 = s.pj:count({ kind = "rx", server = "k01", cmd = "power_off" })
+			assert.equal(1, first_k01)
+			assert.is_true(s.c4:GetTime() - T0 - asked > 10000, "the Off waited for 4660, which opens at 58 s")
+			assert.equal("standby", s.pj:get("power"))
+			s.check()
+		end)
+
+		it("an Off whose 4660 never opens fails not_sent after OFF_K01_WAIT_MS, sends nothing, and says how long it waited",
+			function()
+			local s = landed_before_4660({ set = { ["switches.k01.enabled"] = false } })
+			s.pw:request_off({ from = "proxy" })
+			s.run(config.OFF_K01_WAIT_MS - 5000)
+			assert.same({}, s.outcomes("off"), "still waiting")
+			assert.equal("ON", s.obs())
+			s.run(15000)
+			local off = s.outcomes("off")
+			assert.equal(1, #off)
+			assert.equal("failed", off[1].result)
+			assert.equal("not_sent", off[1].reason)
+			assert.equal(6, off[1].event, "Power Off Failed")
+			assert.is_true(off[1].detail.waited_ms >= config.OFF_K01_WAIT_MS, "waited " .. tostring(off[1].detail.waited_ms))
+			assert.equal(0, standby_offs(s), "the standby was never sent")
+			assert.equal(0, ok_frames(s))
+			assert.equal("ON", s.obs())
+			assert.equal("on", s.pj:get("power"))
+			s.run(120000)
+			assert.equal(1, #s.outcomes("off"), "no second record")
+			s.check()
+		end)
+
+		it("a Control4 On while the Off waits for 4660 cancels it: nothing sent, the Off's record says superseded", function()
+			local s = landed_before_4660()
+			s.pw:request_off({ from = "proxy" })
+			s.run(1000)
+			s.pw:request_on({ from = "proxy" })
+			s.run(90000)
+			local off = s.outcomes("off")
+			assert.equal(1, #off)
+			assert.equal("superseded", off[1].result)
+			assert.equal(0, standby_offs(s), "no standby after the On won")
+			assert.equal("ON", s.obs())
+			assert.equal("on", s.pj:get("power"))
+			s.check()
 		end)
 
 		it("V31 against the fake: an ON just after a Director start sends no magic packet", function()

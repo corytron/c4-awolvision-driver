@@ -318,17 +318,45 @@ function S:off_done(it, result, info)
 		self.log.info("power: the off was written (%s): watching for silence; never sent again", tostring(result.outcome))
 		self:arm("offwin", self.cfg.OFF_WINDOW_MS, S.off_window_end)
 		self:arm("offhold", self.cfg.OFF_MIN_HOLD_MS, S.check_off_done)
+		self:confirm_begin(it, result)   -- power_confirm.lua: the OK of the power-off dialog, never a new command
 		if self.next then self:refresh("will_wake") end
 		return self:schedule_poll()
 	end
 	if self.obs == "SHUTTING_DOWN" then self:set_state("ON", { reason = "off_not_sent" }) end
 	if it.cancel_requested then return self:end_intent("superseded", "superseded_by_on") end
+	if self:off_waits_for_k01(it, result) then return end
 	if (it.attempts or 0) < 2 and self.obs == "ON" then   -- nothing reached the projector: one more
 		it.reads = 0
 		return self:begin_off()
 	end
-	self:end_intent("failed", "not_sent", { outcome = result.outcome, why = type(info) == "table" and info.why or nil },
-		EV.OFF_FAILED)
+	self:end_intent("failed", "not_sent", { outcome = result.outcome, why = type(info) == "table" and info.why or nil,
+		waited_ms = it.k01_since and self:now() - it.k01_since or nil }, EV.OFF_FAILED)
+end
+
+-- The standby is a 4660 frame, and in a boot the 4660 app opens after PJLink does (UNIT, 2026-12-03: PJLink answers
+-- 41 to 43 s after the wake; 4660 answered once, at 58 s, and not within 60 s in the other eight). A projector that
+-- is ready by its first PJLink answer therefore has a stretch in which a Control4 Off meets a refused 4660. That
+-- connect wrote nothing, so the toggle can be tried again with no risk (EP P16 is about a frame that was written):
+-- the Off waits for 4660, trying again every POLL_TRANSITION_MS, for OFF_K01_WAIT_MS from the first refusal, and
+-- then fails not_sent as before. The observed state is ON meanwhile (nothing was sent, nothing is turning off).
+-- Only a refused connect waits: a silent address, an expired job or another failure keeps the one retry.
+function S:off_waits_for_k01(it, result)
+	if result.outcome ~= "refused" or self:off_op() ~= "power_off" or self.obs ~= "ON" then return false end
+	local now = self:now()
+	it.k01_since = it.k01_since or now
+	if now - it.k01_since >= (tonumber(self.cfg.OFF_K01_WAIT_MS) or 0) then return false end
+	it.busy = true   -- drive() leaves the Off alone until the timer says so
+	if not it.k01_waiting then self.log.info("power: 4660 is not open yet: the off waits for it") end
+	it.k01_waiting = true
+	self:arm("offretry", self.cfg.POLL_TRANSITION_MS, S.off_retry)
+	return true
+end
+
+function S:off_retry()
+	local it = self.intent
+	if not it or it.kind ~= "off" or it.written or not it.k01_waiting then return end
+	it.busy, it.reads = false, 0
+	self:drive()   -- begin_off in ON; in another state what that state needs (UNKNOWN waits for its read)
 end
 
 function S:check_off_done()
@@ -346,7 +374,8 @@ function S:off_window_end()
 		it.grace = true
 		return self:arm("offwin", self.cfg.CONFIRM_SILENCE_MS + self.cfg.POLL_TRANSITION_MS, S.off_window_end)
 	end
-	local detail = { after_ms = self:now() - it.written_at, path = self.cfg.POWER_OFF_PATH, reply = it.reply }
+	local detail = self:off_detail(it, { after_ms = self:now() - it.written_at, path = self.cfg.POWER_OFF_PATH,
+		reply = it.reply })
 	if self.refused_since and (not self.last_up or self.last_up < self.refused_since) then
 		-- refusing, not silent (STANDBY_LOOKS says silent): not answering as a projector
 		self:set_state("UNREACHABLE", { reason = "refused" })
@@ -382,7 +411,7 @@ function S:went_off(from)
 	if ours then
 		if it.job then self:obj("queue", "cancel", it.job, "the projector is already off") end
 		return self:end_intent("landed", it.written and "silence" or "already_off",
-			{ path = it.written and self.cfg.POWER_OFF_PATH or nil })
+			self:off_detail(it, { path = it.written and self.cfg.POWER_OFF_PATH or nil }))
 	end
 	if from == "BOOTING" or from == "ON" then   -- EP R3: turned off again; not a wake to repeat
 		if it.applying then self:inputs_cancel(it, "the projector went off") end
@@ -420,11 +449,16 @@ function S:poll_soon()
 end
 
 -- Which exchange reads the projector now, with no side effect: PJLink's INPT ? while the state expects it to
--- answer, usable and not refusing; else a 4660 probe. Shared by the poll and by probe_now (G11).
+-- answer, usable and not refusing; else a 4660 probe. Shared by the poll and by probe_now (G11): in OFF,
+-- WAKING and UNREACHABLE this says "a probe", and the poll's own alternation below does not touch it.
+function S:pjlink_readable()
+	return self:usable("pjlink", "input_read") and not self.pj_refused
+end
+
 function S:read_pjlink()
 	local obs = self.obs
 	if obs == "OFF" or obs == "WAKING" or obs == "UNREACHABLE" then return false end
-	return self:usable("pjlink", "input_read") and not self.pj_refused
+	return self:pjlink_readable()
 end
 
 function S:read_job(by_pjlink, prio)
@@ -436,14 +470,24 @@ function S:read_job(by_pjlink, prio)
 	return { op = "probe", kind = "probe", prio = prio, key = "power_probe", k01 = "probe", changes_state = false }
 end
 
--- The poll's own read; what belongs to the poll alone is here: UNKNOWN alternates the two, a probe lets the
--- next poll try PJLink again, and a watched Off closes the kept link to see the standby.
+-- The states in which nothing is known to answer: the poll reads PJLink's INPT ? and the 4660 probe in turn.
+-- Measured 2026-12-03 (nine wakes): PJLink first answers 41 to 43 s after the wake, and 4660 answered once, at
+-- 58 s, and not within 60 s in the other eight; a poll that looked at 4660 alone would end a wake at the 4660
+-- time, or at the wake window with PJLink up since 42 s, and would take a projector turned on from the remote for
+-- off while PJLink answers. A refused or silent PJLink costs one connect that ends at once or at CONNECT_MS and
+-- sends nothing (an idle or silent unit holds no thread); "up" from either server ends the state.
+local ALTERNATING = { UNKNOWN = true, OFF = true, WAKING = true, UNREACHABLE = true }
+
+-- The poll's own read; what belongs to the poll alone is here: the alternation of the states above, a probe lets
+-- the next poll try PJLink again, and a watched Off closes the kept link to see the standby.
 function S:poll_job()
 	local obs = self.obs
-	local read = self:read_pjlink()
-	if obs == "UNKNOWN" then
+	local read
+	if ALTERNATING[obs] then
 		self.alt = not self.alt
-		read = read and self.alt
+		read = self.alt and self:pjlink_readable()
+	else
+		read = self:read_pjlink()
 	end
 	if read then return self:read_job(true) end
 	self.pj_refused = false   -- the next poll reads PJLink again

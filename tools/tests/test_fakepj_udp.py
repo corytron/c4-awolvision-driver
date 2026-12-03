@@ -75,7 +75,7 @@ def search_reply(overrides=None, src=(HOST, 40000)):
 class UdpTest(unittest.TestCase):
     def start(self, **options):
         options.setdefault("time_scale", 10)
-        pj = server.start(**options)
+        pj = server.start(**dict({"profile": "round_timing"}, **options))
         self.addCleanup(pj.stop)
         return pj
 

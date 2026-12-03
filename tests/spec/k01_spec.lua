@@ -55,6 +55,17 @@ describe("projector.k01", function()
 		assert.equal(0x60, k01.frame("power_off"):byte(5))
 	end)
 
+	it("has the OK of the power-off dialog as the existing key_enter row (U004): a key, no new frame", function()
+		-- power_confirm.lua presses OK once after the Power_Off (the settling contract of 2026-12-03): the frame is
+		-- the enter key of §5.3, which the session of that day acknowledged on the same link, not a seventeenth row
+		assert.equal("k01sU004\r", k01.frame("key_enter"))
+		assert.equal("key", k01.ROWS.key_enter.kind)
+		assert.equal("key_enter", k01.allowed("k01sU004\r"))
+		assert.is_true(k01.check("k01sU004\r"))
+		local _, n = expected_set()
+		assert.equal(16, n)
+	end)
+
 	it("holds exactly §5.3's rows in ROWS, each with its frame and kind", function()
 		local want = {}
 		for _, row in ipairs(F.frames) do want[row.id] = { frame = row.bytes, kind = row.kind } end

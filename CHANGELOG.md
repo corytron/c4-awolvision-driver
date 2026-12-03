@@ -31,13 +31,30 @@ listed; what a prerelease brought is in the release that follows it.
   sent once and confirmed when the projector stops answering. Power State
   shows Waking, Starting and Turning Off while they last, and commands sent
   meanwhile wait their turn (#10).
+- A quick power-off: the standby raises the projector's own power-off dialog,
+  which would turn the projector off by itself after about 23 seconds, so the
+  driver presses OK on it, once (only when the projector says an Android
+  screen is in front; never twice, never over PJLink), and the projector is
+  off about 6 seconds after Room Off. Control4 is told it is off once the
+  projector has stopped answering, about 20 seconds after Room Off (about 38
+  seconds when the OK was not pressed). Last Action names the OK when it was
+  pressed (#30).
+- Timings measured on a real projector: it answers PJLink about 41 to 43
+  seconds after the Wake-on-LAN packet and shows the receiver's picture about
+  10 seconds before that. The driver looks at both of the projector's control
+  ports while it waits and takes the first answer, so a power-on lands in
+  about 45 to 50 seconds; it waits up to 2 minutes for the first answer, and
+  sends the input a second after it instead of after a longer settling wait
+  (#30).
 - The inputs HDMI 1, HDMI 2, HDMI 3 and AV In, chosen by Control4's routing
   and each confirmed by reading the projector's input back; an Android
   screen in front of the picture reads as such, not as an error (#10).
 - The keys of the projector's own menus (Up, Down, Left, Right, OK, Back,
   Menu, Settings, Home) from Navigators, remotes and the Send Key command,
   one at a time and never repeated, and the Picture Blank command, which
-  turns the laser off and on (#10).
+  turns the laser off and on. Settings, Back, Home and OK have been seen
+  working on a real projector; Up, Down, Left, Right and Menu are sent the
+  same way and still wait for that check (#10).
 - The device knows its projector by its MAC address: it learns it the
   first time the projector answers, holds every command when another device
   answers at the address, and offers Use This Projector and Use Previous
@@ -77,9 +94,8 @@ listed; what a prerelease brought is in the release that follows it.
   software that has been checked; elsewhere it offers. Find Projector lists
   every projector with its class, and a new action, Use This Address, sets
   the address the driver offers on your click (#25).
-- The device has its own icon in Composer's tree and lists, a pixel-art
-  machine whose lens throws a beam of light the way a projector's does, in
-  place of Control4's stock TV icon (#27).
+- The device has its own icon in Composer's tree and lists, a grey figure of
+  the projector itself, in place of Control4's stock TV icon (#27).
 - The Documentation tab is the manual: setting up the projector, adding it
   in Composer, the connections, every property, action and programming
   item, troubleshooting, and moving from AWOL's own driver step by step,
@@ -89,6 +105,9 @@ listed; what a prerelease brought is in the release that follows it.
 - No volume or mute, no picture presets or modes and no laser brightness:
   nothing on the projector reads them back, and most of its commands for
   them do nothing. Let the room's receiver or soundbar own the sound (#10).
+- Volume steps and mute are built but switched off in this release: they will
+  be offered only after Composer checks of the projector's audio paths, which
+  have not run (#26).
 - The projector cannot say it is in standby: Off means it does not answer,
   so a standby, a power cut and an unplugged cable look the same (#10).
 - A projector in standby is silent, so the driver finds it only while it is

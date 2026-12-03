@@ -108,12 +108,14 @@ local function on_text(r, d)
 	return "On: failed: " .. (phrase(reason) or "no detail")
 end
 
+-- The off's detail says whether the OK that confirms the projector's power-off screen was pressed (detail.ok, set
+-- by power_confirm.lua; absent when the off never reached it): only a pressed OK is worth a word.
 local function off_text(r, d)
 	local result, reason = r.result, r.reason
 	if result == "landed" and reason == "already_off" then
 		return "Off: already off"
 	elseif result == "landed" or result == "accepted" then
-		return "Off: " .. result .. in_secs(r)
+		return "Off: " .. result .. in_secs(r) .. (d.ok == true and " (OK pressed on the projector's power-off screen)" or "")
 	elseif result == "superseded" then
 		return (reason == nil or reason == "superseded_by_on") and "Off cancelled by On"
 			or ("Off: cancelled (" .. phrase(reason) .. ")")
@@ -124,7 +126,11 @@ local function off_text(r, d)
 		if d.path == "shutdown" then
 			return head .. " after the shutdown; not repeated"
 		end
-		return head .. " after the standby; not repeated (a second press could turn it back on)"
+		return head .. " after the standby" .. (d.ok == true and " and OK" or "")
+			.. "; not repeated (a second press could turn it back on)"
+	elseif reason == "not_sent" and tonumber(d.waited_ms) then
+		-- the standby is a 4660 frame and 4660 stayed closed for OFF_K01_WAIT_MS (power_seq.lua off_waits_for_k01)
+		return "Off: failed: nothing reached the projector (4660 did not open in " .. (seconds(d.waited_ms) or "time") .. ")"
 	elseif reason == "no_fresh_answer" then
 		-- d.cause: why the reads before the off gave no answer (a key of texts.REASONS)
 		return "Off: failed: the projector gave no answer to confirm it is on" .. paren(d.cause and phrase(d.cause))

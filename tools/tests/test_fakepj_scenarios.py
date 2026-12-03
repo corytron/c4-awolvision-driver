@@ -116,7 +116,7 @@ K01_S = 1.0
 UDP_S = 0.2
 SETTLE_S = 0.03
 
-PROFILES = ("ltv3500pro", "fixed", "other_model", "other_line", "other_brand", "imitator")
+PROFILES = ("ltv3500pro", "fixed", "round_timing", "k01_late", "other_model", "other_line", "other_brand", "imitator")
 LEVELS = ("model", "server")
 STARTS = ("on", "standby", "off")
 SCENARIO_KEYS = {"id", "rules", "profile", "level", "start", "set", "steps", "note", "units", "also_at"}

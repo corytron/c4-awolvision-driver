@@ -151,8 +151,9 @@ describe("projector.wol", function()
 		local last = sent[#sent].at
 		assert.is_true(last < config.WAKE_WINDOW_MS)
 		assert.equal(config.WAKE_WINDOW_MS - 1000, last)
-		-- 3 burst rounds, then one round every 2 s from 3 s to 179 s: 3 + 89 rounds of two packets
-		assert.equal((3 + 89) * 2, w:count())
+		-- 3 burst rounds, then one round every 2 s from 3 s to one second before the window ends
+		local repeats = math.floor((config.WAKE_WINDOW_MS - 1000 - 3000) / config.WOL_REPEAT_MS) + 1
+		assert.equal((3 + repeats) * 2, w:count())
 	end)
 
 	it("logs a failing send and carries on with the other ports and rounds", function()

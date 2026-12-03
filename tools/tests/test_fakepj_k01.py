@@ -56,7 +56,7 @@ def connect_outcome(port, timeout=0.3):
 class K01Test(unittest.TestCase):
     def start(self, **options):
         options.setdefault("time_scale", 10)
-        pj = server.start(**options)
+        pj = server.start(**dict({"profile": "round_timing"}, **options))
         self.addCleanup(pj.stop)
         self.ref = model.Projector(pj.profile, model.ManualClock(), overrides=options.get("set"))
         self.ref_conn = Conn()

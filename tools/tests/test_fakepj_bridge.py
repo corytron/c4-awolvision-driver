@@ -979,7 +979,8 @@ class AgainstTheFakeTest(unittest.TestCase):
             if (e.get("note") or "").startswith("notify")
         ]
         self.assertTrue(sent)
-        self.assertTrue(sent[0].upper().startswith(b"%2LKUP=00:00:5E:00:53:01"))
+        self.assertEqual(sent[0], b"%2POWR=1\r")  # a wake from standby sends both (UNIT, C12)
+        self.assertTrue(sent[1].upper().startswith(b"%2LKUP=00:00:5E:00:53:01"))
         seen = self.poll_until(b, s, lambda ev: sum(e["kind"] == "datagram" for e in ev) >= len(sent))
         notes = [e for e in seen if e["kind"] == "datagram"]
         self.assertEqual([unb64(e["data_b64"]) for e in notes], sent)

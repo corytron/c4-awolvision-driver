@@ -28,6 +28,13 @@ amendments change, and **section I** (steps 38 to 48) holds the new ones. No ste
 number moved. Steps that need the VM's fake projector say so; the others
 are for the house's projector, with the room free.
 
+**Settling pass, 2026-12-03 (v1 V68).** The hardware session of that day ran from the VM, not in
+Composer ([`v1-design.md`](v1-design.md#115-the-hardware-session-of-2026-12-03), "Results"): it measured the
+projector's timings and settled some expectations marked pending below. No step has been run in Composer, no
+build is installed and every step is still **Open**. What changed in the steps: 3 and 42 (the icon is a grey
+figure of the projector itself), 12 (the measured times), 13 (the off is confirmed with one OK: the projector is dark about 6 s after the key, Control4 reports it at about 20 s),
+17 and 18 (H23 and G1 in part), 25 (2 minutes), 40 and 41 (PTH2 ran), and a new step 49 (the confirming OK).
+
 ## Before you start
 
 - **Release builds.** A release reaches the house from GitHub
@@ -91,7 +98,7 @@ one: while AWOL's device holds the PJLink port, expect `PJLink: busy …` in
    manufacturer AWOL Vision, model "LTV-3500 Pro (community driver, local
    network)", listed apart from AWOL's own "AWOL Projector". Double-click it
    into the room (Example Room in the cutover, step 32). Expect the device
-   named "AWOL LTV-3500 Pro" and showing its own pixel-art icon (step 42);
+   named "AWOL LTV-3500 Pro" and showing its own icon, a grey figure of the projector (step 42);
    `Status` `No address yet: looking for the projector on the network` when
    no address was ever set on the device and `Find And Follow Address` is
    `On` (step 43), otherwise `No address: identify the projector under
@@ -204,6 +211,16 @@ device is disarmed (step 33) or the cutover is done.
     confirmed)`; the receiver's picture on the screen; the event Powered On
     once (a test programming line that sets a variable, removed
     afterwards). Note the seconds from the press to the picture.
+    **Expected from the bench session of 2026-12-03 (v1 V68; the projector alone, no
+    Composer):** a ping answers about 18 s after the wake packet, the source picture
+    shows at 30 to 33 s, PJLink first answers at 41 to 43 s and the driver, which looks
+    at PJLink on every other 2 s look and at 4660 on the rest, sees it up to 4 s later:
+    `Starting` (and Control4 told, with no delay set) at about 41 to 47 s, `On` a second
+    after, so `Last Action` reads `On: landed in` about 46 s with Default Source on the
+    room's input (no set needed), about 52 s when a set and its read-back are needed. The
+    4660 port was seen answering only once in nine wakes (at 58 s): record which port
+    answered first in the Lua output and when; if `Starting` comes only at about 60 s,
+    the driver is waiting for 4660 and not looking at PJLink.
     Control4 is told the projector is on at its first answer (`Starting`),
     after `Power On Delay (s)` if one is set (steps 39 and 41); Powered On
     waits for `On`.
@@ -211,9 +228,18 @@ device is disarmed (step 33) or the cutover is done.
 13. **Off, from the Navigator.** Room Off. Expect `Power State` `Turning
     Off`, then `Off`; `Status` `Turning off (<n> s)`, then `Off since
     <hh:mm>`; `Last Action` `<hh:mm> Off: landed in <n> s`; the projector
-    in standby on the first press; the event Powered Off once. **Pending
-    H7:** the off is the standby of the remote's power key by default; if
-    H7 chose PJLink's full shutdown, the projector shuts down instead.
+    in standby on the first press; the event Powered Off once. **H7 settled
+    2026-12-03 (v1 V68):** the off is the standby of the remote's power key, confirmed by
+    the driver with one OK on the projector's own power-off dialog (step 49): expect
+    the dialog on the screen for about a second, then the screen goes dark about 6 s
+    after the press, and `Power State` `Off` (with the event Powered Off and `Last
+    Action` `Off: landed in` about 15 to 20 s ending `(OK pressed on the projector's
+    power-off screen)`) a good deal later than the screen: the driver counts silence
+    only after the projector's own 5 s of refused connections, then two silent checks at
+    least 5 s apart. Without the OK the unit would take 23 s to go dark and Control4 about 35
+    to 40 s to report it, and the line has no such ending. Note both times: the screen's
+    and the line's. `%1POWR 0` (the shutdown) stays selectable in
+    `config.lua` and is not the default.
     - **Open.**
 14. **From a Control4 remote and from programming:** steps 12 and 13 again,
     then three cycles of a source pick and Room Off with random pauses
@@ -244,15 +270,17 @@ device is disarmed (step 33) or the cutover is done.
     it. Send Key Home (programming) or the Navigator's Home: `Current
     Input` `Android home or app (since <hh:mm>)`, `Status` `On, Android
     home or app`. Pick the source again: `Last Action` `<hh:mm> HDMI <n>:
-    landed in <n> s`, the picture back. **Pending H23:** which back-panel
-    port each input code selects.
+    landed in <n> s`, the picture back. **H23 in part (2026-12-03):** 31 and 32 were
+    seen (32 is HDMI 2, the house's Default Source); the port labels of 33 and 34 are
+    still to read.
     - **Open.**
 18. **Keys from the Navigator** (the device's on-screen controls): Menu,
     the arrows, OK, Back. Each press: `Last Action` `<hh:mm> Key <name>:
     accepted`, the projector's menu moving once per press. A held arrow
     repeats and stops on release. Five quick presses: the extra ones
     `<hh:mm> Key <name>: dropped (another key was still in flight)`.
-    Back until the picture is back. **Pending G1** (the keys) and **K12 +
+    Back until the picture is back. **G1 in part (2026-12-03: Settings, Back, Home and
+    OK seen; Up, Down, Left, Right and Menu still pending)** and **K12 +
     G1** (whether Navigator shows d-pad transport buttons).
     - **Open.**
 19. **Picture Blank** (a programming line): On, then Off, then Toggle
@@ -313,7 +341,7 @@ device is disarmed (step 33) or the cutover is done.
     This Projector. Change the address back to `10.0.2.160`: the hold
     clears without a click, Attention Cleared fires. (An address where a
     device refuses both ports, such as the receiver's, reads `Not
-    answering as a projector at …` only after 3 minutes: not a step.)
+    answering as a projector at …` only after 2 minutes: not a step.)
     - **Open.**
 26. **The address cleared:** `Status` `No address: identify the projector
     under Connections ▸ Network`, `Projector Address` `none (stopped)`, the
@@ -441,13 +469,13 @@ candidate: it answers a search too.
     other devices got their `ON` later than at 0 (the three outcomes of v1
     V39). Set the delay back to `0`.
     - **Open.**
-40. **The input step after a boot** (room free; **pending PTH2**), Debug
+40. **The input step after a boot** (room free; **PTH2 ran 2026-12-03, v1 V68**), Debug
     Mode On and Off again after. (a) With the projector's Default Source on
-    the room's input: a power-on lands with no input set (the Lua output
+    the room's input (HDMI 2 on the house since 2026-12-03): a power-on lands with no input set (the Lua output
     shows a fresh `INPT ?` equal to the wanted input and no `INPT 3x` line;
     `Power-On Timing` shows `HDMI <n> landed`). (b) With Default Source on
     Home (the owner, in the menu; put back afterwards): the Lua output shows
-    the fresh read answering `ERR3`, about 1 s of waiting, a second read, then
+    the fresh read answering `ERR3`, no wait (`INPUT_AFTER_READY_MS` is 0 since V68), a second read, then
     the switch, read-backs 2 s after it and repeats no closer than 5 s while
     a read disagrees; the power-on lands, or ends `On: the projector is on,
     HDMI <n> not confirmed after 12 tries (Android home in front?)`. (c)
@@ -468,10 +496,11 @@ candidate: it answers a search too.
     Control4 told <n> s`; after a Director restart or an update in place
     (step 16) `No power-on seen since the driver started`. Paste the row
     after each of the three cycles of step 14 and of step 35: they are
-    samples for PTH2's rule (v1 V41).
+    samples for the rule of v1 V41, which PTH2 applied on 2026-12-03 (V68): a row
+    showing a landing later than the settled constants re-runs it.
     - **Open.**
-42. **The icon (K17).** The device shows its own pixel-art icon, a machine
-    whose lens throws a beam (16 px small, 32 px large), not Control4's
+42. **The icon (K17).** The device shows its own icon, a grey faceted figure
+    of the projector (16 px small, 32 px large), not Control4's
     stock TV icon, in the Composer tree, the lists and the Items pane. Open a Navigator with the device in a room
     and record whether it shows a picture of the device (a larger Navigator
     picture needs the Navigator set, which does not ship before K17). After
@@ -574,6 +603,27 @@ candidate: it answers a search too.
     choose Blank On or Off)`. The house's receiver room is unaffected (step
     20 reads as before).
     - **Not run until the audio gate passes.**
+
+49. **The off's confirming OK** (room free; after step 13; v1 V68, `Debug Mode`
+    On and Off again after). Room Off with the projector on its picture: the Lua
+    output shows `Power_Off` (`k01s` and a backquote and `000`) acknowledged, about 1 s later
+    one fresh `INPT ?` answering `ERR3` (the dialog), then one `k01sU004` acknowledged on the same
+    4660 link, and the projector dark about 6 s after the first line; `Last Action`
+    says the off landed, about 15 to 20 s after the press (silence is confirmed after
+    the unit's own 5 s of refusals), and ends `(OK pressed on the projector's power-off screen)`; no second `k01sU004`, no OK on
+    PJLink, and no Last Action line of its own for the OK. Then, with the projector on
+    its Android home screen instead of a picture (the owner, with the remote): Room Off
+    raises the same dialog over the home screen, the read answers `ERR3` and the OK goes
+    as before; record that the unit still turns off about 6 s after the key (the
+    dialog is the case the OK was measured for, and any `ERR3` sends it: the read cannot
+    tell the dialog from the home screen, which is the accepted residual risk of
+    v1 §6.6, so also look at what the OK did to the home screen when no dialog was up).
+    The session pressed its OK 1.5 s after the key; the driver reads at 1 s after the
+    acknowledgement and presses about 1.0 to 1.1 s after it, a delay nobody tried: record
+    that the unit turned off about as fast (`OFF_CONFIRM_READ_MS` 1000 is not measured). Last, a
+    Room Off followed within 1 s by a source pick: no OK is sent after the pick, and
+    the wake follows once the unit is off.
+    - **Open.**
 
 ## What to paste back
 

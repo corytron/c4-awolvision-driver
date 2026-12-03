@@ -4,30 +4,61 @@ The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this
 page disagree about the present, this page and the code win.
 
-**Version 1 is built against a fake projector and has not yet met the real
-one; nothing to install yet.** The driver of
-[`v1-design.md`](v1-design.md) is written and its specs pass (on `main`):
-every module, the driver that wires them, and 143 end-to-end cases that turn
-the owner's complaint into tests (one press lands the first time after idle
-gaps of 0 s, 31 s, 5 minutes and an hour; another client holding the
-projector's PJLink thread; a late or lost reply never repeating a key or the
-standby toggle; nothing sent at start-up). All of it runs against the fake
-projector of [`fake-projector-design.md`](fake-projector-design.md), in fake
-time. **In the working tree, all but four of those specs pass:** the amended
-section 3 of the contract is ahead of `driver.xml` and the ledger fixture, so
-until the frame commit (V59) `tests/spec/ledger_spec.lua` fails 4 of its 28
-cases (sections 3.2, 3.3, 3.5 and 3.6); the documents are not merged alone
-(see "Left for the coordinator", below). What the
-research could not settle is a switch with a default, and the hardware and
-Composer checks of the contract's section 11.5 settle each: until they have
-run, the frame of `driver.xml` is not final and no build goes on the house.
+**Version 1 is built, and one hardware session has measured the real projector; nothing is installed yet.**
+The driver of [`v1-design.md`](v1-design.md) is written and merged to `main` with the amendments of
+2026-12-03 (the frame and the icons, then the three features: power-on timing #24, address finding and
+following #25, and audio, built dormant, #26), and its specs run against the fake projector of
+[`fake-projector-design.md`](fake-projector-design.md), in fake time. On 2026-12-03, from 09:31 to 11:20 EST,
+the checks of parts B and C of the contract's section 11.5 ran against the owner's LTV-3500 Pro from the
+VM with `tools/hwcheck.py`, the owner in the room; no build of the driver was involved. **The settling pull
+request (issue #30, this page's change)** folds the results in: the confirming OK on the power-off, the
+measured constants, the pending rows the session settled, the manual and the documents (decision V68 and
+the "Results" of
+[section 11.5](v1-design.md#115-the-hardware-session-of-2026-12-03)). **Next:** part A, the Composer probes
+(K1 to K20, PTK1, PTK2, AFK1), through the Windows session; then the dev-loop check on the settled frame
+(v1 section 11.4) and the first beta, `1.0-beta.1`, which is the first build of the real driver installed
+anywhere. Until then no build goes on the house.
+
+**What the hardware session found** (v1 section 11.5, "Results"; placeholders for every address).
+
+- **The complaint's cause is confirmed.** With the stock driver armed, a PJLink greeting took 13.0 s and
+  27.5 s; with its address cleared, every greeting came in 0.01 s. The projector serves one PJLink client
+  at a time and the stock driver's kept connection held that thread.
+- **Off means off the network, and Wake-on-LAN undoes every off.** After the remote's power key, 4660
+  `Power_Off` and `%1POWR 0` the unit answers no ping, ARP or port from about 5 s on, for 3 minutes, and a
+  wake burst brought it back from each (nine wakes: a ping at 17.6 to 20.6 s, PJLink at 41.2 to 42.6 s;
+  the source picture shows at 30 to 33 s, about 10 s before PJLink answers; the second control port
+  answered once, at 58 s, and not in the reads of the other eight wakes, so the driver looks at
+  both ports while it waits and takes the first answer, which was PJLink every time).
+- **The off is quicker with an OK.** `Power_Off` raises the remote's power-off dialog (PJLink reads `ERR3`
+  while it is up), which turns the unit off by itself after 23 s. The owner's idea, one OK (`k01sU004`)
+  on the same link, ended it at once: the ports closed 5.6 s after the key. The driver now does this
+  (V68): the projector is dark about 6 s after the command, and Control4 is told it is off at about 20 s
+  (the unit refuses connections for about 5 s after its ports close, which is not silence, and silence
+  needs two checks at least 5 s apart; about 38 s without the OK), measured on the shared fake with the
+  real modules. `%1POWR 0` is an immediate off with no dialog, but one boot after it came up squashed (fixed by
+  re-selecting the zoom), so it is not the default.
+- **The earliest input set lands.** `%1INPT 31` sent at the first PJLink answer landed on the first try in
+  all four boots, read back at 2.3 s with no revert in 15 s, and the unit already reads its Default Source
+  (HDMI 2) with a picture at that first answer. So the boot settle is 1 s and the input margin 0, and the
+  wake and boot windows are 120 s (V68).
+- **Smaller facts.** `AVMT 11` blanks and `10` restores, the blank survives a source change, an off and a
+  wake; the projector sends `%2POWR=1` and `%2LKUP` 25.6 s after a wake and `%2INPT` at each input change,
+  nothing at the off; a 4660 link kept idle for 5 minutes stays open; a unicast or broadcast search gets
+  one answer with the wired MAC; Settings, Back, Home and OK work, `%2RCNC 9` answers `ERR2`; each volume
+  step is one level, acknowledged in 25 to 35 ms; `%2IRES ?` is harmless and answers `null` with no signal.
+- **The projector's menu:** Default Source HDMI 2, CEC off, HDMI Auto Detect off, no sleep timer, no
+  fast-boot item; its audio output was eARC and is now S/PDIF.
+- **Not run:** part A, C12b (a static address and back), C14 (the optional checks) and H31 (mute, moot in
+  this room).
 
 **The owner's answers of 2026-12-03, and the amendments.** He replied to a
 numbered list of twenty questions; [`v1-design.md`](v1-design.md) section 13.1
 gives each reply and matches it by its number. Control4 is told the projector
 is on at its first answer, and he asked for a way to set a delay by hand for
 the rest of the chain's sequencing (reply 3; the design reads that as a delay
-on the proxy's `ON` only, and whether he meant more is Q14, below); the driver
+on the proxy's `ON` only; at about 09:25 EST he answered Q14: hold the chain's next item until
+the projector is completely online); the driver
 finds the projector's address by itself and follows it when it changes
 (reply 11), and the dealer's typed address always wins (the address contract's
 rule AF2, not part of his reply); the 30 s start-up guard
@@ -41,21 +72,17 @@ other AWOL lines are refused (reply 12); `tv` is the proxy unless the Composer
 check shows otherwise (reply 13); no IR as the goal (reply 8; if the network
 cannot power it on, it is decided then); the driver is to be
 "fully AV compliant to C4 best practices" (reply 17, which the contract reads
-as yes to volume, built switched off: Q8, a reading, put to him in chat at
-10:08 UTC for a confirmation, no reply); and the icon is cyberpunk pixel art
-that closely resembles the film's Voight-Kampff machine and still reads as a
-projector (reply 1 and his later message of the same day, 06:33: the likeness,
-neo-noir pixel art and the copyright risk, which he takes), with the
-coordinator's two rules, hand-authored pixels and no title or logo, told to him
-in chat at 06:33 with no objection. **Reply 9 is a reading, not an answer:**
+as yes to volume; at about 09:25 EST he answered Q8: yes, offered, built switched off until the
+audio gate passes); and the icon is the projector itself, a faceted grey figurine
+(after four rounds, his choice at 13:05 EST: "go with round 2 icons"; the pixel art of a film's
+machine that his first brief asked for was turned down). **Reply 9 was a reading, not an answer:**
 asked whether the laser
 goes on at every Control4 power-on when the picture was left blanked, he wrote
 that he did not understand the question (the laser goes on, he said, when a
 video zone is invoked in the Navigator, and the chain's power-on is Control4's
 orchestration); it was explained to him again in chat (06:22) and put again in
-plain words (10:41 UTC), and he has not replied,
-so the contract keeps the unblank on as recommended and built, and does not
-call that his answer. The unit showed HDMI 2 (reply 5; the read-only probe's
+plain words (10:41 UTC), and at about 09:25 EST he answered Q3: yes, unblank,
+so the unblank stays on as built. The unit showed HDMI 2 (reply 5; the read-only probe's
 `INPT ?` answered 32), the receiver is a Denon AVR-X2600H (reply 6) that feeds
 the projector's HDMI 2 (reply 5, and his answer to the coordinator's first
 questions, 2026-12-02 evening, item 4, which puts the projector on the
@@ -63,35 +90,18 @@ receiver's primary output), and no PJLink password is set (reply 7: the
 password test is skipped; the read-only probe's greeting was `PJLINK 0`, none
 set).
 
-**The v1 amendments are designed and not yet built.** Four documents carry
-them (indexed in [`README.md`](README.md)): the contracts
-[`power-timing-design.md`](power-timing-design.md),
-[`address-follow-design.md`](address-follow-design.md) and
-[`icons-design.md`](icons-design.md), and the review
-[`av-compliance-review.md`](av-compliance-review.md). The v1 contract
-([`v1-design.md`](v1-design.md)) now points at them and says which text wins
-(its precedence block), the checklist
-([`c4-av-guidelines.md`](c4-av-guidelines.md)) and the two edge-case notes
-([`edge-cases-projector.md`](edge-cases-projector.md),
-[`edge-cases-control4.md`](edge-cases-control4.md)) carry their verdicts and
-cases, a second pass the same day worked through the first writers' open
-items and the completeness critic's gaps, a third matched his replies to
-the recovered numbered list, a fourth read the whole against his list
-(reply 9 as a reading, the CEC wording, the two-PR order, and agents P12, P14
-and P17 of the work split in v1 section 12.2), and a fifth corrected what was
-put to him in chat (the questions marked "not yet asked" that he had been asked,
-none answered) and whose words each icon rule is (what is still open is under
-"Open questions", below). **Not done:** the manual, the frame
-of `driver.xml` and every line of code. **Next:** two pull requests (PR 1,
-the documents commit, then the frame commit, then the icon files, cut from main and merged first; PR 2,
-the three features of power timing, audio and address, branched from the main
-that PR 1 leaves; V67 and section 12.2 of the contract; how the documents
-round lands with PR 1 is under "Left for the coordinator", below), each
-new automatic behaviour dormant behind a switch until the hardware session
-measures it, and no build of the real driver installed anywhere until the
-settling pull request that follows that session. **The hardware session still
-waits for the owner to say the room is free**: nothing is installed, nothing
-has switched the projector, and nothing of the amendments has met it.
+**What is merged, and what is next.** The v1 contract and the documents beside it
+([`power-timing-design.md`](power-timing-design.md),
+[`address-follow-design.md`](address-follow-design.md), [`icons-design.md`](icons-design.md),
+[`av-compliance-review.md`](av-compliance-review.md), indexed in [`README.md`](README.md)) are built: the frame
+and the icon files first (pull request 1), then the three features, each automatic behaviour dormant behind a
+switch until a check measures it (pull request 2). The settling pull request (#30) sets what the hardware
+session measured; the address finding and following (`ADDRESS_ADOPT`, `ADDRESS_FOLLOW`) and the audio frame
+(`AUDIO_FRAME`) stay off in the first beta, because part A and the audio checks have not run. Then, in order:
+part A through the Windows session (probes in scratch rooms, deleted afterwards), the settling of whatever
+part A decides, the dev-loop check on the settled frame, `1.0-beta.1`, and the cutover from AWOL's driver
+described in the manual. **No build of the real driver is installed anywhere**, and nothing the driver
+sends has met the projector yet: the session's lines were sent by `tools/hwcheck.py`.
 
 **Scaffolded on 2026-12-02.** The repository
 `corytron/c4-awolvision-driver` (public, Apache-2.0) was created on
@@ -116,7 +126,9 @@ the dev loop and the Windows session's Composer automation. There is no release,
   read over the network); the owner said on 2026-12-02 that its PJLink
   "remote IP" field is set to the controller, and the menu itself has not
   been read, so neither setting is confirmed until the owner's menu read
-  (H18, [`edge-cases-projector.md`](edge-cases-projector.md)). It runs on
+  (H18, [`edge-cases-projector.md`](edge-cases-projector.md)). The hardware
+  session of 2026-12-03 settled most of it: Wake-on-LAN works, the menu reads
+  Default Source HDMI 2, CEC off, HDMI Auto Detect off, no sleep timer. It runs on
   AWOL's own Control4 driver, whose commands often land only on the second
   press, power on and off included: the reason for this project
   (`CLAUDE.md`).
@@ -163,111 +175,64 @@ where each stands on 2026-12-03.
   issue: the hardware and Composer checks.
 - **#8** The fake projector: closed, merged in #9 (and #11, a race in it,
   in #12).
-- **#10** Version 1: the contract and the driver are written and pass
-  against the fake (all but four ledger cases in the working tree, until
-  the frame commit; see the top of this page). Open: the hardware session
-  ([`v1-design.md`](v1-design.md), section 11.5), run with
-  `tools/hwcheck.py`, the conformance script and the Composer probe
-  packages when the owner says the room is free; then the pending rows of
-  the contract (the power-off path, the proxy, the connections, the key
-  list, the timings) are settled in one pull request, the manual's
-  `PENDING` markers with them, and `1.0-beta.1` follows.
+- **#10** Version 1: the contract and the driver are written, merged and
+  pass against the fake; the hardware session of 2026-12-03 (parts B and C
+  of [`v1-design.md`](v1-design.md) section 11.5) has run. Open: part A, the
+  Composer probe packages (K1 to K20, PTK1, PTK2, AFK1), through the Windows
+  session; then the pending rows they decide (the proxy, the connections, the
+  audio frame, the address switches, the delay property), the dev-loop check
+  on the settled frame, and `1.0-beta.1`.
+- **#24, #25, #26, #27** The power-on timing, the address finding and
+  following, the audio frame (dormant) and the icon: merged. #25 and #26 stay
+  off until their checks have run.
+- **#30** The settling pull request: the confirming OK on the power-off, the
+  measured constants and the documents of the hardware session (v1 decision
+  V68).
 - **The 1.0 codename**: Deckard (the owner approved it on 2026-12-03);
   `.github/codenames.json` and `.github/codename-notes.json` hold it and its
   blurb, which the release tooling requires before any 1.0 build.
 
 ## Open questions for the owner
 
-**Most of these were put to him in chat on 2026-12-03, and none is answered**
-(Q14 to Q16 of [`v1-design.md`](v1-design.md) section 13, the confirmation of
-Q8 and, later, Q17 to Q19; none of the twenty questions he answered was one of
-them). Put to him: Q14, and the Default Source and CEC question of Q16 (a), at
-09:29 and 10:08 UTC; Q8, and the look at which receiver output feeds the
-projector (Q16 (b)), at 10:08; the icon drafts and "is this the right
-direction" at 09:43; and the laser question of Q3 again at 10:41; he has typed
-nothing since. Not yet asked: Q16 (c), Q17, Q18, Q19, the rest of Q16 (a) and
-(b) (that Default Source be set to HDMI 2, which was only told to him as a plan
-at 09:29, and the receiver's ARC or eARC output and naming), and the final Q15
-look at the committed `--inspect` sheet (the drafts of 09:43 are not that
-sheet). The
-30 s start-up guard is no longer among them: his reply 4, "yes", answered it, so
-v1's Q20 (keep or drop) is answered: keep. The contract builds each one's
-recommendation until he answers, and none blocks a build. Section 13.4 of the
-contract words the ones that need his word in plain, non-technical sentences,
-for the hand-back to relay.
+**Answered on 2026-12-03** (the numbered list of twenty in the morning, v1 section 13.1; then, at about
+09:25 EST, as the coordinator relayed it in summary, section 13.1a): **Q3**, the laser at a power-on,
+yes; **Q8**, volume, yes, offered (built switched off until the audio gate passes); **Q14**, the delay,
+hold the chain's next item until the projector is completely online; **Q16 (a) and (c)**, the projector's
+menu (Default Source HDMI 2, discrete inputs wanted, CEC off, HDMI Auto Detect off, no sleep timer, no fast
+boot) and his marks in the session; and, at 13:05 EST, **Q15**, the icon: round 2, the projector itself
+as a faceted figurine in its real grey. Q17 does not arise (no revert was seen). The 30 s start-up guard
+was answered earlier (his reply 4: keep).
 
-- **Q14, the delay (the one that matters most), in three parts.** (a) Is "a
-  delay to show power on in the driver" the message that tells Control4's room
-  the projector is on (what Composer's and Navigator's device lists show), with
-  the driver's own Power State, `IS_ON` and Powered On event staying true at
-  once? (b) Should the Powered On event wait too? (c) Did "until an HDMI switch
-  will reliably switch" mean the projector's own input select, or the receiver's
-  output coming up into the projector (which only Control4 programming can hold
-  back)? Recommended: yes, no and the projector's input select. The delay
-  property ships only if the Composer check PTK1 shows holding that message is
-  safe (a held `ON` might make Control4 skip a Room Off for the projector); if
-  it is not, or the check was not run, a separate `Powered On Delay (s)` that
-  delays the Powered On event alone ships in its place (v1 V39), so the driver
-  has a delay of its own in every outcome. PTH3 measures the receiver's side
-  whatever he answers. Parts (a) and (b) (the delay's scope) and (c) (which
-  HDMI switch he meant) were put to him in chat at 09:29 and 10:08 UTC; no
-  reply.
-- **Q8, volume (a confirmation).** "Fully AV compliant" (reply 17) is read as
-  yes to the projector's volume up and down and mute for rooms that need them,
-  built but switched off, and declared only if every check passes and his
-  receiver room is unaffected. It was put to him in chat at 10:08 UTC ("I read
-  fully AV compliant as yes ... Is that what you meant?") and he has not
-  replied, so reply 17 stays a reading until he confirms.
-- **Q15, the icon's look.** The drafts went to him as a file at 09:43 UTC with
-  "is this the right direction"; no reply. The final look is at the pixel-art
-  sheet (the `--inspect`
-  output: 16 and 32 px at 1x, 4x and 8x on white, light grey and the dark
-  wallpaper) when it exists, and that sheet is not yet put to him. It gates the release or a follow-up art commit,
-  never a merge: the first merge carries placeholder art under the final names
-  and sizes, which is all the declaration needs.
-- **Q16, the menus and the marks (needs his hands).** What is the projector's
-  Default Source set to, and is CEC switched off (his written rule is that
-  nothing relies on CEC; that CEC is off on his units is not known, and the
-  volume check H30 wants it off)? After PTH2 has measured the unit, may Default
-  Source be set to HDMI 2, so that the projector comes up on the receiver's
-  input? (What Default Source and CEC are set to was put to him at 09:29 and
-  10:08 UTC, no reply; that Default Source be set to HDMI 2 after PTH2 was
-  only told to him as a plan at 09:29, not asked and not repeated at 10:08.)
-  Two more things need his hands: one look at the
-  receiver's menu for the HDMI output set for ARC or eARC, nothing changed
-  (K20; put to him at 10:08 UTC as "a look at which Denon output feeds the
-  projector", no reply; the ARC or eARC output and naming question was not put
-  in those words and is not yet asked), and, in every
-  PTH2 cycle, his two marks `picture visible` and `laser lit`, each a keypress
-  at the moment he sees it, which the session stamps on the same clock as its
-  reads; v1 section 13.4 item 4 words them for him, and they are not yet
-  asked. K20 and H30 also record
-  whether the sound returns with CEC off and whether the receiver names eARC or
-  ARC (assumed from general knowledge: ARC is negotiated over CEC, and the
-  AVR-X2600H may be ARC only); a return that works only with CEC on is a
-  finding for the owner, not something the session enables (v1 V53).
-- **Q17 to Q19, later and conditional.** Q17: only if PTH2 shows the projector
-  changing input by itself within seconds of a landing, should the driver switch
-  back (recommended: no, report `input_reverted` and fix it in the projector's
-  menu)? Q18: when the room is free, may the projector's network menu be set to
-  a static address and back, with the cable out for 10 s (shared with H11;
-  recommended: yes if time allows, the driver is correct without it)? Q19: only
-  after H31, and only if a blank can hide behind a stored mute code, may a
-  Control4 power-on write `AVMT 10` unconditionally (until then the unblank stays
-  conditional, as recommended and built; he has not confirmed it, his reply 9
-  being a reading)?
+Still open, and none of it blocks a build:
+
+- **Q16 (b), the receiver's menu.** Which HDMI output is set for ARC or eARC, and whether the receiver calls
+  its connection eARC or ARC (K20). Not asked; the projector's audio output is now S/PDIF, so nothing waits
+  on it, and the Windows session reads what Composer shows of the receiver's driver.
+- **Q18, AFH1 (optional).** When the room is free, may the projector's network menu be set to a static
+  address and back, with the cable out for 10 s? Recommended: yes if time allows; the driver is correct
+  without it. Not asked.
+- **Q19, only after H31.** Whether a Control4 power-on may write `AVMT 10` unconditionally, if a blank can
+  hide behind a stored mute code. H31 has not run (moot in this room); until it does the unblank stays
+  conditional.
+
+The answers changed nothing in the build: each confirms what is built (v1 V38, V51, V52).
 
 **Left for the coordinator, and not for him:**
 
-- **The section 3 tables of [`v1-design.md`](v1-design.md) are amended ahead
-  of `driver.xml` and `tests/fixtures/ledger.lua`.** Until V59's frame commit
-  (the first code commit of PR 1, after the documents commit; V59, V67), `tests/spec/ledger_spec.lua` fails 4 of its 28
-  cases (3.2, 3.3, 3.5 and 3.6) against the amended section 3, so a pull
-  request with the documents alone turns CI's required `lua-test` check red.
-  Do not merge the documents alone: land the documents round and the frame
-  commit in one pull request, the documents commit first and the frame commit
-  second, so that the pull request's head is green and the ledger is red only
-  between two of its commits (V67: the section 3 hunks are not held back).
+- **Part A has not run.** Every row of the contract that names a Composer check stays pending; PTK1 alone
+  decides whether `Power On Delay (s)` ships, and `Power On Delay (s)`'s meaning against his Q14 answer
+  (hold the chain's next item until the projector is completely online) is read in v1 V38 as the held
+  proxy `ON`.
+- **Two things the session's findings do not record:** whether the remote IP was set back to the controller
+  after C12, and whether the stock device was re-armed at C-end (B2 had cleared its address). Confirm both
+  before the first install; the house projector is still on AWOL's driver.
+- **For the code and text owners:** the `no_answer` text still lists "it was shut down fully" among the
+  causes although a full shutdown wakes by Wake-on-LAN too (the manual's example repeats the driver's text);
+  the `Send Key` list in `driver.xml` keeps all nine keys while G1 has seen four of them (Settings, Back,
+  Home, OK): either the other five (Up, Down, Left, Right, Menu) are run through `tools/hwcheck.py` before the
+  first beta, with the room free, or they leave the list, because a LIST item is frozen at the first install
+  (v1 V12); the CHANGELOG and the manual say which four were seen. The scenario count in `CLAUDE.md` reads
+  192; the shared scenarios are 242.
 
 Decided, not open:
 
@@ -275,10 +240,10 @@ Decided, not open:
   twenty replies is matched by its number in [`v1-design.md`](v1-design.md)
   section 13.1: reply 4 answered the 30 s guard (keep), reply 12 the refusal of
   other AWOL lines, replies 10 and 20 the resume of an `ON` after an update;
-  reply 9, on the laser at a power-on, he did not understand, so it is a reading
-  (the unblank stays on as recommended and built) and not an answer; the
-  question was explained at 06:22 and put again in plain words at 10:41 UTC, no
-  reply.
+  reply 9, on the laser at a power-on, he did not understand, so it was a reading
+  (the unblank stays on as recommended and built); the question was explained at
+  06:22 and put again in plain words at 10:41 UTC, and at about 09:25 EST he answered
+  Q3: yes, unblank.
 - The checklist's totals are counted from the row statuses: 51 designed, 26
   pending, 7 departures and 8 not applicable, 92 rows; A13 and A29 are counted
   with the audio gate, one reading only

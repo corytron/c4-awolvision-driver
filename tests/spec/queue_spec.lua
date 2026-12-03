@@ -216,6 +216,15 @@ local function audio_config(extra)
 	return setmetatable(c, { __index = config })
 end
 
+-- The OK that confirms the projector's power-off dialog (power_confirm.lua, the settling contract of 2026-12-03):
+-- one 4660 enter key on a route of 4660 alone.
+local function power_off_ok(extra)
+	local job = { op = "power_off_ok", kind = "key", prio = "user", key = "power_off_ok", changes_state = true,
+		k01 = "key_enter" }
+	for k, v in pairs(extra or {}) do job[k] = v end
+	return job
+end
+
 local function vol_step(extra)
 	local job = { op = "vol_step", kind = "key", prio = "user", changes_state = true, k01 = "vol_up" }
 	for k, v in pairs(extra or {}) do job[k] = v end
@@ -387,6 +396,51 @@ describe("projector.queue", function()
 			h.c4.advance(5)
 			assert.equal("refused", h.one("both").outcome)
 			assert.equal(2, select(2, h.one("both")).attempts)
+		end)
+
+		it("serves the power-off OK on 4660 alone, once: never PJLink, never a second try after a write or a refusal",
+			function()
+			assert.same({ kind = "key", servers = { "k01" } }, config.ROUTES.power_off_ok)
+			local h = harness()
+			-- answered: one frame on 4660
+			h.submit("ok", power_off_ok())
+			h.c4.advance(5)
+			assert.same({ "k01 key_enter" }, h.tr.sent())
+			h.tr.last().answer(ACK)
+			h.c4.advance(5)
+			assert.equal("replied", h.one("ok").outcome)
+			-- a PJLink line on the job is never used, whatever happens on 4660
+			h.submit("ok_pj", power_off_ok({ pjlink = RCNC_UP, key = "second_ok" }))
+			h.c4.advance(5)
+			h.tr.last().answer({ outcome = "refused", written = false })
+			h.c4.advance(60000)
+			assert.same({ "k01 key_enter", "k01 key_enter" }, h.tr.sent(), "no PJLink, no second 4660 try")
+			assert.equal("refused", h.one("ok_pj").outcome)
+			assert.is_false(h.one("ok_pj").written)
+			-- written, the reply lost: not repeated
+			h.submit("ok_lost", power_off_ok({ key = "third_ok" }))
+			h.c4.advance(5)
+			h.tr.last().answer({ outcome = "no_reply", written = true })
+			h.c4.advance(60000)
+			assert.equal(3, #h.tr.calls)
+			assert.equal("no_reply", h.one("ok_lost").outcome)
+			-- another kind than the route's is refused at submit
+			local bad = { op = "power_off_ok", kind = "absolute", prio = "user", k01 = "key_enter" }
+			local id, why, reason = h.q:submit(bad)
+			assert.is_nil(id)
+			assert.truthy(why:find("not the route's", 1, true))
+			assert.equal("bad_job", reason)
+		end)
+
+		it("holds the power-off OK back like any state-changing job, and expires it at its deadline, never late", function()
+			local h = harness()
+			h.settling = true
+			h.submit("ok", power_off_ok({ deadline = h.now() + 2000 }))
+			h.c4.advance(2500)
+			assert.same({}, h.tr.sent(), "parked while an address is confirmed, then expired")
+			local r = h.one("ok")
+			assert.equal("expired", r.outcome)
+			assert.is_false(r.written)
 		end)
 
 		it("writes a toggle or a key at most once per request, even when its reply is late or lost", function()

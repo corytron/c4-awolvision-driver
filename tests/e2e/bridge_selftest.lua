@@ -58,7 +58,7 @@ local MAC = "00:00:5e:00:53:01"
 local MAC2 = "00:00:5e:00:53:02"
 local MAC_BYTES = string.char(0x00, 0x00, 0x5e, 0x00, 0x53, 0x01)
 local GREETING = "PJLINK 0 \r"
-local WAIT_MS = 20000             -- the longest any one wait may take, in fake ms
+local WAIT_MS = 120000            -- the longest any one wait may take, in fake ms (a wake: 42 s to PJLink, 58 to 4660)
 
 local counts = { pass = 0, fail = 0, skip = 0 }
 
@@ -232,54 +232,70 @@ check("transport: a search and its reply from the projector's address", function
 	expect(reply.from_port == 4352, "from port ", tostring(reply.from_port))
 end)
 
-check("transport: standby by 4660, silent ports, a wake by magic packet and its notifications", function()
+-- The standby through the power-off dialog (PW14, PW15), the silent ports, the wake and its notifications. The
+-- check holds the driver's notification port and a 4660 connection, and gives both back whatever happened in it,
+-- so that a failure here is not followed by the failures of every check that listens on UDP 4352.
+check("transport: standby by 4660 and the dialog's OK, silent ports, a wake by magic packet and its notifications",
+	function()
 	assert(T:udp_listen(4352))  -- the driver's notification port: the projector's notifications point here
-	local _, again = T:udp_listen(4352)
-	expect(again, "a second listener on one port was taken")
-	T:tcp_connect({ id = "k2", host = HOST, port = 4660 })
-	expect(T:run_until(function() return of("k2").last == "connected" end, WAIT_MS), "no connect")
-	assert(T:tcp_send("k2", "k01s`000\r"))  -- power_off: the remote's power key, a standby (PW2)
-	expect(T:run_until(function() return of("k2").data:find("k01y\r", 1, true) end, WAIT_MS), "no ACK")
-	expect(until_power("standby"), "not in standby: ", tostring(state("power")))
-	-- A standby's ports are silent: a connect produces no event (refused where Linux cannot make them silent).
-	T:tcp_connect({ id = "p2", host = HOST, port = 4352 })
-	T:run_until(function() return ended("p2") end, 1000)
-	if silent_supported then
-		expect(#of("p2").kinds == 0, "a silent port answered: ", table.concat(of("p2").kinds, ","))
-	else
-		expect(of("p2").last == "refused", "ended ", tostring(of("p2").last))
-	end
-	T:tcp_close("p2")
-	-- The wake: one magic packet to the broadcast address, Wake-on-LAN's port 9.
-	local first = #datagrams()
-	local seq = T:control("mark", { label = "wake" }).seq
-	local ok, delivered = T:udp_send("255.255.255.255", 9, magic_packet(), { broadcast = true })
-	expect(ok and delivered == 1, "the magic packet reached ", tostring(delivered), " projectors")
-	expect(until_power("on"), "not on after the wake: ", tostring(state("power")))
-	-- Every notification the fake sent (which ones is its model's business, PU5) arrives, in order, from the
-	-- projector's address to the driver's port; the first is the network-up %2LKUP with the MAC.
-	local sent = {}
-	for _, e in ipairs(T:control_get("log", { pj = PJ1, kind = "datagram_out", server = "udp", since = seq, n = 100 })
-		.entries) do
-		if tostring(e.note or ""):find("^notify") then
-			sent[#sent + 1] = unescape(e.bytes)
+	local ok, err = pcall(function()
+		local _, again = T:udp_listen(4352)
+		expect(again, "a second listener on one port was taken")
+		T:tcp_connect({ id = "k2", host = HOST, port = 4660 })
+		expect(T:run_until(function() return of("k2").last == "connected" end, WAIT_MS), "no connect")
+		assert(T:tcp_send("k2", "k01s`000\r"))  -- power_off: the remote's power key, which raises the dialog (PW14)
+		expect(T:run_until(function() return of("k2").data:find("k01y\r", 1, true) end, WAIT_MS), "no ACK")
+		expect(state("foreground") == "dialog", "the power-off dialog is not up: ", tostring(state("foreground")))
+		-- The OK of the settling contract: the dialog's countdown (20 s) ends at once and the unit is off in about 9 s.
+		assert(T:tcp_send("k2", "k01sU004\r"))
+		expect(T:run_until(function() return #of("k2").data >= 10 end, WAIT_MS), "no ACK of the OK")
+		expect(of("k2").data == "k01y\rk01y\r", "got ", show(of("k2").data))
+		expect(until_power("standby"), "not in standby: ", tostring(state("power")))
+		-- A standby's ports are silent: a connect produces no event (refused where Linux cannot make them silent).
+		T:tcp_connect({ id = "p2", host = HOST, port = 4352 })
+		T:run_until(function() return ended("p2") end, 1000)
+		if silent_supported then
+			expect(#of("p2").kinds == 0, "a silent port answered: ", table.concat(of("p2").kinds, ","))
+		else
+			expect(of("p2").last == "refused", "ended ", tostring(of("p2").last))
 		end
+		T:tcp_close("p2")
+		-- The wake: one magic packet to the broadcast address, Wake-on-LAN's port 9.
+		local first = #datagrams()
+		local seq = T:control("mark", { label = "wake" }).seq
+		local sent_ok, delivered = T:udp_send("255.255.255.255", 9, magic_packet(), { broadcast = true })
+		expect(sent_ok and delivered == 1, "the magic packet reached ", tostring(delivered), " projectors")
+		expect(until_power("on"), "not on after the wake: ", tostring(state("power")))
+		-- Every notification the fake sent (which ones is its model's business, PU5) arrives, in order, from the
+		-- projector's address to the driver's port: a resume sends %2POWR=1, then the network-up %2LKUP with the MAC.
+		local sent = {}
+		for _, e in ipairs(T:control_get("log", { pj = PJ1, kind = "datagram_out", server = "udp", since = seq, n = 100 })
+			.entries) do
+			if tostring(e.note or ""):find("^notify") then
+				sent[#sent + 1] = unescape(e.bytes)
+			end
+		end
+		expect(#sent >= 2, "the fake sent ", #sent, " notifications")
+		expect(sent[1] == "%2POWR=1\r", "first notification ", show(sent[1]))
+		expect(sent[2]:upper():find("%2LKUP=" .. MAC:upper(), 1, true) == 1, "second notification ", show(sent[2]))
+		expect(T:run_until(function() return #datagrams() >= first + #sent end, WAIT_MS), "the notifications were lost")
+		for i, payload in ipairs(sent) do
+			local d = datagrams()[first + i]
+			expect(d.data == payload, "notification ", i, ": ", show(d.data), ", sent ", show(payload))
+			expect(d.from_host == HOST and d.port == 4352, "a notification from ", tostring(d.from_host), " to ",
+				tostring(d.port))
+		end
+		local packets = T:control_get("count", { pj = PJ1, kind = "wol", server = "wol" }).count
+		expect(packets == 1, "the fake logged ", packets, " magic packets")
+		local after = pjlink_exchange("p3", "%1POWR ?\r")
+		expect(after.data == GREETING .. "%1POWR=1\r", "after the wake: ", show(after.data))
+	end)
+	pcall(T.tcp_close, T, "k2")
+	pcall(T.tcp_close, T, "p2")
+	T:udp_unlisten(4352)
+	if not ok then
+		error(err, 0)
 	end
-	expect(#sent >= 1, "the fake sent no notification")
-	expect(sent[1]:upper():find("%2LKUP=" .. MAC:upper(), 1, true) == 1, "first notification ", show(sent[1]))
-	expect(T:run_until(function() return #datagrams() >= first + #sent end, WAIT_MS), "the notifications were lost")
-	for i, payload in ipairs(sent) do
-		local d = datagrams()[first + i]
-		expect(d.data == payload, "notification ", i, ": ", show(d.data), ", sent ", show(payload))
-		expect(d.from_host == HOST and d.port == 4352, "a notification from ", tostring(d.from_host), " to ",
-			tostring(d.port))
-	end
-	local packets = T:control_get("count", { pj = PJ1, kind = "wol", server = "wol" }).count
-	expect(packets == 1, "the fake logged ", packets, " magic packets")
-	local after = pjlink_exchange("p3", "%1POWR ?\r")
-	expect(after.data == GREETING .. "%1POWR=1\r", "after the wake: ", show(after.data))
-	T:tcp_close("k2")
-	assert(T:udp_unlisten(4352))
 end)
 
 check("transport: an address nobody routed stays silent and leaves the VM untouched", function()

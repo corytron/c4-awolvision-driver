@@ -13,14 +13,15 @@ local M = {}
 -- Exchange deadlines, in milliseconds.
 M.CONNECT_MS = 3000 -- pending K14, C14
 M.PROBE_CONNECT_MS = 1500
-M.GREETING_MS = 3000 -- pending H4, C1
+-- measured 2026-12-03 (B2: an idle unit greets in 0.01 s; B1: 13 s and 27.5 s while the stock driver held the thread)
+M.GREETING_MS = 3000
 -- An idle projector greets at once. When an exchange of the driver's own has
 -- waited this long for its greeting, PJLink counts as occupied for a new
 -- command: one that has a second route takes it instead of queueing behind.
-M.GREETING_SLOW_MS = 500 -- pending H4
+M.GREETING_SLOW_MS = 500 -- measured 2026-12-03 (as GREETING_MS)
 M.REPLY_MS = 5000 -- pending C14
 M.KEY_REPLY_MS = 5000 -- pending G1
-M.K01_REPLY_MS = 3000 -- pending G6
+M.K01_REPLY_MS = 3000 -- kept; G6 ran 2026-12-03 (every 4660 acknowledgement came in 25 to 35 ms)
 
 -- PJLink (TCP 4352) health: how often "busy" before resting, and the rests.
 M.PJLINK_BUSY_LIMIT = 2
@@ -37,33 +38,50 @@ M.K01_MUTE_SPAN_MS = 60000
 M.K01_MUTE_RETRY_MS = 60000
 
 -- Polling.
-M.POLL_ON_MS = 30000 -- pending H7
-M.POLL_OFF_MS = 60000 -- pending H7
+M.POLL_ON_MS = 30000 -- kept; H7 ran 2026-12-03 and changed neither poll
+M.POLL_OFF_MS = 60000 -- kept; as POLL_ON_MS
 M.POLL_TRANSITION_MS = 2000
 M.POLL_BACKOFF_MS = 60000
 M.POLL_BACKOFF_MAX_MS = 300000
 
 -- What "off" looks like and how long silence must last to count.
-M.CONFIRM_SILENCE_MS = 5000 -- pending H7
-M.STANDBY_LOOKS = "silent" -- or "refused"; pending H7
+M.CONFIRM_SILENCE_MS = 5000 -- measured 2026-12-03 (C8 to C10: refused for about 5 s, then silent for 3 minutes)
+M.STANDBY_LOOKS = "silent" -- or "refused"; measured 2026-12-03 (no ARP, no ping, no port)
 M.FRESH_READ_MS = 3000
 
 -- Wake-on-LAN.
-M.WOL_PORTS = { 9, 7 } -- pending H7
+-- measured 2026-12-03: this burst woke the unit from the remote's off, from 4660 Power_Off and from POWR 0
+M.WOL_PORTS = { 9, 7 }
 M.WOL_BURST = 3
 M.WOL_BURST_GAP_MS = 500
 M.WOL_REPEAT_MS = 2000
 
--- Power sequences.
-M.WAKE_WINDOW_MS = 180000 -- pending H7
-M.BOOT_WINDOW_MS = 180000 -- pending H7
-M.BOOT_SETTLE_MS = 5000 -- pending H7, H15
+-- Power sequences. Measured 2026-12-03 (the hardware session, nine wakes): ping at 18 s, PJLink at 41 to 43 s.
+M.WAKE_WINDOW_MS = 120000 -- measured 2026-12-03
+M.BOOT_WINDOW_MS = 120000 -- measured 2026-12-03
+-- measured 2026-12-03: an input set sent at the first PJLink answer landed on the first try, four times of four
+M.BOOT_SETTLE_MS = 1000
 M.LATE_ADOPT_MS = 300000
-M.OFF_MIN_HOLD_MS = 5000 -- pending H7
-M.OFF_WINDOW_MS = 60000 -- pending H7
+-- The off: with the confirming OK below the unit is off about 6 s after the key (23 s without it, by the
+-- countdown), so the hold and the window keep their values.
+M.OFF_MIN_HOLD_MS = 5000 -- measured 2026-12-03
+M.OFF_WINDOW_MS = 60000 -- measured 2026-12-03
+-- The confirming OK (the settling contract, 2026-12-03; power_confirm.lua): 4660 Power_Off raises the projector's
+-- own power-off dialog, which counts down and turns the unit off by itself after 23 s; the OK key (k01sU004) on
+-- the dialog turns it off after about 6 s. OFF_CONFIRM_READ_MS after the Power_Off is acknowledged the driver reads
+-- `%1INPT ?` once; only an ERR3 (the dialog is an Android screen) makes it press OK, once, on 4660, never
+-- repeated and never on PJLink; any other answer sends nothing and the countdown finishes the off.
+M.OFF_CONFIRM_OK = true -- measured 2026-12-03 (Power_Off then OK: ports closed 5.6 s after the key)
+M.OFF_CONFIRM_READ_MS = 1000
+-- The standby is a 4660 frame and the 4660 app opens after PJLink in a boot (PJLink 41 to 43 s after the wake; 4660
+-- once, at 58 s, and not within 60 s in eight wakes), while a wake is over at PJLink's first answer. A Control4 Off
+-- whose 4660 connect is refused (nothing written, so safe to try again) waits for it this long from the first
+-- refusal, trying every POLL_TRANSITION_MS, then fails `not_sent`. Provisional: the hardware has timed 4660's first
+-- answer once.
+M.OFF_K01_WAIT_MS = 90000
 
 -- Inputs.
-M.INPUT_SETTLE_MS = 2000 -- pending H15, G2
+M.INPUT_SETTLE_MS = 2000 -- measured 2026-12-03: the read-back shows the new input at 2.1 to 2.3 s
 M.INPUT_TRIES = 3
 M.INPUT_WINDOW_MS = 30000
 
@@ -90,15 +108,16 @@ M.DEBUG_HOURS = 8
 M.HISTORY_MAX = 50
 
 -- Switches.
-M.POWER_OFF_PATH = "standby" -- or "shutdown"; pending H7 (section 6.6)
-M.K01_KEEP = true -- one kept 4660 connection; pending H6, H21
+-- or "shutdown"; measured 2026-12-03 (section 6.6: the standby, confirmed with OK; POWR 0 stays selectable)
+M.POWER_OFF_PATH = "standby"
+M.K01_KEEP = true -- one kept 4660 connection; measured 2026-12-03 (H21: a kept link stays open 5 minutes idle)
 M.CLOSE_FROM_TIMER = false -- close a socket from a timer, not in its callback; pending K14
 M.LISTEN_UDP = true -- pending K9, G7
-M.UNBLANK_ON_POWER_ON = true -- pending H16, owner question Q3
+M.UNBLANK_ON_POWER_ON = true -- measured 2026-12-03 (C11: the stored blank survives an off), owner question Q3 (yes)
 M.GUARD_STARTUP_ON = true -- pending owner question Q5, K10
 
 -- The frame (V59): which audio frame driver.xml declares (false: the fallback
--- frame, every audio capability False; pending H30, H31, K19, K13), and the
+-- frame, every audio capability False; his receiver owns volume; H30, H31, K19 and K13 not run), and the
 -- maxima of the two delay properties, which the XML's <maximum> must equal.
 M.AUDIO_FRAME = false
 M.REPORT_DELAY_MAX_S = 120 -- Power On Delay (s); pending PTK1
@@ -107,13 +126,15 @@ M.INPUT_DELAY_MAX_S = 60 -- Input Switch Delay (s); pending PTK2
 -- Power-on timing (docs/power-timing-design.md; v1 V37 to V45). Readiness by
 -- evidence is built and off; the power-on input profile; the hold of the
 -- proxy ON lives in power_hold.lua and reads the two delay properties.
-M.TVAPP_EVIDENCE = false -- pending PTH2
+-- Measured 2026-12-03 (PTH2's sample, S1 to S4): every earliest set landed on the first try (L 0 s, read-back at
+-- 2.3 s, no revert in 15 s); the source picture shows 30 to 33 s after the wake, PJLink first answers at 41 to 43 s.
+M.TVAPP_EVIDENCE = false -- measured 2026-12-03: kept, no boot needed the evidence
 M.TVAPP_CONFIRMS = 2
-M.INPUT_AFTER_READY_MS = 1000 -- pending PTH2
-M.INPUT_TRIES_ON = 12
-M.INPUT_WINDOW_ON_MS = 60000 -- from the first set
-M.INPUT_RETRY_GAP_MS = 5000 -- pending PTH2
-M.INPUT_HOLD_MS = 3000 -- 0 = off; pending PTH2
+M.INPUT_AFTER_READY_MS = 0 -- measured 2026-12-03
+M.INPUT_TRIES_ON = 12 -- kept
+M.INPUT_WINDOW_ON_MS = 60000 -- from the first set; kept
+M.INPUT_RETRY_GAP_MS = 5000 -- kept
+M.INPUT_HOLD_MS = 3000 -- 0 = off; kept
 
 -- Address finding and following (docs/address-follow-design.md; v1 V46 to
 -- V50). Every automatic act is off until K3, K8 and AFK1 have run.
@@ -181,6 +202,8 @@ M.K01_AUDIO_COUNTS_TOWARD_MUTE = false
 M.ROUTES = {
 	power_off = { kind = "toggle", servers = { "k01" } },
 	power_off_full = { kind = "one_way", servers = { "pjlink" } },
+	-- The OK that confirms the power-off dialog (OFF_CONFIRM_OK): the 4660 enter key, nowhere else, written at most once.
+	power_off_ok = { kind = "key", servers = { "k01" } },
 	input_set = { kind = "absolute", servers = { "pjlink", "k01" } },
 	input_read = { kind = "query", servers = { "pjlink" } },
 	blank_set = { kind = "absolute", servers = { "pjlink" } },
