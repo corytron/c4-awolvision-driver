@@ -14,6 +14,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 1.0 "Deckard", build 40 (2026-12-03)
+
 ### Added
 - The driver, `awol_projector.c4z`, controls an AWOL Vision LTV-3500 Pro over
   the local network: it speaks the PJLink protocol on the projector's port
