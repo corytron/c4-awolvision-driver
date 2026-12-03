@@ -26,8 +26,8 @@ author's Hue driver
 ([corytron/c4-hue-driver](https://github.com/corytron/c4-hue-driver)),
 adapted the way his Modern Forms driver
 ([corytron/c4-modernforms-driver](https://github.com/corytron/c4-modernforms-driver))
-adapted it first. The device research, the v1 contract and its edge-case
-notes are listed here when they land.
+adapted it first, and the device research with its edge-case notes
+(below). The v1 contract is listed here when it lands.
 
 ## Start here
 
@@ -104,10 +104,43 @@ driver code, with the move from AWOL's own driver as its own part and a
 
 ## Research
 
-The device research of 2026-12-02, seven notes in the folder
-`docs/research/` (start with its `00-summary.md`), joins the repository in
-its own pull request after the scaffold and is linked here then. Edge-case
-notes (`edge-cases-*.md`) will be listed here too.
+The device research of 2026-12-02. Each note marks every claim as seen on
+the projector, read in its firmware, documented, reported or assumed.
+
+- [`research/00-summary.md`](research/00-summary.md) (current): the
+  cross-check of the notes below: what each control channel can do, where the
+  notes disagree and which one wins, the direction for the driver, and the
+  hardware tests still needed. Start here.
+- [`research/01-vendor-docs.md`](research/01-vendor-docs.md) (record): what
+  AWOL publishes about controlling the projector.
+- [`research/02-existing-drivers-teardown.md`](research/02-existing-drivers-teardown.md)
+  (record): AWOL's own Control4 driver and its ELAN sibling, and why commands
+  are dropped.
+- [`research/03-pjlink-wol.md`](research/03-pjlink-wol.md) (record): the
+  PJLink and Wake-on-LAN reference the client is built against.
+- [`research/04-platform-community.md`](research/04-platform-community.md)
+  (record): the firmware: both control servers, power behaviour, the IR
+  keymap.
+- [`research/05-control4-side.md`](research/05-control4-side.md) (record):
+  proxy, `driver.xml`, networking calls, power sequencing, minimum OS.
+- [`research/07-devops-port-plan.md`](research/07-devops-port-plan.md)
+  (record): the plan the scaffold was built from;
+  [`scaffold-design.md`](scaffold-design.md) is the contract that came of it.
+
+Edge cases, per the rule that they are written down before anything is
+automated: for each case what happens, how the driver can tell, and whether
+the driver acts by itself, offers a click, or does nothing without one.
+
+- [`edge-cases-projector.md`](edge-cases-projector.md) (current): the
+  projector and the network.
+- [`edge-cases-control4.md`](edge-cases-control4.md) (current): Director,
+  Composer, the room and the move from AWOL's own driver.
+
+The checklist every feature contract answers:
+
+- [`c4-av-guidelines.md`](c4-av-guidelines.md) (current): what Control4
+  expects of a display driver in function and in UI, item by item, each with
+  its source and how it applies to this projector.
 
 ## Reviews
 

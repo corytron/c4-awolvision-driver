@@ -1,0 +1,393 @@
+# Control4 AV guidelines: the checklist for a display driver
+
+Rule (CLAUDE.md, "Control4 AV guidelines"; the coordinator's default of
+2026-12-02, until the owner says otherwise): the projector behaves in
+Control4 the way Control4's own displays do, and follows Control4's
+published guidance for function and UI. This file is the checklist that rule
+points to. Every row paraphrases one expectation, cites where it comes from,
+says why an owner or dealer would notice, applies it to the AWOL Vision
+LTV-3500 Pro as the research found it, and gives a status.
+
+It is the AV counterpart of the Hue project's lighting checklist
+(`~/projects/c4-hue-driver/docs/c4-lighting-guidelines.md`) and follows its
+shape. It was written on 2026-12-02, before any driver code, so every status
+is either "v1 contract decides" or "Not applicable, because …". Section 6
+says how the statuses change once there is code.
+
+Everything here is in our own words. Only the names of commands,
+notifications, capabilities, properties and XML elements are taken from the
+sources as they are spelled there.
+
+## Contents
+
+- [1. Sources and short names](#1-sources-and-short-names)
+- [2. What the projector can and cannot do](#2-what-the-projector-can-and-cannot-do)
+- [3. The checklist](#3-the-checklist)
+- [4. Where the documentation is silent or contradicts itself](#4-where-the-documentation-is-silent-or-contradicts-itself)
+- [5. Probes the checklist waits on](#5-probes-the-checklist-waits-on)
+- [6. How to use this checklist](#6-how-to-use-this-checklist)
+
+## 1. Sources and short names
+
+The local copies under `~/c4-tools/reference/` are Snap One's DriverWorks
+SDK reference, cloned on 2026-10-22. They are for reading only and never
+copied into this repository.
+
+| Short name | Path or URL |
+|---|---|
+| PP | `~/c4-tools/reference/docs-driverworks-proxyprotocol/source/includes/`. Its own introduction now calls the combined guide deprecated in favour of one repository per proxy (`2_introduction/_1-INTRODUCTION.md`). Sub-folders: **TVC** `28_tv_proxy_commands/`, **TVN** `29_tv_protocol_notifications/`, **TVCAP** `30_tv_capabilities/`, **TVEV** `30.5_tv_proxy_events/`, **PJN** `17_projector_protocol_notifications/`, **PJC** `18_projector_proxy_commands/`, **BP** `116_proxy_and_protocol_best_practices/`, **DTC** `31.5_dynamic_transport_controls/`, **RXC** `19_receiver_capabilities/`, **NEW** `3_whats_new/` |
+| PPTV, PPPJ | The per-proxy repositories <https://github.com/snap-one/docs-driverworks-proxyprotocol-tv> (909377f) and <https://github.com/snap-one/docs-driverworks-proxyprotocol-projector> (0d86019), both pushed 2026-11-30. Besides copyright, introduction and what's-new pages they hold only the TV and projector folders of PP (listed 2026-12-02); R05 diffed them against PP and found only wording changes. The best practices (BP) and dynamic transports (DTC) exist only in the combined, deprecated guide. |
+| FUND | `~/c4-tools/reference/docs-driverworks-fundamentals/source/includes/` |
+| API | `~/c4-tools/reference/docs-driverworks-api/source/includes/` |
+| XML | `~/c4-tools/reference/docs-driverworks-xml/source/includes/` |
+| SDK | Snap One's SDK repository, <https://github.com/snap-one/docs-driverworks> (read 2026-12-02): `driver_certification/`, `sddp/README.md`, `icon_templates/OS3/README.md`, `icon_templates/OS4/README.md`, `driver_development_training/` |
+| CERT | "Connects with Control4 Certified Overview" (PDF, 2020), <https://github.com/snap-one/docs-driverworks/tree/master/driver_certification> |
+| TPL | Snap One's template code, <https://github.com/snap-one/drivers-template-code-public> (read for patterns only; never copied) |
+| COMMON | `~/c4-tools/drivers-common-public/` (Snap One's helper library; read for patterns only; never vendored) |
+| C4-ROOM | <https://docs.control4.com/help/c4/software/cpro/dealer-composer-help/content/composerpro_userguide/room_connection_types.htm> (room end points and their defaults) |
+| C4-POWER | <https://docs.control4.com/help/c4/software/cpro/dealer-composer-help/content/composerpro_userguide/editing_power_management_options.htm> (power management options in Edit Driver) |
+| C4-DRVGUIDE | <https://docs.control4.com/help/c4/software/cpro/dealer-composer-help/content/composerpro_userguide/guidelines_for_creating_device.htm> (Control4's guidelines for device drivers, written for the Driver Wizard) |
+| C4-SEARCH | <https://docs.control4.com/help/c4/software/cpro/dealer-composer-help/content/composerpro_userguide/using_the_search_tab.htm> (the Items pane's Search tab) |
+| C4-NETTAB | <https://docs.control4.com/help/c4/software/cpro/dealer-composer-help/content/composerpro_userguide/using_the_network_tab.htm> (Connections ▸ Network ▸ IP Network) |
+| HOUSE | The owner's Hue project, `~/projects/c4-hue-driver`: its `CLAUDE.md`, `docs/c4-lighting-guidelines.md`, `docs/icons-research.md`, `src/common/device.lua`, `src/hue_syncbox/driver.xml`. What it records was measured on the house controller (OS 3.4.2 and 3.4.3, Composer Pro 3.4.x). |
+| R00 to R05 | This project's research notes: `docs/research/00-summary.md`, `01-vendor-docs.md`, `02-existing-drivers-teardown.md`, `03-pjlink-wol.md`, `04-platform-community.md`, `05-control4-side.md` |
+
+The Control4 dealer pages were read on 2026-12-02. None of them is specific
+to projectors, and none gives timings for display power or input changes.
+
+Markers used in the rows:
+
+- **REPORTED**: taken from a template, a third-party driver or a sibling
+  note, not from Control4's documentation.
+- **[assumed]**: an inference that a probe (section 5) or a hardware test
+  must settle.
+- WIRE, CODE, DOC: R00's marks for projector facts (seen on the unit, read in
+  AWOL's firmware, AWOL's or Control4's documents).
+
+## 2. What the projector can and cannot do
+
+The facts every row's "This projector" column applies. Firmware build
+20250506, the build the house unit runs.
+
+| Need | What the LTV-3500 Pro offers | Mark, source |
+|---|---|---|
+| Power on | Wake-on-LAN only. PJLink `POWR 1` does nothing; the 4660 server's power-on only works when the projector is already up. IR discrete on is untested. | CODE, DOC; R00 |
+| Power off | 4660 "Power_Off" sends the remote's power key (a suspend). PJLink `POWR 0` is a full Android shutdown. IR. | CODE; R00, R04 |
+| Power state | PJLink `POWR ?` always answers 1. The 4660 server has a power query (untested). Otherwise: whether the control port answers, and a UDP `%2POWR=1` after boot. | WIRE, CODE; R00 |
+| Warm-up, cool-down | No state is reported on any channel. AWOL's own integration note gives about 90 s from power-on until the projector is controllable. Cool-down is undocumented. | DOC; R01 §3 |
+| Inputs | HDMI 1 (in the stick compartment), HDMI 2 (eARC), HDMI 3, AV In (composite). PJLink `INPT 31`–`34`. USB media and the Android home screen have no input code. | DOC, CODE; R01, R04 |
+| Input read-back | `INPT ?` answers `ERR3` whenever another Android app is on top. The 4660 server has an input query (untested). | CODE; R04 |
+| Audio | 36 W stereo speakers, Bluetooth, eARC out on HDMI 2, optical S/PDIF out. | DOC; R01 §4 |
+| Volume, mute | PJLink `SVOL` steps only; `AVMT 21/20` audio mute. The 4660 server has absolute volume, mute and queries (untested). | CODE; R00, R04 |
+| Navigation | Vendor PJLink command `%2RCNC 0`–`8`: up, down, left, right, OK, back, menu, settings, home; one key per connection. The 4660 server has ten keys, including input, exit and mute. IR has the full remote. | CODE, DOC; R00, R04 |
+| Picture | `AVMT 11/10` turns the laser off and on (picture blank). Picture modes only on the 4660 server. | CODE; R00 |
+| Identity | Maker, model, name and firmware over PJLink; the MAC from a PJLink search (`%2SRCH` answered by `%2ACKN`). | WIRE; R00 |
+| Not available anywhere | Error status, laser hours, input names, laser brightness. | R00 |
+| Unsolicited reports | UDP 4352 datagrams to the address in the projector's "remote IP" setting (not an access list). | CODE, WIRE; R00 |
+| Transport rules | PJLink on TCP 4352: one thread, one command per connection, no time-out; an idle open connection blocks every other client. The 4660 server: one thread per connection, so a kept connection works (no command sent yet). | WIRE, CODE; R00 |
+| Other paths | IR (NEC). No RS-232, no trigger. | DOC; R01 §1.4 |
+| The house | A receiver switches the sources and feeds the projector's one used HDMI input; it owns audio and volume. The projector is the room's video end point, the receiver its video audio end point. | CLAUDE.md "Environment" |
+
+## 3. The checklist
+
+Columns: **Id** (never reused or renumbered); **Requirement** (our words);
+**Source**; **Why it matters** (to an owner or a dealer); **This projector**
+(how it applies, given section 2); **Status**.
+
+### 3.1 Proxy contract: commands, notifications, power and input
+
+| Id | Requirement | Source | Why it matters | This projector | Status |
+|---|---|---|---|---|---|
+| A1 | Declare exactly one display proxy, `tv` or `projector`, on proxy binding 5001, and keep it for the life of the driver. Director creates the proxy device and its internal bindings only when a device is added, so adding, removing or changing a proxy in an update corrupts the projects that take it. | FUND `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md`; XML `15_common_xml/_31-proxies.md`, `_32-proxy.md` | A wrong choice can only be fixed with a second driver and a re-install, which loses every binding and programming line. | The two proxies share almost all commands and notifications (PP TVC against PJC). Only `tv` has capability pages (TVCAP) and Snap One template support (R05 §1.2). AWOL's own driver uses `tv` (R02). What each looks like in Composer and Navigator is undocumented (P1). | v1 contract decides (after P1) |
+| A2 | Take proxy commands in `ReceivedFromProxy` on the proxy binding, and programming commands and Composer actions in `ExecuteCommand` (actions arrive as `LUA_ACTION` with the action's name). | API `25_proxy/_5-ReceivedFromProxy.md`; API `5_director_command/_1-ExecuteCommand.md` | Navigator, programming and Composer must reach the projector by one path, or their commands race each other. | One queue for all three sources is the first fix for the vendor driver's lost presses (R02). | v1 contract decides |
+| A3 | Handle `ON` and `OFF`. The proxy pages say these exist so that the device's power state shows in Composer and in Navigator's device list; everything the device itself needs is the driver's job. | PP TVC `_26-OFF_.md`, `_27-ON_.md`; PP PJC `_26-OFF_.md`, `_27-ON_.md` (usage notes) | Room power-up and Room Off reach the display only through these two commands. | `ON`: Wake-on-LAN, wait for the control port, then apply the pending input. `OFF`: the remote-equivalent standby that Wake-on-LAN can undo, not PJLink `POWR 0`, unless the standby matrix shows a wake from it (H1, H2). | v1 contract decides |
+| A4 | Send the `ON` and `OFF` notifications for the state the device is in, once the device has shown it; never echo a command as if it were done. Snap One's TV template retries power a few seconds apart and notifies only on confirmation (REPORTED, R05 summary and §4.3). | PP TVN `_8-OFF.md`, `_9-ON.md`; PP PJN `_8-OFF.md`, `_9-ON.md` | A device shown on while the screen stays dark is exactly the vendor driver's failure (CLAUDE.md, "The goal"). | `POWR ?` always answers on (R00), so confirmation is the control port answering, plus the 4660 power query once H1 has tested it. | v1 contract decides |
+| A5 | Neither display proxy has a warming-up or cooling-down notification, only `ON` and `OFF`. The driver decides which moment counts as on (committed to waking, or picture up) and shows warm-up and cool-down on its own surfaces (A62 to A64). | PP TVN and PJN (complete lists; no such notification) | A projector takes tens of seconds to come up. The dealer needs "when it is ready" for programming; the owner needs to see the press was taken. | About 90 s until controllable (R01 §3); no channel reports either state (R00). Proposed states: Unreachable, Standby, Waking, On, Shutting down. R05 §12 question 2 is the owner's call on when `ON` goes out. | v1 contract decides |
+| A6 | `SET_INPUT` names the input by its binding id (video 1000–1099, audio 3000–3099), may name an output, and from OS 3.4.2 carries the upstream device list (`PREV_DEV_LIST`). The driver keeps a fixed table from binding id to device input; the video id and the audio id of one port mean the same input. | PP TVC `_55 SETINPUT.md`; PP PJC `_54 SETINPUT.md`; PP NEW `_7-WHATSNEWIN342.md` | Every source pick in a room ends in this command; a wrong table shows the wrong source. | HDMI 1–3 and AV map to `INPT 31`–`34` (R01, R04). The page calls the parameter "Input Binding ID"; Snap One's template reads `INPUT` (REPORTED, R05 §1.3). Whether a path brings one `SET_INPUT` or two (audio and video) is unknown (P2). | v1 contract decides |
+| A7 | Send `INPUT_CHANGED` with `INPUT` set to the input's binding id once the device reports that input. | PP TVN `_5-INPUTCHANGED.md`; PP PJN `_5-INPUTCHANGED_.md` | The room and programming learn the current input from it. | `INPT ?` answers `ERR3` while another app is on top (R04), so a read-back may need the 4660 input query, or the contract accepts "set and not contradicted" and words the doubt in Last Action (H3). | v1 contract decides |
+| A8 | Do not lose a command that arrives while the device cannot take it: keep the wanted state and apply it when the device can, for a bounded time. Control4's guidance: a command sent while the device is unreachable fails unless the driver handles it. | FUND `23_command_handling_and_dropped_connections/_1-COMMANDHANDLINGANDDROPPEDCONNECTIONS.md` | Director sends `ON` and `SET_INPUT` together when a source is picked; an input dropped during boot leaves the room on the wrong input. | The owner's goal: every command lands the first time and the driver knows it did (CLAUDE.md). `SET_INPUT` during boot is applied when the port answers; `ON` during shut-down after it ends; a newer command replaces one not yet sent (R05 §4.2). After the time-out it says so (A75). | v1 contract decides |
+| A9 | Control4 documents no reply to a proxy command (every page returns nothing) and no rule for one the device cannot carry out. Accept it, change nothing, send no notification that claims a change, and leave a trace (debug log, Last Action). | PP TVC and PJC (no return values); docs silent (section 4.1) | A no-op that says why is better than a faked state; the dealer learns why a button did nothing. | Channel, tuner, tone, loudness, `PIP`, `CLOSED_CAPTION`, `PULSE_ASPECT_RATIO`, `PVR`, the number keys and `EMIT_CODE`/`EMIT_MACRO` have no network counterpart on the projector (R00, R01 §4). | v1 contract decides |
+| A10 | Accept any command name, including names the proxy pages leave out, and log unknown ones at debug level instead of failing. The display pages lack plain `UP`, `DOWN`, `LEFT`, `RIGHT`, `ENTER`, `MENU` and `STOP_VOL_UP`/`STOP_VOL_DOWN`, which other AV proxies and the room's navigation set use; the projector page also lacks several d-pad `START_`/`STOP_` forms that the TV page has. | PP TVC against PJC (compared 2026-12-02); PP `16_dvd_player_proxy_commands/` (`_109-UP.md`, `_8-ENTER.md`, `_16-MENU.md`, `_105-STOPVOLDOWN.md`); API `22_miscellaneous/_6-Exit_Navigation.md` | Navigators can send names no page lists; a driver that errors on them breaks buttons. | The projector's keys (section 2) cover the d-pad, `ENTER`, `BACK`, `MENU`, `HOME` and `SETTINGS`; `EXIT`, `HOME` and `SETTINGS` are known only from Snap One's template (REPORTED, R05 §1.3). | v1 contract decides |
+| A11 | Navigation comes as a pulse (`UP`, `ENTER`, …) and as a held pair (`START_UP` … `STOP_UP`); a held key repeats until its stop. | PP TVC `_69-STARTDOWN.md` to `_97-STOPUP.md`; API `22_miscellaneous/_6-Exit_Navigation.md` | Holding an arrow should scroll a menu, not move one step. | `RCNC` injects one key per PJLink connection (R04), so a hold can only be a paced repeat of single keys, stopped by `STOP_*` or a time limit. | v1 contract decides |
+| A12 | Volume and mute commands carry the audio output's binding id; ramps come as `START_VOL_*`/`STOP_VOL_*`, steps as `PULSE_VOL_*`, a level as `SET_VOLUME_LEVEL`, mute as `MUTE_ON`/`MUTE_OFF`/`MUTE_TOGGLE`. Handle only what the capabilities claim (A26 to A29). | PP TVC `_13-MUTEOFF.md` to `_15-MUTETOGGLE.md`, `_44-PULSEVOLDOWN.md`, `_45-PULSEVOLUP.md`, `_60-SETVOLUMELEVEL_.md`, `_80-STARTVOLDOWN.md`, `_81-STARTVOLUP.md`; PP PJC `_13` to `_15`, `_44`, `_45`, `_59`, `_70` | Volume is a room's most used control; a half-working one is worse than none. | The house sends no volume to the projector: the receiver is the audio end point. Where the speakers are the room's audio: `SVOL` steps and `AVMT 21/20` mute (R04), absolute volume on 4660 (untested, R00). | v1 contract decides |
+| A13 | Send `MUTE_CHANGED` and `VOLUME_LEVEL_CHANGED` only from the device's own answer. The pages disagree on their parameter names and case (section 4.2). | PP TVN `_7-MUTECHANGED.md`, `_11-VOLUMELEVELCHANGED.md`; PP PJN `_7-MUTECHANGED.md`, `_11-VOLUMELEVELCHANGED.md` | The Navigator slider and mute icon follow these. | PJLink cannot read a level back; the 4660 server can (untested, R00). Without a read-back, no `VOLUME_LEVEL_CHANGED`. | v1 contract decides |
+| A14 | Prefer discrete input selection to cycling; `PULSE_INPUT` and `TV_VIDEO` still exist and may arrive. | PP TVC `_41-PULSEINPUT.md`, `_100-TVVIDEO.md`; C4-DRVGUIDE (discrete selection over a toggle) | A cycling command lands on an input nobody can predict. | Inputs are discrete (`INPT`). A pulse can step through the declared inputs in order, or be refused with a trace (A9). | v1 contract decides |
+| A15 | `GET_DEFAULT_INPUT` arrives when the proxy starts, and `SET_DEFAULT_INPUT` names a default input; neither page says how to answer or what the device should do. | PP TVC `_7-GETDEFAULTINPUT.md`, `_54 SETDEFAULTINPUT.md`; PP PJC `_7-GETDEFAULTINPUT.md`, `_53 SETDEFAULTINPUT.md` | An unanswered request must not hold anything up. | The projector has a menu setting, Default Source (R01 §3). Writing it from Control4 would change the projector's own behaviour unasked (CLAUDE.md, "Control4 is the source of truth": report, offer, click-gated). | v1 contract decides |
+| A16 | `DISCONNECT_OUTPUT` (an output id and the upstream list) tells a device that a path through one of its outputs ended. | PP TVC `_4-DISCONNECTOUTPUT.md`; PP PJC `_4-DISCONNECTOUTPUT.md` | Acting on it wrongly could cut a soundbar's eARC audio. | Relevant only to the audio outputs (A38); what Director sends a display is unknown (P2). | v1 contract decides |
+| A17 | Channel, preset, search, tuning, tone and loudness commands and the matching notifications. | PP TVC (channel, preset, search, tune, bass, treble, balance and loudness pages); PP TVN `_1-AUDIOPARAMETERCHANGED.md` to `_4-CHANNELCHANGED.md`, `_6-LOUDNESSCHANGED.md`, `_10-TREBLELEVELCHANGED.md` | Declared, they put dead controls on Navigator (A24). | No tuner; no tone control over the network (R01 §4, R04). Logged if one arrives (A9). | Not applicable, because the projector has no tuner and exposes no tone controls |
+| A18 | Changes made outside Control4 (the AWOL remote, the projector's own apps, its auto power-off, a power cut) do not move the room: Director ignores AV notifications it did not ask for and never runs its pathing backwards. Control4 wants source selection to stay in its UI, discourages a driver selecting rooms or sources by itself, and says that if one does, a dealer setting picks the room and the behaviour is never forced. | PP BP `_1-AVPATHINGUNSOLICITEDNOTIFICATIONSANDCONTROL4UI.md` | An owner who uses the AWOL remote sees the room out of step; a driver that "fixes" it by itself fights the dealer's programming. | The driver updates its own state and fires "outside Control4" events (A62) for dealer programming. A "room follows the projector" option is off by default and click-gated, and the room command it would need is undocumented (P7, R05 §4.4). | v1 contract decides |
+| A19 | Whether an `ON` or `OFF` notification sent for an unsolicited change still moves the device's power state in Composer and Navigator's device list is undocumented: the `ON`/`OFF` pages say those notifications drive that display, the best practice says unsolicited ones are ignored. | PP TVC `_27-ON_.md` usage note; PP BP `_1-AVPATHINGUNSOLICITEDNOTIFICATIONSANDCONTROL4UI.md` | Decides whether the device row tells the truth after the remote was used. | Settled on the house by P3. | v1 contract decides |
+| A20 | Send notifications with `C4:SendToProxy` on the proxy binding. On a binding of 1000 or more the default is a notify; a notification without parameters still passes an empty table. | API `25_proxy/_6-SendToProxy.md` | A malformed notification is dropped without a word. | Generic. | v1 contract decides |
+| A21 | Display proxies have no online/offline notification (light_v2 has `ONLINE_CHANGED`; the TV and projector lists have none). Reachability goes on the driver's own surfaces and the network binding's status (A51, A75). | PP TVN and PJN (complete lists) | The dealer must still see at a glance that the projector does not answer. | In standby the projector may not answer at all (H2), so standby and unreachable can look alike; the contract says how the driver tells them apart (for example, an off it ordered itself, then a Wake-on-LAN answer). | v1 contract decides |
+| A22 | What Director sends, in which order and how far apart, when a source is picked, another source is picked, Room Off is pressed or Director restarts is undocumented; so is any time-out or retry on Director's side when a notification is missing. | PP BP `_1-…` (pathing in outline only); R05 §4.1; section 4.1 | The queue must work whatever the order. `SET_INPUT` before `ON` is plausible: Snap One's template expects it (REPORTED, R05 §4.1). | P2 logs the sequences on the house; specs cover every order. | v1 contract decides |
+
+### 3.2 Capabilities and what they change in Navigator and Composer
+
+| Id | Requirement | Source | Why it matters | This projector | Status |
+|---|---|---|---|---|---|
+| A23 | Capabilities tell the proxy, and through it Composer and Navigator, what the device can do. Declare only what the driver can really do over its control channel; leave out anything unproven. | FUND `12_capabilities/_1-CAPABILITIES.md`; XML `45_capabilities_xml/_1-INTRODUCTION.md` | Each claimed capability puts a control in front of the owner; if it does nothing, the system looks broken. | Most of the 4660 channel is unverified (R00); nothing that depends on it is claimed before a hardware test confirms it. | v1 contract decides |
+| A24 | Display capabilities are static: no dynamic-capability notification is documented for `tv` or `projector`. On the house a changed `<capabilities>` loads only after a controller reboot from System Manager; answering Yes to "Restart Director?" is not enough. | PP TVN and PJN (no such notification); HOUSE `CLAUDE.md` "Environment"; HOUSE `docs/c4-lighting-guidelines.md` section 6 | Every correction costs the owner a reboot, done by hand. | Freeze the set at the first release with the proxy and the connections (R05 §2.6). The template's `CAPABILITIES_CHANGED` is undocumented (R05 §1.4) and not used. | v1 contract decides |
+| A25 | `has_discrete_input_select`: the device takes a named input directly. Control4's driver guidance prefers it to an input toggle. | PP TVCAP `_5-HASDISCRETEINPUTSELECT.md`; C4-DRVGUIDE | Without it, input changes fall back to toggling [assumed]. | True to the hardware: `INPT 31`–`34`. | v1 contract decides |
+| A26 | `has_audio`: the display produces sound. A TV can then be a room's Video Audio End Point; by Composer's defaults a receiver in the room takes that role over a TV. | PP TVCAP `_1-HASAUDIO.md`; C4-ROOM | Wrongly False: rooms with no receiver lose volume. Wrongly True: audio routed to a silent device. | True to the hardware (speakers, R01 §4). In the house the receiver stays the end point, so nothing changes there. | v1 contract decides |
+| A27 | `has_discrete_volume_control`: a level can be set. Pair it with a level that can be read back (A13). | PP TVCAP `_9-HASDISCRETEVOLUMECONTROL.md` | The Navigator volume slider depends on it; without a read-back the slider lies. | PJLink: steps only. 4660: absolute volume and a query (untested, H1). | v1 contract decides |
+| A28 | `has_up_down_volume_control`, `has_discrete_mute_control`, `has_toggle_mute_control`: not on the TV capability pages, but in the XML guide's TV example and on the receiver pages. | XML `15_common_xml/_33-capabilities.md` (TV example); PP RXC `_19-HASUPDOWNVOLUMECONTROL.md`, `_11-HASDISCRETEMUTECONTROL.md`, `_15-HASTOGGLEMUTECONTROL.md` | They decide whether volume buttons and mute appear. | `SVOL` steps and `AVMT 21/20` (R04). That the TV proxy reads these names is [assumed] (P1). | v1 contract decides |
+| A29 | `throttled_vol_ms_rate`: how often the OS 3 volume slider sends while it is dragged (750 ms by default; below 200 ms is not recommended). Set it to what the device can absorb. | PP BP `_4-OS3NAVIGATORUIANDVOLUMECONTROL.md` | Too fast queues stale volume commands, and the volume keeps moving after the finger stops. | One PJLink connection per step (R00) is slow; the value comes from a measured round trip, and only if volume is offered. | v1 contract decides |
+| A30 | Channel, tuner and tone capabilities (`has_discrete_channel_select`, `has_channel_up_down`, `requires_channel_after_input`, the bass, treble, balance and loudness flags in their discrete, up/down and toggle forms) are declared False. The TV page recommends `requires_channel_after_input` True, a tuner-TV recommendation; the XML guide's TV example sets it False. | PP TVCAP `_2-HASDISCRETEBALANCECONTROL.md`, `_3-HASDISCRETEBASSCONTROL.md`, `_4-HASDISCRETECHANNELSELECT.md`, `_6-HASDISCRETELOUDNESSCONTROL.md`, `_8-HASDISCRETETREBLECONTROL.md`, `_10-REQUIRESCHANNELAFTERINPUT.md`; XML `15_common_xml/_33-capabilities.md` | AWOL's driver claims channel select and channel-after-input (R02, defect 12): channel controls that do nothing. | No tuner and no tone controls over the network. | Not applicable, because the projector has no tuner or tone control: all False |
+| A31 | The connection counts (`video_consumer_count`, `audio_consumer_count`, `video_provider_count`, `audio_provider_count`) equal the connections the driver declares. | PP RXC `_1-AUDIOCONSUMERCOUNT.md`, `_2-AUDIOPROVIDERCOUNT.md`, `_21-VIDEOCONSUMERCOUNT.md`, `_22-VIDEOPROVIDERCOUNT.md` (written for receivers); XML `15_common_xml/_33-capabilities.md` (TV example) | A mismatch is one more thing for pathing to get wrong [assumed]. AWOL's driver declares 5 video consumers for 4 inputs (R02, defect 12). | The counts follow the connections of section 3.3 (A36 to A38). | v1 contract decides |
+| A32 | `has_toad_input_select` and `has_feedback` appear in Snap One's examples but are defined nowhere; `has_feedback` is mentioned only in tuner text copied into the display pages. | XML `15_common_xml/_33-capabilities.md`; FUND `12_capabilities/_1-CAPABILITIES.md`; PP TVN `_5-INPUTCHANGED.md` usage note | An undefined flag can change behaviour nobody can predict. | Omit both, or `has_toad_input_select` False as the TV example does. | v1 contract decides |
+| A33 | Transport controls (OS 3.2.3 and later): `<transports>` in the capabilities lists what Navigator offers for the device (`supported`), its button bar and its media dashboard; `UPDATE_TRANSPORTS_*` notifications change the lists at run time without a capability change. | PP DTC `_1-INTRO.md` to `_6-Proxyvariabvles.md` | The buttons an owner sees on the device's screen in Navigator. | `DPAD` only once the navigation keys are verified (H3); no play or pause channel is known. That display proxies honour `<transports>` is [assumed] (P1). | v1 contract decides |
+
+What a wrong declaration costs. Every fix of a capability is a controller
+reboot (A24); a proxy cannot be fixed at all (A1).
+
+| Declaration | If wrongly True | If wrongly False |
+|---|---|---|
+| `has_discrete_input_select` | Discrete input commands that the device ignores. | Composer and pathing fall back to toggling [assumed]. |
+| `has_audio` | Rooms without a receiver send video audio and volume to a silent device. | Rooms that rely on the projector's speakers have no volume. |
+| Volume and mute flags | Dead slider or buttons. | No volume where the speakers are the room's audio. |
+| Channel and tone flags | Dead channel and tone controls (AWOL's driver today, R02). | Nothing lost. |
+| Connection counts | Pathing confusion [assumed]. | Pathing confusion [assumed]. |
+| `<transports>` | Dead Navigator buttons; `UPDATE_TRANSPORTS_SUPPORTED` can hide them until the reboot (PP DTC `_5-Proxyinterface.md`). | Missing buttons. |
+
+### 3.3 Connections
+
+| Id | Requirement | Source | Why it matters | This projector | Status |
+|---|---|---|---|---|---|
+| A34 | The proxy connection: id 5001, type 2, class `TV`, not a consumer. | FUND `11_connections/_6-PROXYBINDINGSINGLE.md`; XML `15_common_xml/_34-connections.md` | Fixed with the proxy (A1). | For the `projector` proxy the class is undocumented; a community projector driver uses `TV` (REPORTED, R05 §2.2). | v1 contract decides |
+| A35 | Binding ids stay in their documented ranges: control 1–999, video in 1000–1099, video out 2000–2999, audio in 3000–3099, audio out 4000–4999, proxy 5000–5999, network 6000–6999, room 7000–7999 (a power manager range 8000–8999 is listed and never explained). Types: 1 control, 2 proxy, 3 audio/video, 4 network, 5 video, 6 audio, 7 room. | FUND `11_connections/_1-OVERVIEW.md`; PP TVC `_55 SETINPUT.md` usage note | Director infers what a binding is from its range. | Inputs above x099 fire no events, variables or conditionals for TV and receiver proxies (REPORTED, a comment in Snap One's minidriver sample, R05 §2.2), so the real inputs use 1000–1003 and 3000–3003. | v1 contract decides |
+| A36 | One video input per physical input, named as the device names it, with the class of its signal (`HDMI`, `COMPOSITE`), consumer True, tied to the proxy with `proxybindingid`. Control4's guidance asks for every connection option so that every input can be selected. | FUND `11_connections/_1-OVERVIEW.md`; XML `15_common_xml/_34-connections.md` (TV example); C4-DRVGUIDE | The dealer binds sources to inputs; a missing input cannot be used, a misnamed one gets bound wrong. | HDMI 1, HDMI 2 (eARC), HDMI 3, AV In (R01 §1.4, §4). USB media and the Android home are not inputs (A43). In the house only one HDMI input is bound, from the receiver. | v1 contract decides |
+| A37 | An audio input for each input that carries sound, named like its video input, so that a source's audio can reach the display's speakers or outputs. | XML `15_common_xml/_34-connections.md` (the TV example pairs "Video1 (Composite)" as 1005 and 3005); Snap One's template pairs inputs by name (REPORTED, R05 §2.2) | Without them the projector cannot be a source's audio end point. | HDMI 1–3 (class `HDMI`) and AV In (class `STEREO`). Video and audio ids of one port map to one device input (A6). | v1 contract decides |
+| A38 | Audio outputs start at 4000; if the first is not 4000 the proxy's events misbehave. | PP TVEV `_0-HEADER.md` | eARC and optical out are how a soundbar or receiver gets the projector's sound. | HDMI 2 (eARC) and optical S/PDIF out (R01 §1.4). Class `HDMI` for eARC [assumed]; `DIGITAL_OPTICAL` for optical, as in the TV example. Unbound in the house, but they describe the hardware for other installs (CLAUDE.md, "the driver is for every configuration"). | v1 contract decides |
+| A39 | A room connection with id 7000 (type 7, a provider) and the class `VIDEO_SELECTION`, plus `AUDIO_SELECTION` and `AUDIO_VOLUME` when the display has audio. Composer's auto-binding of TV and receiver drivers into the room works only with id 7000. | PP BP `_2-AUTOBINDINGSANDTVDRIVERS.md`; XML `15_common_xml/_34-connections.md` | Without it the dealer cannot make the projector the room's video end point the usual way. | AWOL's driver declares 7000 with all three classes (R02). | v1 contract decides |
+| A40 | A network connection: type 4, consumer, class `TCP` with a ports block, addressed by the dealer on Connections ▸ Network. One connection may list several ports and a UDP port. Director's port options: auto connect, monitor, keep connection, keep-alive, delimiter, suppress connection events. | FUND `11_connections/_1-OVERVIEW.md`; API `32_serial_network_device/_29-SampleTCPConnection.md`; XML `15_common_xml/_34-connections.md` (TCP 20060, TCP 80 and UDP 9 on one connection); C4-NETTAB | The Network tab is where a dealer expects to type the projector's address. | PJLink serves one command per connection on one thread; a Director-held socket on 4352 is the vendor driver's main defect (R00, R02). So auto connect, monitor and keep connection are off and the driver opens and closes per command (P4). 4660 can be a second port. | v1 contract decides |
+| A41 | Suppress connection events, so that Director does not fire its device online and offline events, which make rooms clear their media cache; `NetConnect` suppresses them by default. | API `7_event/_8-SupressingSystemEvents.md`; API `32_serial_network_device/_23-NetConnect.md` | A device that opens and closes connections all day would otherwise churn every room's media. | Per-command connections make this essential. | v1 contract decides |
+| A42 | An IR control binding (class `IR_OUT`, consumer) is optional and can come in any later release, since connections may be added (A78). | XML `15_common_xml/_34-connections.md` (TV example, id 2); API `11_ir/` | IR is how dealers reach keys the network cannot send. | NEC IR is the projector's only other path; no RS-232, no trigger (R01 §1.4). | v1 contract decides |
+| A43 | Universal minidriver inputs (class `RF_MINI_APP`, from 3101) let Control4's app drivers (Netflix and the like) appear for a TV and launch on it. Snap One's guide has drivers paste its switcher code, and each device type needs a launch key registered with Snap One. | FUND `21_universal_minidrivers/_1-OVERVIEW.md` | The only Control4-native way to show the projector's built-in apps on Navigator. | This project may not copy Snap One code (CLAUDE.md "Licensing"), so it would be our own code; no verified app-launch channel exists (R04); the ids lie outside the documented audio input range (section 4.2). The inputs can be added later. | v1 contract decides (later, by R05 §5.4) |
+| A44 | Non-binding connections, the on-screen binding (7500) and favoured or blocked connection classes. | FUND `11_connections/_4-NONBINDINGCONNECTION.md`, `_8-FAVOREDBLOCKEDCLASSES.md`; R05 §2.2 (on-screen binding) | They model media over IP, the legacy on-screen Navigator and multi-zone receivers. | None of these is a projector. | Not applicable, because the projector is none of those devices |
+
+### 3.4 Composer surface
+
+| Id | Requirement | Source | Why it matters | This projector | Status |
+|---|---|---|---|---|---|
+| A45 | Fill the header: `<name>`, `<manufacturer>`, `<model>`, `<creator>`, `<copyright>`, `<created>`, `<modified>`, `<version>`. Composer's Search tab shows manufacturer, model and where the driver lives; dealers filter by device type and manufacturer, and choose Local, Online or Certified Only. | XML `15_common_xml/_20-manufacturer.md`, `_20.1-name.md`, `_20.2-model.md`, `_15-creator.md`, `_10-copyright.md`, `_21.1-created.md`, `_24-modified.md`, `_25-version.md`; C4-SEARCH | Dealers find a driver by brand or model; a generic identity hides it (AWOL's driver: model `AWOL`, R02 defect 4). | Manufacturer AWOL Vision, model LTV-3500 Pro; the copyright line carries the owner and the non-affiliation note (NOTICE). PJLink is named as a protocol only (CLAUDE.md "Licensing"). Never under Certified Only (A90). | v1 contract decides |
+| A46 | The proxy's `name` attribute is the device's default name in Composer and on Navigators. | FUND `19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md`; XML `15_common_xml/_32-proxy.md` (which calls it the model name, section 4.2) | It is what the owner reads on every screen until the dealer renames the device. | Short and plain; the contract picks it. | v1 contract decides |
+| A47 | `composer_categories` Audio/Video, `controlmethod` IP, `driver` DriverWorks; `control` is `av_gen` or `lua_gen`. The XML guide says AV devices typically use `av_gen`; Snap One's own DriverWorks receiver example and the house's AV driver use `lua_gen`. | XML `15_common_xml/_100-composercatagories.md`, `_29-controlmethod.md`, `_30-driver.md`, `_28-control.md`; FUND `19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md` (receiver example); HOUSE `src/hue_syncbox/driver.xml` | Where the driver sits in Composer's lists. | AWOL's driver uses `av_gen` (R02). Frozen at release [assumed: the docs do not say whether `control` may change in an update]. | v1 contract decides |
+| A48 | Information rows are read-only; editable rows carry a tooltip and may carry a description. Driver Version is Snap One's own example of a read-only row. | XML `20_properties/_10-property.md`, `_25-readonly.md`, `_30-tooltip.md`; FUND `15_composerpro_interface_into_the_sdk/_1-PROPERTIES.md` | An editable status row invites the dealer to type into it (AWOL's driver, R02 defect 17). | The house set first (Driver Version, Debug Mode, Status, Online, Last Action; HOUSE, R05 §7), then the projector's identity (model, firmware, learned MAC) and the settings. | v1 contract decides |
+| A49 | Driver Version shows the build. When the controller's OS is older than the driver needs, Snap One's own library writes the reason into Driver Version and hides the other rows. | XML `20_properties/_10-property.md`; COMMON `global/msp.lua` (pattern only) | The first thing support asks for, and where a dealer looks when nothing works. | The house prints `<build>` or `<build>-dev` (CLAUDE.md "Deploy"); the OS check of A83 reports there. | v1 contract decides |
+| A50 | A logging switch. Control4 prescribes none for Composer. Snap One's examples use a Log Level list (0 Fatal to 5 Trace, default 2 Warning) in one guide and another level order in another (section 4.2); Snap One's own library uses Debug Mode Off/On that turns itself off after 10 hours. | FUND `15_composerpro_interface_into_the_sdk/_1-PROPERTIES.md` (Log Level example); API `13_log/_1-Debuglog.md`; COMMON `global/msp.lua` | Debug output left on fills the controller's logs and costs Director time. | House convention: Debug Mode Off/On, Off by default, turning itself off after 8 hours with a Last Action that says so (HOUSE `src/common/device.lua`). AWOL's driver has a Debug Level and a four-way Debug Mode (R02). | v1 contract decides |
+| A51 | Status texts say what is wrong and what to do, short enough for Composer's column. The network state also goes to the binding with `C4:SetBindingStatus`; Composer's Network Tools otherwise shows a connection that is not held open as offline. | API `32_serial_network_device/_17-SetBindingStatus.md`; XML `20_properties/_25-readonly.md`; HOUSE `docs/c4-lighting-guidelines.md` L73, L88 | The dealer's first diagnosis happens on the Properties tab and in Network Tools. | Standby, waking, on, unreachable, password needed, another device at this address, PJLink switched off in the menu (R00; CLAUDE.md "Scope"). | v1 contract decides |
+| A52 | A password property shows asterisks but is not protected: anyone who can print the driver's properties can read it. Control4 advises encrypting a driver that uses one. | FUND `15_composerpro_interface_into_the_sdk/_1-PROPERTIES.md` (password note); XML `20_properties/_20-type.md` | A dealer may think the field is safe. | PJLink can have a password (none on the house unit, R00). Releases are public and unencrypted, so the contract either keeps it with `C4:PersistSetValue(…, true)` (encrypted at rest, API `26.5_persistence/_4-PersistSetValue.md`) or says plainly that it is visible; MD5 for PJLink is checked at run time (P6). | v1 contract decides |
+| A53 | Property mechanics: the driver's own `C4:UpdateProperty` does not call `OnPropertyChanged`; `C4:SetPropertyAttribs` hides a row; a ranged float can arrive with a decimal comma under some locales. | API `24_properties/_3-OnPropertyChanged.md`, `_4-SetPropertyAttribs.md`, `_5-UpdateProperty.md`; FUND `15_composerpro_interface_into_the_sdk/_1-PROPERTIES.md` (ranged float note) | Settings that silently do not apply, or apply twice. | Times in whole seconds, never floats. | v1 contract decides |
+| A54 | Actions are for installation and set-up, not daily use. If any action has a `sort_order`, all need one, each unique, or the order is lost (a repeated number hides the second action). | FUND `15_composerpro_interface_into_the_sdk/_6-ACTIONS.md`; XML `30_actions/_45-sortorder.md` | Daily controls belong where owners and programming reach them. | Set-up actions: test the connection, find the projector (PJLink search), learn the MAC, check the projector's settings (R05 §4.5). Blanking the picture or a picture mode are commands (A65), not actions. | v1 contract decides |
+| A55 | The Documentation tab: a `.c4z` ships its documentation under `www/` and points `<documentation file=…>` at it (RTF, or HTML; Snap One's Markdown route needs its React bundle). Control4 prescribes no sections. Its update guidance suggests a changelog, and the certification overview credits better documentation with faster installs. | FUND `26_markdown_driver_documentation/_0-Header.md`; XML `15_common_xml/_70-documentation.md`; FUND `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md`; CERT; TPL `jumpstart_files/FileBlanks/www/documentation.md` (placeholder text only) | It is the dealer's manual; nothing else explains the projector's own menu settings. | The house renders its own HTML and appends `CHANGELOG.md` (CLAUDE.md "A changelog"); never Snap One's bundle. Sections for the contract: what it does; projector set-up (PJLink switch, Wake-on-LAN, wired Ethernet, an address reservation); Composer steps; wiring examples (direct, behind a receiver); replacing AWOL's driver (A86); limits; properties, events, commands; troubleshooting; changelog. | v1 contract decides |
+| A56 | The Lua tab: `print` goes to the Lua Output window, not necessarily in order, and is lost when the dealer selects another device; use the Director log (`C4:DebugLog`, `C4:ErrorLog`) when order or a record matters. | API `9_helper/_14-print.md`; FUND `15_composerpro_interface_into_the_sdk/_7-LUA.md`; API `13_log/_1-Debuglog.md`, `_2-Errorlog.md`; SDK `driver_development_training/Fast Prototyping and Debugging with Composer.md` | Support asks for the Lua output; a flood makes it useless. | Debug lines only while Debug Mode is on; errors always reach the log. The Lua command window is in `--dev` builds only (CLAUDE.md "Commands"). | v1 contract decides |
+| A57 | Icons: a 16×16 small and a 32×32 large icon at 96 DPI, shipped in the `.c4z` under `www/` with `image_source="c4z"`. A proxy's own `small_image`/`large_image` override the header's for the device; without any, the proxy's default icon shows. | FUND `19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md`; XML `15_common_xml/_26-small.md`, `_27-large.md` | The icon is how a dealer spots the device in the tree and the List View. | AWOL's driver ships the generic icon (R02 defect 4). HOUSE `docs/icons-research.md` records what Composer really shows for each declaration. | v1 contract decides |
+| A58 | Icon artwork: simplified vector art of the device's recognisable shape and colour, not a photo, with no added text or logo beyond what is on the device. Drivers that declare Navigator icons (`display_icons`) ship 70, 90, 300, 512 and 1024 px; OS 4 (X4) wants one 1024 px vector SVG on a solid background. | SDK `icon_templates/OS3/README.md`; SDK `icon_templates/OS4/README.md` | Icons in Control4's style look native. | An ultra-short-throw projector's silhouette. Whether AWOL's logo appears is the owner's call (NOTICE). Whether a display proxy uses `display_icons` is [assumed] (P1). | v1 contract decides |
+| A59 | The address: without SDDP, the dealer enters the projector's address on Connections ▸ Network ▸ IP Network, where every line should show one. | C4-NETTAB; API `32_serial_network_device/_2-GetBindingAddress.md`, `_28-OnNetworkBindingChanged.md` | A device without an address does nothing. | A discovery action (PJLink search, R00) may offer an address for the dealer to confirm; it never moves the binding by itself (CLAUDE.md "Edge cases before automation"). | v1 contract decides |
+
+### 3.5 Programming surface
+
+| Id | Requirement | Source | Why it matters | This projector | Status |
+|---|---|---|---|---|---|
+| A60 | The proxy brings its own programming events and conditionals, but neither display guide lists them (the TV events page holds only the audio-output note). The driver's own events must not duplicate them. | PP TVEV `_0-HEADER.md`; section 4.1 | Two events with one meaning confuse dealers and fire programming twice. | P1 lists what Composer offers for each proxy. | v1 contract decides |
+| A61 | Events are declared in the XML with fixed ids (from 0), a description containing `NAME` (Composer shows it as "Room->Device"), and `sort_order` (OS 3.3.0); a driver stays well under 1000; they fire with `C4:FireEvent` or `C4:FireEventByID`, never in `OnDriverInit`. | XML `40_events_xml/_1-INTRODUCTION.md`, `_15-id.md`, `_25-description.md`, `_30-sortorder.md`; FUND `12.5_Events/_10-SORTINGEVENTSINCOMPOSERPRO.md`; FUND `15_composerpro_interface_into_the_sdk/_7-PROGRAMMING.md`; API `7_event/_3-FireEvent.md`, `_4-FireEventByID.md` | Dealer programming hangs on event ids; changing one breaks it without a warning. | See A62. | v1 contract decides |
+| A62 | The display's events: power and progress, input, reachability, and changes made outside Control4, so that dealers can program "when the projector is ready" and react to the remote. | R05 §4.5 (proposal, with a commercial projector driver as benchmark, REPORTED); PP BP `_1-…` (outside changes are the driver's to report) | Lowering the lights when the picture is up is the most common projector programming. | Proposed: Powered On, Powered Off, Waking, Shutting Down, Input Changed, Went Offline, Came Online, Turned On Outside Control4, Turned Off Outside Control4, Wake Failed, Command Failed, Picture Blanked, Picture Shown. No lamp-hour or error events (A66). | v1 contract decides |
+| A63 | Variables are added in `OnDriverInit`, always in the same order (ids are handed out in order and programming refers to ids); BOOL values are "1" and "0"; `C4:SetVariable` is used only after init. | API `36_variable/_1-AddVariable.md`, `_7-SetVariable.md`; FUND `28_api_specific_info/_2-DRIVERINIT.md` | A reordered list re-points every dealer's programming at the wrong variable. | Proposed: POWER_STATE, IS_ON, IS_WAKING, CURRENT_INPUT, ONLINE, PICTURE_BLANKED; AUDIO_MUTED and VOLUME only if audio is offered. | v1 contract decides |
+| A64 | Conditionals: ids from 0, `NAME` in the description, `TestCondition` returning a boolean; types SIMPLE, BOOL, NUMBER, STRING, LIST, ROOM, DEVICE. Composer offers each conditional again as a Loop ("while"), which can run long. Dynamic conditionals need OS 4.1. | FUND `10_conditionals/_1-OVERVIEW.md`, `_2-SIMPLECONDITIONAL.md`, `_2.5-DYNAMICCONDITIONAL.md`, `_4-USINGTHETESTCONDITIONFUNCTION.md`, `_11-SORTINGCONDITIONALS.md`; FUND `3_what's_new/_5-WhatsNewin400.md` (4.1.0) | "If the projector is on" is the most used display condition. | Is On, Power State (LIST), Current Input (LIST of the declared inputs), Online, Picture Blanked; static lists only, since OS 3 has no dynamic ones. The Documentation tab warns about Loops on Power State. | v1 contract decides |
+| A65 | Device-specific commands keep stable names and parameters; descriptions use `NAME` and `PARAM1` placeholders; parameters use LIST, RANGED_INTEGER and the like (DYNAMIC_LIST from OS 3.3.0, dynamic commands only on OS 4.1); `sort_order` on all commands or none, each number once. | FUND `9_commands/_1-COMMANDS.md`; XML `35_commands_xml/_20-description.md`, `_40-type.md`; FUND `15_composerpro_interface_into_the_sdk/_7-PROGRAMMING.md` | Programming refers to commands by name; renaming one breaks it. | Proposed: Blank Picture (On, Off, Toggle; `AVMT 11/10`), Send Key (LIST of verified keys), Picture Mode (LIST; 4660 only, after H3), Wake, Refresh Status. A Select Input command bypasses Control4's pathing (A18) and says so in its description. | v1 contract decides |
+| A66 | Light-source hours, error status and laser warnings, which dealers expect from a projector driver (a commercial projector driver offers them, REPORTED, R05 §4.5). | R05 §4.5 | Service reminders and fault alerts. | The projector reports none of them on any channel found (R00, "Not available anywhere"). | Not applicable, because the projector does not report them |
+| A67 | Programming text reads as a sentence after "When" or "If" and uses Control4's words: On, Off, and input names as on the back panel. | XML `40_events_xml/_25-description.md`; FUND `10_conditionals/_2-SIMPLECONDITIONAL.md` (the `NAME` macro) | Dealers scan long programming lists; consistent words are how they find things. | The same words in properties, events, variables, conditionals and the Documentation tab. | v1 contract decides |
+
+### 3.6 Behaviour
+
+| Id | Requirement | Source | Why it matters | This projector | Status |
+|---|---|---|---|---|---|
+| A68 | Detect a dead link with a light heartbeat; after several missed answers treat the device as unreachable and reconnect; commands sent meanwhile fail unless the driver keeps and resends them. | FUND `23_command_handling_and_dropped_connections/_1-COMMANDHANDLINGANDDROPPEDCONNECTIONS.md` | An owner's press during a network blip must not vanish. | The heartbeat is a PJLink connect-and-query or the 4660 power query. AWOL's driver polls every 120 s on a held socket (R02). | v1 contract decides |
+| A69 | Be polite to the device: one command in flight, each waiting for its answer or a time-out; poll no more than needed; avoid fast repeating timers, which Director skips when it falls behind. | FUND `23_command_handling_and_dropped_connections/_1-COMMANDHANDLINGANDDROPPEDCONNECTIONS.md`; API `34_timer/_1-SetTimer.md` (usage note) | The projector serves one PJLink client at a time; a greedy poll blocks the owner's own presses. | R00: one command per connection, and an idle open connection blocks every other client; CLAUDE.md "The projector serves the house while you test". Faster polling only during a transition. | v1 contract decides |
+| A70 | Never block Director: network I/O through the asynchronous callbacks (`C4:NetConnect` with `ReceivedFromNetwork`, or a TCP client object's callbacks), waits through timers, never a loop that spins or sleeps. The docs say this only indirectly: Director skips timers when busy, and SQLite writes block it. Use the native network calls, not LuaSocket, which Snap One is removing. | API `34_timer/_1-SetTimer.md`; FUND `3_what's_new/_17-WHATWASNEWIN313.md` (SQLite note); API `9_helper/_4-CallAsync.md`; API `14_lua_tcp_client/`; API `3_whats_new/_7-WhatsNewin400.md` | A driver that blocks freezes every device and every Navigator in the house. | The boot of up to about 90 s is a timer-driven state, never a wait (R01 §3). | v1 contract decides |
+| A71 | Initialise in two steps: `OnDriverInit` only for what the safe-usage table allows (variables yes; timers, `C4:SendToProxy`, `C4:NetConnect`, `C4:UpdateProperty` and `C4:FireEvent` no), the rest in `OnDriverLateInit`; use the init type (`DIT_ADDING`, `DIT_STARTUP`, `DIT_UPDATING`). | FUND `28_api_specific_info/_2-DRIVERINIT.md`, `_3-DRIVERINIANDDESTRUCT.md` | Calls made too early behave unpredictably after a Director restart. | Generic. | v1 contract decides |
+| A72 | After a start-up or an update, learn the projector's state from the projector and do not act on it: starting never sends a power or input command. Control4 expects AV commands to come from its UI, and treats runtime state such as power as something not to keep in the project. | PP BP `_1-AVPATHINGUNSOLICITEDNOTIFICATIONSANDCONTROL4UI.md`; FUND `24_persisting_driver_data/_1-PERSISTINGDRIVERDATA.md` | A Director restart must never turn the projector on in an empty room, or off in the middle of a film. | The first poll after `OnDriverLateInit` sets the state; notifications follow from it (A4, A7). Commands kept for a bounded time (A8) end with a reason when the time is up. | v1 contract decides |
+| A73 | Clean up in `OnDriverDestroyed` (update, removal, shutdown): cancel timers, close connections and any server socket. The API page says Director kills the timers itself; the Fundamentals samples cancel them explicitly (section 4.2). | API `22_miscellaneous/_24-OnDriverDestroyed.md`; FUND `28_api_specific_info/_3-DRIVERINIANDDESTRUCT.md`; FUND `23_command_handling_and_dropped_connections/_1-COMMANDHANDLINGANDDROPPEDCONNECTIONS.md` (sample); API `33_server_sockets/_3-DestroyServer.md` | A leftover timer or listener runs twice after an update; a held UDP port blocks the next instance. | Includes a UDP 4352 listener if one is used (R05 §3.3, P5) and the per-command sockets. | v1 contract decides |
+| A74 | Persist settings, not runtime state: properties and `C4:PersistSetValue` survive restarts, project backups and driver updates; do not write persisted values for nothing; the last power state is Control4's own example of what not to keep. | FUND `24_persisting_driver_data/_1-PERSISTINGDRIVERDATA.md`; API `26.5_persistence/_4-PersistSetValue.md` | Settings that vanish in an update cost a visit. | Keep the learned MAC (needed to wake a projector that is off) and the set-up choices; never the power or input state. | v1 contract decides |
+| A75 | While the device is offline: kept commands expire with a reason (A8); Status, Online, a variable and an event say so; the network binding reads offline (A51). | FUND `23_command_handling_and_dropped_connections/_1-COMMANDHANDLINGANDDROPPEDCONNECTIONS.md`; API `32_serial_network_device/_17-SetBindingStatus.md` | The dealer sees at once that the projector is off the network, not that the driver is broken. | Standby and unreachable told apart as far as the hardware allows (A21). | v1 contract decides |
+| A76 | Wake-on-LAN: `C4:SendWOL` broadcasts a magic packet. The MAC must be known; it does not work over Wi-Fi or beyond the local network; nothing confirms it arrived. `C4:GetDeviceMAC` reads the MAC from the controller's ARP table, which is likely only while the device is awake. | API `32_serial_network_device/_22-SendWOL.md`, `_7-GetDeviceMAC.md` | The only network power-on this projector has (R00). | Confirmed by the control port answering; MAC learned while awake (`C4:GetDeviceMAC`, the PJLink search reply) and kept (A74); wired Ethernet only (P8, P9, H2). | v1 contract decides |
+| A77 | Follow an address change: `C4:SetBindingAddress` moves a static binding, and `OnNetworkBindingChanged` tells the driver the dealer changed it. | API `32_serial_network_device/_16-SetBindingAddress.md`, `_28-OnNetworkBindingChanged.md` | A DHCP change otherwise leaves a dead device. | Moving the address by itself is automation: offered and click-gated, per the edge-case research (CLAUDE.md; R05 §3.5). | v1 contract decides |
+
+### 3.7 Updating a released driver
+
+| Id | Requirement | Source | Why it matters | This projector | Status |
+|---|---|---|---|---|---|
+| A78 | Connections may only be added in an update, never removed, retyped or redefined. | FUND `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md` | A removed connection breaks every project that bound it. | The full set of physical connections ships in release 1 (A34 to A41); IR and minidriver inputs may come later. | v1 contract decides |
+| A79 | Never remove, renumber, rename or retype events, commands or variables; adding is safe. Variables keep their creation order (A63). | FUND `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md`; API `36_variable/_1-AddVariable.md` | Dealer programming refers to them by id or name. | Ids fixed in the contract's tables; a ledger spec guards them, as the Hue project's does (HOUSE `tests/fixtures/ledger.lua`). | v1 contract decides |
+| A80 | Properties may be added and removed between versions; retype them with care. | FUND `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md` | A retyped property can lose its stored value [assumed]. | Generic. | v1 contract decides |
+| A81 | Keep the Lua engine (the `jit` attribute) the same in every update; a switch between PUC Lua and LuaJIT reloads the driver and loses its state for a while. | FUND `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md`; FUND `7_driverworks_and_luajit/_1-OS3LUAJIT.md`; XML `15_common_xml/_71-script.md` | An update that drops state looks like a broken driver. | The owner's drivers use `jit="1"` (HOUSE). | v1 contract decides |
+| A82 | Raise `<version>` and the modified date with every build, and keep a changelog in the documentation. | FUND `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md`; XML `15_common_xml/_24-modified.md`, `_25-version.md` | A dealer compares versions to know what is installed. | `<version>` is the git commit count and releases are listed in `CHANGELOG.md` (CLAUDE.md "Commands", "A changelog"). | v1 contract decides |
+| A83 | Declare `<minimum_os_version>`. The docs describe it only as a gate for automatic updates, so check the OS at run time as well, as Snap One's own library does. Know which features are newer than the minimum: `sort_order` for conditionals 3.2.0; transports 3.2.3; `sort_order` for events and actions, and DYNAMIC_LIST command parameters, 3.3.0 (the commands page gives no version for its `sort_order`); `PREV_DEV_LIST` 3.4.2; dynamic commands and conditionals 4.1. | FUND `14_updating_released_drivers/_1-UPDATINGRELEASEDDRIVERS.md`; PP DTC `_1-INTRO.md`; FUND `9_commands/_1-COMMANDS.md`; PP NEW `_7-WHATSNEWIN342.md`; COMMON `global/msp.lua` | A driver on a controller that is too old should say so instead of half-working. | 3.3.0 stands in (CLAUDE.md "Targets"); R05 §6 lists the version of every API the design uses. | v1 contract decides |
+| A84 | New hardware or a new control protocol gets a new driver with its own name and file name, not an update. | FUND `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md` | Existing installs keep working untouched. | AWOL models with the newer `%3` protocol (Aetherion, Valerion; R00) would be a separate driver. | v1 contract decides |
+| A85 | Update in place: every binding, property and programming line is kept; deleting and re-adding loses them. | FUND `14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md` (why updates are preferred); HOUSE `CLAUDE.md` "Environment" | A re-add means re-binding and re-programming the room. | The Documentation tab says to update through Driver ▸ Add or Update Driver or Agent. The `.c4z` file name stays the same in every release [assumed: Composer matches an update by file name; Snap One's training asks for the exact file name when updating, SDK `driver_development_training/Fast Prototyping and Debugging with Composer.md`]. | v1 contract decides |
+| A86 | `<replaces>` makes Director remove the named driver from the project without warning, delete it from Composer's local database and mark it obsolete. | XML `15_common_xml/_33.5-replaces.md` | It would silently delete AWOL's driver, with its bindings and programming, from a dealer's project. | Replacing AWOL's driver is a manual step the Documentation tab describes; the Modern Forms project's `docs/migration-design.md` is the precedent. | Not applicable, because the project does not use `<replaces>` (CLAUDE.md "Scope") |
+| A87 | Automatic driver updates (`auto_update`, `minimum_auto_update_version`, `force_auto_update`) work only for drivers hosted in Control4's online database. | FUND `14_updating_released_drivers/_1-UPDATINGRELEASEDDRIVERS.md` | Dealers of certified drivers get fixes without a visit. | The driver ships as GitHub releases installed by hand (CLAUDE.md "Deploy"), with no internet reliance. | Not applicable, because the driver is not in Control4's online database |
+
+### 3.8 What Control4 certifies and this driver cannot meet
+
+| Id | Requirement | Source | Why it matters | This projector | Status |
+|---|---|---|---|---|---|
+| A88 | Certified IP-controlled drivers must implement SDDP, Snap One's discovery protocol, which the device itself speaks under Snap One's licensed SDK. | CERT; SDK `sddp/README.md` | A certified device identifies itself on the Network tab without an address being typed. | The projector does not speak SDDP, and its firmware is AWOL's. The driver offers a PJLink search instead (A59). | Not applicable, because SDDP lives in the device's firmware |
+| A89 | Certification also needs an agreement whose product-specific requirement list is not public, two or three hardware samples per product family, and an unencrypted, pre-tested driver submitted to Snap One. | CERT | The certification mark, the Certified Only filter, the online database and Control4 support coverage come with it. | The owner is not the manufacturer and the requirement list is unpublished; this checklist covers what Control4 publishes, not the programme. | Not applicable, because certification is a manufacturer programme with unpublished requirements |
+| A90 | Never claim certification, the "Connects with Control4" mark or any affiliation; the driver does not appear under Certified Only. | CERT (the mark belongs to the programme); C4-SEARCH | A false claim misleads dealers and owners. | Texts say what the driver is, an independent driver for the projector, and keep NOTICE's trademark and non-affiliation lines (CLAUDE.md "Licensing"). | v1 contract decides |
+
+**Totals (90 rows):**
+
+| Status | Rows |
+|---|---|
+| v1 contract decides | 82 |
+| Not applicable | 8 (A17, A30, A44, A66, A86, A87, A88, A89) |
+
+## 4. Where the documentation is silent or contradicts itself
+
+### 4.1 Silent
+
+1. **Timing.** No page gives a deadline for any notification, and none says
+   Director waits for, retries or times out on one. The only timings known
+   come from Snap One's template (power and input retries a few seconds
+   apart, REPORTED in R05). Rows A4, A8, A22.
+2. **Commands the device cannot perform.** No reply, error or notification
+   is defined (A9).
+3. **`GET_DEFAULT_INPUT`.** Sent when the proxy starts, to learn the
+   device's default input, with no documented way to answer (A15).
+4. **Warm-up and cool-down.** No notification, capability or event exists
+   for either in the display proxies (A5).
+5. **Director's sequences** for a source pick, a source change, Room Off and
+   a Director restart (A22). Control4's dealer pages describe the end points
+   but not the commands sent to them (C4-ROOM).
+6. **The `projector` proxy** has no capability, event or best-practice pages
+   at all, in the combined guide or its own repository (A1, A28).
+7. **The proxy's own events and conditionals** for displays are listed
+   nowhere (A60).
+8. **The Documentation tab's contents.** Control4 prescribes no sections;
+   Snap One's template is placeholder text (A55).
+9. **Logging properties.** No standard name or behaviour for Debug Mode or a
+   log level in Composer (A50).
+10. **Capability changes on an installed device.** The docs do not say a
+    reboot is needed; the house found that it is (A24).
+11. **Whether `<control>` may change in an update**, and which device-type
+    filter of the Search tab a `projector`-proxy driver falls under (A47,
+    C4-SEARCH).
+12. **Where the AV best practices live now.** The per-proxy repositories of
+    2026-11-30 carry no best-practice or transport-control sections; those
+    stay only in the combined guide that calls itself deprecated (PPTV,
+    PPPJ, PP `2_introduction/_1-INTRODUCTION.md`).
+13. **A single Director thread.** No page states that drivers share
+    Director's thread; it is implied by the timer and SQLite notes (A70).
+
+### 4.2 Contradictions
+
+1. **`INPUT_CHANGED` usage notes** on both display pages are the tuner's:
+   they talk about `BANDTYPE` and require a `CHANNEL_CHANGED` right after
+   `INPUT_CHANGED`. For a display without channels this does not apply
+   (PP TVN `_5-INPUTCHANGED.md`, PP PJN `_5-INPUTCHANGED_.md`).
+2. **`requires_channel_after_input`:** the TV page recommends True; the XML
+   guide's TV example sets False (A30).
+3. **Parameter names and case:** `SET_INPUT`'s table says "Input Binding
+   ID" where Snap One's template reads `INPUT`; `VOLUME_LEVEL_CHANGED` is
+   documented with `Level` where the template sends `LEVEL`; `MUTE_CHANGED`
+   has an output parameter on the TV page and none on the projector page;
+   `SET_VOLUME_LEVEL` and `SET_BALANCE_UP` list types without names (A6,
+   A13).
+4. **`PREV_DEV_LIST`:** "the device directly upstream" on the `SET_INPUT`
+   pages, "an ordered array of all upstream devices" in What's New 3.4.2;
+   `DISCONNECT_OUTPUT` spells it `PATH DEV LIST` (PP TVC `_55 SETINPUT.md`,
+   PP NEW `_7-WHATSNEWIN342.md`, PP TVC `_4-DISCONNECTOUTPUT.md`).
+5. **The two command lists:** the projector page lacks `START_DOWN`,
+   `START_LEFT`, `START_VOL_UP` and the `STOP_` d-pad forms the TV page has,
+   but adds `START_SCAN_FWD` and `START_SCAN_REV`; both lack plain `UP`,
+   `DOWN`, `LEFT`, `RIGHT`, `ENTER`, `MENU` and `STOP_VOL_*`; `SET_VOL_UP` is
+   described as starting a ramp; `PULSE_BALNCE_*` is misspelt (A10).
+6. **`<control>`:** `av_gen` is "typical" for AV devices in the XML guide;
+   Snap One's own DriverWorks receiver example uses `lua_gen` (A47).
+7. **Log levels:** the Fundamentals' Log Level example runs 0 Fatal,
+   1 Error, 2 Warning, 3 Info, 4 Debug, 5 Trace; the API's `DebugLog`
+   example runs Alert, Error, Warn, Info, then Trace at 4 and Debug at 5
+   (A50).
+8. **When sort order arrived:** conditionals "before 3.2.0", events and
+   actions "before 3.3.0"; the events page places the sorted list both in
+   Programming and in Properties (FUND `10_conditionals/_11-SORTINGCONDITIONALS.md`,
+   FUND `12.5_Events/_10-SORTINGEVENTSINCOMPOSERPRO.md`, FUND
+   `15_composerpro_interface_into_the_sdk/_6-ACTIONS.md`).
+9. **`OnDriverDestroyed`:** the API page says Director kills the driver's
+   timers; the Fundamentals samples cancel them; the two pages describe
+   `DIT_LOADED` differently (API `22_miscellaneous/_24-OnDriverDestroyed.md`,
+   FUND `28_api_specific_info/_3-DRIVERINIANDDESTRUCT.md`) (A73).
+10. **The room connection example** in the auto-binding best practice ties
+    id 7000 to proxy binding 5000, where every other example uses the
+    proxy's 5001 (PP BP `_2-AUTOBINDINGSANDTVDRIVERS.md`) (A39).
+11. **`name`:** the XML guide calls both `<name>` and the proxy's `name`
+    attribute the model name; the icon page says the proxy's `name` is the
+    device name shown in Composer and on Navigators (A46).
+12. **Minidriver inputs** are numbered from 3101, outside the documented
+    audio input range 3000–3099 (FUND `21_universal_minidrivers/_1-OVERVIEW.md`,
+    FUND `11_connections/_1-OVERVIEW.md`) (A43).
+13. **`ON`/`OFF` notifications against unsolicited changes:** the command
+    pages say the notifications drive the device's power display; the best
+    practice says unsolicited notifications are ignored (A19).
+14. **`TRANSPORTS_DEFINITION`** is said to refresh from the capabilities at
+    init or on a driver update; on the house, changed capabilities load only
+    after a controller reboot (PP DTC `_6-Proxyvariabvles.md`; A24, A33).
+15. **Conditional type names:** BOOLEAN in the overview, BOOL in the XML and
+    in `TestCondition` (FUND `10_conditionals/_1-OVERVIEW.md`,
+    `_4-USINGTHETESTCONDITIONFUNCTION.md`).
+16. **Password properties:** the Fundamentals write a STRING with
+    `<password>true</password>`; the XML type table lists a "String
+    Password" type (A52).
+17. **The volume slider rate** (`throttled_vol_ms_rate`) is documented only
+    in the best practices, not on the TV capability pages, and no display
+    page lists the up/down or toggle volume and mute capabilities that the
+    XML guide's TV example uses (A28, A29).
+
+## 5. Probes the checklist waits on
+
+The probes are R05 §10's (P1 to P9) and R00's hardware tests (H1 to H6,
+numbered as in R00 "Hardware tests still needed"). Anything that switches
+the projector waits until the owner says the room is free (CLAUDE.md).
+
+| Probe | Question | Rows |
+|---|---|---|
+| P1 (= H6) | Two skeletons, `tv` and `projector`: what Composer and Navigator show for each, the proxy's own events and conditionals, transports, icons | A1, A28, A33, A34, A58, A60 |
+| P2 | Every `ReceivedFromProxy` with parameters and times: source pick, source change, Room Off, Director restart, volume | A6, A16, A22 |
+| P3 | Does a late, missing or unsolicited `ON`, `OFF` or `INPUT_CHANGED` change what Director or the device row shows | A19 |
+| P4 | Per-command connections on the static binding against the projector; Network Tools display | A40, A51 |
+| P5 | A UDP 4352 listener on the controller | A73 |
+| P6 | MD5 through `C4:Hash` on OS 3.4.3 | A52 |
+| P7 | A documented room command for "room follows the projector" | A18 |
+| P8 | `C4:GetDeviceMAC` while awake and in standby | A76 |
+| P9 | `C4:SendWOL` waking the unit from each standby | A3, A76 |
+| H1 | The 4660 power query and "Power_Off" | A3, A4, A27 |
+| H2 | The standby matrix: what answers, what wakes, how long | A3, A21, A76 |
+| H3 | One `RCNC` key, one `INPT`, `AVMT 11/10`, one picture mode | A7, A10, A11, A33, A65 |
+| H4 | The 30 s hold on 4352 with AWOL's driver paused | A40 |
+| H5 | Binding UDP 4352 on the controller (as P5) | A73 |
+
+## 6. How to use this checklist
+
+- **Every feature contract** under `docs/` (the v1 contract first) has a
+  section headed "Control4 guidelines". It lists the row ids the feature
+  touches and says for each one either how the feature meets it, that the
+  feature leaves it unchanged, or that the feature departs from it.
+- **A departure is allowed only where the projector cannot do what Control4
+  expects.** It is written down with its reason (a fact from section 2 with
+  its source) in a "Departures" section that the first contract to need one
+  adds to this file, numbered D1, D2 and so on, never reused. A departure for
+  any other reason is the owner's decision and says so.
+- **Every brief** for work on the driver's Control4 surface names the rows
+  that apply and tells its agent to read this file and the sources in
+  section 1.
+- **Status values** change once code exists: Meets (with evidence: a
+  `file:line`, a spec or a hardware record), Partial, Gap, Projector cannot
+  (with its departure) and Not applicable. The PR that changes a row's
+  status updates the row in the same PR. Hardware findings move an
+  [assumed] to verified, with the date and where they are recorded
+  (`docs/status.md` or the issue).
+- **Ids are never reused or renumbered.** A new row takes the next free
+  number; a row that stops applying stays, marked Not applicable with the
+  reason. When Snap One updates the TV or projector proxy repositories,
+  re-read them and add rows for new guidance.
