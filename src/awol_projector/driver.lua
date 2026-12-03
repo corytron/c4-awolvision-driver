@@ -84,6 +84,7 @@ local late_init_done = false
 local config = require("projector.config")
 local texts = require("projector.texts")
 local surface = require("projector.surface")
+local rows = require("projector.rows")
 local inputs = require("projector.inputs")
 local store = require("projector.store")
 local tcp_tx = require("common.tcp_tx")
@@ -250,76 +251,22 @@ end
 
 -- Composer's rows ---------------------------------------------------------------
 
--- Status (section 10.1), from what the objects report.
-local function status_of()
-	local st, info = O.power:state(), O.identity:info()
-	local pj = O.transport:health("pjlink")
-	return {
-		os_old = S.os_old, min_os = texts.MIN_OS, address = address(),
-		held = info.held and info.verdict == "mismatch", other_line = info.family == "other",
-		power = st.observed, elapsed_ms = now() - (st.since or now()), since = st.since_epoch,
-		input = (O.inputs:current()), pjlink = pj and pj.state, wake_failed_at = st.wake_failed_at,
-		wake_again = st.will_wake,
-	}
+-- Status, Attention and Control Ports (projector/rows.lua), after anything
+-- that may change them. Re-entry (a health change while these are read) is
+-- skipped: the outer call reads the state after it.
+local function rows_ctx()
+	return { O = O, S = S, A = A, address = address, now = now, epoch = epoch }
 end
 
--- The PJLink items of Attention (section 10.3), from the two servers' health (section 6.2).
-local function port_items(add)
-	local pj, k = O.transport:health("pjlink").state, O.transport:health("k01").state
-	if pj == "off" then
-		add("pjlink_off")
-	elseif pj == "auth_required" then
-		add("password_needed")
-	elseif pj == "auth_rejected" then
-		add("password_refused")
-	elseif (pj == "busy" or pj == "resting") and k == "mute" then
-		add("hung")
-	elseif pj == "busy" or pj == "resting" then
-		add("pjlink_held")
-	end
-end
-
--- The identity's items of Attention (section 10.3).
-local function identity_items(add, info)
-	if info.verdict == "mismatch" then
-		add("another_device", { address = address(), seen = info.reported or info.arp, stored = info.stored or info.mac })
-	end
-	if info.moved then add("moved", { address = info.moved }) end
-	if A.reset then add("settings_reset", { old = A.reset.old, new = A.reset.new, controller = S.controller }) end
-	if A.wake_failed then add("wake_failed") end
-	if A.no_mac and not info.mac then add("no_mac") end
-	if A.wake_failed and info.verdict == "unverified" then add("other_segment") end
-	if info.wifi then add("wifi") end
-end
-
-local function attention_items()
-	local items = {}
-	local function add(key, item)
-		item = item or {}
-		item.key = key
-		items[#items + 1] = item
-	end
-	port_items(add)
-	identity_items(add, O.identity:info())
-	local ls = O.listener:status()
-	if ls.bound and (A.missed or 0) >= 2 then add("notifications", { controller = S.controller }) end
-	if not ls.bound and ls.err and ls.err ~= "switched off" then add("udp_taken") end
-	if A.controller_moved then add("controller_moved", { controller = S.controller }) end
-	return items
-end
-
--- Status, Attention and Control Ports, after anything that may change them.
--- Re-entry (a health change while these are read) is skipped: the outer call
--- reads the state after it.
 local function refresh()
 	local sf = O.surface
 	if not sf or not O.power or S.refreshing then return end
 	S.refreshing = true
 	local ok, err = pcall(function()
-		sf:status(status_of())
-		sf:attention(attention_items())
-		sf:row("Control Ports", texts.ports({ pjlink = O.transport:health("pjlink"), k01 = O.transport:health("k01"),
-			udp = O.listener:status(), now = now(), epoch = epoch() }))
+		local ctx = rows_ctx()
+		sf:status(rows.status(ctx))
+		sf:attention(rows.attention(ctx))
+		sf:row("Control Ports", rows.ports(ctx))
 	end)
 	S.refreshing = false
 	if not ok then log.error("refreshing the rows failed: %s", tostring(err)) end
