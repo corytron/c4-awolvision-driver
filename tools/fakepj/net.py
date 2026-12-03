@@ -10,7 +10,10 @@ What a client sees of a port is one of four modes, made by the kernel rather tha
   silent   the listening socket's backlog set to 0 (listen(0) again) and its accept queue kept full, by the
            connections already waiting or else by one filler connection the port opens to itself, with
            accept paused: Linux then drops new SYNs and clients' connects time out, with no privilege and no
-           firewall rule. Leaving it: listen(50), accept the filler and close it, and reset (SO_LINGER 0) the
+           firewall rule. Nothing waits for the filler's handshake: set_mode runs on the ticker, which everything
+           else waits on, so the filler is followed by maintain() at every round (a client that took the one
+           place in the queue first fills it just as well, and the filler is dropped). Leaving it: listen(50),
+           accept the filler and close it (one still connecting is only aborted), and reset (SO_LINGER 0) the
            connections that were waiting when asked to (they predate the wake, PJ8)
 
 silent_supported() checks the technique once per process (a connect to a silent listener must time out within
@@ -32,6 +35,7 @@ API:
   rst_close(sock); unread(sock) -> True when the kernel holds bytes the server never read (its close is an RST)
   TcpPort(host, port=0, *, silent=None)
     .port, .mode, .host; .set_mode(mode, reset_waiting=False) -> {"mode", "reset": n, "error": text|None}
+    .maintain() (every ticker round); .pending (a bind to retry)
     .accept() -> (sock, (host, port)) or None (only in serve); .wait(timeout) -> True when one is waiting
     .move(port) -> the new port (the mode is kept); .close()
 """
@@ -46,7 +50,9 @@ import time
 BACKLOG = 50
 RETRY_S = 0.05
 SELF_TEST_S = 0.3
-FILLER_WAIT_S = 0.5
+SELF_TEST_FILLER_S = 0.5  # the self-test (once per process, before any server runs) may wait for its filler
+FILLER_FIRST_WAIT_S = 0.002  # set_mode looks once, briefly: on loopback the handshake is all but immediate
+FILLER_RETRY_S = 0.5  # a filler still connecting this long lost its SYN: start another
 MODES = ("serve", "backlog", "refused", "silent")
 
 LOOPBACK = "127.0.0.1"
@@ -148,8 +154,10 @@ def _bind_holder(host, port):
     return sock
 
 
-def _connect_filler(listener):
-    """Connect to `listener` at its address; the client socket once the handshake completed, else None."""
+def _start_filler(listener):
+    """Start a non-blocking connect to `listener` (at its one address); the client socket, its handshake possibly
+    still under way (_connected says), or None. It never waits: set_mode runs on the ticker, which every port mode,
+    notification and `advance` waits on."""
     host, port = listener.getsockname()[:2]  # one address: listeners never bind the wildcard (bind_address)
     filler = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     filler.setblocking(False)
@@ -160,11 +168,21 @@ def _connect_filler(listener):
     except OSError:
         filler.close()
         return None
-    _, writable, _ = select.select([], [filler], [], FILLER_WAIT_S)
-    if not writable or filler.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) != 0:
-        rst_close(filler)
-        return None
     return filler
+
+
+def _connected(sock, wait=0.0):
+    """True once a non-blocking connect completed, False while it is under way, None when it failed."""
+    try:
+        _, writable, _ = select.select([], [sock], [], wait)
+    except (OSError, ValueError):
+        return None
+    if not writable:
+        return False
+    try:
+        return sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0 or None
+    except OSError:
+        return None
 
 
 def silent_supported():
@@ -177,7 +195,10 @@ def silent_supported():
         try:
             listener = _bind_listener("127.0.0.1", 0)
             listener.listen(0)
-            filler = _connect_filler(listener)
+            filler = _start_filler(listener)
+            if filler is not None and not _connected(filler, SELF_TEST_FILLER_S):
+                rst_close(filler)
+                filler = None
             if filler is not None:
                 probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 probe.settimeout(SELF_TEST_S)
@@ -210,6 +231,8 @@ class TcpPort:
         self.port = self.listener.getsockname()[1]
         self.holder = None  # the non-listening socket of `refused`
         self.filler = None  # the client end of the filler connection of `silent`
+        self.filler_done = False  # its handshake completed (it is in the queue, first)
+        self.filler_since = 0.0
         self.mode = "serve"
 
     @property
@@ -237,37 +260,48 @@ class TcpPort:
             self.listener = None
         if self.filler is not None:
             rst_close(self.filler)
+            if self.filler_done:
+                waiting = max(0, (waiting or 0) - 1)
             self.filler = None
-            waiting = max(0, (waiting or 0) - 1)
+            self.filler_done = False
         return waiting or 0
 
     def _drain(self, reset):
-        """Accept what waits in the queue: the filler is closed; the others are reset when `reset`, else left (we
-        stop at the first one that is not the filler). The number reset."""
+        """Leaving `silent`: the filler goes; the connections that were waiting are reset when `reset`, else left in
+        the queue to be served in order. An established filler is the first in the queue (it connected while the
+        queue was empty, and filled it); one still connecting never reached the queue and is only aborted. The
+        number reset."""
         count = 0
-        filler_addr = self.filler.getsockname() if self.filler is not None else None
+        filler, done = self.filler, self.filler_done
+        self.filler, self.filler_done = None, False
+        filler_addr = None
+        if filler is not None:
+            try:
+                filler_addr = filler.getsockname()[:2] if done else None
+            except OSError:
+                filler_addr = None
+            if not done:
+                rst_close(filler)
+                filler = None
         if filler_addr is None and not reset:
             return 0
         while True:
             try:
                 sock, addr = self.listener.accept()
-            except (BlockingIOError, InterruptedError):
+            except (BlockingIOError, InterruptedError, OSError):
                 break
-            except OSError:
-                break
-            if filler_addr is not None and addr[:2] == filler_addr[:2]:
+            if filler_addr is not None and addr[:2] == filler_addr:
                 rst_close(sock)
-                rst_close(self.filler)
-                self.filler = None
                 filler_addr = None
                 if not reset:
                     break
                 continue
             rst_close(sock)
             count += 1
-        if self.filler is not None:
-            rst_close(self.filler)
-            self.filler = None
+            if not reset:
+                break  # not reached: an established filler is first
+        if filler is not None:
+            rst_close(filler)
         return count
 
     def set_mode(self, mode, reset_waiting=False):
@@ -310,10 +344,42 @@ class TcpPort:
             return result
 
     def _fill(self):
+        """Keep the accept queue full while `silent`: by the connections already waiting, or by a filler connection
+        to ourselves. Never waits for the filler (see _check_filler)."""
         waiting, _ = queue_length(self.listener)
         if waiting:
             return
-        self.filler = _connect_filler(self.listener)
+        self.filler = _start_filler(self.listener)
+        self.filler_done = False
+        self.filler_since = time.monotonic()
+        self._check_filler(FILLER_FIRST_WAIT_S)
+
+    def _check_filler(self, wait=0.0):
+        """Follow a filler still connecting: done once its handshake completed; dropped when the one place in the
+        queue went to another connection first (the queue is full, which is all `silent` needs) or when it failed;
+        started again when its SYN was lost."""
+        if self.filler is None or self.filler_done or self.listener is None:
+            return
+        state = _connected(self.filler, wait)
+        if state:
+            self.filler_done = True
+            return
+        waiting, _ = queue_length(self.listener)
+        lost = time.monotonic() - self.filler_since > FILLER_RETRY_S
+        if state is None or lost or (waiting and not _connected(self.filler)):
+            rst_close(self.filler)  # maintain() starts another if the queue is still empty
+            self.filler = None
+
+    def maintain(self):
+        """The ticker's call, every round: follow the filler of `silent`, or start one when the queue emptied (a
+        waiting client gave up and was reset). Never blocks."""
+        with self._lock:
+            if self.mode != "silent" or self.listener is None:
+                return
+            if self.filler is None:
+                self._fill()
+            else:
+                self._check_filler()
 
     def reset_queue(self):
         """Reset (SO_LINGER 0) every connection waiting in the queue, the filler aside; how many."""
