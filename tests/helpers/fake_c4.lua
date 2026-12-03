@@ -76,6 +76,19 @@
 -- fake.link_keypad / fake.unlink_keypad for a keypad button on a Button Link;
 -- the dynamic network calls (CreateNetworkConnection, NetPortOptions,
 -- NetConnect, NetDisconnect, SendToNetwork) and fake.network_receive.
+--
+-- Added for the fake projector (docs/fake-projector-design.md §7.5, and
+-- docs/v1-design.md §11.1): the network transport hook,
+-- fake.set_net_transport(t), described above new_c4 ("The network transport
+-- hook"). Without a transport every network call stays record-only, as
+-- before. With one (tests/helpers/fake_projector.lua, real_net.lua) the
+-- dynamic connection calls, C4:CreateTCPClient()'s object, C4:SendWOL,
+-- C4:SendBroadcast and UDP C4:CreateServer / DestroyServer reach it, and
+-- c4.advance steps through its events with the timers. Also new, with or
+-- without a transport: GetBindingAddress, SetBindingAddress,
+-- SetBindingStatus, GetDeviceMAC, GetControllerNetworkAddress, Hash (MD5),
+-- GetSupportedDigests, and the spec hooks fake.identify_network,
+-- fake.set_device_mac and fake.net_record.
 
 local json = require("dkjson")
 
@@ -407,6 +420,491 @@ local function notify_binding(b, bound)
 	deliver_binding_changed(consumer, b.consumer_binding, b.class, bound, b.provider, b.provider_binding)
 end
 
+-- The network transport hook (docs/fake-projector-design.md §7.5) -----------
+--
+-- fake.set_net_transport(t) routes the runtime's network calls through a
+-- transport: tests/helpers/fake_projector.lua (pj:attach(fake)) in the busted
+-- specs, tests/helpers/real_net.lua end to end. nil restores the record-only
+-- behaviour: every call is recorded in c4.calls, nothing connects, nothing
+-- answers, no callback fires. A transport implements
+--   t:tcp_connect({ id, host, port })   the outcome comes as an event
+--   t:tcp_send(id, data)                one call, one write
+--   t:tcp_close(id)                     FIN
+--   t:udp_send(host, port, data, opts)  opts.broadcast, opts.source_port
+--   t:udp_listen(port) -> true | nil, err    one listener per port
+--   t:udp_unlisten(port)
+--   t:next_due() -> fake ms of the next event it holds, or nil
+--   t:take_due(now_ms) -> the events with at_ms <= now_ms, in order:
+--     { at_ms, kind = "connected" | "refused" | "timeout" | "data" | "closed" | "reset" | "datagram",
+--       id, data, port, from_host, from_port }
+-- and c4.advance(ms) steps through the runtime's timers, Director's own
+-- deliveries (below) and the transport's events in time order: at the same
+-- millisecond a timer goes first, then Director's deliveries, then the
+-- transport's events [assumed: the pessimistic order, a deadline before the
+-- answer that meets it]. fake.net_deliver(ev) delivers one event as c4.advance
+-- would (for a harness that takes the events itself).
+--
+-- What Director reports for each event is this runtime's model. Director calls
+-- back asynchronously: an ONLINE, OFFLINE or status that a call causes is
+-- delivered by the next c4.advance (advance(0) included), never inside the
+-- call. Each fake below cites its SDK file (API = ~/c4-tools/reference/
+-- docs-driverworks-api/source/includes/) and marks what no SDK file or
+-- hardware note shows [assumed].
+--
+-- Test hooks: fake.identify_network(env, binding, address[, mac]) (the
+-- dealer's Network tab), fake.set_device_mac(env, binding, mac) (the ARP
+-- entry C4:GetDeviceMAC reads), c4.net_never_report (true, or a function(host,
+-- port) -> true: a connect gets no callback at all and never reaches the
+-- transport), fake.net_record() (everything handed to the network, with or
+-- without a transport: { op, args }), c4.tcp_errors, c4.digests,
+-- c4.controller_address, c4.net_connect_timeout_ms (see new_c4).
+
+local net = {}
+
+local function net_reset(t)
+	net.transport = t
+	net.conns = {}       -- connection id -> { kind = "binding" | "client", env, c4, ... }
+	net.udp = {}         -- the controller's UDP port -> { kind = "server" | "connection", env, c4, ... }
+	net.pending = {}     -- Director's own deliveries: { at, seq, env, fn, dead }
+	net.seq = 0
+	net.next_id = 0
+	net.next_port = 49151
+	net.record = {}
+end
+net_reset(nil)
+
+local TRANSPORT_METHODS = { "tcp_connect", "tcp_send", "tcp_close", "udp_send", "udp_listen", "udp_unlisten",
+	"next_due", "take_due" }
+
+function fake.set_net_transport(t)
+	if t ~= nil then
+		for _, name in ipairs(TRANSPORT_METHODS) do
+			assert(type(t[name]) == "function", "fake.set_net_transport: the transport has no " .. name)
+		end
+	end
+	net_reset(t)
+end
+
+function fake.net_transport()
+	return net.transport
+end
+
+-- Everything handed to the network since the transport was set (or cleared),
+-- in order: { op = "tcp_connect" | "tcp_send" | "tcp_close" | "udp_send" |
+-- "udp_listen" | "udp_unlisten", args = { ... } }, whether or not a transport
+-- took it. An empty list means nothing was sent.
+function fake.net_record()
+	local out = {}
+	for i, r in ipairs(net.record) do out[i] = { op = r.op, args = r.args } end
+	return out
+end
+
+-- Record one operation, then hand it to the transport (when there is one).
+local function net_send(op, ...)
+	net.record[#net.record + 1] = { op = op, args = { ... } }
+	local t = net.transport
+	if t then return t[op](t, ...) end
+	return nil
+end
+
+local function next_port()
+	net.next_port = net.next_port + 1
+	return net.next_port
+end
+
+local function net_later(env, at, fn)
+	net.seq = net.seq + 1
+	local item = { at = at, seq = net.seq, env = env, fn = fn }
+	local i = #net.pending
+	while i >= 1 and (net.pending[i].at > at or (net.pending[i].at == at and net.pending[i].seq > item.seq)) do
+		i = i - 1
+	end
+	table.insert(net.pending, i + 1, item)
+	return item
+end
+
+-- A driver entry point, with its globals in place, when the driver has it.
+local function call_entry(env, name, ...)
+	if type(env[name]) == "function" then as(env, env[name], ...) end
+end
+
+-- Director 4.0.0 or later: ReceivedFromNetwork's `from` [API 32_serial_network_device/_15],
+-- SendBroadcast's sourcePort [API 32/_18].
+local function os4(c4)
+	local major = tonumber(tostring(c4.director_version or ""):match("^(%d+)"))
+	return major ~= nil and major >= 4
+end
+
+local function is_broadcast(address)
+	return address == "255.255.255.255" or tostring(address):match("%.255$") ~= nil
+end
+
+local function never_reports(c4, host, port)
+	local nr = c4.net_never_report
+	if type(nr) == "function" then return nr(host, port) and true or false end
+	return nr and true or false
+end
+
+-- The C4LuaTCPClient object of C4:CreateTCPClient() [API 14_lua_tcp_client/,
+-- each method's file beside it]. State: idle -> connecting -> connected ->
+-- done (Director ended it) or closed (the driver's Close). Every method call
+-- is recorded in c4.calls as "TCPClient:<Method>". Callbacks run with the
+-- driver's globals in place, asynchronously (by c4.advance), and once the
+-- client is done or closed none fires again, but the OnError of a connect
+-- Close cancelled [API 14/_2-Close.md; verified: hardware, the Hue project's
+-- bridge/sweep.lua on OS 3.4.2]. Error codes: c4.tcp_errors.
+local new_tcp_client
+
+local function tcp_fire(client, name, ...)
+	local fn = client.callbacks[name]
+	if type(fn) == "function" then as(client.env, fn, client, ...) end
+end
+
+-- A pending read request, satisfied from the receive buffer: OnRead
+-- [API 14/_9-OnRead.md] gets the data, and the request is spent (the
+-- driver asks again inside OnRead to read on).
+local function tcp_try_read(client)
+	local req = client.read
+	if not req or client.state ~= "connected" or client.buffer == "" then return end
+	local buf, data = client.buffer, nil
+	if req.kind == "until" and type(req.arg) == "string" then
+		-- [API 14/_13-ReadUntil.md] up to and including the string
+		local _, last = buf:find(req.arg, 1, true)
+		if not last then return end
+		data, client.buffer = buf:sub(1, last), buf:sub(last + 1)
+	elseif req.kind == "until" then
+		-- [API 14/_13-ReadUntil.md] the function answers fulfilled, the bytes
+		-- to remove from the front, and optionally the data for OnRead; with
+		-- true and no count the whole buffer goes
+		local ok, n, replace = as(client.env, req.arg, buf)
+		if not ok then
+			if type(n) == "number" and n > 0 then client.buffer = buf:sub(n + 1) end
+			return
+		end
+		n = type(n) == "number" and n or #buf
+		data, client.buffer = buf:sub(1, n), buf:sub(n + 1)
+		if replace ~= nil then data = replace end
+	elseif req.kind == "upto" then
+		-- [API 14/_16-ReadUpTo.md] what is there, at most max bytes
+		data, client.buffer = buf:sub(1, req.arg), buf:sub(req.arg + 1)
+	elseif req.kind == "atleast" then
+		-- [API 14/_12-ReadAtLeast.md] all of it, once there are min bytes
+		if #buf < req.arg then return end
+		data, client.buffer = buf, ""
+	end
+	client.read = nil
+	tcp_fire(client, "read", data)
+end
+
+-- Director's view of one transport event for a client.
+local function tcp_event(client, ev)
+	local errors = client.c4.tcp_errors
+	if ev.kind == "connected" then
+		if client.state ~= "connecting" then return end
+		client.state = "connected"
+		tcp_fire(client, "connect")   -- [API 14/_6-OnConnect.md]
+		tcp_try_read(client)
+	elseif ev.kind == "data" then
+		if client.state ~= "connected" then return end
+		client.buffer = client.buffer .. (ev.data or "")
+		tcp_try_read(client)
+	elseif ev.kind == "refused" or ev.kind == "timeout" or ev.kind == "closed" or ev.kind == "reset" then
+		net.conns[client.id] = nil
+		local was = client.state
+		if was ~= "connecting" and was ~= "connected" then return end
+		client.state = "done"
+		if was == "connecting" then
+			-- [API 14/_8-OnError.md] fn(client, code, msg)
+			local e = (ev.kind == "timeout" and errors.timeout) or errors.refused
+			tcp_fire(client, "error", e[1], e[2])
+		elseif ev.kind == "closed" then
+			tcp_fire(client, "disconnect", 0, "")   -- [API 14/_7-OnDisconnect.md] 0: graceful
+		else
+			tcp_fire(client, "disconnect", errors.reset[1], errors.reset[2])
+		end
+	end
+end
+
+new_tcp_client = function(c4, env, record)
+	local client = { c4 = c4, env = env, state = "idle", callbacks = {}, options = {}, buffer = "" }
+
+	local function setter(method, name)
+		return function(self, fn)
+			record("TCPClient:" .. method, fn)
+			self.callbacks[name] = fn
+			return self
+		end
+	end
+	client.OnConnect = setter("OnConnect", "connect")           -- [API 14/_6-OnConnect.md]
+	client.OnDisconnect = setter("OnDisconnect", "disconnect")  -- [API 14/_7-OnDisconnect.md]
+	client.OnError = setter("OnError", "error")                 -- [API 14/_8-OnError.md]
+	client.OnRead = setter("OnRead", "read")                    -- [API 14/_9-OnRead.md]
+
+	-- [API 14/_3-Connect.md] a reference to itself, or nil while a connection
+	-- request is in progress or on an error. Only a numeric service is resolved
+	-- here, and neither "!local" nor "!loopback" [not faked].
+	function client:Connect(host, service)
+		record("TCPClient:Connect", host, service)
+		local port = tonumber(service)
+		if self.state == "connecting" or self.state == "connected" or type(host) ~= "string" or not port
+			or host:sub(1, 1) == "!" then
+			return nil
+		end
+		self.state, self.host, self.port, self.buffer = "connecting", host, port, ""
+		if never_reports(c4, host, port) then return self end
+		net.next_id = net.next_id + 1
+		self.id = "t" .. net.next_id
+		self.local_port = next_port()
+		net.conns[self.id] = { kind = "client", client = self, env = env, c4 = c4 }
+		net_send("tcp_connect", { id = self.id, host = host, port = port })
+		return self
+	end
+
+	-- One call, one write. Write has no page of its own; it appears in the
+	-- example of API 14/_1-Overview.md. It returns the client [assumed]; a
+	-- write while not connected is dropped [assumed], and after Close no data
+	-- can be written [API 14/_2-Close.md].
+	function client:Write(data)
+		record("TCPClient:Write", data)
+		if self.state == "connected" and self.id then net_send("tcp_send", self.id, tostring(data)) end
+		return self
+	end
+
+	local function read_request(self, method, kind, arg)
+		record("TCPClient:" .. method, arg)
+		self.read = { kind = kind, arg = arg }
+		if self.state == "connected" and self.buffer ~= "" then
+			net_later(env, c4.now_ms, function() tcp_try_read(self) end)
+		end
+		return self
+	end
+
+	-- [API 14/_13-ReadUntil.md] a string, or a function(data) -> fulfilled, count[, data]
+	function client:ReadUntil(arg)
+		assert(type(arg) == "string" or type(arg) == "function", "TCPClient:ReadUntil takes a string or a function")
+		return read_request(self, "ReadUntil", "until", arg)
+	end
+
+	function client:ReadUpTo(max)   -- [API 14/_16-ReadUpTo.md]
+		if type(max) ~= "number" or max <= 0 then return nil end
+		return read_request(self, "ReadUpTo", "upto", max)
+	end
+
+	function client:ReadAtLeast(min)   -- [API 14/_12-ReadAtLeast.md]
+		if type(min) ~= "number" or min <= 0 then return nil end
+		return read_request(self, "ReadAtLeast", "atleast", min)
+	end
+
+	-- [API 14/_11-Option.md] "keepalive", "nodelay", "linger" (with a number of
+	-- seconds); the client, or nil on an error. Recorded in client.options; the
+	-- fake network does not change with them.
+	function client:Option(name, value, seconds)
+		record("TCPClient:Option", name, value, seconds)
+		if name ~= "keepalive" and name ~= "nodelay" and name ~= "linger" then return nil end
+		if name == "linger" and value and type(seconds) ~= "number" then return nil end
+		self.options[name] = { value = value, seconds = seconds }
+		return self
+	end
+
+	-- [API 14/_2-Close.md] closes an established connection, or cancels a
+	-- pending connect, which then gets its OnError (c4.tcp_errors.canceled).
+	-- Nothing else of this client fires afterwards.
+	function client:Close(flush)
+		record("TCPClient:Close", flush)
+		local was = self.state
+		if was ~= "connecting" and was ~= "connected" then return end
+		self.state = "closed"
+		self.read = nil
+		if self.id then
+			net.conns[self.id] = nil
+			net_send("tcp_close", self.id)
+		end
+		if was == "connecting" then
+			net_later(env, c4.now_ms, function()
+				local e = c4.tcp_errors.canceled
+				local fn = self.callbacks.error
+				if type(fn) == "function" then as(env, fn, self, e[1], e[2]) end
+			end)
+		end
+	end
+
+	-- [API 14/_5-GetRemoteAddress.md, _4-GetLocalAddress.md] { ip, port } (the
+	-- field names of the example in API 14/_1-Overview.md); nil before a
+	-- connection [assumed].
+	function client:GetRemoteAddress()
+		if self.state == "idle" or self.state == "connecting" then return nil end
+		return { ip = self.host, port = self.port }
+	end
+
+	function client:GetLocalAddress()
+		if self.state == "idle" or self.state == "connecting" then return nil end
+		return { ip = c4.controller_address, port = self.local_port }
+	end
+
+	return client
+end
+
+-- Director's view of one transport event for a connection of a network binding
+-- (C4:NetConnect): OnConnectionStatusChanged [API 32/_27] and
+-- ReceivedFromNetwork [API 32/_15].
+local function binding_event(conn, ev)
+	local c4, env = conn.c4, conn.env
+	local b = c4.network[conn.binding]
+	local p = b and b.ports[conn.port]
+	if not p or p.id ~= ev.id then return end
+	if ev.kind == "connected" then
+		if p.state ~= "connecting" then return end
+		p.state = "online"
+		if conn.timeout then conn.timeout.dead = true end
+		call_entry(env, "OnConnectionStatusChanged", conn.binding, conn.port, "ONLINE")
+	elseif ev.kind == "data" then
+		if p.state ~= "online" then return end
+		if os4(c4) then
+			call_entry(env, "ReceivedFromNetwork", conn.binding, conn.port, ev.data, conn.address)
+		else
+			call_entry(env, "ReceivedFromNetwork", conn.binding, conn.port, ev.data)
+		end
+	elseif ev.kind == "refused" or ev.kind == "timeout" or ev.kind == "closed" or ev.kind == "reset" then
+		p.state, p.id = "closed", nil
+		net.conns[ev.id] = nil
+		if conn.timeout then conn.timeout.dead = true end
+		-- [assumed: Director reports a connection that failed or ended as OFFLINE]
+		call_entry(env, "OnConnectionStatusChanged", conn.binding, conn.port, "OFFLINE")
+	end
+end
+
+-- A datagram for one of the controller's UDP ports: a UDP server's
+-- OnServerDataIn(handle, data, address, port[, identifier]) [API
+-- 33_server_sockets/_5-OnServerDataIn.md; the identifier from OS 3.3.1, _2],
+-- or a UDP connection's ReceivedFromNetwork [API 32/_15]. A port nobody holds
+-- drops it.
+local function datagram_event(ev)
+	local u = net.udp[ev.port]
+	if not u then return end
+	if u.kind == "server" then
+		local s = u.server
+		if s.identifier ~= nil then
+			call_entry(u.env, "OnServerDataIn", s.handle, ev.data, ev.from_host, ev.from_port, s.identifier)
+		else
+			call_entry(u.env, "OnServerDataIn", s.handle, ev.data, ev.from_host, ev.from_port)
+		end
+		return
+	end
+	local conn = u.conn
+	local b = conn.c4.network[conn.binding]
+	local p = b and b.ports[conn.port]
+	if not p or p.id ~= conn.id or p.state ~= "online" then return end
+	if os4(conn.c4) then
+		call_entry(conn.env, "ReceivedFromNetwork", conn.binding, conn.port, ev.data, ev.from_host)
+	else
+		call_entry(conn.env, "ReceivedFromNetwork", conn.binding, conn.port, ev.data)
+	end
+end
+
+-- Deliver one transport event as Director would (c4.advance does it in time
+-- order; a harness that takes the events itself calls this).
+function fake.net_deliver(ev)
+	if ev.kind == "datagram" then return datagram_event(ev) end
+	local conn = net.conns[ev.id]
+	if not conn then return end
+	if conn.kind == "client" then return tcp_event(conn.client, ev) end
+	return binding_event(conn, ev)
+end
+
+-- The earliest of Director's own deliveries still to come, or nil.
+local function net_next_pending()
+	while net.pending[1] and net.pending[1].dead do table.remove(net.pending, 1) end
+	return net.pending[1]
+end
+
+-- A binding's record in c4.network, and one of its ports', created on first use.
+local function net_binding(c4, binding)
+	local b = c4.network[binding]
+	if not b then
+		b = { ports = {} }
+		c4.network[binding] = b
+	end
+	return b
+end
+
+local function net_port(c4, binding, port)
+	local b = net_binding(c4, binding)
+	local p = b.ports[port]
+	if not p then
+		p = {}
+		b.ports[port] = p
+	end
+	return b, p
+end
+
+-- TCP unless NetPortOptions, then NetConnect, then CreateNetworkConnection
+-- named UDP or MULTICAST [API 32/_23: with NetPortOptions the other
+-- parameters of NetConnect are ignored; the order after it is assumed].
+local function net_kind(b, p, ip_type)
+	local t = tostring((p.options and p.ip_type) or ip_type or b.type or "TCP"):upper()
+	if t == "UDP" or t == "MULTICAST" then return "UDP" end
+	return "TCP"
+end
+
+-- "00:0a:95:9d:68:16" or "000a959d6816" [API 32/_22-SendWOL.md] -> 6 bytes, or nil.
+local function wol_mac(mac)
+	local hex = tostring(mac or ""):lower()
+	if hex:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then hex = hex:gsub(":", "") end
+	if not hex:match("^" .. string.rep("%x", 12) .. "$") then return nil end
+	return (hex:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end))
+end
+
+-- C4:Hash's encodings [API 6_encryption/_9-Hash.md]: NONE, HEX, BASE64.
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+local function b64_encode(data)
+	return ((data:gsub(".", function(c)
+		local byte, bits = c:byte(), ""
+		for i = 8, 1, -1 do bits = bits .. ((byte % 2 ^ i - byte % 2 ^ (i - 1) > 0) and "1" or "0") end
+		return bits
+	end) .. "0000"):gsub("%d%d%d?%d?%d?%d?", function(bits)
+		if #bits < 6 then return "" end
+		local n = 0
+		for i = 1, 6 do n = n * 2 + (bits:sub(i, i) == "1" and 1 or 0) end
+		return B64:sub(n + 1, n + 1)
+	end) .. ({ "", "==", "=" })[#data % 3 + 1])
+end
+
+local function b64_decode(text)
+	text = text:gsub("[^%w%+/=]", "")
+	return (text:gsub("=", ""):gsub(".", function(c)
+		local n, bits = B64:find(c, 1, true) - 1, ""
+		for i = 6, 1, -1 do bits = bits .. ((n % 2 ^ i - n % 2 ^ (i - 1) > 0) and "1" or "0") end
+		return bits
+	end):gsub("%d%d%d?%d?%d?%d?%d?%d?", function(bits)
+		if #bits ~= 8 then return "" end
+		local n = 0
+		for i = 1, 8 do n = n * 2 + (bits:sub(i, i) == "1" and 1 or 0) end
+		return string.char(n)
+	end))
+end
+
+local function hash_decode(data, encoding)
+	encoding = tostring(encoding or "NONE"):upper()
+	if encoding == "NONE" then return data end
+	if encoding == "HEX" then
+		if #data % 2 == 1 or data:find("%X") then return nil end
+		return (data:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end))
+	end
+	if encoding == "BASE64" then return b64_decode(data) end
+	return nil
+end
+
+local function hash_encode(raw, encoding)
+	encoding = tostring(encoding):upper()
+	if encoding == "NONE" then return raw end
+	if encoding == "HEX" then
+		return (raw:gsub(".", function(c) return string.format("%02x", c:byte()) end))
+	end
+	if encoding == "BASE64" then return b64_encode(raw) end
+	return nil
+end
+
 local function new_c4(env)
 	local c4 = {
 		calls = {},
@@ -464,29 +962,278 @@ local function new_c4(env)
 		return out
 	end
 
-	-- The dynamic network connection calls, recorded only [SDK
+	-- The dynamic network connection calls [SDK
 	-- 32_serial_network_device/_1-CreateNetworkConnection, _25-NetPortOptions,
-	-- _23-NetConnect, _24-NetDisconnect, _20-SendToNetwork]: nothing connects
-	-- and nothing answers. A spec feeds the driver's ReceivedFromNetwork with
-	-- fake.network_receive.
+	-- _23-NetConnect, _24-NetDisconnect, _20-SendToNetwork]. Without a network
+	-- transport (fake.set_net_transport) they are recorded only: nothing
+	-- connects and nothing answers, and a spec feeds the driver's
+	-- ReceivedFromNetwork with fake.network_receive. With one, they reach it:
+	--   c4.network[binding] = { address, type, ports = { [port] = { ip_type,
+	--     options, state = "connecting" | "online" | "closed", id, local_port } } }
+	-- NetConnect on an addressed binding opens a TCP connection, or a UDP
+	-- "connection" (from an ephemeral source port, or the port itself with
+	-- MIRROR_UDP_PORT, API 32/_25); Director then reports ONLINE when the
+	-- connection is made (a UDP one at once [assumed: Snap One's
+	-- module/ssdp.lua waits for it]) and OFFLINE when it fails or ends
+	-- [assumed], and nothing for a connect the network never answers, unless a
+	-- spec sets c4.net_connect_timeout_ms (Director's own timeout is not
+	-- documented). NetConnect on a port that is connecting or online, or on a
+	-- binding without an address, does nothing [assumed]. SendToNetwork on a
+	-- port that is not online is lost (Fundamentals 23_command_handling_and_
+	-- dropped_connections). NetDisconnect closes it, then OFFLINE [assumed].
+	-- No reconnecting by Director (AUTO_CONNECT, KEEP_CONNECTION) is modelled.
+	c4.network = {}
+	c4.net_connect_timeout_ms = nil
+
 	function c4:CreateNetworkConnection(binding, address, kind)
 		record("CreateNetworkConnection", binding, address, kind)
+		local b = net_binding(c4, binding)
+		b.address, b.type = address, kind
 	end
 
 	function c4:NetPortOptions(binding, port, kind, options)
 		record("NetPortOptions", binding, port, kind, options)
+		local _, p = net_port(c4, binding, port)
+		p.ip_type, p.options = kind, {}
+		for k, v in pairs(options or {}) do p.options[k] = v end
 	end
 
 	function c4:NetConnect(binding, port, kind, suppress_events)
 		record("NetConnect", binding, port, kind, suppress_events)
+		if not net.transport then return end
+		local b, p = net_port(c4, binding, port)
+		if p.state == "connecting" or p.state == "online" or not b.address then return end
+		net.next_id = net.next_id + 1
+		local id = "c" .. net.next_id
+		local conn = { kind = "binding", id = id, env = env, c4 = c4, binding = binding, port = port, address = b.address }
+		p.id, p.state = id, "connecting"
+		if net_kind(b, p, kind) == "UDP" then
+			conn.udp = true
+			conn.local_port = (p.options and p.options.MIRROR_UDP_PORT) and port or next_port()
+			p.local_port = conn.local_port
+			net.conns[id] = conn
+			net.udp[conn.local_port] = { kind = "connection", conn = conn, env = env, c4 = c4 }
+			net_later(env, c4.now_ms, function()
+				if p.id == id and p.state == "connecting" then
+					p.state = "online"
+					call_entry(env, "OnConnectionStatusChanged", binding, port, "ONLINE")
+				end
+			end)
+			return
+		end
+		if never_reports(c4, b.address, port) then return end
+		net.conns[id] = conn
+		net_send("tcp_connect", { id = id, host = b.address, port = port })
+		if c4.net_connect_timeout_ms then
+			conn.timeout = net_later(env, c4.now_ms + c4.net_connect_timeout_ms, function()
+				if p.id == id and p.state == "connecting" then
+					p.state, p.id = "closed", nil
+					net.conns[id] = nil
+					net_send("tcp_close", id)
+					call_entry(env, "OnConnectionStatusChanged", binding, port, "OFFLINE")
+				end
+			end)
+		end
 	end
 
 	function c4:NetDisconnect(binding, port)
 		record("NetDisconnect", binding, port)
+		local b = c4.network[binding]
+		local p = b and b.ports[port]
+		if not net.transport or not p or (p.state ~= "connecting" and p.state ~= "online") then return end
+		local conn = net.conns[p.id]
+		p.state, p.id = "closed", nil
+		if conn then
+			net.conns[conn.id] = nil
+			if conn.timeout then conn.timeout.dead = true end
+			if conn.udp then
+				local u = net.udp[conn.local_port]
+				if u and u.conn == conn then net.udp[conn.local_port] = nil end
+			else
+				net_send("tcp_close", conn.id)
+			end
+		end
+		net_later(env, c4.now_ms, function() call_entry(env, "OnConnectionStatusChanged", binding, port, "OFFLINE") end)
 	end
 
 	function c4:SendToNetwork(binding, port, data)
 		record("SendToNetwork", binding, port, data)
+		local b = c4.network[binding]
+		local p = b and b.ports[port]
+		if not net.transport or not p or p.state ~= "online" then return end
+		local conn = net.conns[p.id]
+		if not conn then return end
+		if conn.udp then
+			net_send("udp_send", conn.address, port, data,
+				{ broadcast = is_broadcast(conn.address), source_port = conn.local_port })
+		else
+			net_send("tcp_send", conn.id, data)
+		end
+	end
+
+	-- [API 32/_16-SetBindingAddress.md]: a static or dynamic binding's address;
+	-- a connection already made keeps its own [assumed].
+	function c4:SetBindingAddress(binding, address)
+		record("SetBindingAddress", binding, address)
+		net_binding(c4, binding).address = address
+	end
+
+	-- [API 32/_2-GetBindingAddress.md]: the address, nil for a binding nobody
+	-- addressed [assumed].
+	function c4:GetBindingAddress(binding)
+		record("GetBindingAddress", binding)
+		local b = c4.network[binding]
+		return b and b.address or nil
+	end
+
+	-- [API 32/_17-SetBindingStatus.md]: recorded, and kept in c4.binding_status.
+	c4.binding_status = {}
+	function c4:SetBindingStatus(binding, status)
+		record("SetBindingStatus", binding, status)
+		c4.binding_status[binding] = status
+	end
+
+	-- [API 32/_7-GetDeviceMAC.md]: the MAC the ARP table holds for the
+	-- binding's device, nil when it holds none; c4.device_macs[binding], which
+	-- fake.identify_network and fake.set_device_mac set.
+	c4.device_macs = {}
+	function c4:GetDeviceMAC(binding)
+		record("GetDeviceMAC", binding)
+		return c4.device_macs[binding]
+	end
+
+	-- [API 32/_5-GetControllerNetworkAddress.md]
+	c4.controller_address = "10.0.2.10"
+	function c4:GetControllerNetworkAddress()
+		record("GetControllerNetworkAddress")
+		return c4.controller_address
+	end
+
+	-- [API 32/_22-SendWOL.md]: the magic packet (six FF bytes, then the MAC
+	-- sixteen times: 102 bytes) broadcast to 255.255.255.255 on the port, 9 by
+	-- default. A MAC in neither documented form sends nothing [assumed].
+	function c4:SendWOL(mac, port)
+		record("SendWOL", mac, port)
+		local raw = wol_mac(mac)
+		if not raw then return end
+		net_send("udp_send", "255.255.255.255", port or 9, string.rep("\255", 6) .. string.rep(raw, 16),
+			{ broadcast = true, source_port = next_port() })
+	end
+
+	-- [API 32/_18-SendBroadcast.md]: to the directed broadcast address
+	-- (c4.broadcast_address, the placeholder controller's /24 [assumed]); the
+	-- source port from OS 4.0.0, else an ephemeral one.
+	c4.broadcast_address = "10.0.2.255"
+	function c4:SendBroadcast(payload, destination_port, source_port)
+		record("SendBroadcast", payload, destination_port, source_port)
+		net_send("udp_send", c4.broadcast_address, destination_port, payload,
+			{ broadcast = true, source_port = (source_port and os4(c4)) and source_port or next_port() })
+	end
+
+	-- [API 33_server_sockets/_2-CreateServer.md]: true, or false and a
+	-- description (the text is [assumed]); one listener per port. Port 0 takes
+	-- an ephemeral port. A UDP server listens through the transport, and its
+	-- datagrams reach OnServerDataIn [_5]; OnServerStatusChanged(port,
+	-- "ONLINE"[, identifier]) follows [_2]. A TCP server is recorded only [not
+	-- faked: nothing connects to the driver]. c4.servers[port] = { port,
+	-- delimiter, udp, identifier, handle }; the handle of a UDP server is a
+	-- number of the fake's [assumed: the SDK gives none for UDP].
+	c4.servers = {}
+	c4.next_server_handle = 100
+	function c4:CreateServer(port, delimiter, use_udp, identifier)
+		record("CreateServer", port, delimiter, use_udp, identifier)
+		if port == 0 then port = next_port() end
+		if c4.servers[port] or (use_udp and net.udp[port]) then
+			return false, "port " .. tostring(port) .. " is in use"
+		end
+		local server = { port = port, delimiter = delimiter, udp = use_udp and true or false, identifier = identifier }
+		if use_udp then
+			local ok, err = net_send("udp_listen", port)
+			if net.transport and not ok then return false, tostring(err or ("port " .. tostring(port) .. " is in use")) end
+		end
+		c4.next_server_handle = c4.next_server_handle + 1
+		server.handle = c4.next_server_handle
+		c4.servers[port] = server
+		if use_udp and net.transport then
+			net.udp[port] = { kind = "server", server = server, env = env, c4 = c4 }
+			net_later(env, c4.now_ms, function()
+				if identifier ~= nil then
+					call_entry(env, "OnServerStatusChanged", port, "ONLINE", identifier)
+				else
+					call_entry(env, "OnServerStatusChanged", port, "ONLINE")
+				end
+			end)
+		end
+		return true
+	end
+
+	-- [API 33_server_sockets/_3-DestroyServer.md]: one port, or every one.
+	function c4:DestroyServer(port)
+		record("DestroyServer", port)
+		local ports = {}
+		if port == nil then
+			for p in pairs(c4.servers) do ports[#ports + 1] = p end
+			table.sort(ports)
+		else
+			ports[1] = port
+		end
+		for _, p in ipairs(ports) do
+			local server = c4.servers[p]
+			c4.servers[p] = nil
+			local u = net.udp[p]
+			if server and u and u.server == server then
+				net.udp[p] = nil
+				net_send("udp_unlisten", p)
+			end
+		end
+	end
+
+	-- [API 14_lua_tcp_client/_1-Overview.md]: a new C4LuaTCPClient (above).
+	-- c4.tcp_errors: what OnError and OnDisconnect report, { code, message }:
+	-- refused [verified: hardware, OS 3.4.2, the Hue project's
+	-- bridge/sweep.lua: "111 Connection refused"]; timeout (the socket bridge's
+	-- after 120 s), reset (an RST from the peer) and canceled (a pending
+	-- connect closed) are not documented and not measured: Linux's errno
+	-- values, as 111 is one [assumed, until hardware check K14].
+	c4.tcp_errors = {
+		refused = { 111, "Connection refused" },
+		timeout = { 110, "Connection timed out" },
+		reset = { 104, "Connection reset by peer" },
+		canceled = { 125, "Operation canceled" },
+	}
+	function c4:CreateTCPClient()
+		record("CreateTCPClient")
+		return new_tcp_client(c4, env, record)
+	end
+
+	-- [API 6_encryption/_8-GetSupportedDigests.md, _9-Hash.md]: c4.digests is
+	-- the list (MD5 only; a spec empties it to take MD5 away). C4:Hash answers
+	-- the digest of `data` (data_encoding NONE when not given) in
+	-- options.return_encoding (NONE, HEX in lower case as the SDK's example,
+	-- BASE64), or nil and a description [assumed text] for a digest not in the
+	-- list or an encoding the SDK does not name. Without a return_encoding it
+	-- raises: the SDK does not say what C4:Hash returns then.
+	c4.digests = { MD5 = { Size = 16 } }
+	function c4:GetSupportedDigests()
+		record("GetSupportedDigests")
+		local out = {}
+		for name, params in pairs(c4.digests) do out[name] = { Size = params.Size } end
+		return out
+	end
+
+	function c4:Hash(digest, data, options)
+		record("Hash", digest, data, options)
+		options = options or {}
+		assert(options.return_encoding ~= nil,
+			"C4:Hash: the fake needs options.return_encoding (the SDK does not say what it answers without)")
+		if digest ~= "MD5" or not c4.digests[digest] then return nil, "unsupported digest " .. tostring(digest) end
+		local raw = hash_decode(tostring(data), options.data_encoding)
+		if raw == nil then return nil, "bad data encoding" end
+		local hex = require("helpers.fake_projector").md5_hex(raw)
+		local out = hash_encode((hex:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end)),
+			options.return_encoding)
+		if out == nil then return nil, "bad return encoding" end
+		return out
 	end
 
 	function c4:url()
@@ -1092,6 +1839,12 @@ local function new_c4(env)
 	-- advance. A timer a callback cancels does not fire. Errors in a callback
 	-- reach the spec, as fire_timers lets them. 100000 firings in one advance
 	-- are taken for a runaway and raise.
+	--
+	-- With a network transport (fake.set_net_transport), Director's own
+	-- deliveries and the transport's events are stepped through in the same
+	-- time order: at one millisecond the timers first, then Director's, then
+	-- the transport's (each taken with take_due at its time and delivered as
+	-- fake.net_deliver does). Without one, nothing else is pending.
 	function c4.advance(ms)
 		assert(type(ms) == "number" and ms >= 0, "c4.advance: milliseconds to move forward, 0 or more")
 		local target = c4.now_ms + ms
@@ -1102,19 +1855,36 @@ local function new_c4(env)
 					next_timer = timer
 				end
 			end
-			if next_timer == nil then
+			local when, which = next_timer and next_timer.due, next_timer and "timer"
+			local pending = net_next_pending()
+			if pending and pending.at <= target and (when == nil or pending.at < when) then
+				when, which = pending.at, "pending"
+			end
+			local t = net.transport
+			local due = t and t:next_due()
+			if due and due <= target and (when == nil or due < when) then
+				when, which = due, "net"
+			end
+			if which == nil then
 				c4.now_ms = target
 				return
 			end
-			if next_timer.due > c4.now_ms then
-				c4.now_ms = next_timer.due
+			if when > c4.now_ms then
+				c4.now_ms = when
 			end
-			if next_timer.repeating then
-				next_timer.due = next_timer.due + next_timer.delay
+			if which == "timer" then
+				if next_timer.repeating then
+					next_timer.due = next_timer.due + next_timer.delay
+				else
+					next_timer.active = false
+				end
+				next_timer.callback(next_timer, 0)
+			elseif which == "pending" then
+				table.remove(net.pending, 1)
+				pending.fn()
 			else
-				next_timer.active = false
+				for _, ev in ipairs(t:take_due(c4.now_ms)) do fake.net_deliver(ev) end
 			end
-			next_timer.callback(next_timer, 0)
 		end
 		error("c4.advance: more than 100000 timers fired in one advance; a repeating timer on a tiny delay?")
 	end
@@ -1571,6 +2341,28 @@ function fake.network_receive(env, binding, port, data, from)
 	if type(env.ReceivedFromNetwork) == "function" then
 		as(env, env.ReceivedFromNetwork, binding, port, data, from)
 	end
+end
+
+-- The dealer identifies a network binding's device on Composer's Network tab
+-- (a static connection of driver.xml, or a dynamic one): its address (nil
+-- takes it away), and optionally the MAC the controller's ARP table then holds
+-- for it (C4:GetDeviceMAC). The driver hears OnNetworkBindingChanged(binding,
+-- addressed) [API 32_serial_network_device/_28-OnNetworkBindingChanged.md],
+-- with its globals in place.
+function fake.identify_network(env, binding, address, mac)
+	local c4 = env.C4
+	c4.network[binding] = c4.network[binding] or { ports = {} }
+	c4.network[binding].address = address
+	if mac ~= nil then c4.device_macs[binding] = mac end
+	if type(env.OnNetworkBindingChanged) == "function" then
+		as(env, env.OnNetworkBindingChanged, binding, address ~= nil)
+	end
+end
+
+-- The MAC C4:GetDeviceMAC(binding) reports from now on (nil: no ARP entry,
+-- API 32_serial_network_device/_7-GetDeviceMAC.md).
+function fake.set_device_mac(env, binding, mac)
+	env.C4.device_macs[binding] = mac
 end
 
 return fake

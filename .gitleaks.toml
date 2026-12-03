@@ -208,6 +208,12 @@ regexes = [
     '''(?i)^(?:none|empty|null|nil|unset|redacted)$''',
     '''(?i)^(?:str|string|bytes|text)$''',
 ]
+[[rules.allowlists]]
+description = "The fake projector's fault switch whose name ends in the word: its value names a behaviour (the server dies), not a password"
+regexTarget = "line"
+regexes = [
+    '''malformed_with_password''',
+]
 
 # The digest that authenticates a PJLink session: 32 hex digits (MD5) or 96
 # (the SHA256 mode's own random number and digest) in front of the first

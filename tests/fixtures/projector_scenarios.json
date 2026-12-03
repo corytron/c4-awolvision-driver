@@ -1,0 +1,1610 @@
+{"version": 1, "scenarios": [
+  {"id": "SC-PJ-001", "rules": ["PJ1", "PJ9", "PJ16", "PW2", "WL3", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "The design's own example (§7.7), brought to 08 R2.4: a resume is a network-up in the same process, so only %2LKUP= is sent (%2POWR=1 once per process), with the MAC in upper case.", "steps": [
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"key": "power"},
+    {"advance_s": 3},
+    {"expect_state": {"power": "standby", "ports.pjlink": "silent"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "silent"}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "woke"}},
+    {"advance_s": 6},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]}
+  ]},
+  {"id": "SC-PW-001", "rules": ["PW1", "K1"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"switches.standby.ports": "silent"}, "steps": [
+    {"expect_state": {"power": "standby", "ports.pjlink": "silent", "ports.k01": "silent", "ports.udp": "silent", "phase": null}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "silent"}},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": null}}
+  ]},
+  {"id": "SC-PW-002", "rules": ["PW1"], "profile": "ltv3500pro", "level": "model", "start": "off", "set": {"switches.off.ports": "silent"}, "steps": [
+    {"expect_state": {"power": "off", "ports.pjlink": "silent", "ports.k01": "silent", "ports.udp": "silent", "phase": null}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "silent"}}
+  ]},
+  {"id": "SC-PW-003", "rules": ["PW1", "K1"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"switches.standby.ports": "refused"}, "steps": [
+    {"expect_state": {"power": "standby", "ports.pjlink": "refused", "ports.k01": "refused", "ports.udp": "silent"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "refused"}},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": null}}
+  ]},
+  {"id": "SC-PW-004", "rules": ["PW1"], "profile": "ltv3500pro", "level": "model", "start": "off", "set": {"switches.off.ports": "refused"}, "steps": [
+    {"expect_state": {"power": "off", "ports.pjlink": "refused", "ports.k01": "refused", "ports.udp": "silent"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "refused"}}
+  ]},
+  {"id": "SC-PW-005", "rules": ["PW2", "PW7"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.standby.ports": "silent"}, "steps": [
+    {"key": "power"},
+    {"expect_state": {"power": "shutting_down", "phase.kind": "to_standby"}},
+    {"advance_s": 0.2},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"advance_s": 0.6},
+    {"expect_state": {"ports.pjlink": "refused", "ports.k01": "refused"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "refused"}},
+    {"advance_s": 1.5},
+    {"expect_state": {"power": "standby", "phase": null, "ports.pjlink": "silent", "ports.k01": "silent"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "silent"}},
+    {"expect_count": {"filter": {"action": "power:standby_key"}, "equals": 1}}
+  ]},
+  {"id": "SC-PW-006", "rules": ["PW2", "K6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "08 R1.4: Power_Off acknowledges first, then injects the power key, a toggle that from an awake projector means standby.", "steps": [
+    {"k01": "k01s`000\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"power": "shutting_down", "phase.kind": "to_standby"}},
+    {"advance_s": 2.5},
+    {"expect_state": {"power": "standby"}},
+    {"expect_count": {"filter": {"action": "power:standby_key"}, "equals": 1}}
+  ]},
+  {"id": "SC-PW-007", "rules": ["PW3", "PJ17", "PW7"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"pjlink": "%1POWR 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=OK\r", "end": "fin"}},
+    {"expect_state": {"power": "shutting_down", "phase.kind": "to_off"}},
+    {"advance_s": 0.5},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"advance_s": 1.0},
+    {"expect_state": {"ports.pjlink": "refused", "ports.k01": "refused"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "refused"}},
+    {"advance_s": 9.0},
+    {"expect_state": {"power": "off", "phase": null, "ports.pjlink": "silent", "ports.k01": "silent"}},
+    {"expect_count": {"filter": {"action": "power:shutdown"}, "equals": 1}},
+    {"key": "power"},
+    {"expect_state": {"power": "booting", "phase.kind": "cold"}}
+  ]},
+  {"id": "SC-PW-008", "rules": ["PW3", "PJ15", "PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "08 R2.2: POWR looks only at the line's last character, so %1POWR 10 is a full shutdown.", "steps": [
+    {"pjlink": "%1POWR 10\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=OK\r", "end": "fin"}},
+    {"expect_state": {"power": "shutting_down", "phase.kind": "to_off"}},
+    {"expect_count": {"filter": {"action": "power:shutdown"}, "equals": 1}}
+  ]},
+  {"id": "SC-PW-009", "rules": ["PJ15", "PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "08 R2.2: a line ending in 1 stores 1 and does nothing else; the reply's class is 1 only to a class-1 request.", "steps": [
+    {"pjlink": "%1POWR 1\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"power": "on", "phase": null}},
+    {"expect_count": {"filter": {"action": "power:store_1"}, "equals": 1}},
+    {"pjlink": "%1POWR 21\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=OK\r", "end": "fin"}},
+    {"pjlink": "%2POWR 1\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2POWR=OK\r", "end": "fin"}},
+    {"expect_count": {"filter": {"action": "power:store_1"}, "equals": 3}},
+    {"expect_count": {"filter": {"action": "power:shutdown"}, "equals": 0}}
+  ]},
+  {"id": "SC-PW-010", "rules": ["PW4", "PW6"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {}, "steps": [
+    {"key": "power"},
+    {"expect_state": {"power": "booting", "phase.kind": "resume", "foreground": "boot"}},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "foreground": "livetv", "source": "hdmi1", "phase": null}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=31\r", "end": "fin"}},
+    {"expect_count": {"filter": {"action": "power:resume"}, "equals": 1}}
+  ]},
+  {"id": "SC-PW-011", "rules": ["PW5", "PW6", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "off", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "08 R2.4: a cold boot starts a new process, so %2POWR=1 is sent, then %2LKUP= (the order they are started in; the wire order is not guaranteed).", "steps": [
+    {"key": "power"},
+    {"expect_state": {"power": "booting", "phase.kind": "cold", "foreground": "boot"}},
+    {"advance_s": 20},
+    {"expect_state": {"ports.pjlink": "silent", "ports.k01": "silent"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "silent"}},
+    {"advance_s": 14},
+    {"expect_state": {"power": "booting", "foreground": "livetv", "laser": true, "ports.pjlink": "silent"}},
+    {"advance_s": 7},
+    {"expect_state": {"ports.pjlink": "refused", "ports.k01": "refused", "ports.udp": "silent"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "refused"}},
+    {"expect_notifications": ["%2POWR=1\r", "%2LKUP=00:00:5E:00:53:01\r"]},
+    {"advance_s": 4},
+    {"expect_state": {"power": "on", "phase": null, "ports.pjlink": "serve", "ports.k01": "serve", "ports.udp": "serve"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=31\r", "end": "fin"}},
+    {"expect_notifications": []},
+    {"expect_count": {"filter": {"action": "power:cold_boot"}, "equals": 1}}
+  ]},
+  {"id": "SC-PW-012", "rules": ["PW5", "WL3"], "profile": "ltv3500pro", "level": "model", "start": "off", "set": {"switches.wol.from_off": false}, "steps": [
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"expect_state": {"power": "off"}}
+  ]},
+  {"id": "SC-PW-013", "rules": ["PW5", "WL3"], "profile": "ltv3500pro", "level": "model", "start": "off", "set": {"switches.wol.from_off": true}, "steps": [
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "woke"}},
+    {"expect_state": {"power": "booting", "phase.kind": "cold"}},
+    {"advance_s": 46},
+    {"expect_state": {"power": "on"}}
+  ]},
+  {"id": "SC-PW-014", "rules": ["PW6", "PW7", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.notify_ip": "10.0.2.10", "switches.notify.lkup_each_network_up": true}, "note": "No %2INPT= when the resume's picture shows the source LiveTV already had: the design's own example (§7.7) expects only the network-up notifications.", "steps": [
+    {"key": "power"},
+    {"expect_state": {"power": "booting", "phase.kind": "resume", "foreground": "boot", "ports.pjlink": "silent", "ports.k01": "silent", "ports.udp": "silent"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "silent"}},
+    {"advance_s": 2.5},
+    {"expect_state": {"ports.pjlink": "refused", "ports.k01": "refused", "ports.udp": "silent"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "refused"}},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]},
+    {"advance_s": 0.7},
+    {"expect_state": {"power": "booting", "foreground": "boot", "ports.pjlink": "serve", "ports.k01": "serve", "ports.udp": "serve"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=ERR3\r", "end": "fin"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"advance_s": 1.3},
+    {"expect_state": {"power": "on", "foreground": "livetv", "source": "hdmi1", "laser": true, "phase": null}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=31\r", "end": "fin"}},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-PW-015", "rules": ["PW6", "ST6"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.default_source": "home"}, "steps": [
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "foreground": "home"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=ERR3\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PW-016", "rules": ["PW6", "ST6", "AV8"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.notify_ip": "10.0.2.10", "settings.default_source": "hdmi2"}, "note": "The boot's power-on source differs from the stored one: a change of LiveTV's source (AV8), so %2INPT=32 follows the network-up's %2LKUP=.", "steps": [
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "source": "hdmi2", "foreground": "livetv"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=32\r", "end": "fin"}},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r", "%2INPT=32\r"]}
+  ]},
+  {"id": "SC-PW-017", "rules": ["PW6", "ST6"], "profile": "ltv3500pro", "level": "model", "start": "off", "set": {"settings.default_source": "av"}, "steps": [
+    {"key": "power"},
+    {"advance_s": 46},
+    {"expect_state": {"power": "on", "source": "av", "foreground": "livetv"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=34\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PW-018", "rules": ["PW6", "ST6"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.default_source": "last", "start.source": "hdmi3"}, "steps": [
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "source": "hdmi3"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=33\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PW-019", "rules": ["PW6", "ST6"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.default_source": "hdmi1", "start.source": "hdmi2"}, "steps": [
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "source": "hdmi1"}},
+    {"set": "settings.default_source", "value": "hdmi3"},
+    {"key": "power"},
+    {"advance_s": 3},
+    {"expect_state": {"power": "standby"}},
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "source": "hdmi3"}}
+  ]},
+  {"id": "SC-PW-020", "rules": ["PW7", "WL3"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {}, "steps": [
+    {"key": "power"},
+    {"expect_state": {"phase.kind": "resume"}},
+    {"advance_s": 1},
+    {"key": "power"},
+    {"expect_state": {"power": "booting", "phase.kind": "resume"}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"advance_s": 5},
+    {"expect_state": {"power": "on"}},
+    {"key": "power"},
+    {"expect_state": {"power": "shutting_down", "phase.kind": "to_standby"}},
+    {"key": "power"},
+    {"expect_state": {"power": "shutting_down", "phase.kind": "to_standby"}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"advance_s": 3},
+    {"expect_state": {"power": "standby"}},
+    {"expect_count": {"filter": {"action": "power:resume"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "power:standby_key"}, "equals": 1}}
+  ]},
+  {"id": "SC-PW-021", "rules": ["PW8", "WL1", "WL3"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.mains.after": "off"}, "note": "WL1: no Wake-on-LAN listener while the mains are off, so the packet gets no verdict at all; only the power state is checked.", "steps": [
+    {"event": "mains_off"},
+    {"expect_state": {"power": "mains_off", "ports.pjlink": "silent", "ports.k01": "silent", "ports.udp": "silent"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "silent"}},
+    {"key": "power"},
+    {"expect_state": {"power": "mains_off"}},
+    {"wol": "00:00:5e:00:53:01"},
+    {"expect_state": {"power": "mains_off"}},
+    {"event": "mains_on"},
+    {"expect_state": {"power": "off", "ports.pjlink": "silent"}},
+    {"key": "power"},
+    {"expect_state": {"power": "booting", "phase.kind": "cold"}}
+  ]},
+  {"id": "SC-PW-022", "rules": ["PW8", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.notify_ip": "10.0.2.10", "switches.mains.after": "boot"}, "steps": [
+    {"event": "mains_off"},
+    {"expect_state": {"power": "mains_off"}},
+    {"event": "mains_on"},
+    {"expect_state": {"power": "booting", "phase.kind": "cold"}},
+    {"advance_s": 46},
+    {"expect_state": {"power": "on"}},
+    {"expect_notifications": ["%2POWR=1\r", "%2LKUP=00:00:5E:00:53:01\r"]}
+  ]},
+  {"id": "SC-PW-023", "rules": ["PW8"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {}, "steps": [
+    {"key": "power"},
+    {"advance_s": 2},
+    {"event": "mains_off"},
+    {"expect_state": {"power": "mains_off"}},
+    {"event": "mains_on"},
+    {"expect_state": {"power": "off"}}
+  ]},
+  {"id": "SC-PW-024", "rules": ["PW9", "ST7", "ST3", "ST1", "PW7", "WL3"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"set": "settings.name", "value": "Theater"},
+    {"event": "firmware_update", "args": {"sver": "V1.00.1B.20260101", "reset": true}},
+    {"expect_state": {"power": "shutting_down", "phase.kind": "to_off"}},
+    {"advance_s": 10.5},
+    {"expect_state": {"power": "updating", "ports.pjlink": "silent", "ports.k01": "silent", "ports.udp": "silent"}},
+    {"key": "power"},
+    {"expect_state": {"power": "updating"}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"advance_s": 120},
+    {"expect_state": {"power": "booting", "phase.kind": "cold", "settings.pjlink": false, "settings.wol": false, "settings.name": "AWOL", "settings.notify_ip": ""}},
+    {"advance_s": 46},
+    {"expect_state": {"power": "on", "identity.sver": "V1.00.1B.20260101", "ports.pjlink": "refused", "ports.k01": "serve", "ports.udp": "silent", "wol_armed": true}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "refused"}},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-PW-025", "rules": ["PW9", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"event": "firmware_update", "args": {"sver": "V1.00.1B.20260101", "reset": false}},
+    {"advance_s": 10.5},
+    {"expect_state": {"power": "updating"}},
+    {"advance_s": 120},
+    {"expect_state": {"power": "booting", "phase.kind": "cold", "settings.pjlink": true, "settings.wol": true}},
+    {"advance_s": 46},
+    {"expect_state": {"power": "on", "ports.pjlink": "serve", "identity.sver": "V1.00.1B.20260101"}},
+    {"pjlink": "%2SVER ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2SVER=V1.00.1B.20260101\r", "end": "fin"}},
+    {"expect_notifications": ["%2POWR=1\r", "%2LKUP=00:00:5E:00:53:01\r"]}
+  ]},
+  {"id": "SC-PW-026", "rules": ["PW9", "ST3", "WL4", "WL3"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.wol.rearm_at_network_up": false}, "note": "EC S5: an update that switches Wake-on-LAN off, with no re-arm at network-up, leaves a projector that a magic packet cannot wake.", "steps": [
+    {"event": "firmware_update", "args": {"sver": "V1.00.1B.20260101", "reset": true}},
+    {"advance_s": 10.5},
+    {"advance_s": 120},
+    {"advance_s": 46},
+    {"expect_state": {"power": "on", "settings.wol": false, "wol_armed": false}},
+    {"key": "power"},
+    {"advance_s": 3},
+    {"expect_state": {"power": "standby"}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"expect_state": {"power": "standby"}}
+  ]},
+  {"id": "SC-PW-027", "rules": ["PW10", "ST7"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "PW10's shutdown is 'short' with no figure: 60 s covers the profile's to_off and cold timings. state() names the password flag settings.password_set (§1.1: settings.password replaced by password_set).", "steps": [
+    {"set": "settings.name", "value": "Theater"},
+    {"set": "settings.default_source", "value": "hdmi2"},
+    {"set": "settings.password", "value": "TEST-PASSWORD-NOT-REAL"},
+    {"set": "volume", "value": 35},
+    {"set": "picture_mode", "value": 4},
+    {"event": "factory_reset"},
+    {"expect_state": {"settings.pjlink": false, "settings.wol": false, "settings.name": "AWOL", "settings.default_source": "last", "settings.notify_ip": "", "settings.password_set": false, "volume": 20, "picture_mode": 0, "power": "shutting_down", "phase.kind": "to_off"}},
+    {"advance_s": 60},
+    {"expect_state": {"power": "on", "ports.pjlink": "refused", "ports.k01": "serve"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "refused"}},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-PW-028", "rules": ["PW11", "ST3", "WL4", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.wol.rearm_at_network_up": true}, "steps": [
+    {"set": "settings.wol", "value": false},
+    {"expect_state": {"wol_armed": false}},
+    {"event": "connectivity_change", "args": {"down_s": 2}},
+    {"expect_state": {"power": "on", "ports.pjlink": "silent", "ports.k01": "silent", "ports.udp": "silent"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "silent"}},
+    {"advance_s": 1.5},
+    {"expect_state": {"ports.pjlink": "serve", "ports.k01": "serve", "wol_armed": true}},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PW-029", "rules": ["PW11", "ST3"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.wol.rearm_at_network_up": false}, "steps": [
+    {"set": "settings.wol", "value": false},
+    {"event": "connectivity_change", "args": {"down_s": 2}},
+    {"advance_s": 2.5},
+    {"expect_state": {"ports.pjlink": "serve", "wol_armed": false}},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]}
+  ]},
+  {"id": "SC-PW-030", "rules": ["PW11", "K2"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "note": "PW11 keeps established connections across a link drop; PJ8 and §7.1 abandon the connections of a port that goes silent. This follows PW11, the specific rule.", "steps": [
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"event": "connectivity_change", "args": {"down_s": 2}},
+    {"advance_s": 2.5},
+    {"k01": "k01sU001\r", "conn": "a", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-PW-031", "rules": ["PW11", "PJ1", "PJ3"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {"switches.pjlink.restart_on_connectivity": "noop"}, "steps": [
+    {"pjlink_hold": "h", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r"}},
+    {"event": "connectivity_change", "args": {"down_s": 1}},
+    {"advance_s": 1.5},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null}},
+    {"release": "h"}
+  ]},
+  {"id": "SC-PW-032", "rules": ["PW11"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {"switches.pjlink.restart_on_connectivity": "restart"}, "note": "`restart` is only named in §1.7: read as a new PJLink thread that serves the next client; what happens to the held connection is not checked.", "steps": [
+    {"pjlink_hold": "h", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r"}},
+    {"event": "connectivity_change", "args": {"down_s": 1}},
+    {"advance_s": 1.5},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"release": "h"}
+  ]},
+  {"id": "SC-PW-033", "rules": ["PW12"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"set": "power", "value": "standby"},
+    {"expect_state": {"power": "standby", "phase": null, "ports.pjlink": "silent"}},
+    {"set": "power", "value": "on"},
+    {"expect_state": {"power": "on", "ports.pjlink": "serve"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"expect_notifications": []},
+    {"expect_actions": []}
+  ]},
+  {"id": "SC-AV-001", "rules": ["AV1", "AV8", "PJ16", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "08 R2.2: an INPT set answers class 1 to a class-1 request, before the switch.", "steps": [
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi2", "foreground": "livetv"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=32\r", "end": "fin"}},
+    {"pjlink": "%1INPT 33\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"pjlink": "%1INPT 34\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "av"}},
+    {"pjlink": "%1INPT 31\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi1"}},
+    {"expect_notifications": ["%2INPT=32\r", "%2INPT=33\r", "%2INPT=34\r", "%2INPT=31\r"]},
+    {"expect_count": {"filter": {"action": "source:hdmi2"}, "equals": 1}}
+  ]},
+  {"id": "SC-AV-002", "rules": ["AV1", "PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"pjlink": "%2INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"pjlink": "%2INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2INPT=32\r", "end": "fin"}},
+    {"expect_state": {"source": "hdmi2"}}
+  ]},
+  {"id": "SC-AV-003", "rules": ["AV1", "AV8", "K6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi2"}},
+    {"k01": "k01sB034\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"k01": "k01sB001\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "av"}},
+    {"k01": "k01sB014\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi1"}},
+    {"expect_notifications": ["%2INPT=32\r", "%2INPT=33\r", "%2INPT=34\r", "%2INPT=31\r"]}
+  ]},
+  {"id": "SC-AV-004", "rules": ["AV1", "AV8"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"key": "pick_hdmi3"},
+    {"expect_state": {"source": "hdmi3"}},
+    {"key": "pick_av"},
+    {"expect_state": {"source": "av"}},
+    {"key": "pick_hdmi2"},
+    {"key": "pick_hdmi1"},
+    {"expect_state": {"source": "hdmi1"}},
+    {"expect_notifications": ["%2INPT=33\r", "%2INPT=34\r", "%2INPT=32\r", "%2INPT=31\r"]}
+  ]},
+  {"id": "SC-AV-005", "rules": ["AV2", "PJ17", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.notify.inpt_on_return": true}, "note": "RCNC injects synchronously, then replies (08 R2.2), so the foreground has changed when the reply arrives.", "steps": [
+    {"pjlink": "%2RCNC 8\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"expect_state": {"foreground": "home"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=ERR3\r", "end": "fin"}},
+    {"pjlink": "%2RCNC 5\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"expect_state": {"foreground": "livetv"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=31\r", "end": "fin"}},
+    {"pjlink": "%2RCNC 7\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"expect_state": {"foreground": "settings"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=ERR3\r", "end": "fin"}},
+    {"pjlink": "%2RCNC 5\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"expect_state": {"foreground": "livetv"}},
+    {"expect_notifications": ["%2INPT=31\r", "%2INPT=31\r"]},
+    {"expect_count": {"filter": {"action": "key:home"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:back"}, "equals": 2}},
+    {"expect_count": {"filter": {"action": "key:settings"}, "equals": 1}}
+  ]},
+  {"id": "SC-AV-006", "rules": ["AV2", "K6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"k01": "k01sB00A\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"foreground": "home"}},
+    {"k01": "k01sU008\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"foreground": "settings"}},
+    {"k01": "k01sU007\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"foreground": "livetv"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=31\r", "end": "fin"}}
+  ]},
+  {"id": "SC-AV-007", "rules": ["AV2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"key": "home"},
+    {"expect_state": {"foreground": "home"}},
+    {"key": "settings"},
+    {"expect_state": {"foreground": "settings"}},
+    {"key": "back"},
+    {"expect_state": {"foreground": "livetv"}},
+    {"event": "foreground", "args": {"app": "com.example.player"}},
+    {"expect_state": {"foreground": "app"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=ERR3\r", "end": "fin"}},
+    {"key": "back"},
+    {"expect_state": {"foreground": "livetv"}}
+  ]},
+  {"id": "SC-AV-008", "rules": ["AV2", "AV1", "AV8"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.input.from_android": "switches"}, "steps": [
+    {"pjlink": "%2RCNC 8\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"expect_state": {"foreground": "home"}},
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"foreground": "livetv", "source": "hdmi2"}},
+    {"k01": "k01sU008\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"foreground": "settings"}},
+    {"k01": "k01sB034\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"foreground": "livetv", "source": "hdmi3"}},
+    {"expect_notifications": ["%2INPT=32\r", "%2INPT=33\r"]}
+  ]},
+  {"id": "SC-AV-009", "rules": ["AV2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.input.from_android": "ignored"}, "note": "`ignored` read as: a source selected while Android is in front changes nothing (the reply is still OK, which follows the request).", "steps": [
+    {"pjlink": "%2RCNC 8\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"foreground": "home", "source": "hdmi1"}},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-AV-010", "rules": ["AV2", "AV8", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.input.from_android": "switches", "switches.notify.inpt_on_return": true, "switches.notify.inpt_same_source": false}, "note": "From the home screen, selecting the stored source brings LiveTV back on the same source: the return notifies (inpt_on_return), even though inpt_same_source is false (the source was not on screen).", "steps": [
+    {"pjlink": "%2RCNC 8\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"pjlink": "%1INPT 31\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"foreground": "livetv", "source": "hdmi1"}},
+    {"expect_notifications": ["%2INPT=31\r"]}
+  ]},
+  {"id": "SC-AV-011", "rules": ["AV3", "AV4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.avmt_initial": "11"}, "note": "08 R2.3: a fresh database answers AVMT ? with 11 while the picture is on.", "steps": [
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=11\r", "end": "fin"}},
+    {"pjlink": "%1AVMT 11\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"laser": false, "muted": false}},
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=11\r", "end": "fin"}},
+    {"pjlink": "%1AVMT 10\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"laser": true}},
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=10\r", "end": "fin"}},
+    {"expect_count": {"filter": {"action": "laser:off"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "laser:on"}, "equals": 1}}
+  ]},
+  {"id": "SC-AV-012", "rules": ["AV3", "AV4", "AV5", "PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "08 R2.2: AVMT always answers class 1.", "steps": [
+    {"pjlink": "%1AVMT 31\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"laser": false, "muted": true}},
+    {"pjlink": "%1AVMT 30\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"laser": true, "muted": false}},
+    {"pjlink": "%2AVMT 21\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"laser": true, "muted": true}},
+    {"pjlink": "%1AVMT 20\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"muted": false}},
+    {"pjlink": "%2AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=20\r", "end": "fin"}}
+  ]},
+  {"id": "SC-AV-013", "rules": ["AV3"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.av.laser_after_source_change": "keep"}, "steps": [
+    {"pjlink": "%1AVMT 11\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"laser": false, "source": "hdmi2"}}
+  ]},
+  {"id": "SC-AV-014", "rules": ["AV3", "AV4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.av.laser_after_source_change": "on"}, "steps": [
+    {"pjlink": "%1AVMT 11\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"laser": true, "source": "hdmi2"}},
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=11\r", "end": "fin"}},
+    {"pjlink": "%1AVMT 11\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"k01": "k01sB034\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"laser": true, "source": "hdmi3"}}
+  ]},
+  {"id": "SC-AV-015", "rules": ["AV3", "AV4", "PW6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.av.laser_after_resume": "on"}, "steps": [
+    {"pjlink": "%1AVMT 11\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"key": "power"},
+    {"advance_s": 3},
+    {"expect_state": {"power": "standby"}},
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "laser": true}},
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=11\r", "end": "fin"}}
+  ]},
+  {"id": "SC-AV-016", "rules": ["AV3", "AV4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.av.laser_after_resume": "keep"}, "steps": [
+    {"pjlink": "%1AVMT 11\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"key": "power"},
+    {"advance_s": 3},
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "laser": false}},
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=11\r", "end": "fin"}}
+  ]},
+  {"id": "SC-AV-017", "rules": ["AV4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.avmt_initial": "30"}, "note": "The design's value; 08 R2.3 gives 11 for a fresh database.", "steps": [
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=30\r", "end": "fin"}}
+  ]},
+  {"id": "SC-AV-018", "rules": ["AV4", "AV3", "PW6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "08 R2.3 (the stored AVMT survives reboots) wins over AV4's 'forgotten at a cold boot'.", "steps": [
+    {"pjlink": "%1AVMT 10\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"pjlink": "%1POWR 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=OK\r", "end": "fin"}},
+    {"advance_s": 10.5},
+    {"expect_state": {"power": "off"}},
+    {"key": "power"},
+    {"advance_s": 46},
+    {"expect_state": {"power": "on", "laser": true}},
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=10\r", "end": "fin"}}
+  ]},
+  {"id": "SC-AV-019", "rules": ["AV4", "AV5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"pjlink": "%1AVMT 10\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"key": "mute"},
+    {"expect_state": {"muted": true}},
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=10\r", "end": "fin"}},
+    {"k01": "k01sU009\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"muted": false}},
+    {"set": "laser", "value": false},
+    {"pjlink": "%1AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=10\r", "end": "fin"}}
+  ]},
+  {"id": "SC-AV-020", "rules": ["AV5", "PJ15"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.svol_reply": "none"}, "note": "08 R2.2: SVOL never replies; a line ending in 1 is a step up, anything else a step down.", "steps": [
+    {"pjlink": "%2SVOL 1\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 21}},
+    {"pjlink": "%2SVOL 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"advance_s": 0.2},
+    {"pjlink": "%2SVOL 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 19}},
+    {"pjlink": "%1SVOL 1\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 20}},
+    {"pjlink": "%2SVOL ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 19}},
+    {"pjlink": "%2SVOL 2\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 18}}
+  ]},
+  {"id": "SC-AV-021", "rules": ["AV5", "PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.svol_reply": "ok", "switches.pjlink.reply_class": "research"}, "note": "The design's SVOL (§2.4): OK in the request's class.", "steps": [
+    {"pjlink": "%2SVOL 1\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2SVOL=OK\r", "end": "fin"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 21}},
+    {"pjlink": "%1SVOL 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1SVOL=OK\r", "end": "fin"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 20}}
+  ]},
+  {"id": "SC-AV-022", "rules": ["AV5", "K4", "K6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.out_of_range": "ignore"}, "note": "08 R1.2: absolute volume and mute on/off are empty stubs with no reply; the volume steps and the mute toggle are keys with an ACK.", "steps": [
+    {"k01": "k01sP050\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 20}},
+    {"k01": "k01sP201\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 21}},
+    {"k01": "k01sP200\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 20}},
+    {"k01": "k01sQ001\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"expect_state": {"muted": false}},
+    {"k01": "k01sQ000\r", "conn": "a", "expect": {"reply": null}},
+    {"k01": "k01sU009\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"muted": true}},
+    {"k01": "k01sU009\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"muted": false}},
+    {"expect_count": {"filter": {"action": "volume:50"}, "equals": 0}}
+  ]},
+  {"id": "SC-AV-023", "rules": ["AV5", "AV6", "K4", "K6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.out_of_range": "ignore", "switches.k01.wildcard": "prefix"}, "note": "08 R1.2 and R3.1: the M@ rows have no handler (no reply, no change); the SDR row sets the value and answers NAK even on success, a bare 'k01s\\' sets 0 and so does a non-digit value; the HDR row answers NAK and does nothing.", "steps": [
+    {"k01": "k01sM@03\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"expect_state": {"picture_mode": 0}},
+    {"k01": "k01s\\005\r", "conn": "a", "expect": {"reply": "k01n\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"sdr_mode": 5}},
+    {"k01": "k01s\\", "conn": "a", "expect": {"reply": "k01n\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"sdr_mode": 0}},
+    {"k01": "k01s\\007\r", "conn": "a", "expect": {"reply": "k01n\r"}},
+    {"advance_s": 0.2},
+    {"k01": "k01s\\abc\r", "conn": "a", "expect": {"reply": "k01n\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"sdr_mode": 0}},
+    {"k01": "k01s]007\r", "conn": "a", "expect": {"reply": "k01n\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"hdr_mode": 0}}
+  ]},
+  {"id": "SC-AV-024", "rules": ["AV7", "PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.ires_unavailable": "ERR3"}, "note": "The no-signal text is UNKNOWN (08 R2.2, H19), so this scenario sets the switch; IRES and RRES always answer class 2.", "steps": [
+    {"pjlink": "%2IRES ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2IRES=3840 2160\r", "end": "fin"}},
+    {"event": "signal", "args": {"source": "hdmi1", "timing": ""}},
+    {"pjlink": "%2IRES ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2IRES=ERR3\r", "end": "fin"}},
+    {"event": "signal", "args": {"source": "hdmi2", "timing": "1920 1080"}},
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"pjlink": "%2IRES ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2IRES=1920 1080\r", "end": "fin"}},
+    {"pjlink": "%1IRES ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2IRES=1920 1080\r", "end": "fin"}},
+    {"pjlink": "%2RRES ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RRES=3840 2160\r", "end": "fin"}},
+    {"pjlink": "%1RRES ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RRES=3840 2160\r", "end": "fin"}}
+  ]},
+  {"id": "SC-AV-025", "rules": ["AV8", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.notify.inpt_same_source": false}, "steps": [
+    {"pjlink": "%1INPT 31\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"k01": "k01sB014\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"key": "pick_hdmi1"},
+    {"expect_notifications": []},
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"key": "pick_hdmi3"},
+    {"expect_notifications": ["%2INPT=32\r", "%2INPT=33\r"]}
+  ]},
+  {"id": "SC-AV-026", "rules": ["AV8", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.notify.inpt_same_source": true}, "steps": [
+    {"pjlink": "%1INPT 31\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": ["%2INPT=31\r"]},
+    {"k01": "k01sB014\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": ["%2INPT=31\r"]}
+  ]},
+  {"id": "SC-AV-027", "rules": ["AV1", "PJ15"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "08 R2.2: a 9-character INPT line whose pair passes the check (x 1-6; y 1-9, or A-Z when the class is not 1) and is not 31-34 answers OK and selects HDMI 1; anything else is closed.", "steps": [
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi2"}},
+    {"pjlink": "%1INPT 35\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi1"}},
+    {"pjlink": "%2INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"pjlink": "%2INPT 6Z\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi1"}},
+    {"pjlink": "%1INPT 3Z\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1INPT 30\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1INPT 71\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1INPT 3\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1INPT 315\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi1"}}
+  ]},
+  {"id": "SC-ST-001", "rules": ["ST1", "PU1", "PU4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"set": "settings.pjlink", "value": false},
+    {"expect_state": {"ports.pjlink": "refused", "ports.udp": "silent", "ports.k01": "serve"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "refused"}},
+    {"udp": "%2SRCH\r", "expect": {"datagrams": []}},
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi2"}},
+    {"expect_notifications": []},
+    {"set": "settings.pjlink", "value": true},
+    {"expect_state": {"ports.pjlink": "serve"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-ST-002", "rules": ["ST1", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.pjlink": false, "switches.notify.inpt_needs_boot_after_enable": true}, "note": "08 R2.4: the input listener is registered only when the service starts with PJLink on, so after PJLink is switched on at run time, input notifications start at the next reboot. The address is set after the switch so that whatever the new server sends at its start is not part of the check. Whether switching PJLink off and on again (the service created with it on) also loses the listener is not settled by 08 and is not tested.", "steps": [
+    {"expect_state": {"ports.pjlink": "refused"}},
+    {"set": "settings.pjlink", "value": true},
+    {"expect_state": {"ports.pjlink": "serve"}},
+    {"set": "settings.notify_ip", "value": "10.0.2.10"},
+    {"k01": "k01sB034\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi3"}},
+    {"expect_notifications": []},
+    {"pjlink": "%1POWR 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=OK\r", "end": "fin"}},
+    {"advance_s": 10.5},
+    {"key": "power"},
+    {"advance_s": 46},
+    {"expect_state": {"power": "on"}},
+    {"expect_notifications": ["%2POWR=1\r", "%2LKUP=00:00:5E:00:53:01\r"]},
+    {"k01": "k01sB024\r", "conn": "b", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": ["%2INPT=32\r"]}
+  ]},
+  {"id": "SC-ST-003", "rules": ["ST1", "PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.pjlink": false, "switches.notify.inpt_needs_boot_after_enable": false}, "steps": [
+    {"set": "settings.pjlink", "value": true},
+    {"set": "settings.notify_ip", "value": "10.0.2.10"},
+    {"k01": "k01sB034\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": ["%2INPT=33\r"]}
+  ]},
+  {"id": "SC-ST-004", "rules": ["ST2", "PJ10"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.password": "TEST-PASSWORD-NOT-REAL", "switches.pjlink.seed_case": "lower"}, "steps": [
+    {"expect_state": {"settings.password_set": true}},
+    {"pjlink": "%1POWR ?\r", "auth": "good", "expect": {"connect": "ok", "greeting_seed": "lower", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"pjlink": "%1NAME ?\r", "auth": "bad", "expect": {"connect": "ok", "greeting_seed": "lower", "reply": "PJLINK ERRA\r", "end": "fin"}},
+    {"pjlink": "%1POWR ?\r", "auth": "none", "expect": {"connect": "ok", "greeting_seed": "lower", "reply": "PJLINK ERRA\r", "end": "fin"}},
+    {"pjlink": "%1INPT 32\r", "auth": "bad", "expect": {"connect": "ok", "greeting_seed": "lower", "reply": "PJLINK ERRA\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi1"}},
+    {"set": "settings.password", "value": ""},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-ST-005", "rules": ["ST2", "PJ10"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.password": "TEST-PASSWORD-NOT-REAL", "switches.pjlink.seed_case": "upper"}, "steps": [
+    {"pjlink": "%1POWR ?\r", "auth": "good", "expect": {"connect": "ok", "greeting_seed": "upper", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"pjlink": "%1POWR ?\r", "auth": "bad", "expect": {"connect": "ok", "greeting_seed": "upper", "reply": "PJLINK ERRA\r", "end": "fin"}}
+  ]},
+  {"id": "SC-ST-006", "rules": ["ST3", "WL3", "WL4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.wol.rearm_at_network_up": true}, "steps": [
+    {"set": "settings.wol", "value": false},
+    {"expect_state": {"wol_armed": false}},
+    {"key": "power"},
+    {"advance_s": 3},
+    {"expect_state": {"power": "standby"}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "wol_armed": true, "settings.wol": false}},
+    {"key": "power"},
+    {"advance_s": 3},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "woke"}},
+    {"expect_state": {"power": "booting"}}
+  ]},
+  {"id": "SC-ST-007", "rules": ["ST3", "WL4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.wol.rearm_at_network_up": false}, "steps": [
+    {"set": "settings.wol", "value": false},
+    {"key": "power"},
+    {"advance_s": 3},
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "wol_armed": false}},
+    {"key": "power"},
+    {"advance_s": 3},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"expect_state": {"power": "standby"}},
+    {"set": "settings.wol", "value": true},
+    {"expect_state": {"wol_armed": true}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "woke"}}
+  ]},
+  {"id": "SC-ST-008", "rules": ["ST4", "PU4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": []},
+    {"set": "settings.notify_ip", "value": "10.0.2.10"},
+    {"k01": "k01sB034\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": ["%2INPT=33\r"]}
+  ]},
+  {"id": "SC-ST-009", "rules": ["ST5", "PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "08 R2.2: NAME always answers class 1.", "steps": [
+    {"pjlink": "%1NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}},
+    {"set": "settings.name", "value": "Theater"},
+    {"pjlink": "%1NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=Theater\r", "end": "fin"}},
+    {"pjlink": "%2NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=Theater\r", "end": "fin"}}
+  ]},
+  {"id": "SC-ID-001", "rules": ["ID1", "ID2", "PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"identity.sver": "V1.00.1A.20250506"}, "note": "08 R2.2 gives SVER two more fields whose values are UNKNOWN until C3: the scenario sets the text.", "steps": [
+    {"expect_state": {"identity.mac": "00:00:5e:00:53:01"}},
+    {"pjlink": "%1INF1 ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INF1=AWOL VISION\r", "end": "fin"}},
+    {"pjlink": "%1INF2 ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INF2=LTV-3500Pro\r", "end": "fin"}},
+    {"pjlink": "%1INFO ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INFO=Tri-Chroma Laser\r", "end": "fin"}},
+    {"pjlink": "%1CLSS ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1CLSS=CLASS2\r", "end": "fin"}},
+    {"pjlink": "%2SVER ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2SVER=V1.00.1A.20250506\r", "end": "fin"}},
+    {"pjlink": "%2RRES ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RRES=3840 2160\r", "end": "fin"}},
+    {"pjlink": "%1INST ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INST=31 32 33 34\r", "end": "fin"}}
+  ]},
+  {"id": "SC-ID-002", "rules": ["ID2"], "profile": "other_model", "level": "model", "start": "on", "set": {}, "steps": [
+    {"pjlink": "%1INF2 ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INF2=LTV-2500\r", "end": "fin"}}
+  ]},
+  {"id": "SC-ID-003", "rules": ["ID3"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"event": "replace_unit"},
+    {"expect_state": {"identity.mac": "00:00:5e:00:53:02", "settings.pjlink": false, "settings.wol": false}}
+  ]},
+  {"id": "SC-ID-004", "rules": ["ID3", "PU2", "WL2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"event": "replace_unit", "args": {"mac": "00:00:5e:00:53:02", "settings": "same"}},
+    {"expect_state": {"identity.mac": "00:00:5e:00:53:02", "settings.pjlink": true}},
+    {"udp": "%2SRCH\r", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:02"]}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "other_mac"}}
+  ]},
+  {"id": "SC-PJ-002", "rules": ["PJ1", "PJ2"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"pjlink_hold": "h", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null}},
+    {"release": "h"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-003", "rules": ["PJ1", "PJ2"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "note": "h2 waits in the backlog and gets its greeting when h1 lets go, before any later client.", "steps": [
+    {"pjlink_hold": "h1", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r"}},
+    {"pjlink_hold": "h2", "expect": {"connect": "ok", "greeting": null}},
+    {"release": "h1"},
+    {"expect_count": {"filter": {"kind": "greeting"}, "equals": 2}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null}},
+    {"release": "h2"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-004", "rules": ["PJ3"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"pjlink_hold": "h", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r"}},
+    {"advance_s": 120},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null}},
+    {"release": "h"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-005", "rules": ["PJ4"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {"switches.pjlink.close_on_eof": false}, "steps": [
+    {"pjlink_hold": "h", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r"}},
+    {"release": "h"},
+    {"expect_count": {"filter": {"kind": "end", "how": "leak"}, "equals": 1}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-006", "rules": ["PJ4"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {"switches.pjlink.close_on_eof": true}, "steps": [
+    {"pjlink_hold": "h", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r"}},
+    {"release": "h"},
+    {"expect_count": {"filter": {"kind": "end", "how": "leak"}, "equals": 0}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-007", "rules": ["PJ5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.sessions": "one_line"}, "steps": [
+    {"pjlink_lines": ["%1NAME ?\r", "%1INF1 ?\r"], "same_write": true, "expect": {"connect": "ok", "replies": ["%1NAME=AWOL\r"], "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-008", "rules": ["PJ5"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"pjlink_lines": ["%1NAME ?\r", "%1INF1 ?\r"], "same_write": true, "expect": {"connect": "ok", "replies": ["%1NAME=AWOL\r"], "end": "fin"}},
+    {"expect_count": {"filter": {"kind": "rx", "verdict": "discarded"}, "equals": 1}}
+  ]},
+  {"id": "SC-PJ-009", "rules": ["PJ5", "PJ6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.sessions": "one_line"}, "note": "PJ5: a second line sent after the first reply is never answered and never executed, and the connection ends. Whether the client sees a FIN or an RST depends on whether its bytes reach the projector before or after the close, which the driver never relies on (it never sends a second line): either end passes (the coordinator's decision, 2026-12-02).", "steps": [
+    {"pjlink_lines": ["%1POWR ?\r", "%1INPT 32\r"], "same_write": false, "expect": {"connect": "ok", "replies": ["%1POWR=1\r"], "end": ["fin", "rst"]}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi1"}},
+    {"expect_count": {"filter": {"action": "source:hdmi2"}, "equals": 0}}
+  ]},
+  {"id": "SC-PJ-010", "rules": ["PJ5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"pjlink": "%1NAME ?\n", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "%1NAME ?\r\n", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-011", "rules": ["PJ6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.sessions": "kept", "switches.pjlink.session_idle_s": 30}, "note": "The idle close after session_idle_s cannot be seen in a step's 2 s window; the kept session can.", "steps": [
+    {"pjlink_lines": ["%1POWR ?\r", "%1NAME ?\r"], "same_write": false, "expect": {"connect": "ok", "replies": ["%1POWR=1\r", "%1NAME=AWOL\r"], "end": "open"}},
+    {"pjlink": "%1NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "open"}}
+  ]},
+  {"id": "SC-PJ-012", "rules": ["PJ6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.sessions": "kept", "switches.pjlink.session_idle_s": null}, "steps": [
+    {"pjlink_lines": ["%1POWR ?\r", "%1NAME ?\r"], "same_write": false, "expect": {"connect": "ok", "replies": ["%1POWR=1\r", "%1NAME=AWOL\r"], "end": "open"}}
+  ]},
+  {"id": "SC-PJ-014", "rules": ["PJ6", "PJ11"], "profile": "fixed", "level": "model", "start": "on", "set": {}, "steps": [
+    {"pjlink_lines": ["%1POWR ?\r", "%1NAME ?\r"], "same_write": false, "expect": {"connect": "ok", "replies": ["%1POWR=1\r", "%1NAME=AWOL\r"], "end": "open"}}
+  ]},
+  {"id": "SC-PJ-015", "rules": ["PJ7", "PJ17"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "RCNC waits for its key injection (PJ17), here 3 s: the reply misses the 2 s window, and the next client waits for the one thread (PJ7).", "steps": [
+    {"fault": "ui_busy", "params": {"ms": 3000}},
+    {"pjlink": "%2RCNC 7\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "open"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"expect_state": {"foreground": "settings"}},
+    {"clear": "ui_busy"}
+  ]},
+  {"id": "SC-PJ-016", "rules": ["PJ7"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "greeting_delay", "server": "pjlink", "params": {"ms": 3000}, "count": 1},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-017", "rules": ["PJ8", "ST1"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"pjlink_hold": "h", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r"}},
+    {"set": "settings.pjlink", "value": false},
+    {"expect_count": {"filter": {"kind": "end", "how": "rst"}, "equals": 1}},
+    {"set": "settings.pjlink", "value": true},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-018", "rules": ["PJ8", "PW8"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"pjlink_hold": "h", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r"}},
+    {"event": "mains_off"},
+    {"expect_count": {"filter": {"kind": "end", "how": "abandon"}, "equals": 1}},
+    {"event": "mains_on"},
+    {"expect_state": {"power": "off"}}
+  ]},
+  {"id": "SC-PJ-019", "rules": ["PJ10", "PJ3"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {"settings.password": "TEST-PASSWORD-NOT-REAL", "switches.pjlink.auth_timeout_s": null}, "note": "08 R2.1: the authentication timer never runs while the thread waits for a line.", "steps": [
+    {"pjlink_hold": "h", "expect": {"connect": "ok", "greeting_seed": "lower"}},
+    {"advance_s": 60},
+    {"expect_count": {"filter": {"kind": "rx", "verdict": "auth_timeout"}, "equals": 0}},
+    {"pjlink": "%1POWR ?\r", "auth": "good", "expect": {"connect": "ok", "greeting": null}},
+    {"release": "h"},
+    {"pjlink": "%1POWR ?\r", "auth": "good", "expect": {"connect": "ok", "greeting_seed": "lower", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-020", "rules": ["PJ10"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {"settings.password": "TEST-PASSWORD-NOT-REAL", "switches.pjlink.auth_timeout_s": 30}, "steps": [
+    {"pjlink_hold": "h", "expect": {"connect": "ok", "greeting_seed": "lower"}},
+    {"advance_s": 31},
+    {"expect_count": {"filter": {"kind": "rx", "verdict": "auth_timeout"}, "equals": 1}},
+    {"pjlink": "%1POWR ?\r", "auth": "good", "expect": {"connect": "ok", "greeting_seed": "lower", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"release": "h"}
+  ]},
+  {"id": "SC-PJ-021", "rules": ["PJ11", "PJ6"], "profile": "fixed", "level": "model", "start": "on", "set": {"settings.password": "TEST-PASSWORD-NOT-REAL"}, "note": "PJ11: after ERRA the fixed firmware waits for the client to close; an authenticated session needs no digest on its later lines.", "steps": [
+    {"pjlink": "%1POWR ?\r", "auth": "bad", "expect": {"connect": "ok", "greeting_seed": "lower", "reply": "PJLINK ERRA\r", "end": "open"}},
+    {"pjlink_lines": ["%1POWR ?\r", "%1NAME ?\r"], "same_write": false, "expect": {"connect": "ok", "replies": ["%1POWR=1\r", "%1NAME=AWOL\r"], "end": "open"}, "auth": "good"}
+  ]},
+  {"id": "SC-PJ-022", "rules": ["PJ12", "PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.header": "loose", "switches.pjlink.reply_class": "firmware"}, "note": "08 R2.1: text before the first % is dropped, a line with no % is closed, class and separator are not checked, fewer than 7 characters from the % is closed, and NAME ignores its parameter.", "steps": [
+    {"pjlink": "%2NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "%9NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "%ANAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "%1NAME_?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "xx%1NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "#1NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1NAM\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1NAME\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1NAME?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "%2POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-023", "rules": ["PJ12"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.header": "strict", "switches.pjlink.reply_class": "research"}, "steps": [
+    {"pjlink": "#1NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%ANAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "xx%1NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1NAM\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%9NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%9NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "%1NAME_?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-024", "rules": ["PJ13"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.command_case": "exact"}, "steps": [
+    {"pjlink": "%1name ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1Name ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-025", "rules": ["PJ13"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.command_case": "insensitive"}, "note": "The reply's command letters for a lower-case request are not specified; read as the command's own upper-case name.", "steps": [
+    {"pjlink": "%1name ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-026", "rules": ["PJ14"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.errors": "silent"}, "steps": [
+    {"pjlink": "%1LAMP ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1ERST ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%2FREZ ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%2FILT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%2INNM ?31\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%2SNUM ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%2MVOL ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%2RLMP ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%2RFIL ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1ZZZZ ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "hello\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-027", "rules": ["PJ14"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.errors": "spec"}, "note": "An unknown command's ERR1 is read as answering in the request's class.", "steps": [
+    {"pjlink": "%1LAMP ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1LAMP=ERR1\r", "end": "fin"}},
+    {"pjlink": "%2FREZ ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2FREZ=ERR1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-028", "rules": ["PJ14"], "profile": "fixed", "level": "model", "start": "on", "set": {}, "steps": [
+    {"pjlink": "%1LAMP ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1LAMP=ERR1\r", "end": "open"}}
+  ]},
+  {"id": "SC-PJ-029", "rules": ["PJ15"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.undescribed_param": "close"}, "note": "08 R2.2: POWR closes on a last character other than ?, 1, 0; NAME, INF1 and CLSS ignore their parameter; AVMT outside 1-3/0-1 closes; RCNC closes on a non-digit and answers ERR2 to 9.", "steps": [
+    {"pjlink": "%1POWR 2\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1NAME x\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "%1CLSS 1\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1CLSS=CLASS2\r", "end": "fin"}},
+    {"pjlink": "%1INF1 x\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INF1=AWOL VISION\r", "end": "fin"}},
+    {"pjlink": "%1AVMT 12\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%1AVMT 41\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%2RCNC x\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"pjlink": "%2RCNC 9\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=ERR2\r\r", "end": "fin"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"power": "on", "laser": true, "muted": false, "foreground": "livetv"}}
+  ]},
+  {"id": "SC-PJ-030", "rules": ["PJ15"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.undescribed_param": "err2"}, "steps": [
+    {"pjlink": "%1AVMT 12\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=ERR2\r", "end": "fin"}},
+    {"pjlink": "%1POWR 2\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=ERR2\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-031", "rules": ["PJ15"], "profile": "fixed", "level": "model", "start": "on", "set": {}, "steps": [
+    {"pjlink": "%1POWR 2\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=ERR2\r", "end": "open"}}
+  ]},
+  {"id": "SC-PJ-032", "rules": ["PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"identity.sver": "V1.00.1A.20250506", "switches.pjlink.reply_class": "firmware", "switches.pjlink.avmt_initial": "11", "switches.pjlink.rcnc_terminator": "\r\r"}, "note": "08 R2.2's reply class per command: POWR and INPT 1 only to a class-1 request, else 2; AVMT, NAME, INF1, INF2, INFO, CLSS always 1; SVER, IRES, RRES, RCNC always 2; INST echoes the class character.", "steps": [
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"pjlink": "%2POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2POWR=1\r", "end": "fin"}},
+    {"pjlink": "%9POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2POWR=1\r", "end": "fin"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=31\r", "end": "fin"}},
+    {"pjlink": "%2INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2INPT=31\r", "end": "fin"}},
+    {"pjlink": "%2INPT 31\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2INPT=OK\r", "end": "fin"}},
+    {"pjlink": "%2AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1AVMT=11\r", "end": "fin"}},
+    {"pjlink": "%2NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "%2INF1 ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INF1=AWOL VISION\r", "end": "fin"}},
+    {"pjlink": "%2INF2 ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INF2=LTV-3500Pro\r", "end": "fin"}},
+    {"pjlink": "%2INFO ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INFO=Tri-Chroma Laser\r", "end": "fin"}},
+    {"pjlink": "%2CLSS ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1CLSS=CLASS2\r", "end": "fin"}},
+    {"pjlink": "%1SVER ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2SVER=V1.00.1A.20250506\r", "end": "fin"}},
+    {"pjlink": "%1RRES ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RRES=3840 2160\r", "end": "fin"}},
+    {"pjlink": "%1IRES ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2IRES=3840 2160\r", "end": "fin"}},
+    {"pjlink": "%1RCNC 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"pjlink": "%2INST ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2INST=31 32 33 34\r", "end": "fin"}},
+    {"pjlink": "%7INST ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%7INST=31 32 33 34\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-033", "rules": ["PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.reply_class": "research", "switches.pjlink.rcnc_terminator": "\r"}, "note": "The design's `research` class (PJ16): 1 for POWR, 2 for an INPT set and RCNC, the request's otherwise.", "steps": [
+    {"pjlink": "%2POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"pjlink": "%1INPT 31\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2INPT=OK\r", "end": "fin"}},
+    {"pjlink": "%1RCNC 5\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r", "end": "fin"}},
+    {"pjlink": "%2NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "%2CLSS ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2CLSS=CLASS2\r", "end": "fin"}},
+    {"pjlink": "%2INF2 ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2INF2=LTV-3500Pro\r", "end": "fin"}},
+    {"pjlink": "%2INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2INPT=31\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-034", "rules": ["PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.reply_class": "echo", "switches.pjlink.rcnc_terminator": "\r", "switches.pjlink.avmt_initial": "11"}, "steps": [
+    {"pjlink": "%2POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2POWR=1\r", "end": "fin"}},
+    {"pjlink": "%1INPT 31\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"pjlink": "%1RCNC 5\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1RCNC=OK\r", "end": "fin"}},
+    {"pjlink": "%2NAME ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2NAME=AWOL\r", "end": "fin"}},
+    {"pjlink": "%2AVMT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2AVMT=11\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PJ-035", "rules": ["PJ16", "PJ17", "AV2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.rcnc_terminator": "\r\r"}, "note": "08 R2.2: RCNC replies end in two CRs; only character 7 counts (RCNC 45 is dpad_center).", "steps": [
+    {"pjlink": "%2RCNC 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"pjlink": "%2RCNC 1\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"pjlink": "%2RCNC 2\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"pjlink": "%2RCNC 3\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"pjlink": "%2RCNC 4\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"pjlink": "%2RCNC 45\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"pjlink": "%2RCNC 6\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"pjlink": "%2RCNC 7\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"expect_state": {"foreground": "settings"}},
+    {"pjlink": "%2RCNC 8\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"expect_state": {"foreground": "home"}},
+    {"pjlink": "%2RCNC 5\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"expect_state": {"foreground": "livetv"}},
+    {"expect_count": {"filter": {"action": "key:up"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:down"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:left"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:right"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:dpad_center"}, "equals": 2}},
+    {"expect_count": {"filter": {"action": "key:menu"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:settings"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:home"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:back"}, "equals": 1}}
+  ]},
+  {"id": "SC-PJ-036", "rules": ["PJ10"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {"settings.password": "TEST-PASSWORD-NOT-REAL", "switches.pjlink.malformed_with_password":
+    "server_dies"}, "note": "08 R2.1: a line with no % while a password is set kills the PJLink thread; nothing is served after it. A fault to model, never a line the driver may send.", "steps": [
+    {"pjlink": "POWR ?\r", "expect": {"connect": "ok", "greeting_seed": "lower", "reply": null}},
+    {"pjlink": "%1POWR ?\r", "auth": "good", "expect": {"greeting": null}}
+  ]},
+  {"id": "SC-PJ-037", "rules": ["PJ10"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.password": "TEST-PASSWORD-NOT-REAL", "switches.pjlink.malformed_with_password":
+    "erra"}, "note": "The design's reading (PJ10): a line that carries no digest is a mismatch.", "steps": [
+    {"pjlink": "POWR ?\r", "auth": "none", "expect": {"connect": "ok", "greeting_seed": "lower", "reply": "PJLINK ERRA\r", "end": "fin"}},
+    {"pjlink": "%1POWR ?\r", "auth": "good", "expect": {"connect": "ok", "greeting_seed": "lower", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-PU-001", "rules": ["PU1", "PU2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.udp.srch_reply_to": "4352", "switches.udp.mac_case": "upper", "switches.udp.ackn_terminator": ""}, "note": "08 R2.4: any datagram containing %2SRCH; the reply carries the MAC in upper case, has no terminator and goes to port 4352 of the sender's address (the runners' 4352 listener).", "steps": [
+    {"udp": "%2SRCH\r", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}},
+    {"udp": "%2SRCH", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}},
+    {"udp": "%2SRCH\n", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}},
+    {"udp": "xx%2SRCHyy", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}}
+  ]},
+  {"id": "SC-PU-002", "rules": ["PU2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.udp.srch_reply_to": "source", "switches.udp.mac_case": "lower", "switches.udp.ackn_terminator": "\r"}, "note": "The design's search reply (PU2): lower case, a CR, to the sender's own port.", "steps": [
+    {"udp": "%2SRCH\r", "expect": {"datagrams": ["%2ACKN=00:00:5e:00:53:01\r"]}}
+  ]},
+  {"id": "SC-PU-003", "rules": ["PU1"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"set": "settings.pjlink", "value": false},
+    {"udp": "%2SRCH\r", "expect": {"datagrams": []}},
+    {"set": "settings.pjlink", "value": true},
+    {"udp": "%2SRCH\r", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}}
+  ]},
+  {"id": "SC-PU-004", "rules": ["PU1", "PW6"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"udp": "%2SRCH\r", "expect": {"datagrams": []}},
+    {"key": "power"},
+    {"advance_s": 3.5},
+    {"udp": "%2SRCH\r", "expect": {"datagrams": []}},
+    {"advance_s": 1.0},
+    {"expect_state": {"ports.udp": "serve"}},
+    {"udp": "%2SRCH\r", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}}
+  ]},
+  {"id": "SC-PU-005", "rules": ["PU3"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"udp": "%2ZZZZ\r", "expect": {"datagrams": []}},
+    {"udp": "%2POWR ?\r", "expect": {"datagrams": []}},
+    {"udp": "%1SRCH\r", "expect": {"datagrams": []}},
+    {"udp": "hello", "expect": {"datagrams": []}},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-PU-006", "rules": ["PU2", "PU4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.udp.srch_reply_to": "source", "switches.udp.mac_case": "upper", "switches.udp.ackn_terminator": ""}, "note": "No notification address: a search does not register its sender (PU2), so nothing follows the input change.", "steps": [
+    {"udp": "%2SRCH\r", "expect": {"datagrams": ["%2ACKN=00:00:5E:00:53:01"]}},
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-PU-007", "rules": ["PU4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"key": "pick_hdmi3"},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-PU-008", "rules": ["PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "note": "Never %2POWR=0.", "steps": [
+    {"pjlink": "%1POWR 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=OK\r", "end": "fin"}},
+    {"advance_s": 10.5},
+    {"expect_state": {"power": "off"}},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-PU-009", "rules": ["PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"key": "power"},
+    {"advance_s": 3},
+    {"expect_state": {"power": "standby"}},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-PU-010", "rules": ["PU5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.notify.inpt_on_return": false}, "steps": [
+    {"pjlink": "%2RCNC 8\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"pjlink": "%2RCNC 5\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2RCNC=OK\r\r", "end": "fin"}},
+    {"expect_notifications": []},
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=OK\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": ["%2INPT=32\r"]}
+  ]},
+  {"id": "SC-PU-011", "rules": ["PU5", "PW11"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.notify_ip": "10.0.2.10", "switches.notify.lkup_each_network_up": false}, "note": "false read as: %2LKUP= only when the service starts (a cold boot), not at a resume or a link-up.", "steps": [
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on"}},
+    {"expect_notifications": []},
+    {"event": "connectivity_change", "args": {"down_s": 1}},
+    {"advance_s": 1.5},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-PU-012", "rules": ["PU5", "PW11"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.notify_ip": "10.0.2.10", "switches.notify.powr_once_per_process": false}, "note": "false: %2POWR=1 at every network-up, as the design's PU5 has it, in 08's order.", "steps": [
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_notifications": ["%2POWR=1\r", "%2LKUP=00:00:5E:00:53:01\r"]},
+    {"event": "connectivity_change", "args": {"down_s": 1}},
+    {"advance_s": 1.5},
+    {"expect_notifications": ["%2POWR=1\r", "%2LKUP=00:00:5E:00:53:01\r"]}
+  ]},
+  {"id": "SC-PU-013", "rules": ["PU5", "PW4"], "profile": "ltv3500pro", "level": "model", "start": "off", "set": {"settings.notify_ip": "10.0.2.10", "switches.notify.powr_once_per_process": true}, "steps": [
+    {"key": "power"},
+    {"advance_s": 46},
+    {"expect_notifications": ["%2POWR=1\r", "%2LKUP=00:00:5E:00:53:01\r"]},
+    {"key": "power"},
+    {"advance_s": 3},
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on"}},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]}
+  ]},
+  {"id": "SC-PU-014", "rules": ["PU4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.udp.notify_from": "4352"}, "note": "The format compares payloads only; the source port is test_fakepj_udp.py's to check.", "steps": [
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": ["%2INPT=32\r"]}
+  ]},
+  {"id": "SC-PU-015", "rules": ["PU4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"settings.notify_ip": "10.0.2.10", "switches.udp.notify_from": "ephemeral"}, "steps": [
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": ["%2INPT=32\r"]}
+  ]},
+  {"id": "SC-PU-016", "rules": ["PU6"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"fault": "udp_drop", "server": "udp", "params": {"what": "notify"}},
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": []},
+    {"clear": "udp_drop"},
+    {"k01": "k01sB034\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": ["%2INPT=33\r"]}
+  ]},
+  {"id": "SC-PU-017", "rules": ["PU6", "PU2"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"fault": "udp_drop", "server": "udp", "params": {"what": "ackn"}},
+    {"udp": "%2SRCH\r", "expect": {"datagrams": []}},
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": ["%2INPT=32\r"]}
+  ]},
+  {"id": "SC-PU-018", "rules": ["PU6"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"fault": "udp_drop", "server": "udp", "params": {"what": "all"}},
+    {"udp": "%2SRCH\r", "expect": {"datagrams": []}},
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.5},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-PU-019", "rules": ["PU5", "PW4"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.notify_ip": "10.0.2.10", "switches.notify.at_resume": false}, "note": "The design's notify.at_resume, which 08 splits in two: false, a resume sends nothing.", "steps": [
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on"}},
+    {"expect_notifications": []}
+  ]},
+  {"id": "SC-PU-020", "rules": ["PU5", "PW4"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.notify_ip": "10.0.2.10", "switches.notify.at_resume": true}, "steps": [
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]}
+  ]},
+  {"id": "SC-K-001", "rules": ["K1", "K2", "K6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.enabled": true, "switches.k01.ack_before_effect": true}, "steps": [
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"k01": "k01sU001\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"k01": "k01sU002\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_count": {"filter": {"action": "key:up"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:down"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:left"}, "equals": 1}}
+  ]},
+  {"id": "SC-K-002", "rules": ["K1"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.enabled": false}, "steps": [
+    {"expect_state": {"ports.k01": "refused"}},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": null}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-K-003", "rules": ["K1", "ID2"], "profile": "other_line", "level": "model", "start": "on", "set": {}, "steps": [
+    {"expect_state": {"ports.k01": "refused"}},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": null}},
+    {"pjlink": "%1INF2 ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INF2=Aetherion\r", "end": "open"}}
+  ]},
+  {"id": "SC-K-004", "rules": ["K2", "K5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "C13's probe: no greeting, nothing for an unmatched chunk, the connection still open.", "steps": [
+    {"k01": "ZZZZZZZZ\r", "conn": "a", "expect": {"reply": null}},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-K-005", "rules": ["K2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"k01": "k01sU001\r", "conn": "b", "expect": {"reply": "k01y\r"}},
+    {"k01": "k01sU002\r", "conn": "a", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-K-006", "rules": ["K2"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "note": "k01.idle_timeout_s null: a kept connection idle for ten minutes still works.", "steps": [
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 600},
+    {"k01": "k01sU001\r", "conn": "a", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-K-007", "rules": ["K3", "K4", "K5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.wildcard": "prefix"}, "note": "08 R3.1: exact matching takes the whole chunk, its CR included.", "steps": [
+    {"k01": "k01sU008\rk01sU007\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"expect_state": {"foreground": "livetv"}},
+    {"expect_count": {"filter": {"action": "key:settings"}, "equals": 0}},
+    {"k01": "k01sU004\r\n", "conn": "a", "expect": {"reply": null}},
+    {"k01": "K01sU004\r", "conn": "a", "expect": {"reply": null}},
+    {"k01": "k01sU008\r", "conn": "a", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-K-008", "rules": ["K3"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"k01_writes": ["k01sU0", "08\r"], "gap_ms": 200, "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"expect_state": {"foreground": "livetv"}}
+  ]},
+  {"id": "SC-K-009", "rules": ["K4", "K3", "K6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.wildcard": "prefix", "switches.k01.out_of_range": "ignore"}, "note": "08 R3.1: the wildcard is a pure prefix, so two SDR frames in one chunk run the first one's value, and two P201 frames reach the absolute-volume stub.", "steps": [
+    {"k01": "k01s\\005\rk01s\\007\r", "conn": "a", "expect": {"reply": "k01n\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"sdr_mode": 5}},
+    {"k01": "k01sP201\rk01sP201\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 20}}
+  ]},
+  {"id": "SC-K-010", "rules": ["K4"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.wildcard": "strict", "switches.k01.out_of_range": "nak"}, "note": "The design's K4: `strict` needs exactly 9 bytes, 3 digits and a CR. With out_of_range nak the absolute-volume row acts as the design's §3.2 has it (08 makes it a stub only with `ignore`).", "steps": [
+    {"k01": "k01sP050\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 50}},
+    {"k01": "k01sP060\rk01sP070\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"k01": "k01sP05a\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 50}}
+  ]},
+  {"id": "SC-K-011", "rules": ["K4", "K6", "AV5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.wildcard": "prefix", "switches.k01.out_of_range": "nak"}, "note": "P200 and P201 are exact rows, matched before the wildcard (K4).", "steps": [
+    {"k01": "k01sP201\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 21}},
+    {"k01": "k01sP200\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 20}}
+  ]},
+  {"id": "SC-K-012", "rules": ["K6", "AV5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.out_of_range": "nak"}, "steps": [
+    {"k01": "k01sP050\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 50}},
+    {"k01": "k01sP101\r", "conn": "a", "expect": {"reply": "k01n\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 50}}
+  ]},
+  {"id": "SC-K-013", "rules": ["K6", "AV5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.out_of_range": "clamp"}, "steps": [
+    {"k01": "k01sP150\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 100}}
+  ]},
+  {"id": "SC-K-014", "rules": ["K6", "AV5", "AV6"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.out_of_range": "ignore"}, "note": "08 R3.1's `ignore`: no reply, no change.", "steps": [
+    {"k01": "k01sP050\r", "conn": "a", "expect": {"reply": null}},
+    {"k01": "k01sP150\r", "conn": "a", "expect": {"reply": null}},
+    {"k01": "k01sM@03\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 20, "picture_mode": 0}}
+  ]},
+  {"id": "SC-K-015", "rules": ["K7"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.query_ack": "none"}, "note": "08 R1.1: no 4660 query has a frame in build 20250506, so nothing answers one and K7's reply form cannot be exercised by a shipped scenario (§3.4); both values of query_ack are moot.", "steps": [
+    {"k01": "ZZZZZZZZ\r", "conn": "a", "expect": {"reply": null}}
+  ]},
+  {"id": "SC-K-016", "rules": ["K7"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.query_ack": "before"}, "steps": [
+    {"k01": "ZZZZZZZZ\r", "conn": "a", "expect": {"reply": null}}
+  ]},
+  {"id": "SC-K-017", "rules": ["K8"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.key202": "none"}, "note": "08 R1.3: key 202 rows send no reply; key 202 has no visible effect.", "steps": [
+    {"k01": "k01sA000\r", "conn": "a", "expect": {"reply": null}},
+    {"k01": "k01sA001\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"expect_state": {"power": "on", "foreground": "livetv", "source": "hdmi1"}},
+    {"expect_count": {"filter": {"action": "key:key202"}, "equals": 2}}
+  ]},
+  {"id": "SC-K-018", "rules": ["K8"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.key202": "standby"}, "note": "The rows send no reply whatever the switch says the key does (08 R1.2).", "steps": [
+    {"k01": "k01sA000\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"expect_state": {"power": "shutting_down"}},
+    {"advance_s": 3},
+    {"expect_state": {"power": "standby"}}
+  ]},
+  {"id": "SC-K-019", "rules": ["K8"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.key202": "toggle"}, "note": "A toggle from an awake projector is a standby.", "steps": [
+    {"k01": "k01sA001\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.2},
+    {"expect_state": {"power": "shutting_down"}},
+    {"advance_s": 3},
+    {"expect_state": {"power": "standby"}}
+  ]},
+  {"id": "SC-K-020", "rules": ["K6", "K2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.ack_before_effect": true}, "note": "08 R3.2: a key row's ACK is written while the key is in flight.", "steps": [
+    {"fault": "ui_busy", "params": {"ms": 3000}},
+    {"k01": "k01sU008\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 3.5},
+    {"expect_state": {"foreground": "settings"}},
+    {"clear": "ui_busy"}
+  ]},
+  {"id": "SC-K-021", "rules": ["K6", "K2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.ack_before_effect": false}, "note": "The design's K6: a key row's ACK waits for the injection (3 s, past the 1 s window), and another connection is served meanwhile (K2).", "steps": [
+    {"fault": "ui_busy", "params": {"ms": 3000}},
+    {"k01": "k01sU008\r", "conn": "a", "expect": {"reply": null}},
+    {"k01": "k01sB024\r", "conn": "b", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 3},
+    {"expect_state": {"source": "hdmi2"}},
+    {"expect_count": {"filter": {"action": "key:settings"}, "equals": 1}},
+    {"clear": "ui_busy"}
+  ]},
+  {"id": "SC-K-022", "rules": ["K2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.accept_pause_ms": 100}, "note": "08 R3.3: the accept loop sleeps 100 ms after each connection, inside the step's 1 s window.", "steps": [
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"k01": "k01sU001\r", "conn": "b", "expect": {"reply": "k01y\r"}},
+    {"k01": "k01sU002\r", "conn": "c", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-K-023", "rules": ["K2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.k01.accept_pause_ms": 0}, "steps": [
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"k01": "k01sU001\r", "conn": "b", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-K-024", "rules": ["K1", "PW6"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {}, "steps": [
+    {"key": "power"},
+    {"advance_s": 3.5},
+    {"expect_state": {"ports.k01": "refused"}},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": null}},
+    {"advance_s": 0.7},
+    {"expect_state": {"ports.k01": "serve"}},
+    {"k01": "k01sU000\r", "conn": "b", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-K-025", "rules": ["K2"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"fault": "k01_close", "server": "k01"},
+    {"k01": "k01sU001\r", "conn": "a", "expect": {"reply": null}},
+    {"k01": "k01sU002\r", "conn": "b", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-K-026", "rules": ["K2", "PJ1"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "note": "4660 serves while a holder keeps the PJLink thread (EC T1).", "steps": [
+    {"fault": "holder", "server": "pjlink", "params": {"hold_s": 3, "gap_s": 0.1, "repeat": 1}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null}},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-WL-001", "rules": ["WL1", "WL3"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"expect_state": {"power": "on"}}
+  ]},
+  {"id": "SC-WL-002", "rules": ["WL3", "PW4"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"switches.wol.from_standby": true}, "steps": [
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "woke"}},
+    {"expect_state": {"power": "booting", "phase.kind": "resume"}},
+    {"expect_count": {"filter": {"action": "power:resume"}, "equals": 1}}
+  ]},
+  {"id": "SC-WL-003", "rules": ["WL3"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"switches.wol.from_standby": false}, "steps": [
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"expect_state": {"power": "standby"}}
+  ]},
+  {"id": "SC-WL-004", "rules": ["WL3", "WL4", "ST3"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {}, "steps": [
+    {"set": "settings.wol", "value": false},
+    {"expect_state": {"wol_armed": false}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"expect_state": {"power": "standby"}}
+  ]},
+  {"id": "SC-WL-005", "rules": ["WL2"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {}, "steps": [
+    {"wol": "00:00:5e:00:53:02", "expect": {"verdict": "other_mac"}},
+    {"expect_state": {"power": "standby"}},
+    {"wol": "00:00:5E:00:53:01", "expect": {"verdict": "woke"}},
+    {"expect_state": {"power": "booting"}}
+  ]},
+  {"id": "SC-WL-006", "rules": ["WL5", "WL6"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {}, "steps": [
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "woke"}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "ignored"}},
+    {"expect_count": {"filter": {"action": "power:resume"}, "equals": 1}},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on"}}
+  ]},
+  {"id": "SC-WL-007", "rules": ["WL6"], "profile": "ltv3500pro", "level": "server", "start": "standby", "set": {}, "steps": [
+    {"fault": "wol_ignore", "server": "wol", "count": 1},
+    {"wol": "00:00:5e:00:53:01"},
+    {"expect_state": {"power": "standby"}},
+    {"wol": "00:00:5e:00:53:01", "expect": {"verdict": "woke"}},
+    {"expect_state": {"power": "booting"}}
+  ]},
+  {"id": "SC-KEY-001", "rules": ["AV1", "AV2", "AV5"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {}, "note": "§1.6: in standby every key but power does nothing.", "steps": [
+    {"key": "home"},
+    {"key": "settings"},
+    {"key": "back"},
+    {"key": "vol_up"},
+    {"key": "vol_down"},
+    {"key": "mute"},
+    {"key": "pick_hdmi2"},
+    {"expect_state": {"power": "standby", "source": "hdmi1", "volume": 20, "muted": false}},
+    {"expect_count": {"filter": {"action": "source:hdmi2"}, "equals": 0}},
+    {"expect_count": {"filter": {"action": "key:home"}, "equals": 0}}
+  ]},
+  {"id": "SC-KEY-002", "rules": ["AV1", "AV5"], "profile": "ltv3500pro", "level": "model", "start": "off", "set": {}, "steps": [
+    {"key": "pick_hdmi3"},
+    {"key": "vol_up"},
+    {"key": "mute"},
+    {"expect_state": {"power": "off", "source": "hdmi1", "volume": 20, "muted": false}}
+  ]},
+  {"id": "SC-KEY-003", "rules": ["PW7", "AV1", "AV5"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {}, "note": "§1.6: during a transition the keys do nothing.", "steps": [
+    {"key": "power"},
+    {"key": "home"},
+    {"key": "pick_hdmi2"},
+    {"key": "vol_up"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on", "foreground": "livetv", "source": "hdmi1", "volume": 20}}
+  ]},
+  {"id": "SC-KEY-004", "rules": ["AV2"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "note": "§1.6's other keys are recorded in `keys` only; read as one key:<name> action each and no other effect.", "steps": [
+    {"key": "up"},
+    {"key": "down"},
+    {"key": "left"},
+    {"key": "right"},
+    {"key": "menu"},
+    {"key": "input"},
+    {"expect_state": {"power": "on", "foreground": "livetv", "source": "hdmi1", "volume": 20}},
+    {"expect_count": {"filter": {"action": "key:up"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:menu"}, "equals": 1}},
+    {"expect_count": {"filter": {"action": "key:input"}, "equals": 1}}
+  ]},
+  {"id": "SC-KEY-005", "rules": ["PW8", "AV1"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {}, "steps": [
+    {"event": "mains_off"},
+    {"key": "pick_hdmi2"},
+    {"key": "vol_up"},
+    {"event": "mains_on"},
+    {"expect_state": {"power": "off", "source": "hdmi1", "volume": 20}}
+  ]},
+  {"id": "SC-KEY-006", "rules": ["AV5"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.volume.max": 100, "switches.volume.step": 1}, "note": "AV5: steps stop at the ends, on every channel.", "steps": [
+    {"key": "vol_up"},
+    {"expect_state": {"volume": 21}},
+    {"key": "vol_down"},
+    {"key": "vol_down"},
+    {"expect_state": {"volume": 19}},
+    {"key": "mute"},
+    {"expect_state": {"muted": true}},
+    {"key": "mute"},
+    {"expect_state": {"muted": false}},
+    {"set": "volume", "value": 100},
+    {"key": "vol_up"},
+    {"pjlink": "%2SVOL 1\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"advance_s": 0.2},
+    {"k01": "k01sP201\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 100}},
+    {"set": "volume", "value": 0},
+    {"key": "vol_down"},
+    {"pjlink": "%2SVOL 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"advance_s": 0.2},
+    {"k01": "k01sP200\r", "conn": "a", "expect": {"reply": "k01y\r"}},
+    {"advance_s": 0.2},
+    {"expect_state": {"volume": 0}}
+  ]},
+  {"id": "SC-FX-001", "rules": ["ID2", "PJ16"], "profile": "fixed", "level": "model", "start": "on", "set": {}, "steps": [
+    {"pjlink": "%1CLSS ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1CLSS=2\r", "end": "open"}},
+    {"pjlink": "%2CLSS ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%2CLSS=2\r", "end": "open"}}
+  ]},
+  {"id": "SC-FX-002", "rules": ["PW7", "PJ16", "PJ8"], "profile": "fixed", "level": "model", "start": "on", "set": {}, "note": "powr_query `state`: 2 while shutting down and 3 while booting, whenever the port serves. The kept session ends when the port closes, so ends are not checked there.", "steps": [
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "open"}},
+    {"key": "power"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=2\r"}},
+    {"advance_s": 3},
+    {"expect_state": {"power": "standby"}},
+    {"key": "power"},
+    {"advance_s": 4.3},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=3\r"}},
+    {"advance_s": 3},
+    {"expect_state": {"power": "on"}}
+  ]},
+  {"id": "SC-FX-003", "rules": ["PW7", "PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.powr_query": "state"}, "steps": [
+    {"key": "power"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=2\r", "end": "fin"}},
+    {"advance_s": 3},
+    {"key": "power"},
+    {"advance_s": 4.3},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=3\r", "end": "fin"}},
+    {"advance_s": 1.5},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-FX-004", "rules": ["PW7", "PJ16"], "profile": "ltv3500pro", "level": "model", "start": "on", "set": {"switches.pjlink.powr_query": "always_1"}, "steps": [
+    {"key": "power"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"advance_s": 3},
+    {"key": "power"},
+    {"advance_s": 4.3},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-FX-005", "rules": ["PW3", "PJ6", "PJ8"], "profile": "fixed", "level": "server", "start": "on", "set": {}, "note": "The kept session after POWR 0's reply is reset when the port closes at ports_close_s (PJ8: the connection being served gets an RST), inside the 2 s window.", "steps": [
+    {"pjlink": "%1POWR 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=OK\r", "end": "rst"}},
+    {"expect_state": {"power": "shutting_down", "phase.kind": "to_off"}},
+    {"advance_s": 10},
+    {"expect_state": {"power": "off"}}
+  ]},
+  {"id": "SC-FX-006", "rules": ["AV2", "PJ16"], "profile": "fixed", "level": "model", "start": "on", "set": {}, "steps": [
+    {"event": "foreground", "args": {"app": "com.example.player"}},
+    {"pjlink": "%1INPT ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1INPT=ERR3\r", "end": "open"}}
+  ]},
+  {"id": "SC-FLT-001", "rules": ["PJ1", "PJ2", "PJ3"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "note": "EC T1: a client that waits longer than the hold is served after it.", "steps": [
+    {"fault": "holder", "server": "pjlink", "params": {"hold_s": 3, "gap_s": 0.1, "repeat": 1}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"expect_count": {"filter": {"kind": "accept", "holder": true}, "equals": 1}}
+  ]},
+  {"id": "SC-FLT-002", "rules": ["PJ1", "PJ3"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "wedged", "server": "pjlink"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null}},
+    {"clear": "wedged"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-FLT-003", "rules": ["PJ7", "PJ17"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "note": "Received, reply lost: the command ran on time.", "steps": [
+    {"fault": "reply_delay", "server": "pjlink", "params": {"ms": 3000, "phase": "after_action"}, "count": 1, "match": "INPT"},
+    {"pjlink": "%1INPT 32\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "open"}},
+    {"expect_state": {"source": "hdmi2"}},
+    {"expect_count": {"filter": {"kind": "rx", "cmd": "INPT 32"}, "equals": 1}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-FLT-004", "rules": ["PJ7"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "reply_delay", "server": "pjlink", "params": {"ms": 3000, "phase": "before_action"}, "count": 1, "match": "INPT"},
+    {"pjlink": "%1INPT 33\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "open"}},
+    {"expect_state": {"source": "hdmi1"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi3"}}
+  ]},
+  {"id": "SC-FLT-005", "rules": ["PJ17"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "lose_reply", "server": "pjlink", "params": {"then": "fin"}, "count": 1},
+    {"pjlink": "%1INPT 33\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi3"}},
+    {"expect_count": {"filter": {"kind": "rx", "cmd": "INPT 33"}, "equals": 1}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-FLT-006", "rules": ["PJ17"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "lose_reply", "server": "pjlink", "params": {"then": "rst"}, "count": 1},
+    {"pjlink": "%1INPT 33\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "rst"}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi3"}}
+  ]},
+  {"id": "SC-FLT-007", "rules": ["K6", "K2"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "lose_reply", "server": "k01", "params": {"then": "keep"}, "count": 1},
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": null}},
+    {"expect_count": {"filter": {"kind": "end", "server": "k01"}, "equals": 0}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi2"}},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-FLT-008", "rules": ["K2"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "note": "The FIN arrives while the step waits for its reply, so the runner drops the connection and the next step on the same name opens a new one.", "steps": [
+    {"fault": "lose_reply", "server": "k01", "params": {"then": "fin"}, "count": 1},
+    {"k01": "k01sB024\r", "conn": "a", "expect": {"reply": null}},
+    {"expect_count": {"filter": {"kind": "end", "server": "k01", "how": "fin"}, "equals": 1}},
+    {"advance_s": 0.5},
+    {"expect_state": {"source": "hdmi2"}},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-FLT-009", "rules": ["PJ16"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "reset_mid_reply", "server": "pjlink", "params": {"bytes": 4}, "count": 1},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1PO", "end": "rst"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-FLT-010", "rules": ["K6"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "reset_mid_reply", "server": "k01", "params": {"bytes": 2}, "count": 1},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": "k0"}},
+    {"k01": "k01sU001\r", "conn": "b", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-FLT-011", "rules": ["PJ8", "PJ2", "PW6"], "profile": "ltv3500pro", "level": "server", "start": "standby", "set": {}, "note": "The ports listen from listen_s (4) and serve 3 s later: a client that connects at 6.3 s gets its greeting at 7 s.", "steps": [
+    {"fault": "boot_silent", "server": "pjlink", "params": {"s": 3, "then": "serve"}},
+    {"key": "power"},
+    {"advance_s": 4.3},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-FLT-012", "rules": ["PJ8"], "profile": "ltv3500pro", "level": "server", "start": "standby", "set": {}, "steps": [
+    {"fault": "boot_silent", "server": "pjlink", "params": {"s": 3, "then": "reset"}},
+    {"key": "power"},
+    {"advance_s": 4.3},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null, "end": "rst"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-FLT-013", "rules": ["PW6"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {"settings.notify_ip": "10.0.2.10"}, "steps": [
+    {"fault": "boot_hang"},
+    {"key": "power"},
+    {"advance_s": 3.5},
+    {"expect_notifications": ["%2LKUP=00:00:5E:00:53:01\r"]},
+    {"advance_s": 10},
+    {"expect_state": {"power": "booting", "ports.pjlink": "refused", "ports.k01": "refused"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "refused"}}
+  ]},
+  {"id": "SC-FLT-014", "rules": ["PW6"], "profile": "ltv3500pro", "level": "model", "start": "standby", "set": {}, "note": "The factor applies to the next boot only.", "steps": [
+    {"fault": "slow_boot", "params": {"factor": 3}},
+    {"key": "power"},
+    {"advance_s": 7},
+    {"expect_state": {"ports.pjlink": "silent"}},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "silent"}},
+    {"advance_s": 2.5},
+    {"expect_state": {"ports.pjlink": "refused"}},
+    {"advance_s": 2.5},
+    {"expect_state": {"ports.pjlink": "serve", "foreground": "boot"}},
+    {"advance_s": 3},
+    {"expect_state": {"power": "on"}},
+    {"key": "power"},
+    {"advance_s": 3},
+    {"key": "power"},
+    {"advance_s": 6},
+    {"expect_state": {"power": "on"}}
+  ]},
+  {"id": "SC-FLT-015", "rules": ["PJ8"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "hung", "server": "pjlink"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": null}},
+    {"clear": "hung"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}}
+  ]},
+  {"id": "SC-FLT-016", "rules": ["K1"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "hung", "server": "k01"},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": null}},
+    {"clear": "hung"},
+    {"k01": "k01sU001\r", "conn": "b", "expect": {"reply": "k01y\r"}}
+  ]},
+  {"id": "SC-FLT-017", "rules": ["PJ8", "K1"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "refuse", "server": "pjlink"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "refused"}},
+    {"expect_state": {"settings.pjlink": true}},
+    {"clear": "refuse"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"fault": "refuse", "server": "k01"},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": null}}
+  ]},
+  {"id": "SC-FLT-018", "rules": ["PJ8", "K1"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "steps": [
+    {"fault": "blackhole", "server": "pjlink"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "silent"}},
+    {"clear": "blackhole"},
+    {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
+    {"fault": "blackhole", "server": "k01"},
+    {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": null}}
+  ]}
+]}
