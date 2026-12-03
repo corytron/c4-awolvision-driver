@@ -128,6 +128,10 @@ the projector, read in its firmware, documented, reported or assumed.
   keymap.
 - [`research/05-control4-side.md`](research/05-control4-side.md) (record):
   proxy, `driver.xml`, networking calls, power sequencing, minimum OS.
+- [`research/08-firmware-reread.md`](research/08-firmware-reread.md) (record):
+  the second read of the firmware: what the second control port really does
+  (it reads nothing back), PJLink reply details, timing. Where it differs
+  from `04`, it wins.
 - [`research/07-devops-port-plan.md`](research/07-devops-port-plan.md)
   (record): the plan the scaffold was built from;
   [`scaffold-design.md`](scaffold-design.md) is the contract that came of it.

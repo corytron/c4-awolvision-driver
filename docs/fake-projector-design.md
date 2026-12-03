@@ -25,6 +25,15 @@ The fake is test tooling. It ships in no package, and the Control4 AV
 guidelines (`CLAUDE.md`) do not apply to it: what Director does is the fake
 runtime's business (`tests/helpers/fake_c4.lua`), never this fake's.
 
+> **Corrected by the firmware re-read** (`docs/research/08-firmware-reread.md`,
+> the same night). Where that note differs from this design, the note wins for
+> the `ltv3500pro` profile: its last table gives the value of every switch of
+> section 1.7 it settles and names the new switches (the reply class per
+> command, replies that never come, the search reply's port and form, what the
+> 4660 rows really do, that no 4660 status query is reachable). The `fixed`
+> profile keeps this design's values. This file's sections are brought into
+> line with the note when the implementation lands.
+
 ## 0. The main choices
 
 1. **One model, written twice, held together by data.** A pure Python state
