@@ -13,6 +13,7 @@ import os
 import select
 import socket
 import sys
+import threading
 import time
 import unittest
 from typing import NamedTuple
@@ -43,6 +44,15 @@ def connect(port, timeout=0.5):
         return "silent", None
     sock.settimeout(None)
     return "ok", sock
+
+
+def wait_for(predicate, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.005)
+    return predicate()
 
 
 def outcome(sock, timeout=0.3):
@@ -182,6 +192,45 @@ class TcpPortTest(unittest.TestCase):
         self.assertIsNone(self.port.filler)
         self.assertFalse(self.port.wait(0.1))
         self.assertIsNone(self.port.accept())
+
+    @NEEDS_SILENT
+    def test_silent_never_waits_for_its_filler(self):
+        # The race behind a minute of fake silence after a wake: a client's SYN took the one place in the queue just
+        # before the filler's, so the filler's SYN was dropped and set_mode waited for it (0.5 s real, 100 s of
+        # fake time at scale 200) on the ticker, which applies every port mode. Forced here by hiding the waiting
+        # client from the first look at the queue.
+        self.port.set_mode("backlog")
+        _, waiting = self.client()
+        real = net.queue_length
+        looks = []
+
+        def first_look_empty(listener):
+            looks.append(1)
+            return (0, 0) if len(looks) == 1 else real(listener)
+
+        with mock.patch.object(net, "queue_length", side_effect=first_look_empty):
+            started = time.monotonic()
+            self.assertEqual(self.port.set_mode("silent")["mode"], "silent")
+            self.assertLess(time.monotonic() - started, 0.1)
+        self.port.maintain()  # the queue is full with the client: the filler that lost its place goes
+        self.assertIsNone(self.port.filler)
+        self.assertEqual(self.client(0.3)[0], "silent")
+        self.port.set_mode("serve", reset_waiting=True)
+        self.assertEqual(outcome(waiting)[0], "rst")
+        self.assertEqual(self.sees(), "ok")
+
+    @NEEDS_SILENT
+    def test_maintain_refills_an_emptied_queue(self):
+        self.port.set_mode("backlog")
+        _, waiting = self.client()
+        self.port.set_mode("silent")
+        self.assertIsNone(self.port.filler)  # the waiting client fills the queue
+        conn, _ = self.port.listener.accept()  # the client leaves the queue (as if it had been served)
+        conn.close()
+        self.port.maintain()
+        self.assertIsNotNone(self.port.filler)
+        self.assertTrue(wait_for(lambda: (self.port.maintain(), self.port.filler_done)[1]))
+        self.assertEqual(self.client(0.3)[0], "silent")
 
     def test_reset_queue(self):
         self.port.set_mode("backlog")
@@ -491,6 +540,50 @@ class ModelPortsTest(unittest.TestCase):
             self.assertEqual(t["reply"], "%1POWR=1\\r")
             notes = [e.get("note", "") for e in pj.entries(kind="mode", server="pjlink")]
             self.assertTrue(any("reset 1 abandoned" in n for n in notes), notes)
+
+    def test_standby_and_wake_loop_under_a_prober(self):
+        # Fifty standby and wake cycles at the hardware checks' scale (200) while a client probes 4352 as fast as
+        # it can with scaled timeouts, as tools/hwcheck.py does: every wake is served as soon as the model is on,
+        # and no port mode change ever waits (the filler race made one wait 0.5 s real, 100 s of fake time).
+        scale = 200.0
+        durations = []
+        real_set_mode = net.TcpPort.set_mode
+
+        def timed(port, mode, reset_waiting=False):
+            started = time.monotonic()
+            try:
+                return real_set_mode(port, mode, reset_waiting)
+            finally:
+                durations.append(time.monotonic() - started)
+
+        with mock.patch.object(net.TcpPort, "set_mode", timed), server.start(time_scale=scale) as pj:
+            stop = threading.Event()
+
+            def prober():
+                while not stop.is_set():
+                    wire.pjlink_exchange(HOST, pj.ports["pjlink"], b"%1INPT ?\r", connect_timeout=1.5 / scale,
+                                         greeting_timeout=3 / scale, reply_timeout=5 / scale)  # fmt: skip
+
+            thread = threading.Thread(target=prober, daemon=True)
+            thread.start()
+            self.addCleanup(thread.join)
+            self.addCleanup(stop.set)
+            for cycle in range(50):
+                with self.subTest(cycle=cycle):
+                    pj.key("power")
+                    pj.wait("power", "standby", timeout_s=5)
+                    wire.send_magic(HOST, pj.ports["wol"][0], pj.mac)
+                    pj.wait("power", "on", timeout_s=5)
+                    pj.wait("ports.pjlink", "serve", timeout_s=5)
+                    t = None
+                    for _ in range(20):  # the prober may hold the one thread for one exchange
+                        t = wire.pjlink_exchange(HOST, pj.ports["pjlink"], b"%1POWR ?\r", reply_timeout=0.5)
+                        if t["reply"]:
+                            break
+                    self.assertEqual(t["reply"], "%1POWR=1\\r", t)
+            stop.set()
+        self.assertTrue(durations)
+        self.assertLess(max(durations), 0.25)
 
     def test_standby_refused_by_switch(self):
         with server.start(start="standby", set={"switches.standby.ports": "refused"}) as pj:

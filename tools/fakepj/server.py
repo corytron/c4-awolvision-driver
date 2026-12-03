@@ -985,11 +985,26 @@ class ProjectorServer:
     # --- the ticker -----------------------------------------------------------------------------------------------
 
     def _tick(self):
-        while not self._stop.wait(TICK_S):
+        wait = TICK_S
+        while not self._stop.wait(wait):
             try:
                 self.pump()
             except Exception:  # the ticker must keep going
                 traceback.print_exc()
+            wait = self._next_wait()
+
+    def _next_wait(self):
+        """Real seconds until the model's next timeline step, at most TICK_S: a transition is applied as it falls
+        due, not up to a tick later (at --time-scale 200 a tick is 2 s of the projector's time)."""
+        try:
+            with self.lock:
+                due = self.model.next_due()
+                now = self.clock.now()
+        except Exception:
+            return TICK_S
+        if due is None:
+            return TICK_S
+        return max(0.0005, min(TICK_S, self.real_s(due - now)))
 
     def pump(self):
         """One round of the ticker: sync the model, apply the port modes, send what fell due, start holders."""
@@ -1065,6 +1080,7 @@ class ProjectorServer:
         for name in TCP_SERVERS:
             mode, abandon, mark, reset_queue = desired[name]
             port = self.tcp[name]
+            port.maintain()
             old, old_abandon = port.mode, self.abandon[name]
             if reset_queue and old == "backlog":
                 n = port.reset_queue()
