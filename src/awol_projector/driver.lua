@@ -851,7 +851,7 @@ local function trimmed(value)
 	return tostring(value or ""):match("^%s*(.-)%s*$")
 end
 
--- Dev Server (a DEV-ONLY row of driver.xml): host:port of tools/devserver.py;
+-- Dev Server (a development-only row of driver.xml): host:port of tools/devserver.py;
 -- empty stops the loop. A value set before late init (the replay of the
 -- properties) waits for late init, which starts the loop last. A release
 -- build registers no handler: it has neither the row nor the module.
