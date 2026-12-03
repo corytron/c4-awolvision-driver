@@ -1,0 +1,8 @@
+build/
+*.c4z
+luacov.*.out
+.DS_Store
+__pycache__/
+**/devkey.lua
+# The owner's private notes and probe output (LAN addresses): never tracked.
+local/
