@@ -18,7 +18,7 @@ The driver's Documentation tab ends with the full list of releases.
 
 ### Requirements
 
-- A Control4 controller on OS 3.3.0 or newer, managed with Composer Pro; OS 4.x has not been tried.
+- A Control4 controller on OS 3.3.0 or newer, managed with Composer Pro; tested on OS 3.4.3, and OS 4.x has not been tried.
 - An AWOL Vision LTV-3500 Pro on the controller's network segment, preferably on wired Ethernet with a DHCP reservation; the projector settings the driver needs are listed on its Documentation tab. The driver talks to the projector directly: no internet access and no AWOL account are needed.
 
 ### Verify a download
