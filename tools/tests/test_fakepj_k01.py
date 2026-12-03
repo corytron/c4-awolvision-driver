@@ -137,25 +137,18 @@ class K01Test(unittest.TestCase):
         self.assertEqual(pj.get("volume"), self.ref.volume)
         self.assertEqual(pj.get("sdr_mode"), self.ref.sdr_mode)
 
-    def test_reply_order_follows_the_model(self):
+    def test_actions_are_logged_when_they_run(self):
+        # #16, as the Lua fake: what a chunk did follows its rx at once, whatever the model's order; the reply is
+        # logged as tx when it is sent.
         pj = self.start()
         k = self.conn(pj)
-        total = sum(len(self.check(k, chunk).actions) for chunk in (b"k01sU008\r", b"k01sB024\r"))
-        self.assertTrue(wait_for(lambda: pj.count(kind="exec", server="k01") >= total))
+        counts = [len(self.check(k, chunk).actions) for chunk in (b"k01sU008\r", b"k01sB024\r")]
         self.assertTrue(wait_for(lambda: pj.count(kind="tx") == 2))
         entries = pj.entries(conn="k1")
-        for chunk_rx in [e for e in entries if e["kind"] == "rx"]:
-            row = chunk_rx["cmd"]
-            want = model.Projector("ltv3500pro", model.ManualClock()).k01_chunk(
-                Conn(), {"key_settings": b"k01sU008\r", "input_hdmi2": b"k01sB024\r"}[row]
-            )
-            after = [e for e in entries if e["seq"] > chunk_rx["seq"]]
-            tx = next(i for i, e in enumerate(after) if e["kind"] == "tx")
-            first_exec = next(i for i, e in enumerate(after) if e["kind"] == "exec")
-            if want.order == "reply_first":
-                self.assertLess(tx, first_exec, row)
-            else:
-                self.assertLess(first_exec, tx, row)
+        rxs = [i for i, e in enumerate(entries) if e["kind"] == "rx"]
+        for at, n in zip(rxs, counts, strict=True):
+            self.assertTrue(n >= 1)
+            self.assertEqual([e["kind"] for e in entries[at + 1 : at + 2 + n]], ["exec"] * n + ["tx"])
 
     def test_standby_and_boot_port_modes(self):
         options = {"timing.resume.listen_s": 4, "timing.resume.accept_s": 6}

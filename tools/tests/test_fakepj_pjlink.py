@@ -119,22 +119,21 @@ class PJLinkTest(unittest.TestCase):
         self.assertIn("source:hdmi2", [e["action"] for e in execs])
         self.assertTrue(all(e["conn"] == "p1" and e["channel"] == "pjlink" for e in execs))
         kinds = [e["kind"] for e in pj.entries(conn="p1")]
-        ref = reference()
-        conn = Conn()
-        ref.pjlink_greeting(conn)
-        if ref.pjlink_line(conn, b"%2INPT 32", None).order == "reply_first":  # 08 R2.2: OK before the switch
-            self.assertLess(kinds.index("tx"), kinds.index("exec"))
-        else:
-            self.assertLess(kinds.index("exec"), kinds.index("tx"))
+        # #16: what the line did is logged when it ran, right after its rx; the reply when it is sent.
+        n = len(execs)
+        rx = kinds.index("rx")
+        self.assertEqual(kinds[rx + 1 : rx + 1 + n], ["exec"] * n)
+        self.assertEqual(kinds[rx + 1 + n], "tx")
         self.assertEqual(pj.get("source"), "hdmi2")
 
-    def test_power_off_replies_before_it_acts(self):
+    def test_power_off_logs_the_shutdown_when_it_runs(self):
         pj = self.start()
         t = self.exchange(pj, b"%1POWR 0\r")
         self.assertEqual(wire.unescape(t["reply"]), expected([b"%1POWR 0\r"])[0])
-        self.assertTrue(wait_for(lambda: pj.count(kind="exec", action="power:shutdown") == 1))
+        self.assertTrue(wait_for(lambda: pj.count(kind="end") == 1))
         kinds = [e["kind"] for e in pj.entries(conn="p1")]
-        self.assertLess(kinds.index("tx"), kinds.index("exec"))  # PW3: the reply, then the shutdown
+        self.assertEqual(kinds, ["accept", "greeting", "rx", "exec", "tx", "end"])
+        self.assertEqual(pj.entries(kind="exec", conn="p1")[0]["action"], "power:shutdown")
         self.assertEqual(pj.get("power"), "shutting_down")
 
     def test_replies_are_exactly_the_models_bytes(self):

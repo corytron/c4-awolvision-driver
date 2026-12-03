@@ -31,7 +31,8 @@ The in-process API (§7.4):
       search_reply_port: where a search reply the model sends to port 4352 goes instead (08 R2.4: the firmware
       answers port 4352 of the sender's address, which a test cannot bind; None, the default, is faithful).
     Log entries get the projector's fake time; actions are logged from the model's own list (with its channel:
-    pjlink, k01, remote, wol, control, model), each with the connection whose line or chunk caused it.
+    pjlink, k01, remote, wol, control, model), each with the connection whose line or chunk caused it, right after
+    that line's or chunk's `rx`, when it ran: a held, lost or cut reply never delays them (#16, as the Lua fake).
     .start() / .stop(); .ports -> {"pjlink", "k01", "udp", "wol": [...]}; .info() (GET /projectors' fields)
     attributes: id, profile, mac, bind, notify, host, lock, model, clock, faults, log, silent_supported, scale
     .call(fn, channel="control") -> fn(model) under the lock; the model's new actions are logged with `channel`,
@@ -440,6 +441,17 @@ class ProjectorServer:
         except (TypeError, ValueError):
             return default
 
+    def fake_ms(self, t_s):
+        """A fake time (s, the model's clock) as the log's t_ms; now when t_s is None."""
+        return self._fake_ms(t_s, None) if t_s is not None else self.t_ms()
+
+    @staticmethod
+    def split_at(entries, t_ms):
+        """Pending log entries split into those at or before t_ms and those after, each in its order."""
+        early = [e for e in entries if (e[1].get("t_ms") or 0) <= t_ms]
+        late = [e for e in entries if (e[1].get("t_ms") or 0) > t_ms]
+        return early, late
+
     def _drain(self, channel="model", conn=None, op_actions=None):
         """Log entries (pending, not yet written) for the model's actions and history since the last drain, in the
         model's order (its .seq). The actions of the operation (op_actions, the result's; or, for a control call
@@ -807,30 +819,29 @@ class ProjectorServer:
             return False
         return True
 
-    def reply(self, conn, reply, ops, reply_first, delay_s, *, extra_s=0.0, mark=None, cut=None, anchor=None):
-        """Deliver a line's or a chunk's reply in the model's order: act_first logs the actions (ops), waits the
-        command's delay (and a reply_delay fault's extra), then replies; reply_first replies (the actions logged
-        right after the reply) and then keeps the thread busy for the delay. `cut`: a reset_mid_reply fault (the
-        first bytes, then an RST). `anchor`: the fake time the delays run from (the line's or chunk's arrival;
-        default now). True while the connection may go on."""
+    def reply(self, conn, reply, reply_first, delay_s, *, extra_s=0.0, mark=None, cut=None, anchor=None):
+        """Deliver a line's or a chunk's reply in the model's order; the caller has logged what the command did
+        already, when it ran (#16: an action is in the log from the moment it ran, whatever happens to the reply;
+        the reply is logged as `tx` when it is sent, or never). act_first waits the command's delay (and a
+        reply_delay fault's extra), then replies; reply_first replies (after the fault's extra, if any) and then
+        keeps the thread busy for the delay. `cut`: a reset_mid_reply fault (the first bytes, then an RST).
+        `anchor`: the fake time the delays run from (the line's or chunk's arrival; default now). True while the
+        connection may go on."""
         anchor = self.clock.now() if anchor is None else anchor
         if not reply_first:
-            self.emit(ops)
-            ops = ()
             if not self.sleep_until(anchor + delay_s + extra_s, conn):
                 return False
         elif extra_s and not self.sleep_until(anchor + extra_s, conn):
-            self.emit(ops)
             return False
         if reply is None:
-            self.emit(ops)
+            pass
         elif cut is not None:
             n = cut["params"]["bytes"]
             n = len(reply) // 2 if n is None else min(n, len(reply))
-            self.send(conn, reply[:n], "tx", fault=faults_mod.mark(cut), also=ops)
+            self.send(conn, reply[:n], "tx", fault=faults_mod.mark(cut))
             self.end_conn(conn, "rst", fault=faults_mod.mark(cut))
             return False
-        elif not self.send(conn, reply, "tx", fault=mark, also=ops):
+        elif not self.send(conn, reply, "tx", fault=mark):
             return False
         if reply_first and delay_s and not self.sleep_until((conn.last_tx_at or anchor) + delay_s, conn):
             return False

@@ -241,6 +241,76 @@ class FaultTest(unittest.TestCase):
         held = pj.entries(kind="rx", fault="reply_delay#1")
         self.assertEqual([e["bytes"] for e in held], ["k01sU007\\r"])
 
+    # --- #16: an action is in the log when it runs, whatever happens to the reply -----------------------------
+
+    def test_a_held_reply_does_not_hold_the_action(self):
+        pj = self.start(time_scale=1, set={"timing.to_standby.ports_close_s": 5, "timing.to_standby.done_s": 5.5})
+        pj.fault("reply_delay", server="k01", match="power_off", ms=8000)
+        k = self.k01(pj)
+        k.write(b"k01s`000\r")  # Power_Off: ACK first, then key 26, the ACK held 8 s
+        self.assertIsNone(k.read(0.3))
+        self.assertTrue(wait_for(lambda: pj.count(kind="exec", action="power:standby_key") == 1, 0.5))
+        self.assertEqual(pj.count(kind="tx"), 0)
+        self.assertEqual(pj.get("power"), "shutting_down")
+        pj.event("advance", s=6)  # past ports_close (5 s: the connection is reset) and done (5.5 s)
+        self.assertEqual(pj.get("power"), "standby")
+        self.assertEqual(pj.count(kind="exec", action="power:standby_key"), 1)
+        self.assertEqual(pj.count(kind="tx"), 0)  # cut at ports_close: the reply was never sent, never logged
+        entries = pj.entries(conn="k1")
+        kinds = [e["kind"] for e in entries]
+        self.assertEqual(kinds[kinds.index("rx") + 1], "exec")
+        seqs = [e["seq"] for e in pj.entries()]
+        self.assertEqual(seqs, sorted(seqs))
+        t_ms = [e["t_ms"] for e in entries]
+        self.assertEqual(t_ms, sorted(t_ms))  # in time order
+
+    def test_a_lost_reply_does_not_hold_the_action(self):
+        pj = self.start(time_scale=1)
+        pj.fault("lose_reply", server="pjlink", match="POWR", then="hold", hold_s=30)
+        t = self.exchange(pj, b"%1POWR 0\r", reply_timeout=0.3)
+        self.assertEqual((t["reply"], t["end"]), (None, "open"))  # still held
+        self.assertEqual(pj.count(kind="exec", action="power:shutdown"), 1)
+        self.assertEqual(pj.count(kind="tx"), 0)
+
+    def test_a_reset_reply_logs_the_action_first(self):
+        pj = self.start()
+        pj.fault("reset_mid_reply", server="k01", count=1)
+        k = self.k01(pj)
+        k.write(b"k01sB024\r")
+        self.assertEqual(k.read(1, until=b"never"), b"k0")
+        self.assertTrue(wait_for(lambda: pj.count(kind="end", server="k01") == 1))
+        kinds = [e["kind"] for e in pj.entries(conn="k1")]
+        rx = kinds.index("rx")
+        self.assertEqual(kinds[rx + 1], "exec")
+        self.assertEqual(kinds[-2:], ["tx", "end"])
+
+    def test_nothing_runs_or_is_logged_before_a_before_action_hold_ends(self):
+        pj = self.start(time_scale=1)
+        pj.fault("reply_delay", server="k01", match="key_settings", ms=3000, phase="before_action")
+        k = self.k01(pj)
+        k.write(b"k01sU008\r")
+        self.assertIsNone(k.read(0.2))
+        self.assertEqual(pj.count(kind="exec", server="k01"), 0)
+        self.assertEqual(pj.get("foreground"), "livetv")
+        pj.event("advance", s=3)
+        self.assertEqual(pj.count(kind="exec", action="key:settings"), 1)
+        self.assertEqual(k.read(1), b"k01y\r")
+
+    def test_the_notification_of_a_held_input_goes_out_at_once(self):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(listener.close)
+        listener.bind((HOST, 0))
+        pj = self.start(time_scale=1, notify=(HOST, listener.getsockname()[1]))
+        pj.fault("reply_delay", server="k01", match="input_hdmi2", ms=8000)
+        k = self.k01(pj)
+        k.write(b"k01sB024\r")
+        listener.settimeout(1)
+        self.assertEqual(listener.recvfrom(100)[0], b"%2INPT=32\r")
+        self.assertIsNone(k.read(0.1))  # the ACK still held
+        actions = [e["action"] for e in pj.entries(kind="exec", conn="k1")]
+        self.assertIn("source:hdmi2", actions)
+        self.assertIn("notify:%2INPT=32", actions)
+
     def test_lose_reply_pjlink(self):
         pj = self.start()
         for then, end in (("fin", "fin"), ("rst", "rst"), ("hold", "fin")):

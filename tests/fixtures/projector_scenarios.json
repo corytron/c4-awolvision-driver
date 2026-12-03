@@ -1606,5 +1606,19 @@
     {"pjlink": "%1POWR ?\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": "%1POWR=1\r", "end": "fin"}},
     {"fault": "blackhole", "server": "k01"},
     {"k01": "k01sU000\r", "conn": "a", "expect": {"reply": null}}
+  ]},
+  {"id": "SC-FLT-019", "rules": ["K6", "PW2"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {"timing.to_standby.ports_close_s": 5, "timing.to_standby.done_s": 5.5}, "note": "#16: an action is in the log when it runs, whatever happens to the reply: the standby key runs at once while its ACK is held for 8 s, and the port closes (5 s) before the ACK would go. done_s is set too, since a profile refuses ports_close_s after done_s (the default 2).", "steps": [
+    {"fault": "reply_delay", "server": "k01", "match": "power_off", "params": {"ms": 8000}},
+    {"k01": "k01s`000\r", "conn": "a", "expect": {"reply": null}},
+    {"expect_count": {"filter": {"action": "power:standby_key"}, "equals": 1}},
+    {"advance_s": 5},
+    {"expect_state": {"power": "standby"}},
+    {"expect_count": {"filter": {"action": "power:standby_key"}, "equals": 1}}
+  ]},
+  {"id": "SC-FLT-020", "rules": ["PJ17", "PW3"], "profile": "ltv3500pro", "level": "server", "start": "on", "set": {}, "note": "#16 on PJLink: POWR 0 runs (the shutdown is logged) although its reply is lost and the connection closed with nothing sent.", "steps": [
+    {"fault": "lose_reply", "server": "pjlink", "match": "POWR", "count": 1},
+    {"pjlink": "%1POWR 0\r", "expect": {"connect": "ok", "greeting": "PJLINK 0 \r", "reply": null, "end": "fin"}},
+    {"expect_count": {"filter": {"action": "power:shutdown"}, "equals": 1}},
+    {"expect_state": {"power": "shutting_down"}}
   ]}
 ]}
