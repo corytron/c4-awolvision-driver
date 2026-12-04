@@ -33,7 +33,7 @@ OTHER_COMMIT = "c" * 40
 AT = "2026-12-02T21:04:00-05:00"
 APPROVAL = "The owner's standing approval covers this install: act without asking again."
 REBOOT = "the devices run the new code only after the owner reboots the controller from System Manager"
-PROJECTOR = "awol_projector.c4z"
+PROJECTOR = "awol_ltv3500.c4z"
 # A second driver, invented for the tests: nothing in deploy.py counts the packages.
 SCREEN = "awol_screen.c4z"
 # Release v1.0, build 42: the one driver of today.
@@ -43,13 +43,21 @@ PACKAGES = sorted(PACKAGE_BYTES)
 # v1.0 with two drivers (DeployCase.use_two_packages), for what one package cannot show: one of
 # several tampered with, unattested or verified.
 TWO_PACKAGE_BYTES = {PROJECTOR: b"projector package bytes of a two-driver release", SCREEN: b"screen package bytes"}
-TWO_DRIVERS = "awol_projector awol_screen"
+TWO_DRIVERS = "awol_ltv3500 awol_screen"
 # A prerelease that adds the second driver: the package list is the manifest's.
 BETA_TAG = "v1.1-beta.1"
 BETA_BUILD = 57
 BETA_COMMIT = "b" * 40
 BETA_PACKAGE_BYTES = {PROJECTOR: b"beta projector package bytes", SCREEN: b"beta screen package bytes"}
 BETA_DRIVERS = TWO_DRIVERS
+# The 2.0 cutover (docs/projector-driver-design.md section 7): 1.0's tv package, recorded on the house, and the
+# prerelease whose projector package takes its place.
+OLD_PACKAGE = "awol_projector.c4z"
+OLD_BUILD = 40
+CUT_TAG = "v2.0-beta.1"
+CUT_BUILD = 61
+CUT_COMMIT = BETA_COMMIT
+CUT_PACKAGE_BYTES = {PROJECTOR: b"projector-proxy package bytes"}
 # Release and prerelease tags (docs/prerelease-design.md).
 GOOD_TAGS = ("v1.0", "v1.1", "v0.9", "v12.34", "v1.1-beta.1", "v1.1-beta.9", "v1.1-beta.10", "v2.0-beta.123")
 BAD_TAGS = (
@@ -150,7 +158,7 @@ def house_text(**overrides):
         "environment": "house",
         "release": "v1.0",
         "build": str(BUILD),
-        "drivers": "awol_projector",
+        "drivers": "awol_ltv3500",
         "debug_mode": "Off",
     }
     for key, value in overrides.items():
@@ -263,16 +271,27 @@ class FakeGh:
         self.clock += 1
         return "2026-11-02T%02d:%02d:00Z" % divmod(self.clock, 60)
 
-    def add_deployment(self, tag, build, states, recorded=False):
-        """A deployment with the given status states in order (the last is the latest)."""
+    def add_deployment(self, tag, build, states, recorded=False, packages=None, dev=None):
+        """A deployment with the given status states in order (the last is the latest); packages, the
+        {name: sha256} its payload names (none by default, as a development build records)."""
         self.next_id += 1
+        payload = {
+            "tag": tag,
+            "build": build,
+            "commit": COMMIT,
+            "packages": dict(packages or {}),
+            "note": "",
+            "recorded": recorded,
+        }
+        if dev is not None:
+            payload["dev"] = dev
         dep = {
             "id": self.next_id,
             "url": "https://api.github.com/repos/%s/deployments/%d" % (self.repo, self.next_id),
             "ref": tag,
             "environment": "house",
             "description": "Build %d (%s) to the house" % (build, tag),
-            "payload": {"tag": tag, "build": build, "commit": COMMIT, "packages": {}, "note": "", "recorded": recorded},
+            "payload": payload,
             "created_at": self._stamp(),
         }
         self.deployments[dep["id"]] = dep
@@ -552,7 +571,7 @@ class ParseHouseTest(unittest.TestCase):
             "release: none            # no build of this driver is installed yet (the projector runs AWOL's own "
             "driver)\n"
             "build: none\n"
-            "drivers: awol_projector\n"
+            "drivers: awol_ltv3500\n"
             "debug_mode: Off\n"
         )
         self.assertEqual(
@@ -561,7 +580,7 @@ class ParseHouseTest(unittest.TestCase):
                 "environment": "house",
                 "release": "none",
                 "build": "none",
-                "drivers": "awol_projector",
+                "drivers": "awol_ltv3500",
                 "debug_mode": "Off",
             },
         )
@@ -573,7 +592,7 @@ class ParseHouseTest(unittest.TestCase):
             "environment: house\n"
             "release: v1.0        # the GitHub release whose assets are installed\n"
             "build: 42           # the build number its packages carry\n"
-            "drivers: awol_projector\n"
+            "drivers: awol_ltv3500\n"
             "\n"
             'debug_mode: "Off"\n'
         )
@@ -654,10 +673,10 @@ class ValidateHouseTest(unittest.TestCase):
             # their form: driver names, each once.
             "drivers": [
                 "",
-                "awol_projector awol_projector",
-                "awol_projector.c4z",
-                "awol_projector ../awol_screen",
-                "-awol_projector",
+                "awol_ltv3500 awol_ltv3500",
+                "awol_ltv3500.c4z",
+                "awol_ltv3500 ../awol_screen",
+                "-awol_ltv3500",
             ],
             "debug_mode": ["On", "off", ""],
         }
@@ -824,11 +843,11 @@ class VerificationTest(unittest.TestCase):
         path = os.path.join(self.dir, "manifest.json")
         for packages in (
             {},
-            {"../awol_projector.c4z": good},
-            {"sub/awol_projector.c4z": good},
-            {"awol_projector.zip": good},
+            {"../awol_ltv3500.c4z": good},
+            {"sub/awol_ltv3500.c4z": good},
+            {"awol_ltv3500.zip": good},
             {".c4z": good},
-            {"-awol_projector.c4z": good},
+            {"-awol_ltv3500.c4z": good},
             {"awol projector.c4z": good},
         ):
             with self.subTest(packages=packages):
@@ -855,14 +874,14 @@ class VerificationTest(unittest.TestCase):
         self.assertIn("SHA256SUMS.txt lists awol_extra.c4z, which manifest.json does not", str(ctx.exception))
 
     def test_check_drivers(self):
-        house = deploy.parse_house(house_text(drivers="awol_screen awol_projector"))
+        house = deploy.parse_house(house_text(drivers="awol_screen awol_ltv3500"))
         deploy.check_drivers(house, manifest_for(packages=TWO_PACKAGE_BYTES), "v1.0")  # the order does not matter
         with self.assertRaises(deploy.DeployError) as ctx:
             deploy.check_drivers(deploy.parse_house(house_text()), manifest_for(packages=BETA_PACKAGE_BYTES), BETA_TAG)
         self.assertEqual(
             str(ctx.exception),
-            "deploy/house.yaml names the drivers awol_projector, but the release v1.1-beta.1 carries "
-            "awol_projector.c4z, awol_screen.c4z (manifest.json): drivers: must name exactly the release's "
+            "deploy/house.yaml names the drivers awol_ltv3500, but the release v1.1-beta.1 carries "
+            "awol_ltv3500.c4z, awol_screen.c4z (manifest.json): drivers: must name exactly the release's "
             "packages",
         )
 
@@ -1075,18 +1094,17 @@ class StartTest(DeployCase):
         self.assertEqual(brief.count("Invoke-WebRequest"), 1)
         self.assertIn("Get-FileHash", brief)
         self.assertIn(
-            "Fetch the release's package (awol_projector.c4z) into `C:\\c4-awol\\drivers\\v1.0\\` and check its "
-            "sha256:",
+            "Fetch the release's package (awol_ltv3500.c4z) into `C:\\c4-awol\\drivers\\v1.0\\` and check its sha256:",
             brief,
         )
         self.assertIn(
-            '1. Driver ▸ "Add or Update Driver or Agent…"; pick `awol_projector.c4z` in '
+            '1. Driver ▸ "Add or Update Driver or Agent…"; pick `awol_ltv3500.c4z` in '
             "`C:\\c4-awol\\drivers\\v1.0\\`. Composer updates every existing device of this driver in place.",
             brief,
         )
         self.assertIn("no LAN address, no MAC address and no password.", brief)
         self.assertIn(
-            "- Every device's `Driver Version` = 42 (every device of the driver awol_projector); name any device "
+            "- Every device's `Driver Version` = 42 (every device of the driver awol_ltv3500); name any device "
             "that shows another value. A value that ends in `-dev` (42-dev) is a development build, not this "
             "release: report it.",
             brief,
@@ -1209,12 +1227,12 @@ class StartTest(DeployCase):
         )
         # Two packages: both named, both fetched, both picked at once.
         self.assertIn(
-            "Fetch the 2 packages of the release (awol_projector.c4z and awol_screen.c4z) into "
+            "Fetch the 2 packages of the release (awol_ltv3500.c4z and awol_screen.c4z) into "
             "`C:\\c4-awol\\drivers\\v1.0\\` and check every sha256:",
             brief,
         )
         self.assertIn("pick both files from `C:\\c4-awol\\drivers\\v1.0\\` at once", brief)
-        self.assertIn("(every device of the drivers awol_projector and awol_screen)", brief)
+        self.assertIn("(every device of the drivers awol_ltv3500 and awol_screen)", brief)
         self.assertEqual(brief.count("Invoke-WebRequest"), 2)
 
     def test_start_refuses_a_tag_whose_commit_is_off_main(self):
@@ -1252,7 +1270,7 @@ class StartTest(DeployCase):
     def test_start_refuses_an_attestation_another_workflow_signed(self):
         digest = sha(PACKAGE_BYTES[PROJECTOR])
         self.gh.verify_failures[digest] = (
-            "Loaded digest sha256:%s for file://awol_projector.c4z\n✗ Verification failed\n"
+            "Loaded digest sha256:%s for file://awol_ltv3500.c4z\n✗ Verification failed\n"
             'Error: verifying with issuer "sigstore.dev": certificate SAN '
             "https://github.com/octo/projector/.github/workflows/scorecard.yml@refs/heads/main does not match" % digest
         )
@@ -1851,7 +1869,7 @@ class StatusTest(DeployCase):
     def test_validate_online(self):
         code, out, err = self.run_main("validate", "--online")
         self.assertEqual(code, 0, err)
-        self.assertIn("valid (v1.0 build 42; drivers awol_projector, debug_mode Off)", out)
+        self.assertIn("valid (v1.0 build 42; drivers awol_ltv3500, debug_mode Off)", out)
         self.assertIn("manifest.json build 42 matches", out)
         self.write_house(build="40")
         code, out, err = self.run_main("validate", "--online")
@@ -1866,7 +1884,7 @@ class StatusTest(DeployCase):
         self.write_no_release()
         code, out, err = self.run_main("validate")
         self.assertEqual(code, 0, err)
-        self.assertIn("valid (release none: no release installed yet; drivers awol_projector, debug_mode Off)", out)
+        self.assertIn("valid (release none: no release installed yet; drivers awol_ltv3500, debug_mode Off)", out)
         code, out, err = self.run_main("validate", "--online")
         self.assertEqual(code, 0, err)
         self.assertIn("release none: no release named, nothing to check online", out)
@@ -2107,7 +2125,7 @@ class PrereleaseTest(DeployCase):
         code, out, err = self.run_main("validate", "--online")
         self.assertEqual(code, 0, err)
         self.assertIn("release v1.1-beta.1: manifest.json build 57 matches", out)
-        self.assertIn("awol_projector.c4z, awol_screen.c4z", out)
+        self.assertIn("awol_ltv3500.c4z, awol_screen.c4z", out)
 
     def test_start_install_and_done(self):
         issue = self.gh.add_issue(self.TITLE)
@@ -2135,12 +2153,12 @@ class PrereleaseTest(DeployCase):
             self.assertIn("    '%s' = '%s'" % (name, sha(data)), brief)
             self.assertIn("- %s: provenance verified, signed by" % name, brief)
         self.assertIn(
-            "Fetch the 2 packages of the release (awol_projector.c4z and awol_screen.c4z)",
+            "Fetch the 2 packages of the release (awol_ltv3500.c4z and awol_screen.c4z)",
             brief,
         )
         self.assertIn("pick both files from `C:\\c4-awol\\drivers\\v1.1-beta.1\\` at once", brief)
         self.assertIn(
-            "`Driver Version` = 57 (every device of the drivers awol_projector and awol_screen)",
+            "`Driver Version` = 57 (every device of the drivers awol_ltv3500 and awol_screen)",
             brief,
         )
         self.assertIn(APPROVAL, brief)
@@ -2164,16 +2182,16 @@ class PrereleaseTest(DeployCase):
         with open(self.beta_file("BRIEF.md"), encoding="utf-8") as handle:
             brief = handle.read()
         self.assertIn(
-            "Fetch the 3 packages of the release (awol_extra.c4z, awol_projector.c4z and awol_screen.c4z)",
+            "Fetch the 3 packages of the release (awol_extra.c4z, awol_ltv3500.c4z and awol_screen.c4z)",
             brief,
         )
         self.assertIn("pick all 3 files from `C:\\c4-awol\\drivers\\v1.1-beta.1\\` at once", brief)
 
     def test_start_refuses_drivers_that_are_not_the_releases(self):
         for drivers in (
-            "awol_projector",
-            "awol_projector awol_screen awol_extra",
-            "awol_projector awol_lamp",
+            "awol_ltv3500",
+            "awol_ltv3500 awol_screen awol_extra",
+            "awol_ltv3500 awol_lamp",
         ):
             with self.subTest(drivers=drivers):
                 self.write_house(release=BETA_TAG, build=str(BETA_BUILD), drivers=drivers)
@@ -2181,19 +2199,19 @@ class PrereleaseTest(DeployCase):
                 code, out, err = self.run_main("start")
                 self.assertEqual(code, 1)
                 self.assertIn("deploy/house.yaml names the drivers %s, but" % " ".join(sorted(drivers.split())), err)
-                self.assertIn("v1.1-beta.1 carries awol_projector.c4z, awol_screen.c4z", err)
+                self.assertIn("v1.1-beta.1 carries awol_ltv3500.c4z, awol_screen.c4z", err)
                 downloads = [args for args, _ in self.gh.calls[before:] if args[:2] == ["release", "download"]]
                 self.assertEqual(len(downloads), 1, "only manifest.json and SHA256SUMS.txt are downloaded")
         self.assertEqual(self.gh.api_calls("POST", "deployments"), [])
 
     def test_online_checks_refuse_drivers_that_are_not_the_releases(self):
-        self.write_house(release=BETA_TAG, build=str(BETA_BUILD), drivers="awol_projector")
+        self.write_house(release=BETA_TAG, build=str(BETA_BUILD), drivers="awol_ltv3500")
         self.assertEqual(self.run_main("validate")[0], 0)  # offline only the form is checked
         for argv in (("validate", "--online"), ("drift",), ("drift", "--issue")):
             with self.subTest(argv=argv):
                 code, out, err = self.run_main(*argv)
                 self.assertEqual(code, 1)
-                self.assertIn("names the drivers awol_projector, but the release v1.1-beta.1", err)
+                self.assertIn("names the drivers awol_ltv3500, but the release v1.1-beta.1", err)
         self.assertEqual(self.gh.calls_matching("issue"), [])
 
     def test_drift_issue_names_the_prerelease(self):
@@ -2261,6 +2279,241 @@ class PrereleaseTest(DeployCase):
         code, out, err = self.run_main("done")
         self.assertEqual(code, 1)
         self.assertIn("the release v1.1-beta.1 replaced awol_extra.c4z after start", err)
+
+
+class InstallKindTest(unittest.TestCase):
+    """install_kind(): an update in place, a cutover or a new driver, from the release's packages and what the
+    records say is installed."""
+
+    def test_the_kinds(self):
+        for packages, installed, force, want in (
+            ([PROJECTOR], None, None, ("update", [], [])),  # nothing recorded: as the brief always read
+            ([PROJECTOR], [PROJECTOR], None, ("update", [], [])),
+            ([PROJECTOR], [OLD_PACKAGE], None, ("cutover", [PROJECTOR], [OLD_PACKAGE])),
+            ([PROJECTOR, SCREEN], [OLD_PACKAGE, SCREEN], None, ("cutover", [PROJECTOR], [OLD_PACKAGE])),
+            ([PROJECTOR, SCREEN], [PROJECTOR], None, ("new", [SCREEN], [])),
+            ([PROJECTOR], [PROJECTOR, SCREEN], None, ("update", [], [SCREEN])),  # a dropped driver: no new device
+            ([PROJECTOR], [OLD_PACKAGE], "update", ("update", [PROJECTOR], [OLD_PACKAGE])),
+            ([PROJECTOR], [PROJECTOR], "cutover", ("cutover", [PROJECTOR], [])),
+            ([PROJECTOR], None, "cutover", ("cutover", [PROJECTOR], [])),
+            ([PROJECTOR], None, "update", ("update", [], [])),
+        ):
+            with self.subTest(packages=packages, installed=installed, force=force):
+                got = deploy.install_kind(packages, installed, force)
+                self.assertEqual((got["kind"], got["new"], got["replaced"]), want)
+
+
+class CutoverTest(DeployCase):
+    """T2 of docs/projector-driver-design.md: the brief says when an install is a CUTOVER (the release's package is
+    on no device of the house, in the place of one that is) and then carries section 7, never "in place"."""
+
+    STEPS = ["**C%d.**" % n for n in range(10)]
+
+    def setUp(self):
+        super().setUp()
+        self.gh.tags[CUT_TAG] = CUT_COMMIT
+        manifest = manifest_for(build=CUT_BUILD, tag=CUT_TAG, commit=CUT_COMMIT, packages=CUT_PACKAGE_BYTES)
+        self.gh.assets[CUT_TAG] = release_assets(manifest, packages=CUT_PACKAGE_BYTES)
+        for name, data in CUT_PACKAGE_BYTES.items():
+            self.gh.attestations[sha(data)] = attestation_for(sha(data), name=name)
+        self.write_house(release=CUT_TAG, build=str(CUT_BUILD), drivers="awol_ltv3500")
+
+    def record_v1(self, states=("in_progress", "success"), packages=None):
+        """1.0's install as start and done record it: its payload names the tv package."""
+        return self.gh.add_deployment("v1.0", OLD_BUILD, list(states), packages=packages or {OLD_PACKAGE: "0" * 64})
+
+    def start(self, *args):
+        code, out, err = self.run_main("start", *args)
+        self.assertEqual(code, 0, err)
+        with open(os.path.join(deploy.RELEASE_DIR, CUT_TAG, "BRIEF.md"), encoding="utf-8") as handle:
+            brief = handle.read()
+        with open(os.path.join(deploy.RELEASE_DIR, CUT_TAG, "deployment.json"), encoding="utf-8") as handle:
+            record = json.load(handle)
+        self.assertEqual(deploy.private_findings(brief), [])
+        return out, err, brief, record, self.gh.api_calls("POST", "deployments")[0][1]["payload"]
+
+    def assert_cutover(self, brief):
+        self.assertTrue(
+            brief.startswith(
+                "# Install build 61 (v2.0-beta.1, a prerelease) on the house: a CUTOVER to a new device\n"
+            ),
+            brief[:100],
+        )
+        self.assertIn("**This install is a CUTOVER, not an update in place.**", brief)
+        self.assertNotIn("in place.", brief.replace("not an update in place.", ""))
+        self.assertNotIn("updates every existing device", brief)
+        at = [brief.find(step) for step in self.STEPS]
+        self.assertNotIn(-1, at, "C0 to C9")
+        self.assertEqual(at, sorted(at), "in order")
+        self.assertIn("docs/projector-driver-design.md §7", brief)
+        self.assertIn("https://github.com/octo/projector/blob/%s/docs/projector-driver-design.md" % CUT_COMMIT, brief)
+        headings = [line for line in brief.splitlines() if line.startswith("## ")]
+        self.assertEqual(
+            headings,
+            [
+                "## 1. Download and verify (PowerShell)",
+                "## 2. Install in Composer Pro",
+                "## 3. The cutover",
+                "## 4. Read back and report",
+                "## 5. Provenance",
+            ],
+        )
+        self.assert_cutover_steps(brief)
+        self.assertIn("The room must be free for the whole sitting", brief)
+        self.assertIn("The one deletion of this round is C9's, of the old device", brief)
+        self.assertIn('If Composer asks "Restart Director?"', brief)
+        self.assertIn("- Every device's `Driver Version` = 61 (every device of the driver awol_ltv3500)", brief)
+
+    def assert_cutover_steps(self, brief):
+        """The steps as docs/composer-checklist.md section J words them (steps 50, 51, 54, 58 and 63)."""
+        step = {line[4:6]: line for line in brief.splitlines() if line[:4] == "- **" and line[6:9] == ".**"}
+        self.assertEqual(sorted(step), ["B4"] + ["C%d" % n for n in range(10)])
+        # C0 records the settings C1 copies and the two MAC rows C4 tells apart.
+        for name in ("`Power On Delay (s)`", "`Input Switch Delay (s)`", "`Find And Follow Address`"):
+            self.assertIn(name, step["C0"])
+            self.assertIn(name, step["C1"])
+        self.assertIn("`MAC Address Override`, `MAC Address`", step["C0"])
+        self.assertIn("from C0's record with Set", step["C1"])
+        self.assertIn("Never type the old device's learned `MAC Address` into the override.", step["C1"])
+        # C4: the override only if C0 found one typed, never the learned MAC.
+        self.assertIn(
+            "the MAC override only if C0 found one typed on the old device (never the learned MAC)", step["C4"]
+        )
+        self.assertNotIn("the MAC override C0 recorded", step["C4"])
+        self.assertIn("`MAC Address` equal to the old device's", step["C4"])
+        # C8: the old device takes " (old)" first, and B3 is the owner's look.
+        self.assertIn('Rename the old device first, adding " (old)", then give the new device the name', step["C8"])
+        self.assertLess(step["C8"].find('" (old)"'), step["C8"].find('" (new)"'))
+        self.assertIn("(B3)", step["C8"])
+        # B4 after C6 and before C7: one hold, and the Lua log read for a STOP_ line.
+        self.assertLess(brief.find("- **C6.**"), brief.find("- **B4.**"))
+        self.assertLess(brief.find("- **B4.**"), brief.find("- **C7.**"))
+        self.assertIn("After C6, the owner holds a d-pad direction once", step["B4"])
+        self.assertIn("Lua log for a `STOP_` line", step["B4"])
+        for check in ("(B1)", "(B2)", "(B3)", "at B4 whether a `STOP_` line arrived"):
+            self.assertIn(check, brief)
+
+    def test_a_package_the_records_never_carried_is_a_cutover(self):
+        old = self.record_v1()
+        out, err, brief, record, payload = self.start()
+        self.assert_cutover(brief)
+        self.assertIn(
+            "`awol_ltv3500.c4z` is on no device of the house yet: the house's recorded install (deployment %d, v1.0 "
+            "build 40) carried `awol_projector.c4z`, which this release does not." % old["id"],
+            brief,
+        )
+        self.assertIn(
+            "No device runs `awol_ltv3500.c4z` yet, so Composer only takes it into the project; the devices of "
+            "`awol_projector.c4z` keep their driver. Never Update Driver a device of `awol_projector.c4z` with "
+            "`awol_ltv3500.c4z`",
+            brief,
+        )
+        self.assertIn("The old device below is the device of `awol_projector.c4z`.", brief)
+        self.assertIn("- After C9, no device of `awol_projector.c4z` is left on the house", brief)
+        self.assertIn(
+            "a CUTOVER: awol_ltv3500.c4z on no device of the house yet, in the place of awol_projector.c4z", out
+        )
+        self.assertEqual(err, "")
+        self.assertEqual(
+            (payload["install"], payload["new_packages"], payload["replaces"]), ("cutover", [PROJECTOR], [OLD_PACKAGE])
+        )
+        self.assertEqual(
+            (record["install"], record["new_packages"], record["replaces"]), ("cutover", [PROJECTOR], [OLD_PACKAGE])
+        )
+
+    def test_the_same_package_recorded_is_an_update_in_place(self):
+        self.record_v1(packages={PROJECTOR: "0" * 64})
+        out, err, brief, record, payload = self.start()
+        self.assertTrue(brief.startswith("# Install build 61 (v2.0-beta.1, a prerelease) on the house\n"), brief[:80])
+        self.assertIn("Composer updates every existing device of this driver in place.", brief)
+        self.assertNotIn("CUTOVER", brief)
+        self.assertNotIn("**C0.**", brief)
+        self.assertIn("## 3. Read back and report", brief)
+        self.assertIn("## 4. Provenance", brief)
+        self.assertNotIn("CUTOVER", out)
+        self.assertEqual(payload["install"], "update")
+        self.assertNotIn("new_packages", payload)
+        self.assertEqual((record["install"], record["new_packages"], record["replaces"]), ("update", [], []))
+
+    def test_nothing_recorded_reads_as_the_brief_always_did(self):
+        out, err, brief, record, payload = self.start()
+        self.assertIn("Composer updates every existing device of this driver in place.", brief)
+        self.assertNotIn("CUTOVER", brief + out)
+        self.assertEqual(payload["install"], "update")
+
+    def test_an_older_success_github_set_inactive_still_says_what_is_installed(self):
+        """GitHub sets a success inactive when a newer one succeeds; a development build records no package."""
+        old = self.record_v1(states=("in_progress", "success", "inactive"))
+        dev = self.gh.add_deployment(COMMIT, 63, ["success"], recorded=True, dev=True)
+        out, err, brief, record, payload = self.start()
+        self.assert_cutover(brief)
+        self.assertIn("(deployment %d, v1.0 build 40)" % old["id"], brief)
+        self.assertIn(
+            "deployment %d (commit aaaaaaa build 63) is a success that names no package (a development build): what "
+            "is on the house is read from deployment %d; pass --in-place or --cutover if that is wrong"
+            % (dev["id"], old["id"]),
+            err,
+        )
+
+    def test_a_deployment_that_never_succeeded_is_not_what_is_installed(self):
+        self.record_v1()
+        for states in (["in_progress", "failure"], ["in_progress", "inactive"], ["error"]):
+            self.gh.add_deployment(CUT_TAG, CUT_BUILD, states, packages={PROJECTOR: "0" * 64})
+        out, err, brief, record, payload = self.start("--supersede")
+        self.assert_cutover(brief)
+
+    def test_in_place_overrides_the_records(self):
+        self.record_v1()
+        out, err, brief, record, payload = self.start("--in-place")
+        self.assertIn("Composer updates every existing device of this driver in place.", brief)
+        self.assertNotIn("CUTOVER", brief)
+        self.assertIn("an update in place (forced with --in-place)", out)
+        self.assertEqual(payload["install"], "update")
+
+    def test_cutover_overrides_the_records(self):
+        self.record_v1(packages={PROJECTOR: "0" * 64})
+        out, err, brief, record, payload = self.start("--cutover")
+        self.assert_cutover(brief)
+        self.assertIn("`awol_ltv3500.c4z` is on no device of the house yet: the coordinator says so", brief)
+        self.assertIn("The old device below is the device the new one replaces.", brief)
+        self.assertIn("(forced with --cutover)", out)
+        self.assertEqual(
+            (payload["install"], payload["new_packages"], payload["replaces"]), ("cutover", [PROJECTOR], [])
+        )
+
+    def test_in_place_and_cutover_together_are_a_usage_error(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            deploy.parse_args(["start", "--in-place", "--cutover"])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(self.gh.calls, [])
+
+    def test_a_driver_new_beside_the_installed_one_adds_no_device(self):
+        packages = {PROJECTOR: b"projector package of 2.0", SCREEN: b"screen package of 2.0"}
+        manifest = manifest_for(build=CUT_BUILD, tag=CUT_TAG, commit=CUT_COMMIT, packages=packages)
+        self.gh.assets[CUT_TAG] = release_assets(manifest, packages=packages)
+        for name, data in packages.items():
+            self.gh.attestations[sha(data)] = attestation_for(sha(data), name=name)
+        self.write_house(release=CUT_TAG, build=str(CUT_BUILD), drivers=TWO_DRIVERS)
+        self.record_v1(packages={PROJECTOR: "0" * 64})
+        out, err, brief, record, payload = self.start()
+        self.assertIn("Composer updates every existing device of these drivers in place.", brief)
+        self.assertIn(
+            "`awol_screen.c4z` is new to the house: no device of it exists, so there is nothing of it to update, and "
+            "this round adds none.",
+            brief,
+        )
+        self.assertNotIn("CUTOVER", brief)
+        self.assertIn("awol_screen.c4z new to the house", out)
+        self.assertEqual((payload["install"], payload["new_packages"], payload["replaces"]), ("new", [SCREEN], []))
+
+    def test_done_records_a_cutover_as_any_install(self):
+        self.record_v1()
+        self.start()
+        code, out, err = self.run_main("done", "--devices", "1")
+        self.assertEqual(code, 0, err)
+        self.assertIn("in sync: build 61 (v2.0-beta.1)", out)
+        code, out, err = self.run_main("status")
+        self.assertEqual(code, 0, err)
 
 
 if __name__ == "__main__":

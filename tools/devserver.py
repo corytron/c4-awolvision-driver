@@ -8,7 +8,7 @@ this VM's LAN address, never every address unless --bind 0.0.0.0 says so):
   the developer's side  /status /admin/enqueue /admin/pin /admin/unpin (tools/devctl.py)
 
 Served trees: one per src/<driver>/driver.xml found at startup, named after its directory (today
-awol_projector), each exactly the Lua and XML that tools/build.sh stages for that driver, with
+awol_ltv3500), each exactly the Lua and XML that tools/build.sh stages for that driver, with
 src/common mounted as common/. /manifest, /bundle and /file take ?tree=<name>; a request that names
 no tree gets the only tree while there is exactly one, and a 400 otherwise:
   <name>: src/<name>/**/*.lua, **/*.xml  ->  driver.lua, driver.xml, projector/pjlink.lua

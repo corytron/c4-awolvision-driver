@@ -3,7 +3,7 @@
 -- its driver.xml and Documentation tab, and that it loads, starts, stops and
 -- starts again on the fake runtime. A second driver joins these checks by
 -- existing; what one driver does is its own spec's
--- (awol_projector_driver_spec.lua). Ported from the owner's Modern Forms
+-- (awol_ltv3500_driver_spec.lua). Ported from the owner's Modern Forms
 -- project (corytron/c4-modernforms-driver, tests/spec/drivers_spec.lua at
 -- b73ec58), with this project's driver, creator and Composer names.
 
@@ -119,7 +119,7 @@ describe("every driver (src/*/driver.xml)", function()
 		local list = drivers()
 		assert.truthy(#list >= 1)
 		local found = false
-		for _, name in ipairs(list) do found = found or name == "awol_projector" end
+		for _, name in ipairs(list) do found = found or name == "awol_ltv3500" end
 		assert.is_true(found, table.concat(list, ", "))
 	end)
 
@@ -157,6 +157,10 @@ describe("every driver (src/*/driver.xml)", function()
 				assert.equal("lua_gen", field(bare, "control"))
 				assert.equal("DriverWorks", field(bare, "driver"))
 				assert.truthy((field(bare, "minimum_os_version") or ""):match("^%d+%.%d+%.%d+$"), "minimum_os_version")
+				-- Composer's driver search shows the Control word only for a value it knows, and every
+				-- value it knows is lower case (#43; docs/projector-driver-design.md P4).
+				local method = field(bare, "controlmethod")
+				assert.equal(method:lower(), method, "<controlmethod> is lower case")
 			end)
 
 			it("cannot be taken for AWOL Vision's own driver in Composer's driver search", function()

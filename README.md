@@ -10,22 +10,21 @@
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) ·
 [Code of conduct](CODE_OF_CONDUCT.md) · [License](LICENSE) and [notice](NOTICE)
 
-> **Not ready for use: there is no release yet, so do not install anything
-> from this repository.** The project was set up on 2026-12-02. The research
-> on how the projector is controlled and the design contract for version 1
-> are done, the driver is written and passes its tests against an
-> imitation of the projector, and a hardware session on 2026-12-03 measured
-> the real projector (how long it takes to wake, how it turns off, what its
-> control ports answer); the Composer tests of the driver on a controller are
-> not run, and no build of this driver has controlled a real projector. This page says what the driver is meant to
-> do; [`docs/status.md`](docs/status.md) says where it stands.
+> **Version 1.0 "Deckard" was released on 2026-12-03** and runs on the
+> author's house. **Version 2.0 is in progress:** the driver becomes a
+> projector in Control4, in a new file, `awol_ltv3500.c4z`, the successor of
+> 1.0's `awol_projector.c4z` (issues #42, #43 and #40). A 1.0 device does not
+> become a 2.0 device by an update: it moves by the manual's chapter "Moving
+> from 1.0", step by step with the way back. Many of the driver's Composer
+> checks are still to run; [`docs/status.md`](docs/status.md) says where it
+> stands.
 
 A Control4 DriverWorks driver for the AWOL Vision LTV-3500 Pro
 ultra-short-throw laser projector, working over the projector's own local
 network control: the PJLink protocol on TCP port 4352, a second control port
-of AWOL's own, and Wake-on-LAN. One `.c4z` package, `awol_projector.c4z`, is
-meant to make the projector an ordinary Control4 display that you switch on
-and off, set to an input and program in Composer Pro like any other.
+of AWOL's own, and Wake-on-LAN. One `.c4z` package, `awol_ltv3500.c4z`, makes
+the projector an ordinary Control4 projector that you switch on and off, set
+to an input and program in Composer Pro like any other display.
 Everything stays on the local network: no cloud account and no internet
 access are involved.
 
@@ -39,8 +38,9 @@ It is meant to replace AWOL's own Control4 driver for the projector.
 
 ### Why a new driver
 
-The projector in the author's house runs on AWOL's own Control4 driver,
-and that driver rarely does what it is asked the first time: a command,
+The projector in the author's house ran on AWOL's own Control4 driver until
+release 1.0 of this one, and that driver rarely does what it is asked the
+first time: a command,
 power on and off included, often lands only on the second press, with no
 pattern to it. The cause was found in the research and confirmed on the
 author's projector on 2026-12-03. The projector's PJLink server answers one
@@ -57,7 +57,12 @@ knows whether it did.
 
 | Driver | Package | What it is in Control4 |
 | --- | --- | --- |
-| **AWOL Vision LTV-3500 Pro** | `awol_projector.c4z` | The projector as a Control4 display: built against a fake projector and set to the timings measured on a real one, not yet installed anywhere. It uses the `tv` proxy unless a Composer check shows the `projector` proxy is better; the choice is made once, before the first install, and can never change. |
+| **AWOL Vision LTV-3500 Pro Projector (community)** | `awol_ltv3500.c4z` | The projector as a Control4 **projector** (the `projector` proxy), tagged IP in Composer's driver search, with its own picture on Navigators, the Control4 app and Halo remotes; from version 2.0. |
+| **AWOL Vision LTV-3500 Pro (community)** | `awol_projector.c4z` | Version 1.0 only: the same driver as a TV-type device (the `tv` proxy). It gets no further build; a 1.0 device moves to `awol_ltv3500.c4z` by a new device, as the manual's chapter "Moving from 1.0" describes, never by Update Driver. |
+
+A driver's proxy is fixed when a device is added and can never change in an
+update, which is why the projector driver is a new file and not a new build
+of 1.0.
 
 ### What it is meant to do (v1)
 
@@ -101,15 +106,20 @@ what it has been seen to do in a room.
   internet down.
 - **Moving from AWOL's driver.** A written procedure: what to redo, in which
   order, and how to go back.
+- **Moving from 1.0** (from 2.0 on). The same kind of procedure for a
+  device of 1.0's `awol_projector.c4z`: a new projector device beside it,
+  the room moved over, and the 1.0 device deleted at the end, with the way
+  back at every step.
 
 Control4 stays the source of truth: power, the signal path and volume are
 Control4's to orchestrate, and nothing relies on HDMI CEC.
 
 ## Status and compatibility
 
-The driver does not run on a controller or a projector yet (the hardware
-session of 2026-12-03 measured the projector from a script, not the driver).
-[`docs/status.md`](docs/status.md) is the one-page current state: what the house runs (today AWOL's own driver),
+Release 1.0 runs on the author's house since 2026-12-03, as a TV-type
+device; 2.0, the projector driver, is being built and goes first to the
+house as a prerelease.
+[`docs/status.md`](docs/status.md) is the one-page current state: what the house runs,
 what this repository has built, and what is open. Every open item is an
 [issue](https://github.com/corytron/c4-awolvision-driver/issues); what each
 release changed will be in the [changelog](CHANGELOG.md).
@@ -150,19 +160,21 @@ Expected for v1:
 
 ## Download
 
-There is nothing to download yet. Once there is, the releases will be on the
+The releases are on the
 [Releases page](https://github.com/corytron/c4-awolvision-driver/releases),
-and the newest one, marked **Latest**, will be the one to install.
+and the newest one, marked **Latest**, is the one to install. Release 1.0
+carries `awol_projector.c4z`; from 2.0 on, every release carries
+`awol_ltv3500.c4z`, a different driver file (see [The driver](#the-driver)).
 
 ### What a release contains
 
-Releases will be numbered `X.Y`, tagged `vX.Y` and named; each release's
+Releases are numbered `X.Y`, tagged `vX.Y` and named; each release's
 notes open with what its name means. Every release is built and attached by
 the repository's Release workflow
 ([`release.yml`](.github/workflows/release.yml)) from `main`, never by hand,
 and carries the driver and four more files:
 
-- `awol_projector.c4z`: the driver.
+- `awol_ltv3500.c4z`: the driver (`awol_projector.c4z` in release 1.0).
 - `SHA256SUMS.txt`: the package's checksum.
 - `manifest.json`: what was built: `tag` and `version`, `build`, `commit`,
   `built_at`, `dev` (`false` in a release), and the package's `sha256` and
@@ -180,11 +192,11 @@ files, and Driver Version tells the builds apart.
 ### Verify a download
 
 In the folder that holds the downloaded files, with GitHub CLI 2.102.0 or
-newer:
+newer (for release 1.0, name `awol_projector.c4z` instead):
 
 ```sh
 sha256sum -c SHA256SUMS.txt
-gh attestation verify awol_projector.c4z --repo corytron/c4-awolvision-driver \
+gh attestation verify awol_ltv3500.c4z --repo corytron/c4-awolvision-driver \
   --signer-workflow corytron/c4-awolvision-driver/.github/workflows/release.yml
 ```
 
@@ -200,26 +212,29 @@ not install it, and report it ([SECURITY.md](SECURITY.md)).
 
 ### Prereleases
 
-Prereleases for testers (`X.Y-beta.N`) will be on the same Releases page,
-marked **Pre-release**, and may come before 1.0. They are never **Latest**
-and their tags never move. Their notes will say how to install one, how to
-go back (before 1.0, to AWOL's own driver), and how to report with the
+Prereleases for testers (`X.Y-beta.N`) are on the same Releases page,
+marked **Pre-release**. They are never **Latest** and their tags never
+move. Their notes say how to install one, how to go back, and how to
+report with the
 [Beta feedback form](https://github.com/corytron/c4-awolvision-driver/issues/new?template=beta-feedback.yml).
 
 ## Install in Composer Pro
 
-Not yet: there is no release. When there is, the driver's **Documentation**
-tab in Composer
-([`src/awol_projector/www/documentation.html`](src/awol_projector/www/documentation.html))
-is the owner's manual. It is written and carries `PENDING` markers for what
-the Composer checks have not settled; it says that builds before 1.0 are
-tests. A few rules already hold, as they do for the author's other drivers:
+The driver's **Documentation** tab in Composer
+([`src/awol_ltv3500/www/documentation.html`](src/awol_ltv3500/www/documentation.html))
+is the owner's manual. It carries `PENDING` markers for what the Composer
+checks have not settled. A few rules hold, as they do for the author's
+other drivers:
 
 - Install and update through **Driver > Add or Update Driver or Agent...**.
-- This driver and AWOL's own are separate drivers: installing one never
-  changes the other. The manual has a written procedure for moving a house
-  from AWOL's driver, step by step with the way back; until there is a
-  release, leave AWOL's driver and its programming as they are.
+- This driver and AWOL's own are separate drivers, and so are 2.0's
+  `awol_ltv3500.c4z` and 1.0's `awol_projector.c4z`: installing one never
+  changes a device of another. The manual has a written procedure for
+  moving a room from AWOL's driver, and one for moving a 1.0 device to 2.0,
+  each step by step with the way back.
+- **Never Update Driver a 1.0 device with `awol_ltv3500.c4z`** (a
+  right-click Update Driver, or the file renamed): a device's proxy can never
+  change, and the project would be damaged.
 
 ### Updating
 
@@ -237,15 +252,18 @@ effect at once.
 
 ## Use it
 
-Nothing to use yet. How the projector appears on Navigators and in
-programming follows from the proxy a Composer check settles before the first
-install; the [plan above](#what-it-is-meant-to-do-v1) says what it is meant
-to offer.
+Add the device to the projector's room, make it the room's video end point
+and connect the source or receiver that feeds it; the manual's setup chapters
+say how. From 2.0 the device is a projector in Control4, with its own
+picture on Navigators, the Control4 app and Halo remotes; the
+[list above](#what-it-is-meant-to-do-v1) says what it offers, and the
+manual's Programming chapter lists its events, variables, conditionals and
+commands.
 
 ## Documentation
 
 - **In Composer.** The device's Documentation tab is the full owner's
-  manual (`src/awol_projector/www/documentation.html`); it ends with the full
+  manual (`src/awol_ltv3500/www/documentation.html`); it ends with the full
   list of releases.
 - **[`CHANGELOG.md`](CHANGELOG.md)**: every release and what it changed.
 - **[`docs/status.md`](docs/status.md)**: what runs and what is open.
@@ -258,8 +276,7 @@ to offer.
 ### Troubleshooting
 
 The manual's Troubleshooting chapter lists every Status and Attention text
-the driver can show and what to do about it; nothing has been seen on a real
-projector yet. Questions go to
+the driver can show and what to do about it. Questions go to
 [Discussions](https://github.com/corytron/c4-awolvision-driver/discussions).
 
 ### Reporting a problem
@@ -296,7 +313,7 @@ vendored here):
 
 ```sh
 git clone https://github.com/snap-one/drivers-driverpackager ~/c4-tools/drivers-driverpackager
-tools/build.sh          # -> build/awol_projector.c4z and build/manifest.json
+tools/build.sh          # -> build/awol_ltv3500.c4z and build/manifest.json
 tools/build.sh --dev    # development build: dev loop, Lua command window, the dev key; never install or share it as production
 ```
 
@@ -324,8 +341,8 @@ their tools.
 src/common/          the author's shared Lua modules (log, num, dispatch; devloop for development
                      builds only), staged into the package as common/; build.sh adds
                      build_version.lua, and the dev key to a development build
-src/awol_projector/  the driver: driver.lua, driver.xml, projector/ (its modules), www/ (its
-                     Documentation tab and icons)
+src/awol_ltv3500/    the driver: driver.lua, driver.xml, projector/ (its modules), www/ (its
+                     Documentation tab, its Composer icons and its Navigator pictures)
 tests/               busted specs (spec/), the fake DriverWorks runtime and fake projector
                      (helpers/), and invented projector answers (fixtures/)
 tools/               build.sh; check.sh (every check, as CI runs it) and setup-checks.sh (its
@@ -372,8 +389,8 @@ repository ([`docs/cicd-gitops-design.md`](docs/cicd-gitops-design.md)):
    the package, the checksum, the manifest and the attestations described
    above.
 3. [`deploy/house.yaml`](deploy/house.yaml) says which release and build the
-   house should run; today it says `release: none`, since the house still
-   runs AWOL's own driver. Changing it is a pull request of its own.
+   house should run, and which packages. Changing it is a pull request of
+   its own.
 4. The `house` environment on the repository's
    [Environments page](https://github.com/corytron/c4-awolvision-driver/deployments/house)
    records what was actually installed. A workflow compares the two and keeps

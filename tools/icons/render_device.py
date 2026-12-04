@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Render the AWOL projector driver's device icon: the LTV-3500 Pro as a faceted low-poly figurine.
 
-The contract is docs/icons-design.md (sections 5 to 8). The owner chose this look on 2026-12-03 ("go with round 2
-icons"): the second round of renders, variant A, "faceted, real grey", the one its sheet recommended. This tool is
-run by hand, only when the art changes. It needs numpy (nothing else outside the standard library), which CI does
-not install, so nothing CI runs imports it: the two PNGs it writes are committed and are the source of truth, and
+The contracts are docs/icons-design.md (sections 5 to 8) and docs/projector-driver-design.md section 4 (N1 to N3).
+The owner chose this look on 2026-12-03 ("go with round 2 icons"): the second round of renders, variant A,
+"faceted, real grey", the one its sheet recommended. This tool renders the 16 and 32 px Composer pair and the five
+Navigator sizes, 70, 90, 300, 512 and 1024 px, each natively at its own size (nothing is ever scaled up). It is run
+by hand, only when the art changes. It needs numpy (nothing else outside the standard library), which CI does not
+install, so nothing CI runs imports it: the seven PNGs it writes are committed and are the source of truth, and
 tools/make_icons.py (standard library only) checks their properties in CI. It writes through make_icons.py's PNG
-writer and refuses to write a file that make_icons.py's check would refuse.
+writer, takes its paths from make_icons.py, and refuses to write a file that make_icons.py's check would refuse.
 
-    python3 tools/icons/render_device.py                  render the 16 and 32 px icons into the repository
+    python3 tools/icons/render_device.py                  render the seven icons into the repository
     python3 tools/icons/render_device.py --out DIR        the same files under DIR (DIR replaces the repository
-                                                          root: DIR/src/awol_projector/www/images/...)
+                                                          root: DIR/src/awol_ltv3500/www/images/... and icons/...)
     python3 tools/icons/render_device.py --check          write nothing; exit 1 and name each committed file
                                                           whose pixels differ from the render (under --out DIR
                                                           if given)
@@ -35,20 +37,29 @@ faceted pyramid.
 
 Stylizations, each small against the real proportions: the lid has a pillow crown of up to 10 mm, the front and
 sides bulge up to 7 and 5 mm, the well is 68 mm deep (the reference notes estimated 55) so its four planes read,
-and each facet's shading normal is tilted by a coordinate hash (up to 13 degrees at the master, 18 at 32 px and 20
-at 16 px) so that every facet has its own tone without making the silhouette lumpy. The AWOL mark and the
+and each facet's shading normal is tilted by a coordinate hash (up to 13 degrees at the master and the Navigator
+sizes from 300 px, 15 at 70 and 90 px, 18 at 32 px and 20 at 16 px) so that every facet has its own tone without
+making the silhouette lumpy. The AWOL mark and the
 lettering on the real lid are left out: the icon carries no logo, wordmark or text.
 
 The look. Each triangle is flat-shaded: matte Lambert with a soft wrap, a warm key light from the upper left with a
-soft shadow map (self-shadows and the ground shadow), a cool fill, sky and ground bounce; at the master a faint
-world-space grain. No gloss, no reflections. The ground is not drawn: its shadow is black with partial alpha, the
+soft shadow map (self-shadows and the ground shadow), a cool fill, sky and ground bounce; at the master and the
+Navigator sizes from 300 px a faint world-space grain. No gloss, no reflections: the owner turned the glossy round
+down (icons-design 7.1). The ground is not drawn: its shadow is black with partial alpha, the
 icon's only soft area besides its anti-aliased edge.
 
-The sizes. The 16 and 32 px icons are not reductions of a master: each is the same shape re-tessellated with fewer,
-bigger facets (190 mm at 16 px, without the trim and the lip; 130 mm at 32 px), rendered 8 times supersampled and
-averaged, then sharpened a little and given a firmer alpha (the coverage is hardened; the shadow keeps its soft
-alpha). The 512 px master (72 mm facets, 4 times supersampled) and its 128 and 64 px area averages are for review
-and for a later Navigator set (icons-design 7.6), never committed.
+The sizes. No icon is a reduction of another or of a master: each is the same shape re-tessellated for its size
+(R1). The 16 and 32 px icons have fewer, bigger facets (190 mm at 16 px, without the trim and the lip; 130 mm at
+32 px), are rendered 8 times supersampled and averaged, then sharpened a little and given a firmer alpha (the
+coverage is hardened; the shadow keeps its soft alpha); they fill their canvas, which crops the key light's cast
+shadow. The Navigator set has the master's 72 mm facets and faint grain from 300 px up and 100 mm facets at 70 and
+90 px, is rendered 8 times supersampled in each direction (6 times at 1024 px) and box-averaged with no sharpening,
+and sits in Snap One's template box (TEMPLATE: the silhouette spans 888/1024 of the width, centred, in the middle
+of the box, the bottom left for the shadow) with a soft contact shadow (CONTACT: the ground's ambient occlusion
+around the footprint and the key light's shadow near the base, faded out well inside the canvas). Each
+supersampled image is shaded a band of rows at a time (BAND_SAMPLES), so the 1024 px render needs about 300 MB.
+The 512 px master (72 mm facets, 4 times supersampled, framed to fill) and its 128 and 64 px area averages are for
+review only, never committed.
 
 Provenance (icons-design 7.3). No photograph or other image is traced, sampled, imported or used as an underlay:
 the model is numbers in this file. The size is the published specification; a few proportions (the bullnose, the
@@ -58,8 +69,9 @@ renders by eye, the way one reads a ruler held against a picture, and the pictur
 Determinism: fixed seeds and a coordinate hash, no clock. The same numpy and zlib give the same bytes (the
 committed files were rendered on the project VM with Python 3.14.4, numpy 2.3.5 and zlib 1.3.1, and --check
 reproduces them there); another numpy may move a pixel by a level, and a re-render is then an art change,
-reviewed as one. Parallelism: the renders run in a process pool, at most JOBS at once (default: nproc); JOBS=1
-renders one after the other. The master needs about 1 GB of memory, the 16 and 32 px icons little.
+reviewed as one. Parallelism: the renders run in a process pool, at most JOBS at once (default: nproc), the
+longest first; JOBS=1 renders one after the other. A run takes about 30 s on the project VM, bounded by the 1024 px
+render, and no render needs much more than 300 MB.
 """
 
 import argparse
@@ -562,7 +574,9 @@ class Camera:
         return (d @ self.r) / zc, (d @ self.u) / zc, zc
 
 
-def raster(px, py, dep, tris, nw, nh, persp, idx=None):
+def raster(px, py, dep, tris, nw, nh, persp, idx=None, row0=0):
+    """A z-buffer and the triangle id per sample of the NH rows from ROW0 (a band of the image; the sample
+    positions stay those of the whole image, so a band holds exactly what the whole image holds there)."""
     zbuf = np.full((nh, nw), np.inf, np.float64)
     tid = np.full((nh, nw), -1, np.int32)
     ids = range(len(tris)) if idx is None else idx
@@ -573,7 +587,7 @@ def raster(px, py, dep, tris, nw, nh, persp, idx=None):
         if abs(area) < 1e-12:
             continue
         xa, xb = max(int(math.floor(min(x0, x1, x2))), 0), min(int(math.ceil(max(x0, x1, x2))), nw - 1)
-        ya, yb = max(int(math.floor(min(y0, y1, y2))), 0), min(int(math.ceil(max(y0, y1, y2))), nh - 1)
+        ya, yb = max(int(math.floor(min(y0, y1, y2))), row0), min(int(math.ceil(max(y0, y1, y2))), row0 + nh - 1)
         if xa > xb or ya > yb:
             continue
         gx, gy = np.meshgrid(np.arange(xa, xb + 1) + 0.5, np.arange(ya, yb + 1) + 0.5)
@@ -587,10 +601,10 @@ def raster(px, py, dep, tris, nw, nh, persp, idx=None):
             z = 1.0 / (w0 / dep[i0] + w1 / dep[i1] + w2 / dep[i2])
         else:
             z = w0 * dep[i0] + w1 * dep[i1] + w2 * dep[i2]
-        sub = zbuf[ya : yb + 1, xa : xb + 1]
+        sub = zbuf[ya - row0 : yb - row0 + 1, xa : xb + 1]
         upd = ins & (z < sub)
         sub[upd] = z[upd]
-        tid[ya : yb + 1, xa : xb + 1][upd] = t
+        tid[ya - row0 : yb - row0 + 1, xa : xb + 1][upd] = t
     return zbuf, tid
 
 
@@ -664,13 +678,35 @@ VARIANTS = {
     "facet_low": dict(label="C  faceted, lower view", s=72.0, relief=4.5, palette="real", yaw=26.0, elev=20.0),
 }
 CHOSEN = "facet_real"
-SIZES = {  # the facets and the look per output; 128 and 64 come from the master
+# The facets and the look per output (128 and 64 come from the master). The 16 and 32 px pair and the master are
+# the owner's round 2 as committed; the five Navigator sizes (docs/projector-driver-design.md section 4, N1 to N3)
+# are the same model in the same materials and light, each re-tessellated for its size (R1): the master's facets
+# from 300 px up, a little coarser at 70 and 90 px so that a facet stays several pixels wide. They are framed in
+# Snap One's template box ("template", TEMPLATE below) instead of filling the canvas, and their ground shadow is a
+# soft contact shadow ("contact") that ends inside the canvas, where the pair's is the key light's cast shadow,
+# cropped by its tight frame ("cast"). ss is the supersampling in each direction.
+_NAV = dict(relief=None, grain=1.0, trim=True, lip=True, amb=0.5, frame="template", shadow="contact")
+SIZES = {
     "master": dict(s_mul=1.0, relief=None, grain=1.0, trim=True, lip=True, amb=0.5, tone=0.06, tilt=13.0),
     32: dict(s_fixed=130.0, relief=5.0, grain=0.0, trim=True, lip=True, amb=0.5, tone=0.10, tilt=18.0),
     16: dict(s_fixed=190.0, relief=6.0, grain=0.0, trim=False, lip=False, amb=0.5, tone=0.10, tilt=20.0),
+    1024: dict(_NAV, s_mul=1.0, tone=0.06, tilt=13.0, ss=6),
+    512: dict(_NAV, s_mul=1.0, tone=0.06, tilt=13.0, ss=8),
+    300: dict(_NAV, s_mul=1.0, tone=0.06, tilt=13.0, ss=8),
+    90: dict(_NAV, s_fixed=100.0, grain=0.0, tone=0.08, tilt=15.0, ss=8),
+    70: dict(_NAV, s_fixed=100.0, grain=0.0, tone=0.08, tilt=15.0, ss=8),
 }
 MASTER_SIZE = 512
 MASTER_REDUCTIONS = (128, 64)
+# Snap One's OS 3 icon template (docs/research/12-navigator-halo-icons.md section 4, read as numbers from the
+# template's layer geometry): on a 1024 canvas the artwork's box is 888 by 888, 68 from each side and 32 from the
+# top, which leaves the bottom for a shadow. The model's silhouette spans the box's width and is centred in it.
+TEMPLATE = dict(canvas=1024.0, top=32.0, box=888.0)
+# The contact shadow, in mm on the ground from the footprint's outline: a dark core and a wider soft skirt of
+# ambient occlusion, the key light's cast shadow kept only near the base, all faded to nothing by FADE_MM so that
+# it ends well inside the canvas on every side.
+CONTACT = dict(core=0.40, core_mm=10.0, skirt=0.24, skirt_mm=26.0, cast=0.55, fade_mm=(14.0, 46.0))
+BAND_SAMPLES = 600_000  # supersamples shaded at once: a band of rows, so the 1024 px render fits in little memory
 
 
 def build(variant, which):
@@ -680,118 +716,166 @@ def build(variant, which):
     return Tess(s, relief, seed=7, trim=sz["trim"], lip=sz["lip"])
 
 
+KEY_COL = np.array([1.0, 0.91, 0.78]) * 2.7
+FILL_COL = np.array([0.82, 0.88, 1.0]) * 0.30
+SKY_COL = np.array([0.88, 0.93, 1.0]) * 0.42
+BOUNCE_COL = np.array([1.0, 0.94, 0.86]) * 0.16
+
+
+class Scene:
+    """One output's mesh, camera, frame, shadow map and per-facet shading terms; band() shades a band of rows."""
+
+    def __init__(self, variant, which, size):
+        var = VARIANTS[variant]
+        self.look = look = SIZES[which]
+        self.pal = {k: lin(v) for k, v in PALETTES[var["palette"]].items()}
+        self.tess = tess = build(variant, which)
+        verts, tris, fn = tess.V, tess.tris, tess.fn
+        self.cam = cam = Camera(var["yaw"], var["elev"], 2600.0, (0.0, 40.0, 0.0))
+        self.size = size
+        self.ss = ss = look.get("ss") or (4 if size >= 256 else 8)
+        self.big_w = self.big_h = big = size * ss
+        a, b, self.zc = cam.plane(verts)
+        if look.get("frame") == "template":
+            # the silhouette spans the template box's width, centred across, and is centred in the box down
+            box, top, canvas = TEMPLATE["box"], TEMPLATE["top"], TEMPLATE["canvas"]
+            s_ = big * (box / canvas) / (a.max() - a.min())
+            ox = big / 2 - s_ * (a.min() + a.max()) / 2
+            oy = big * (top + box / 2) / canvas + s_ * (b.min() + b.max()) / 2
+        else:
+            margin = 0.04 if size >= 64 else 0.0
+            gpts = np.array([[x, 0.0, z] for x in (-HW, HW) for z in (ZR, ZF)])
+            _, gb, _ = cam.plane(gpts)
+            bmin = min(b.min(), b.min() * 0.8 + gb.min() * 0.2)
+            span = max(a.max() - a.min(), b.max() - bmin)
+            s_ = big * (1 - 2 * margin) / span
+            ox = big / 2 - s_ * (a.min() + a.max()) / 2
+            oy = big / 2 + s_ * (bmin + b.max()) / 2
+        self.s_, self.ox, self.oy = s_, ox, oy
+        self.px, self.py = ox + s_ * a, oy - s_ * b
+        facing = np.nonzero(np.einsum("ij,ij->i", fn, tess.cen - cam.eye) < 0)[0]
+        ty = self.py[tris[facing]]
+        self.facing, self.ty0, self.ty1 = facing, ty.min(1), ty.max(1)
+        self.smap = ShadowMap(verts, tris, L_KEY)
+        # each facet gets its own small tilt for shading (a carved figure's planes), but not the funnel or the trim
+        self.normals = fn
+        tilt = math.radians(look["tilt"])
+        if tilt > 0:
+            h1, h2 = hash01(tess.cen, 23), hash01(tess.cen, 29)
+            ang, mag = h1 * 2 * math.pi, np.sqrt(h2) * tilt
+            a1 = nrm(np.cross(fn, np.where(np.abs(fn[:, 1:2]) < 0.9, [[0.0, 1.0, 0.0]], [[1.0, 0.0, 0.0]])))
+            a2 = np.cross(fn, a1)
+            pert = nrm(fn + np.tan(mag)[:, None] * (np.cos(ang)[:, None] * a1 + np.sin(ang)[:, None] * a2))
+            keep = (tess.tag == "well") | (tess.tag == "lens") | (tess.tag == "trim")
+            pert[keep] = fn[keep]
+            self.normals = pert
+        # a faint per-facet tone variation, like a print's
+        self.tone = 1 + look["tone"] * (hash01(tess.cen, 11) * 2 - 1)
+
+    def band(self, row0, nrows):
+        """(premultiplied colour, alpha, the object's coverage) of the supersampled rows ROW0 .. ROW0 + NROWS."""
+        cam, tess, look, pal, smap = self.cam, self.tess, self.look, self.pal, self.smap
+        big_w, s_, ox, oy = self.big_w, self.s_, self.ox, self.oy
+        near = (self.ty1 >= row0 - 1) & (self.ty0 <= row0 + nrows + 1)
+        zbuf, tid = raster(self.px, self.py, self.zc, tess.tris, big_w, nrows, True, self.facing[near], row0)
+        cols, rows = np.meshgrid(
+            np.arange(big_w, dtype=np.float32) + 0.5, np.arange(row0, row0 + nrows, dtype=np.float32) + 0.5
+        )
+        sa = (cols - ox) / s_
+        sb = -(rows - oy) / s_
+        del cols, rows
+        hit = tid >= 0
+        rgb = np.zeros((nrows, big_w, 3), np.float32)
+        alpha = np.zeros((nrows, big_w), np.float32)
+
+        # ---- the object
+        t_ = tid[hit]
+        d_ = cam.f[None, :] + sa[hit][:, None] * cam.r[None, :] + sb[hit][:, None] * cam.u[None, :]
+        points = cam.eye + zbuf[hit][:, None] * d_
+        del d_, zbuf
+        n = self.normals[t_]
+        tg = tess.tag[t_]
+        alb = np.zeros((len(t_), 3))
+        for name in ("lid", "band", "trim", "well", "lens"):
+            m = tg == name
+            alb[m] = pal[name]
+        alb *= self.tone[t_][:, None]
+        if look["grain"] > 0:
+            g = value_noise(points, 0.7, 3) * 0.6 + value_noise(points, 2.6, 5) * 0.4
+            alb *= (1 + look["grain"] * 0.16 * (g - 0.5))[:, None]
+        lk = smap.lit(points, n, radius=7.0)
+        ndl = n @ L_KEY
+        wrap = np.clip((ndl + 0.18) / 1.18, 0, 1) * np.where(ndl > 0, lk, lk * 0.5)
+        diff_f = np.clip(n @ L_FILL, 0, 1)
+        sky = 0.55 + 0.45 * n[:, 1]
+        bnc = 0.5 - 0.5 * n[:, 1]
+        ao = np.ones(len(t_))
+        in_well = (tg == "well") | (tg == "lens")
+        ao[in_well] = 0.85 - 0.3 * funnel_t(points[in_well, 0], points[in_well, 2])
+        low = ~in_well & (n[:, 1] < 0.4)
+        ao[low] *= 0.62 + 0.38 * smoothstep(0, 55, points[low, 1])
+        amb = look["amb"]
+        light = (
+            wrap[:, None] * KEY_COL
+            + diff_f[:, None] * FILL_COL
+            + amb * (sky[:, None] * SKY_COL + bnc[:, None] * BOUNCE_COL) * ao[:, None]
+        )
+        col = alb * light
+        trim_px = tg == "trim"
+        col[trim_px] = alb[trim_px] * (0.62 * KEY_COL + 0.6 * SKY_COL)  # a thin line: one even tone, no glints
+        rgb[hit] = col
+        alpha[hit] = 1.0
+        del points, n, tg, alb, col, light
+
+        # ---- the ground: not drawn, only its shadow, black with alpha
+        dirs_y = cam.f[1] + sa * cam.r[1] + sb * cam.u[1]
+        tg_ = np.where(dirs_y < -1e-6, (0.0 - cam.eye[1]) / np.where(dirs_y < -1e-6, dirs_y, -1), np.inf)
+        gx = cam.eye[0] + tg_ * (cam.f[0] + sa * cam.r[0] + sb * cam.u[0])
+        gz = cam.eye[2] + tg_ * (cam.f[2] + sa * cam.r[2] + sb * cam.u[2])
+        gmask = ~hit & np.isfinite(tg_)
+        sdg = sd_rrect(gx, gz, HW, D / 2, 48.0)
+        contact_look = look.get("shadow") == "contact"
+        gmask &= sdg < (CONTACT["fade_mm"][1] if contact_look else 260)
+        ground = np.stack([gx[gmask], np.zeros(gmask.sum()), gz[gmask]], 1)
+        up = np.tile([0.0, 1.0, 0.0], (len(ground), 1))
+        glk = smap.lit(ground, up, radius=40.0, taps=48)
+        dist = np.maximum(sdg[gmask], 0)
+        if contact_look:
+            c = CONTACT
+            occlusion = c["core"] * np.exp(-dist / c["core_mm"]) + c["skirt"] * np.exp(-dist / c["skirt_mm"])
+            cast = c["cast"] * (1 - glk) * np.exp(-dist / c["skirt_mm"])
+            fade = 1 - smoothstep(c["fade_mm"][0], c["fade_mm"][1], dist)
+            alpha[gmask] = np.clip(1 - (1 - occlusion) * (1 - cast), 0, 1) * fade
+        else:
+            contact = np.exp(-dist / 16.0) * 0.55 + np.exp(-dist / 70.0) * 0.25
+            gao = 1 - np.clip(contact, 0, 0.8)
+            g_key = L_KEY[1] * glk
+            key_mean, sky_mean = KEY_COL.mean(), SKY_COL.mean()
+            g_full = L_KEY[1] * key_mean + sky_mean + 0.0
+            g_lit = (g_key * key_mean * 0.8 + 0.2 * L_KEY[1] * key_mean + sky_mean * gao) / g_full
+            alpha[gmask] = np.clip(1 - g_lit, 0, 1) * 0.8
+
+        expo = 0.95
+        rgb = rgb * expo
+        rgb = rgb * (1 + rgb / 9.0) / (1 + rgb)
+        srgb = to_srgb(rgb).astype(np.float32)
+        prem = srgb * alpha[..., None]
+        ss, nw = self.ss, self.size
+        prem = prem.reshape(nrows // ss, ss, nw, ss, 3).mean(axis=(1, 3))
+        al = alpha.reshape(nrows // ss, ss, nw, ss).mean(axis=(1, 3))
+        cov = hit.reshape(nrows // ss, ss, nw, ss).mean(axis=(1, 3))
+        return prem, al, cov
+
+
 def render(variant, which, size):
-    """The RGBA pixels (size x size x 4, uint8) of one output: WHICH is 16, 32 or "master"."""
-    var = VARIANTS[variant]
-    pal = {k: lin(v) for k, v in PALETTES[var["palette"]].items()}
-    tess = build(variant, which)
-    verts, tris, fn, tag = tess.V, tess.tris, tess.fn, tess.tag
-    grain_amt = SIZES[which]["grain"]
-    cam = Camera(var["yaw"], var["elev"], 2600.0, (0.0, 40.0, 0.0))
-    nw = nh = size
-    ss = 4 if size >= 256 else 8
-    big_w, big_h = nw * ss, nh * ss
-    a, b, zc = cam.plane(verts)
-    margin = 0.04 if size >= 64 else 0.0
-    gpts = np.array([[x, 0.0, z] for x in (-HW, HW) for z in (ZR, ZF)])
-    _, gb, _ = cam.plane(gpts)
-    bmin = min(b.min(), b.min() * 0.8 + gb.min() * 0.2)
-    span = max(a.max() - a.min(), b.max() - bmin)
-    s_ = big_w * (1 - 2 * margin) / span
-    ox = big_w / 2 - s_ * (a.min() + a.max()) / 2
-    oy = big_h / 2 + s_ * (bmin + b.max()) / 2
-    px, py = ox + s_ * a, oy - s_ * b
-    facing = np.einsum("ij,ij->i", fn, tess.cen - cam.eye) < 0
-    zbuf, tid = raster(px, py, zc, tris, big_w, big_h, True, np.nonzero(facing)[0])
-    smap = ShadowMap(verts, tris, L_KEY)
-
-    cols, rows = np.meshgrid(np.arange(big_w, dtype=np.float32) + 0.5, np.arange(big_h, dtype=np.float32) + 0.5)
-    sa = (cols - ox) / s_
-    sb = -(rows - oy) / s_
-    del cols, rows
-    hit = tid >= 0
-    rgb = np.zeros((big_h, big_w, 3), np.float32)
-    alpha = np.zeros((big_h, big_w), np.float32)
-    key_col = np.array([1.0, 0.91, 0.78]) * 2.7
-    fill_col = np.array([0.82, 0.88, 1.0]) * 0.30
-    sky_col = np.array([0.88, 0.93, 1.0]) * 0.42
-    bounce_col = np.array([1.0, 0.94, 0.86]) * 0.16
-
-    # ---- the object
-    t_ = tid[hit]
-    d_ = cam.f[None, :] + sa[hit][:, None] * cam.r[None, :] + sb[hit][:, None] * cam.u[None, :]
-    points = cam.eye + zbuf[hit][:, None] * d_
-    n = fn[t_]
-    tg = tag[t_]
-    # each facet gets its own small tilt for shading (a carved figure's planes), but not the funnel or the trim
-    tilt = math.radians(SIZES[which]["tilt"])
-    if tilt > 0:
-        h1, h2 = hash01(tess.cen, 23), hash01(tess.cen, 29)
-        ang, mag = h1 * 2 * math.pi, np.sqrt(h2) * tilt
-        a1 = nrm(np.cross(tess.fn, np.where(np.abs(tess.fn[:, 1:2]) < 0.9, [[0.0, 1.0, 0.0]], [[1.0, 0.0, 0.0]])))
-        a2 = np.cross(tess.fn, a1)
-        pert = nrm(tess.fn + np.tan(mag)[:, None] * (np.cos(ang)[:, None] * a1 + np.sin(ang)[:, None] * a2))
-        keep = (tag == "well") | (tag == "lens") | (tag == "trim")
-        pert[keep] = tess.fn[keep]
-        n = pert[t_]
-    alb = np.zeros((len(t_), 3))
-    for name in ("lid", "band", "trim", "well", "lens"):
-        m = tg == name
-        alb[m] = pal[name]
-    # a faint per-facet tone variation, like a print's
-    alb *= (1 + SIZES[which]["tone"] * (hash01(tess.cen, 11)[t_] * 2 - 1))[:, None]
-    if grain_amt > 0:
-        g = value_noise(points, 0.7, 3) * 0.6 + value_noise(points, 2.6, 5) * 0.4
-        alb *= (1 + grain_amt * 0.16 * (g - 0.5))[:, None]
-    lk = smap.lit(points, n, radius=7.0)
-    ndl = n @ L_KEY
-    wrap = np.clip((ndl + 0.18) / 1.18, 0, 1) * np.where(ndl > 0, lk, lk * 0.5)
-    diff_f = np.clip(n @ L_FILL, 0, 1)
-    sky = 0.55 + 0.45 * n[:, 1]
-    bnc = 0.5 - 0.5 * n[:, 1]
-    ao = np.ones(len(t_))
-    in_well = (tg == "well") | (tg == "lens")
-    ao[in_well] = 0.85 - 0.3 * funnel_t(points[in_well, 0], points[in_well, 2])
-    low = ~in_well & (n[:, 1] < 0.4)
-    ao[low] *= 0.62 + 0.38 * smoothstep(0, 55, points[low, 1])
-    amb = SIZES[which]["amb"]
-    light = (
-        wrap[:, None] * key_col
-        + diff_f[:, None] * fill_col
-        + amb * (sky[:, None] * sky_col + bnc[:, None] * bounce_col) * ao[:, None]
-    )
-    col = alb * light
-    trim_px = tg == "trim"
-    col[trim_px] = alb[trim_px] * (0.62 * key_col + 0.6 * sky_col)  # a thin line: one even tone, no stray glints
-    rgb[hit] = col
-    alpha[hit] = 1.0
-
-    # ---- the ground: not drawn, only its shadow, black with alpha
-    dirs_y = cam.f[1] + sa * cam.r[1] + sb * cam.u[1]
-    tg_ = np.where(dirs_y < -1e-6, (0.0 - cam.eye[1]) / np.where(dirs_y < -1e-6, dirs_y, -1), np.inf)
-    gx = cam.eye[0] + tg_ * (cam.f[0] + sa * cam.r[0] + sb * cam.u[0])
-    gz = cam.eye[2] + tg_ * (cam.f[2] + sa * cam.r[2] + sb * cam.u[2])
-    gmask = ~hit & np.isfinite(tg_)
-    sdg = sd_rrect(gx, gz, HW, D / 2, 48.0)
-    gmask &= sdg < 260
-    ground = np.stack([gx[gmask], np.zeros(gmask.sum()), gz[gmask]], 1)
-    up = np.tile([0.0, 1.0, 0.0], (len(ground), 1))
-    glk = smap.lit(ground, up, radius=40.0, taps=48)
-    contact = np.exp(-np.maximum(sdg[gmask], 0) / 16.0) * 0.55 + np.exp(-np.maximum(sdg[gmask], 0) / 70.0) * 0.25
-    gao = 1 - np.clip(contact, 0, 0.8)
-    g_key = L_KEY[1] * glk
-    g_full = L_KEY[1] * key_col.mean() + sky_col.mean() + 0.0
-    g_lit = (g_key * key_col.mean() * 0.8 + 0.2 * L_KEY[1] * key_col.mean() + sky_col.mean() * gao) / g_full
-    alpha[gmask] = np.clip(1 - g_lit, 0, 1) * 0.8
-
-    expo = 0.95
-    rgb = rgb * expo
-    rgb = rgb * (1 + rgb / 9.0) / (1 + rgb)
-    srgb = to_srgb(rgb).astype(np.float32)
-    prem = srgb * alpha[..., None]
-    prem = prem.reshape(nh, ss, nw, ss, 3).mean(axis=(1, 3))
-    al = alpha.reshape(nh, ss, nw, ss).mean(axis=(1, 3))
-    cov = hit.reshape(nh, ss, nw, ss).mean(axis=(1, 3))
+    """The RGBA pixels (size x size x 4, uint8) of one output: WHICH is a key of SIZES (16, 32, a Navigator size or
+    "master"). The supersampled image is shaded a band of rows at a time and each band reduced at once, so memory
+    stays small at 1024 px; a band holds exactly what the whole image would hold there."""
+    scene = Scene(variant, which, size)
+    ss = scene.ss
+    step = max(1, BAND_SAMPLES // (scene.big_w * ss)) * ss  # whole output rows per band
+    parts = [scene.band(row0, min(step, scene.big_h - row0)) for row0 in range(0, scene.big_h, step)]
+    prem, al, cov = (np.concatenate([part[k] for part in parts]) for k in range(3))
     out_rgb = np.where(al[..., None] > 1e-6, prem / np.maximum(al, 1e-6)[..., None], 0)
     if size <= 32:
         out_rgb = sharpen(out_rgb, cov, 0.3 if size == 32 else 0.4)
@@ -825,9 +909,14 @@ def area_down(img, size):
 
 # ---------------------------------------------------------------- the files
 def job(task):
-    """One render in a worker: TASK is (variant, size), size 16, 32 or MASTER_SIZE. Returns (size, pixels)."""
-    variant, size = task
-    return size, render(variant, "master" if size == MASTER_SIZE else size, size)
+    """One render in a worker: TASK is (variant, which, size), WHICH a key of SIZES. Returns (which, pixels)."""
+    variant, which, size = task
+    return which, render(variant, which, size)
+
+
+def committed_files():
+    """{size: path relative to the repository} of every committed file: the Composer pair, then the Navigator set."""
+    return {**make_icons.COMPOSER, **make_icons.NAVIGATOR}
 
 
 def png_rows(img):
@@ -871,9 +960,10 @@ def main(argv=None):
     except ValueError as error:
         print("render_device: %s" % error, file=sys.stderr)
         return 2
-    tasks = [(args.variant, size) for size in sorted(make_icons.COMPOSER)]
+    files = committed_files()
+    tasks = [(args.variant, size, size) for size in sorted(files, reverse=True)]  # the longest first
     if args.masters:
-        tasks.insert(0, (args.variant, MASTER_SIZE))  # the longest first
+        tasks.insert(1, (args.variant, "master", MASTER_SIZE))
     workers = min(workers, len(tasks))
     if workers > 1:
         with ProcessPoolExecutor(max_workers=workers) as pool:
@@ -881,7 +971,7 @@ def main(argv=None):
     else:
         images = dict(job(task) for task in tasks)
 
-    rendered = {size: png_rows(images[size]) for size in make_icons.COMPOSER}
+    rendered = {size: png_rows(images[size]) for size in sorted(files)}
     refused = 0
     for size, rows in rendered.items():
         for problem in make_icons.problems(make_icons.encode_png(rows), size):
@@ -891,7 +981,7 @@ def main(argv=None):
         return 1
     differing = 0
     for size, rows in rendered.items():
-        relative = make_icons.COMPOSER[size]
+        relative = files[size]
         path = os.path.join(args.out, relative)
         current = same_pixels(path, rows)
         if args.check:
@@ -903,10 +993,10 @@ def main(argv=None):
             make_icons.write_file(path, make_icons.encode_png(rows))
             print("wrote     " + relative)
     if args.masters:
-        master = images[MASTER_SIZE]
-        outputs = [("master_%d.png" % MASTER_SIZE, master)]
-        outputs += [("icon_%d.png" % size, area_down(master, size)) for size in MASTER_REDUCTIONS]
-        for name, img in outputs:
+        master = images["master"]
+        reviews = [("master_%d.png" % MASTER_SIZE, master)]
+        reviews += [("icon_%d.png" % size, area_down(master, size)) for size in MASTER_REDUCTIONS]
+        for name, img in reviews:
             path = os.path.join(args.masters, name)
             make_icons.write_file(path, make_icons.encode_png(png_rows(img)))
             print("master    " + path)

@@ -21,7 +21,11 @@
 --                            monotonic clock of ctx.now
 --   O.hub:role()             "hub" | "subscriber" | "none", hub id; O.hub:info().devices when present
 -- ctx.S.os_version (optional) is the controller's software version, for the one Status row that names it;
--- ctx.config (optional) replaces projector/config.lua.
+-- ctx.config (optional) replaces projector/config.lua. Since 2.0 (docs/projector-driver-design.md L2 to L4):
+-- ctx.S.guard = family:proxy_check() (its `proxy` set when this package must not drive the device), ctx.S.also =
+-- family:also() (the other devices of the family on this projector: by address, the only match for a 1.0 device;
+-- by MAC too only while the hub is on, SHARE_UDP), ctx.S.siblings (the ids of the family's other
+-- devices, for the UDP item) and listener:status().yielded.
 --
 -- The words are texts.lua's (texts_address.lua): these functions decide which row applies and hand over the
 -- fields the templates name, so that the same state is always said the same way.
@@ -166,8 +170,12 @@ local function unchecked_find(ctx, info, class, entry)
 end
 
 -- A device with no address that is armed: texts_address's find_status table (the row of section 10.6 that
--- applies).
+-- applies). A device that left UDP 4352 to a device of the family that has the address says which (2.0, L2 (a)).
 local function find_of(ctx, info)
+	local yielded = listener_status(ctx).yielded
+	if yielded ~= nil and info.listening ~= true then
+		return { kind = "yielded", device = yielded }
+	end
 	if info.listening == false then
 		return { kind = "no_listener" }
 	end
@@ -236,6 +244,7 @@ function M.status(ctx)
 	local st, info = O.power:state(), O.identity:info()
 	local pj = O.transport:health("pjlink")
 	local s = {
+		wrong_proxy = type(S.guard) == "table" and S.guard.proxy or nil,
 		os_old = S.os_old, min_os = texts.MIN_OS, address = ctx.address(),
 		held = info.held and info.verdict == "mismatch", other_line = info.family == "other",
 		power = st.observed, elapsed_ms = now() - (st.since or now()), since = st.since_epoch,
@@ -339,6 +348,16 @@ function M.attention(ctx)
 		items[#items + 1] = item
 	end
 	local info = O.identity:info()
+	-- 2.0 (docs/projector-driver-design.md L3, L4): the proxy guard first, then any other device of the family on
+	-- this projector, from the driver's own lookup (S.also, projector/family.lua's also())
+	if type(S.guard) == "table" and S.guard.proxy then
+		add("wrong_proxy", { proxy = S.guard.proxy, way_back = S.guard.way_back })
+	end
+	for _, other in ipairs(type(S.also) == "table" and S.also or {}) do
+		if type(other) == "table" then
+			add("also_controlled", { device = other.id, package = other.package, room = other.room })
+		end
+	end
 	port_items(O, add)
 	identity_head(ctx, add, info)
 	address_items(ctx, add)
@@ -346,7 +365,11 @@ function M.attention(ctx)
 	local ls = listener_status(ctx)
 	local can_hear = hears(ls)
 	if can_hear and (A.missed or 0) >= 2 then add("notifications", { controller = S.controller }) end
-	if not can_hear and ls.err and ls.err ~= "switched off" then add("udp_taken") end
+	if not can_hear and ls.err and ls.err ~= "switched off" then
+		-- 2.0 (L2 (c)): with another device of the family in the project, that device may be the holder
+		local sibling = type(S.siblings) == "table" and S.siblings[1] or nil
+		if sibling ~= nil then add("udp_family", { device = sibling }) else add("udp_taken") end
+	end
 	if A.controller_moved then add("controller_moved", { controller = S.controller }) end
 	return items
 end

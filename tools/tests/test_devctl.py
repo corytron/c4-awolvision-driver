@@ -174,7 +174,7 @@ class StatusRowsTest(unittest.TestCase):
     def base(self, **extra):
         st = {
             "trees": {
-                "awol_projector": {
+                "awol_ltv3500": {
                     "local_version": "a" * 40,
                     "live_version": "a" * 40,
                     "pinned": None,
@@ -186,7 +186,7 @@ class StatusRowsTest(unittest.TestCase):
             "driver_key_fingerprint": "a420e000a9367cfe",
             "driver_reported_key": True,
             "device_id": 15,
-            "devices": {"15": {"tree": "awol_projector", "last_seen": EPOCH - 2}},
+            "devices": {"15": {"tree": "awol_ltv3500", "last_seen": EPOCH - 2}},
             "last_seen": EPOCH - 2,
             "server_time": EPOCH,
             "last_event": "heartbeat",
@@ -199,11 +199,11 @@ class StatusRowsTest(unittest.TestCase):
 
     def test_a_running_tree_the_key_and_the_device(self):
         self.assertEqual(
-            "tree awol_projector\n"
+            "tree awol_ltv3500\n"
             "  running              aaaaaaaaaaaa  (matches local)\n"
             "  local                aaaaaaaaaaaa\n"
             "dev_key                matches the server's (fingerprint a420e000a9367cfe)\n"
-            "device                 15 (awol_projector)\n"
+            "device                 15 (awol_ltv3500)\n"
             "last_seen              2s ago\n"
             "last_event             heartbeat\n"
             "pending                0 command(s)\n"
@@ -221,7 +221,7 @@ class StatusRowsTest(unittest.TestCase):
             ],
             last_error="boom",
         )
-        st["trees"]["awol_projector"].update(pinned="a" * 40, live_version="b" * 40, running_version="c" * 40)
+        st["trees"]["awol_ltv3500"].update(pinned="a" * 40, live_version="b" * 40, running_version="c" * 40)
         st["trees"]["awol_screen"] = {
             "local_version": "d" * 40,
             "live_version": "d" * 40,
@@ -246,14 +246,14 @@ class StatusRowsTest(unittest.TestCase):
             "  #5 reload\n",
             out,
         )
-        self.assertLess(out.index("tree awol_projector"), out.index("tree awol_screen"), "trees in name order")
+        self.assertLess(out.index("tree awol_ltv3500"), out.index("tree awol_screen"), "trees in name order")
 
     def test_two_polling_devices_are_called_out(self):
         st = self.base()
-        st["devices"]["16"] = {"tree": "awol_projector", "last_seen": EPOCH - 1}
+        st["devices"]["16"] = {"tree": "awol_ltv3500", "last_seen": EPOCH - 1}
         out = self.status(st)
         self.assertIn(
-            "device                 16 (awol_projector), 15 (awol_projector): MORE THAN ONE device polls this "
+            "device                 16 (awol_ltv3500), 15 (awol_ltv3500): MORE THAN ONE device polls this "
             "server; each runs every queued command (empty Dev Server on all but one)\n",
             out,
         )
@@ -261,9 +261,9 @@ class StatusRowsTest(unittest.TestCase):
     def test_a_device_gone_quiet_says_when_it_last_reported(self):
         st = self.base(last_seen=EPOCH - 300)
         st["devices"]["15"]["last_seen"] = EPOCH - 300
-        st["devices"]["16"] = {"tree": "awol_projector", "last_seen": EPOCH - 400}
+        st["devices"]["16"] = {"tree": "awol_ltv3500", "last_seen": EPOCH - 400}
         out = self.status(st)
-        self.assertIn("device                 15 (awol_projector), last report 300s ago\n", out)
+        self.assertIn("device                 15 (awol_ltv3500), last report 300s ago\n", out)
         self.assertIn("last_seen              300s ago\n", out)
 
     def test_nothing_reported_yet(self):
@@ -276,7 +276,7 @@ class StatusRowsTest(unittest.TestCase):
             driver_reported_key=False,
             driver_key_fingerprint=None,
         )
-        st["trees"]["awol_projector"]["running_version"] = None
+        st["trees"]["awol_ltv3500"]["running_version"] = None
         out = self.status(st)
         self.assertIn("  running              -  (no device has reported this tree yet)\n", out)
         self.assertIn("dev_key                fingerprint a420e000a9367cfe; driver has not reported yet\n", out)

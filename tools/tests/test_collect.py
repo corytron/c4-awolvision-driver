@@ -206,7 +206,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("img/shot.png %d" % (len(PNG) + 1), listing)
 
     def test_put_with_a_parent_folder_is_refused(self):
-        self.assertEqual(self.put("/../awol_projector.c4z", b"not a driver"), 400)
+        self.assertEqual(self.put("/../awol_ltv3500.c4z", b"not a driver"), 400)
         self.assertEqual(sorted(os.listdir(self.base)), ["collect"])
         self.assertEqual(os.listdir(self.root), [])
 

@@ -18,7 +18,9 @@
 --                            QUIET_MAX_MS and WRITE_READBACK_MS),
 --                            finder = <projector.finder> | fn() -> it | nil,
 --                            address_object = <projector.address> | fn() -> it | nil,
---                            pjlink = <projector.pjlink>, evidence = <transport.evidence> })
+--                            pjlink = <projector.pjlink>, evidence = <transport.evidence>,
+--                            blocked = fn() -> reason | nil (2.0, the proxy guard of
+--                            docs/projector-driver-design.md L3: every action and command refused "wrong_proxy") })
 --   ac:register(dispatch)   ac:ackn(ip, mac)   ac:stop()
 --
 --   finder and address_object are late-bound (the build order has cycles, as power's address_object is): the
@@ -97,6 +99,7 @@ function M.new(ctx)
 		address_object = ctx.address_object,
 		pjlink = ctx.pjlink,
 		evidence = ctx.evidence,
+		blocked = ctx.blocked,
 		timers = {},
 		test = nil,
 		find = nil,
@@ -483,22 +486,56 @@ local RUN = {
 	UsePreviousProjector = Actions.use_previous,
 }
 local COMMAND_RUN = { ["Picture Blank"] = Actions.picture_blank, ["Send Key"] = Actions.send_key }
+local COMMAND_CMD = { ["Picture Blank"] = "blank", ["Send Key"] = "key" }
+
+-- What a refused programming command names in its record: the key or the state it carried, as its own records do.
+local function command_what(command, params)
+	local raw = param(params, command.param)
+	local item = item_of(command.items, raw)
+	if command.name == "Send Key" then
+		return item and M.KEY_IDS[item] or raw or "?"
+	end
+	return item or raw or "?"
+end
+
+-- The proxy guard's reason (2.0, docs/projector-driver-design.md L3: ctx.blocked), or nil. While it holds, every
+-- action and command ends refused with "wrong_proxy", one outcome each, and nothing runs (nothing is sent).
+local function blocked(self)
+	if type(self.blocked) ~= "function" then
+		return nil
+	end
+	local ok, why = pcall(self.blocked)
+	return ok and why or nil
+end
 
 function Actions:register(dispatch)
 	for _, action in ipairs(M.ACTIONS) do
 		local run = RUN[action.command]
 		dispatch.actions[dispatch_key(action.command)] = function()
-			if not self.stopped then
-				run(self)
+			if self.stopped then
+				return
 			end
+			local why = blocked(self)
+			if why then
+				self.log.warn("actions: %s refused: %s", action.name, tostring(why))
+				return outcome(self, { cmd = "action", what = action.name, result = "refused", reason = "wrong_proxy" })
+			end
+			run(self)
 		end
 	end
 	for _, command in ipairs(M.COMMANDS) do
 		local run = COMMAND_RUN[command.name]
 		dispatch.commands[dispatch_key(command.name)] = function(params)
-			if not self.stopped then
-				run(self, params)
+			if self.stopped then
+				return
 			end
+			local why = blocked(self)
+			if why then
+				self.log.warn("actions: %s refused: %s", command.name, tostring(why))
+				return outcome(self, { cmd = COMMAND_CMD[command.name], what = command_what(command, params),
+					result = "refused", reason = "wrong_proxy", from = "programming" })
+			end
+			run(self, params)
 		end
 	end
 end

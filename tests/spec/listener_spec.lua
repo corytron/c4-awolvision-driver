@@ -148,6 +148,64 @@ describe("projector.listener", function()
 		assert.equal(2, #r.statuses, "told when it failed and when it bound")
 	end)
 
+	-- 2.0 (docs/projector-driver-design.md L2 (a), (b)): the driver's ctx.yield is family:yield_to(address())
+	it("leaves the port to the device ctx.yield names, says so, and looks again on the schedule", function()
+		local r = new_rig({ address = false, retry_ms = function(n) return ({ 2000, 10000, 60000 })[n] or 60000 end })
+		local to = 1201
+		r.l.ctx.yield = function() return to end
+		r.l:start()
+		assert.same({}, r.creates, "no server while the port is that device's")
+		local s = r.l:status()
+		assert.same({ false, false, nil, 1201 }, { s.bound, s.receiving, s.err, s.yielded })
+		assert.equal(r.clock.ms + 2000, s.retry_at)
+		assert.is_true(r.log.has("info: listener: UDP 4352 left to device 1201, which has an address"))
+		assert.same({ "failed" }, r.events, "the hub hears a bind that did not happen")
+		assert.same({ false, "not listening" }, { r.l:search() }, "nothing could be heard")
+		r.clock.advance(2000 + 10000)
+		assert.same({}, r.creates)
+		assert.is_false(r.log.has("info: listener: UDP 4352 left to device 1201, which has an address (this device has "
+			.. "none); looking again in 1 min"), "said once at info, then at debug")
+		to = nil   -- that device is gone, or lost its address
+		r.clock.advance(60000)
+		assert.same({ { 4352, "", true } }, r.creates)
+		assert.same({ true, nil }, { r.l:status().bound, r.l:status().yielded })
+	end)
+
+	it("binds at once on rebind when the device gets an address, and keeps a server it holds", function()
+		local r = new_rig({ address = false })
+		r.l.ctx.yield = function() return r.address == nil and 1201 or nil end
+		r.l:start()
+		assert.same({}, r.creates)
+		r.address = HOST
+		assert.is_true(r.l:rebind())
+		assert.same({ { 4352, "", true } }, r.creates)
+		assert.is_nil(r.l:status().retry_at, "the schedule is over")
+		r.address = nil   -- cleared while bound: the server is kept (no release with no address)
+		r.clock.advance(10 * config.LISTEN_RETRY_MS)
+		assert.same({}, r.destroys)
+		assert.is_true(r.l:status().bound)
+	end)
+
+	it("warns at the first failed bind of a schedule and repeats it at debug", function()
+		local r = new_rig({ bind = function() return false, "port 4352 is in use" end,
+			retry_ms = function(n) return ({ 2000, 10000, 60000 })[n] or 60000 end })
+		local function count()
+			local warns, debugs = 0, 0
+			for _, line in ipairs(r.log.lines) do
+				if line:find("UDP 4352 not bound", 1, true) then
+					if line:find("^warn") then warns = warns + 1 elseif line:find("^debug") then debugs = debugs + 1 end
+				end
+			end
+			return { warns, debugs }
+		end
+		r.l:start()
+		r.clock.advance(2000 + 10000 + 60000 + 60000)
+		assert.same({ 1, 4 }, count())
+		assert.equal(5, #r.creates, "at 0, 2 s, 12 s, 72 s and 132 s")
+		r.l:rebind()
+		assert.same({ 2, 4 }, count(), "a rebind starts a schedule: its first failure warns again")
+	end)
+
 	it("binds nothing while LISTEN_UDP is off", function()
 		local r = new_rig({ config = with({ LISTEN_UDP = false }) })
 		r.l:start()

@@ -15,7 +15,7 @@
 	     simply absent here. Its frame follows the avswitch of the Hue Sync Box
 	     driver that runs on this controller (four HDMI inputs, one HDMI output,
 	     their audio, class AVSWITCH on the proxy binding), without the UI buttons.
-	     It is not the real driver (src/awol_projector), lives outside src/ so
+	     It is not the real driver (src/awol_ltv3500), lives outside src/ so
 	     tools/build.sh and the Release workflow never see it, and is packed by
 	     tools/probes/build.sh.
 

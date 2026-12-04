@@ -35,6 +35,7 @@
 --   fd:offer() -> entry | nil, stale   the one candidate `Use This Address` takes (AF14), younger than OFFER_MS
 --   fd:clear_offer()
 --   fd:claims(done)              done(list of AWOL_IAM tables, complete): the sibling round (hub:who), cached 10 s
+--   fd:claimed(max_ms) -> list | nil   the last round that ended, if younger than max_ms; starts none (2.0, L4)
 --   fd:reject(address, mac, ms)  fd:rejected(address, mac) -> bool          the REJECT_MS list (AF11)
 --   fd:last() -> { at, sent, why, found, ended } | nil                      the last window
 --   fd:more() -> n               fd:ladder_start(step(n)) / fd:ladder_stop() / fd:ladder_active() /
@@ -361,6 +362,16 @@ function F:claims(done)
 		self.log.warn("finder: the sibling round failed: %s", tostring(err))
 		finish({}, false)
 	end
+end
+
+-- The answers of the last sibling round that ended (AWOL_IAM tables), if it ended less than max_ms ago, else nil:
+-- what the driver's "Also controlled by" check reads for the MAC (2.0, docs/projector-driver-design.md L4), only
+-- while the hub is on (SHARE_UDP; a 1.0 device answers no round). It starts no round of its own.
+function F:claimed(max_ms)
+	local c = self.claims_
+	if not c or c.pending then return nil end
+	if tonumber(max_ms) and self:now() - c.at > tonumber(max_ms) then return nil end
+	return c.list
 end
 
 -- The reads (§7.4) ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@
 -- section 12, docs/address-follow-design.md section 13, docs/power-timing-design.md
 -- section 10.9, docs/av-compliance-review.md section 10; how the Windows
 -- session runs each: tools/probes/README.md). None is the real driver
--- (src/awol_projector) nor ever released: tools/probes/build.sh packs them
+-- (src/awol_ltv3500) nor ever released: tools/probes/build.sh packs them
 -- into build/probes/. This is the only driver.lua of the display probes: the
 -- builder copies it into each package, so two display probes differ in their
 -- driver.xml delta (V64) and in nothing else.

@@ -23,8 +23,12 @@
 --   --      retry_ms = fn(attempt) -> ms                the hub's retry schedule (hub.retry_ms); default
 --   --                                                  LISTEN_RETRY_MS
 --   --      role = fn() -> "hub" | "subscriber" | "none", hub_id      hb:role()
+--   --      yield = fn() -> id | nil                    2.0, docs/projector-driver-design.md L2 (a): the family
+--   --                                                  device this one leaves the port to (this one has no address,
+--   --                                                  that one has; family:yield_to), else nil
 --   l:start()                        create(4352, "", true); on failure the retries of retry_ms
---   l:rebind() -> true | false, why  try to bind now (the hub does after a BYE)
+--   l:rebind() -> true | false, why  try to bind now and start the schedule over (the hub does after a BYE; the
+--                                    driver when the device gets an address, L2 (b))
 --   l:release() -> bool              give the socket up (a hub that yields, MD10); no retry until rebind()
 --   l:data_in(handle, data, ip, port)   from the global OnServerDataIn
 --                                    (API 33_server_sockets/_5-OnServerDataIn.md: for UDP, the sender's
@@ -36,7 +40,8 @@
 --                                    limit whose end ready_at, in ms of ctx.now, is: the later one when both hold),
 --                                    "not listening", "stopped" or "the broadcast failed"
 --   l:status() -> { bound, receiving, role, hub, err, last = { at, cmd, ip, epoch } | nil, seen, retry_at,
---                   hints, limited, dropped, searched, candidates, forwarded, searches, search_next, refused }
+--                   hints, limited, dropped, searched, candidates, forwarded, searches, search_next, refused,
+--                   yielded (the id of the device the port is left to, or nil) }
 --   l:watch(fn)                      fn(event, status) at every bind attempt's end ("bound", "failed"), at a
 --                                    release ("released") and when the status changes ("changed")
 --   l:refresh()                      the hub's role or subscription changed: tell on_status and the watchers
@@ -65,7 +70,13 @@
 --   unless a caller says it is a click. Without the listener receiving no reply can be heard (N8): nothing is sent.
 -- * A failed bind (another driver holds the port: X3, or a second device of this driver: X4) is
 --   reported in status() and the log and tried again at retry_ms(attempt) (default LISTEN_RETRY_MS). The
---   port is never fought over: nothing is destroyed but this object's own server.
+--   port is never fought over: nothing is destroyed but this object's own server. The first failure of a
+--   schedule is a warning, the repeats (every minute since 2.0) are debug lines.
+-- * Leaving the port (2.0, L2 (a)): at each bind attempt, a device that has no address while another device of
+--   the family has one creates no server; it says so in status().yielded and looks again on the same schedule,
+--   so it binds once that device is gone or has lost its address, or at once when it gets an address
+--   (rebind). A server already held is kept when the address is cleared: releasing it could leave nobody
+--   listening while a 1.0 device waits on its hourly retry.
 -- * Switch LISTEN_UDP = false: nothing is bound; status says so.
 --
 -- Persists nothing.
@@ -166,7 +177,8 @@ end
 
 function L:signature()
 	local role, hub = self:role()
-	return table.concat({ tostring(self.bound), tostring(self:receiving()), tostring(self.err), role, tostring(hub) }, "|")
+	return table.concat({ tostring(self.bound), tostring(self:receiving()), tostring(self.err), role, tostring(hub),
+		tostring(self.yielded) }, "|")
 end
 
 -- on_status when what the surface shows changed; the watchers at every event.
@@ -216,7 +228,7 @@ function L:next_retry_ms()
 	self.attempt = self.attempt + 1
 	local _, ms = self:call("retry_ms", self.attempt)
 	ms = tonumber(ms)
-	if not ms or ms < 1 then ms = self.config.LISTEN_RETRY_MS or 3600000 end
+	if not ms or ms < 1 then ms = self.config.LISTEN_RETRY_MS or 60000 end
 	return math.floor(ms)
 end
 
@@ -225,9 +237,32 @@ local function wait_text(ms)
 	return string.format("%d s", math.floor(ms / 1000))
 end
 
+-- The next attempt of the schedule, in `ms`.
+function L:arm_retry(ms)
+	self.retry_at = self:now() + ms
+	self.retry = self.ctx.timer(ms, function()
+		self.retry, self.retry_at = nil, nil
+		if self.stopped or self.bound then return end
+		self:bind()
+	end)
+end
+
 function L:bind()
 	self:cancel_retry()
 	if self.bound then return true end
+	local _, to = self:call("yield")
+	if to ~= nil and to ~= false then
+		-- L2 (a): no address here, an address there: the port is that device's; looked at again on the schedule
+		local ms = self:next_retry_ms()
+		local again = self.yielded ~= nil and tostring(self.yielded) == tostring(to)
+		self.yielded, self.err = to, nil
+		self.log[again and "debug" or "info"]("listener: UDP 4352 left to device %s, which has an address (this "
+			.. "device has none); looking again in %s", tostring(to), wait_text(ms))
+		self:arm_retry(ms)
+		self:changed("failed")
+		return false, "yielded"
+	end
+	self.yielded = nil
 	local called, ok, err = self:call("create", M.PORT, "", true)
 	if called and ok == true then
 		self.bound, self.err, self.attempt = true, nil, 0
@@ -238,13 +273,9 @@ function L:bind()
 	local ms = self:next_retry_ms()
 	self.bound = false
 	self.err = tostring(err or "the bind failed")
-	self.log.warn("listener: UDP 4352 not bound (%s): polling only; trying again in %s", self.err, wait_text(ms))
-	self.retry_at = self:now() + ms
-	self.retry = self.ctx.timer(ms, function()
-		self.retry, self.retry_at = nil, nil
-		if self.stopped or self.bound then return end
-		self:bind()
-	end)
+	self.log[self.attempt <= 1 and "warn" or "debug"]("listener: UDP 4352 not bound (%s): polling only; trying again "
+		.. "in %s", self.err, wait_text(ms))
+	self:arm_retry(ms)
 	self:changed("failed")
 	return false, self.err
 end
@@ -433,7 +464,7 @@ function L:status()
 		seen = seen, retry_at = self.retry_at, hints = self.counts.hints, limited = self.counts.limited,
 		dropped = self.counts.dropped, searched = self.searched, candidates = self.counts.candidates,
 		forwarded = self.counts.forwarded, searches = #self.searches, search_next = self:search_next(now),
-		refused = self.counts.refused,
+		refused = self.counts.refused, yielded = self.yielded,
 	}
 end
 

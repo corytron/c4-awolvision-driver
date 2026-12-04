@@ -43,6 +43,14 @@
 > 10, 11 and 13 are amended in place, and section 14 carries the decision for
 > every case that changed and an index of the cases the contracts added.**
 
+> **Moving from this project's own 1.0 device (2026-12-04).** The cases of
+> moving a device of release 1.0 (`awol_projector.c4z`, the `tv` proxy) to the
+> projector driver of 2.0 (`awol_ltv3500.c4z`), and of the two packages living
+> side by side, are in
+> [`research/10-projector-migration-edge-cases.md`](research/10-projector-migration-edge-cases.md)
+> (PX1 to PX45); [`projector-driver-design.md`](projector-driver-design.md)
+> decides them and wins where they differ from this note.
+
 The owner's rule: before anything acts on its own, every lifecycle corner
 case gets a decision. **A** = automatic (the driver does it by itself).
 **O** = offered (one click: an action, or a property the dealer sets in

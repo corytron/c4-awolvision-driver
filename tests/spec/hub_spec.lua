@@ -223,7 +223,9 @@ describe("projector.hub", function()
 			assert.is_false(b.hub:subscribed())
 		end)
 
-		it("answers an incomplete sibling round from a timer and keeps v1's hourly bind retry", function()
+		-- 2.0 (docs/projector-driver-design.md L2 (c)): v1's hourly retry is gone; dormant or not, a failed bind is
+		-- tried again at 2 s, 10 s and 60 s, then every LISTEN_RETRY_MS, which is a minute
+		it("answers an incomplete sibling round from a timer; a bind retries at 2 s, 10 s, 60 s, then a minute", function()
 			local net = new_net({ share = false })
 			local a = net.device(1201, { address = HOST })
 			a.start()
@@ -232,9 +234,9 @@ describe("projector.hub", function()
 			assert.is_nil(got, "never before who() returns")
 			net.run(1)
 			assert.same({ {}, false }, got)
-			assert.equal(config.LISTEN_RETRY_MS, a.hub:retry_ms(1))
-			assert.equal(config.LISTEN_RETRY_MS, hub.retry_ms(net.cfg, 3))
-			assert.equal(config.LISTEN_RETRY_MS, hub.retry_ms(with({ SHARE_UDP = false }), 1))
+			assert.equal(60000, config.LISTEN_RETRY_MS, "never hourly")
+			assert.same({ 2000, 10000, 60000, 60000, 60000 }, { a.hub:retry_ms(1), a.hub:retry_ms(2),
+				hub.retry_ms(net.cfg, 3), hub.retry_ms(net.cfg, 4), hub.retry_ms(with({ SHARE_UDP = false }), 40) })
 		end)
 
 		it("does nothing either while LISTEN_UDP is off", function()

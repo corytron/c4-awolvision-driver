@@ -112,11 +112,21 @@ optional.
   identifier a placeholder. Every change of behaviour comes with a spec;
   `busted tests` stays green.
 - **One build for every package.** `tools/build.sh` builds one package per
-  `src/*/driver.xml` (one today, `awol_projector.c4z`), stages `src/common/`
+  `src/*/driver.xml` (one today, `awol_ltv3500.c4z`), stages `src/common/`
   into it as `common/` (release builds without the development modules) and
   stamps every package with the same build number (the commit count).
+- **A package's identity and frame never change.** Once any device of a
+  package exists, its file name, its proxy and its connections, events,
+  commands, variables and LIST items stay as they are (additions only;
+  `tests/fixtures/ledger.lua` and its spec guard them). A change of proxy
+  needs a new package with its own file name and `<name>`: 2.0's
+  `awol_ltv3500.c4z` (the `projector` proxy) succeeds 1.0's
+  `awol_projector.c4z` (`tv`), and a device moves between them by the
+  manual's cutover, never by an update
+  ([`docs/projector-driver-design.md`](docs/projector-driver-design.md)).
+  Never declare `<replaces>`.
 - **Texts users read.** Property texts and `Last Action` results are part of
-  the contract: the manual (`src/awol_projector/www/documentation.html`, the
+  the contract: the manual (`src/awol_ltv3500/www/documentation.html`, the
   driver's Documentation tab) quotes them. A change to one changes the manual
   too, and `docs/status.md` records what now runs.
 - **Automation needs a contract first.** Anything that acts on its own over
@@ -211,8 +221,8 @@ enforces (`--require-hashes`).
 - For anything bigger than a typo, an issue comes first; the pull request
   says `Closes #N`.
 - `tools/check.sh` passes (CI runs the same checks with `--strict`) and
-  `tools/build.sh` builds `awol_projector.c4z`.
-- The manual (`src/awol_projector/www/documentation.html`) and
+  `tools/build.sh` builds `awol_ltv3500.c4z`.
+- The manual (`src/awol_ltv3500/www/documentation.html`) and
   `docs/status.md` are updated if behaviour or a text changed.
 - A change to what the driver does, or to what its documentation says, adds
   a line under `## Unreleased` in `CHANGELOG.md`, written for owners and

@@ -89,7 +89,7 @@ Path prefixes: `XML` is `~/c4-tools/reference/docs-driverworks-xml/source/includ
 ## Recommendation
 
 1. **Change `<controlmethod>IP</controlmethod>` to `<controlmethod>ip</controlmethod>`**
-   in `src/awol_projector/driver.xml`, once read IPT6 of §7 (throwaway drivers
+   in `src/awol_ltv3500/driver.xml`, once read IPT6 of §7 (throwaway drivers
    that separate the case from the search-type element) shows which one carries
    the tag. If the coordinator wants to save the sitting, the case change can go
    first: lower case is what every IP driver in Control4's database stores, what
@@ -207,7 +207,7 @@ API `22_miscellaneous/_8-GetDeviceData.md`]**; the driver's Lua never reads it
 
 | Driver | `<controlmethod>` | `<search_types>` or `<search_type>` | identify / SDDP | Type-4 connection | Source |
 | --- | --- | --- | --- | --- | --- |
-| `awol_projector` (this driver) | `IP` | none | none | 6001 `TCP` | `src/awol_projector/driver.xml` **[VERIFIED]** |
+| `awol_projector` (this driver) | `IP` | none | none | 6001 `TCP` | `src/awol_ltv3500/driver.xml` **[VERIFIED]** |
 | the seven probes `awol_probe_*` | `IP` | none | none | varies | `tools/probes/*/driver.xml` **[VERIFIED]** |
 | Hue: bridge, light, scene, motion, sync box | `IP` (all five) | none | none | none | `~/projects/c4-hue-driver/src/*/driver.xml` **[VERIFIED]** |
 | Modern Forms: fan, Breeze fan | `IP` (both) | none | none | none | `~/projects/c4-modernforms-driver/src/*/driver.xml` **[VERIFIED]** |
@@ -364,10 +364,10 @@ shows it carries the tag (§7 outcomes):
   choice, not a documented Director constraint; changing the value is an
   amendment the coordinator records there.
 - **Files the coordinator would change** (none by this note):
-  `src/awol_projector/driver.xml` (the element; its neighbouring comment may
+  `src/awol_ltv3500/driver.xml` (the element; its neighbouring comment may
   cite this note; and, only if IPT6 shows it carries the tag, a search-type
   element in the form that was tagged); `tests/fixtures/ledger.lua` (`controlmethod = "ip"`);
-  `tests/spec/awol_projector_driver_spec.lua` (the assertion that reads
+  `tests/spec/awol_ltv3500_driver_spec.lua` (the assertion that reads
   `controlmethod`); `docs/v1-design.md` §3.1 and the A47 row;
   `docs/c4-av-guidelines.md` A47 (which also says the stock driver uses `av_gen`;
   the stock file says `lua_gen`, as R02 records); a `CHANGELOG.md` line under

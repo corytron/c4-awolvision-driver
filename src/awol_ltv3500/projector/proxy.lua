@@ -28,8 +28,23 @@
 -- refusals. All the audio code sits in one block ("Audio" below), the seam
 -- for a projector/proxy_audio.lua if the work split ever adds that file.
 --
+-- Since 2.0 (docs/projector-driver-design.md L3, L5, L6) the package declares the projector proxy, and two
+-- things depend on which proxy the device has, read at late init (ctx.kind, projector/family.lua):
+--  * On the projector proxy a START_<dir> of the d-pad (and of the other held keys) is one press, never a
+--    repeating hold: the projector pages list START_UP and START_RIGHT and no STOP_ at all (PP
+--    18_projector_proxy_commands/, research 09 section 4.1), so a hold would repeat until KEY_HOLD_MAX_MS.
+--    Every STOP_<dir> that arrives is logged whatever Debug Mode says, so the beta shows whether the proxy
+--    sends them (K4, check B4); it releases nothing, since nothing is held. Departure D5 of the contract.
+--    Any other kind (the tv proxy of 1.0, or none given, as the module specs build it) keeps v1's holds.
+--  * ctx.blocked() answering a reason (the proxy guard: this package must not drive a device with another
+--    proxy) refuses every command with the reason "wrong_proxy", one outcome each, and sends nothing; a
+--    STOP_<dir> and the logged-only commands stay logged only.
+-- Every command of the projector pages ends in a defined outcome (proxy_spec walks the list); START_SCAN_FWD
+-- and START_SCAN_REV, the two only those pages have, end as "not supported": the projector has no transport.
+--
 --   local px = proxy.new({ log, send = fn(cmd, params), power, inputs, keys, volume, config, on_outcome,
---                          by_binding = inputs.by_binding, epoch = os.time })
+--                          by_binding = inputs.by_binding, epoch = os.time,
+--                          kind = "projector" | "tv" | nil, blocked = fn() -> reason | nil })
 --                           -- config defaults to projector.config; volume only matters with AUDIO_FRAME
 --   px:register(dispatch)   -- dispatch.binding(5001)
 --   px:power(on)            -- ON or OFF, only when it differs from the last sent (the first always)
@@ -84,6 +99,8 @@ function M.new(ctx)
 		on_outcome = ctx.on_outcome,
 		by_binding = ctx.by_binding,
 		epoch = ctx.epoch or os.time,
+		kind = ctx.kind,
+		blocked_fn = ctx.blocked,
 		last_power = nil,
 		last_input = nil,
 		held_input = nil, -- the input to tell right after the ON that waits (TR4)
@@ -509,6 +526,46 @@ local function press(self, key)
 	try(self, "keys:press", method(self.keys, "press"), self.keys, key, "proxy")
 end
 
+-- The projector proxy: a START_ is one press (L5).
+local function single_press(self)
+	return self.kind == "projector"
+end
+
+-- A line whatever Debug Mode says (common/log.lua's always), for what the beta must show (K4, B4).
+local function always(self, fmt, ...)
+	local fn = self.log.always or self.log.info
+	if type(fn) == "function" then
+		pcall(fn, fmt, ...)
+	end
+end
+
+-- The proxy guard's reason, or nil (L3).
+local function blocked(self)
+	if type(self.blocked_fn) ~= "function" then
+		return nil
+	end
+	local ok, why = pcall(self.blocked_fn)
+	return ok and why or nil
+end
+
+-- Under the proxy guard: the commands that stay logged only, and every other one refused, one outcome each.
+local BLOCKED_CMD = { ON = "on", OFF = "off", SET_INPUT = "input" }
+
+local function refuse_blocked(self, name, why)
+	local held = name:match("^STOP_(.+)$")
+	if M.LOG_ONLY[name] or (held and M.HELD[held]) then
+		self.log.debug("proxy: %s logged, nothing sent (%s)", name, tostring(why))
+		return "logged"
+	end
+	local start = name:match("^START_(.+)$")
+	local key = M.KEYS[name] or (start and M.HELD[start]) or nil
+	local cmd = BLOCKED_CMD[name] or (key and "key") or "unsupported"
+	self.log.warn("proxy: %s refused: %s", name, tostring(why))
+	outcome(self, { cmd = cmd, what = key or (cmd == "unsupported" and name or nil), result = "refused",
+		reason = "wrong_proxy" })
+	return "refused"
+end
+
 -- One command, by its name as Director sends it. Returns what it did, for the
 -- log and the specs: "power", "input", "key", "hold", "release", "volume",
 -- "mute", "logged", "refused" or "unsupported".
@@ -519,6 +576,10 @@ function Proxy:command(name, params, depth)
 	if type(name) ~= "string" or name == "" then
 		self.log.debug("proxy: a command with no name")
 		return "logged"
+	end
+	local why = name ~= "PASSTHROUGH" and blocked(self) or nil
+	if why then
+		return refuse_blocked(self, name, why)
 	end
 	if name == "ON" then
 		try(self, "power:request_on", method(self.power_obj, "request_on"), self.power_obj, { from = "proxy" })
@@ -536,11 +597,23 @@ function Proxy:command(name, params, depth)
 	end
 	local held = name:match("^START_(.+)$")
 	if held and M.HELD[held] then
+		if single_press(self) then
+			-- L5: the projector proxy documents no STOP_, so a hold would repeat to KEY_HOLD_MAX_MS: one press
+			self.log.debug("proxy: %s is one press on the projector proxy", name)
+			press(self, M.HELD[held])
+			return "key"
+		end
 		try(self, "keys:hold", method(self.keys, "hold"), self.keys, M.HELD[held])
 		return "hold"
 	end
 	held = name:match("^STOP_(.+)$")
 	if held and M.HELD[held] then
+		if single_press(self) then
+			always(self, "proxy: %s received from the projector proxy (K4): its START_ was one press, nothing is "
+				.. "released", name)
+			return "logged"
+		end
+		self.log.debug("proxy: %s received", name)
 		try(self, "keys:release", method(self.keys, "release"), self.keys, M.HELD[held])
 		return "release"
 	end

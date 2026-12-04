@@ -14,7 +14,8 @@
 --   -- ctx: log, timer, now, config,
 --   --      send = fn(id, command, params)   C4:SendToDevice(id, command, params, false, false); params is a
 --   --                                       table of strings, `from` (this device's id) included
---   --      siblings = fn() -> { id, ... } | nil   the project's devices of this driver, an ARRAY of ids that
+--   --      siblings = fn() -> { id, ... } | nil   the project's devices of this driver (since 2.0 of its family:
+--   --                                       both packages, projector/family.lua), an ARRAY of ids that
 --   --                                       holds this device's own id (a C4:GetDevices result keyed by id has to be
 --   --                                       converted). address-follow AF3 is applied HERE, not by the wrapper: a
 --   --                                       nil, an empty list, a list without a usable id or without this device's
@@ -62,11 +63,12 @@
 --
 -- The rules:
 -- * Dormant while SHARE_UDP is false (the shipped default): start() does nothing, role() is "none", forward()
---   refuses, who() answers an incomplete round, command() ignores every message and the bind retry
---   schedule is LISTEN_RETRY_MS. The device then behaves as v1 did.
+--   refuses, who() answers an incomplete round and command() ignores every message. The device then behaves as v1
+--   did, but for the bind retry schedule, which is HUB_RETRY_MS's steps and then LISTEN_RETRY_MS in either state
+--   since 2.0 (retry_ms below).
 -- * Election: a device that holds the socket is the hub and announces itself to every sibling; one that does
 --   not asks the siblings and subscribes to the hub that answers. The listener retries the bind at HUB_RETRY_MS
---   (2 s, 10 s, 60 s), then LISTEN_RETRY_MS; every failed attempt asks again. A subscriber sends AWOL_SUB on
+--   (2 s, 10 s, 60 s), then LISTEN_RETRY_MS (60 s); every failed attempt asks again. A subscriber sends AWOL_SUB on
 --   the answer and every SUB_REFRESH_MS; the hub confirms each with AWOL_HUB sub = "1" and forgets a subscriber
 --   it has not heard from for three refreshes. A subscriber that is not confirmed after HUB_RETRY_MS's resends
 --   takes the hub for lost and binds again.
@@ -129,12 +131,14 @@ function M.clear()
 	early = {}
 end
 
--- The bind retry schedule (address-follow §8.2): HUB_RETRY_MS, then LISTEN_RETRY_MS; with SHARE_UDP false it
--- is LISTEN_RETRY_MS throughout, as in v1.
+-- The bind retry schedule (address-follow §8.2): HUB_RETRY_MS, then LISTEN_RETRY_MS. Since 2.0 the same whether or
+-- not the devices share the port (docs/projector-driver-design.md L2 (c): 2 s, 10 s, 60 s, then every 60 s, never
+-- hourly), so a device whose bind failed while a 1.0 device held the port takes it within a minute of that device's
+-- deletion. v1 waited LISTEN_RETRY_MS (an hour then) while SHARE_UDP was false.
 function M.retry_ms(config, attempt)
 	local steps = config.HUB_RETRY_MS
-	if config.SHARE_UDP == true and type(steps) == "table" and steps[attempt] then return steps[attempt] end
-	return config.LISTEN_RETRY_MS or 3600000
+	if type(steps) == "table" and steps[attempt] then return steps[attempt] end
+	return config.LISTEN_RETRY_MS or 60000
 end
 
 local function id_of(v)

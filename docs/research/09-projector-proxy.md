@@ -348,14 +348,14 @@ separates what is known from what K12 must look at.
 | Where | `tv` (today's device) | `projector` | Marker |
 |---|---|---|---|
 | **Items ▸ Search, Device Types filter** | the filter chooses by proxy, so the driver is listed among televisions | it would be listed under the projector type, if the filter offers one (the page's list says "and more") | C4DOC `using_the_search_tab.htm`. **REPORTED**; the entry is **ASSUMED**; Open question 5 |
-| System Design tree, 16 px | the driver's own `awol_projector_16.png` (the proxy declares `small_image`) | the same: the icon is the driver's, not the proxy's | FUND `19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md` **VERIFIED**; the tree icon is fixed at the device's creation, **HOUSE** EC F28 (light_v2); for `tv` pending K17 |
+| System Design tree, 16 px | the driver's own `awol_ltv3500_16.png` (the proxy declares `small_image`) | the same: the icon is the driver's, not the proxy's | FUND `19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md` **VERIFIED**; the tree icon is fixed at the device's creation, **HOUSE** EC F28 (light_v2); for `tv` pending K17 |
 | The proxy's default pictures | Composer's `devices_sm/tv.gif` and `devices_lg/tv.gif` | presumably a projector picture | the capture above, **REPORTED**; projector **ASSUMED** |
 | List View, 32 px | maybe a status tile with Composer's own picture, as a light is | unknown | IC §4, **ASSUMED**; K17 |
 | Programming | the proxy's own events and commands (§1.4) beside the driver's ten events and two commands | the proxy's own (unknown) beside the same driver's | K12 step 1 |
-| Properties, Connections, Documentation | the driver's | the driver's | the driver declares them; **VERIFIED** `src/awol_projector/driver.xml` |
+| Properties, Connections, Documentation | the driver's | the driver's | the driver declares them; **VERIFIED** `src/awol_ltv3500/driver.xml` |
 
 A note for the agent working on the "IP" tag in the driver search:
-`src/awol_projector/driver.xml` declares `<controlmethod>IP</controlmethod>`.
+`src/awol_ltv3500/driver.xml` declares `<controlmethod>IP</controlmethod>`.
 The XML reference's example is lower case `ip` (`XML
 15_common_xml/_29-controlmethod.md`, **VERIFIED**). AWOL's own driver declares
 `ip` with `search_type` `c4:av_gen` (R02 "Identity"), and the community
@@ -398,7 +398,7 @@ Open question 4 shows a certified projector driver using another class.
 probe is the base `awol_probe_tv` with one delta, and the base declares the
 audio frame (`has_audio`, `has_up_down_volume_control` and both mute flags
 True; `tools/probes/awol_probe_tv/driver.xml`), while the real driver declares
-all four False (`src/awol_projector/driver.xml`); the probe builder's drift
+all four False (`src/awol_ltv3500/driver.xml`); the probe builder's drift
 check sets exactly those four flags aside (`tools/probes/README.md`, "The seven
 packages" and "Declared deltas"). The only fallback-frame probe,
 `awol_probe_fallback`, uses the `tv` proxy. **VERIFIED.** So K12's projector
@@ -455,7 +455,7 @@ package would ship the fallback frame, add a projector-proxy fallback variant
   `docs/status.md` "1.3" records the install but not these facts, and
   `docs/breeze-design.md` BF-D12 is the plan, not a measurement).
 - `<name>`, `<model>`, `<manufacturer>` and `<creator>` are what the search
-  shows (`src/awol_projector/driver.xml` header comment; R02). No page says
+  shows (`src/awol_ltv3500/driver.xml` header comment; R02). No page says
   Composer matches on them. **ASSUMED** not the update key; what Composer does
   when they change under the same file name is undocumented, so the `tv`
   package keeps its `<name>` as it is.
@@ -505,7 +505,7 @@ package check, `devserver.py`'s trees, `drivers_spec.lua` and `deploy.py`
 form is the probes' form (`tools/probes/README.md`, "Declared deltas";
 `tools/tests/test_probe_build.py`):
 
-- One Lua tree, `src/awol_projector/` (its `driver.lua`, `projector/` and
+- One Lua tree, `src/awol_ltv3500/` (its `driver.lua`, `projector/` and
   `www/`), staged into both packages. The Lua is identical in both: where it
   must behave differently (the d-pad holds of §4.1), it reads its own proxy
   at run time, so no Lua file needs a delta.
@@ -580,7 +580,7 @@ packages, and its declared delta names no Lua file.
 
 `project_devices()` lists the project's devices with
 `C4:GetDevices({ C4iNames = C4:GetDriverFileName() })`, its own file name only
-(`src/awol_projector/driver.lua`, "The devices of this driver in the project").
+(`src/awol_ltv3500/driver.lua`, "The devices of this driver in the project").
 Two modules use it: the UDP 4352 hub's siblings (`projector/hub.lua`, V49)
 and address adoption's "the project's only device of this driver"
 (address-follow AF4, `projector/address.lua`). Through the address module, the
@@ -618,7 +618,7 @@ P2 to P6 rows.
 
 ### 4.3 The Documentation tab and the texts
 
-`src/awol_projector/www/documentation.html` carries four `PENDING K12`
+`src/awol_ltv3500/www/documentation.html` carries four `PENDING K12`
 markers: the add step (line 112), the Keys section's `PENDING K12+G1` on
 Navigator DPAD transports (line 301), section 10's "proxy's own programming"
 (line 423) and the closing list of what is still unchecked (line 514, a
@@ -636,7 +636,7 @@ to 423 and 513 to 514 are all part of the projector package's manual delta
 (§3.5). **VERIFIED** (a search of the manual). In the Lua, `tv` occurs only in
 comments that cite the `tv` pages, and `projector/texts_timing.lua`'s "TV app"
 names the projector's Android TV app, not the proxy, and stays (a search of
-`src/awol_projector/`, **VERIFIED**).
+`src/awol_ltv3500/`, **VERIFIED**).
 
 ### 4.4 The ledger and its spec
 
@@ -644,7 +644,7 @@ names the projector's Android TV app, not the proxy, and stays (a search of
 "awol_projector.c4z"`, `name`, `model`, `proxy = "tv"` with status "pending
 K12", and 5001's classes `{ "TV" }`. `tests/spec/ledger_spec.lua` checks it
 against v1 §3.1's `<proxies>` row (which must say `>tv<` and "pending K12")
-and against `src/awol_projector/driver.xml` alone (the test "tv proxy on
+and against `src/awol_ltv3500/driver.xml` alone (the test "tv proxy on
 5001"). **VERIFIED.** With two packages:
 
 - v1 §3.1 settles K12 for the `tv` package (status "final", the frame frozen).

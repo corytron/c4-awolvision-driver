@@ -43,11 +43,13 @@ local function capture_log()
 			lines[#lines + 1] = level .. ": " .. string.format(fmt, ...)
 		end
 	end
-	return { error = at("error"), warn = at("warn"), info = at("info"), debug = at("debug") }
+	return { error = at("error"), warn = at("warn"), info = at("info"), debug = at("debug"), always = at("always") }
 end
 
 -- opts: ready (observed ON, default false), takes (power:takes_input(), default ready), report_at (epoch
--- of a held ON, default nil), audio (AUDIO_FRAME, default false), no_volume (leave volume out of ctx),
+-- of a held ON, default nil), audio (AUDIO_FRAME, default false), kind (ctx.kind: "projector" for 2.0's
+-- single presses, default nil, v1's holds), blocked (ctx.blocked, the proxy guard), no_volume (leave volume
+-- out of ctx),
 -- no_halt (leave halt out of the volume double), halt_returns (what volume:halt answers: true when a run
 -- ended), no_state / no_takes (leave a method out of the power double), fail_send (a table of notification
 -- names whose send raises). Returns the proxy, the power double, the volume double.
@@ -105,6 +107,7 @@ local function world(opts)
 		on_outcome = function(r) records[#records + 1] = r end,
 		by_binding = function(id) return ROWS[tonumber(id)] end,
 		epoch = function() return os.time({ year = 2026, month = 12, day = 3, hour = 21, min = 9 }) end,
+		kind = opts.kind, blocked = opts.blocked,
 	}), power, volume
 end
 
@@ -282,6 +285,124 @@ describe("projector.proxy", function()
 			if found == 0 then
 				pending("the SDK's proxy pages are not on this machine (~/c4-tools/reference): the list above stands")
 			end
+		end)
+	end)
+
+	-- 2.0 (docs/projector-driver-design.md L3, L5, L6; research 09 section 4.1): the package declares the projector
+	-- proxy, and the driver passes kind = "projector" and the proxy guard.
+	describe("on the projector proxy (2.0)", function()
+		-- Every command of PP 18_projector_proxy_commands/, by the pages' headings and, where they differ, the
+		-- names their signatures spell (PULSE_BALNCE_*, SET_DEAFULT_INPUT, START_RIGHT under START_PAGE_RIGHT).
+		local PROJECTOR_PAGES = {
+			"BACK", "CANCEL", "DASH", "DISCONNECT_OUTPUT", "EMIT_CODE", "EMIT_MACRO", "GET_DEFAULT_INPUT", "HYPHEN",
+			"INFO", "LOUDNESS_OFF", "LOUDNESS_ON", "LOUDNESS_TOGGLE", "MUTE_OFF", "MUTE_ON", "MUTE_TOGGLE", "NUMBER_0",
+			"NUMBER_1", "NUMBER_2", "NUMBER_3", "NUMBER_4", "NUMBER_5", "NUMBER_6", "NUMBER_7", "NUMBER_8", "NUMBER_9",
+			"OFF", "ON", "PAGE_DOWN", "PAGE_UP", "PIP", "POUND", "PRESET_DOWN", "PRESET_UP", "PULSE_ASPECT_RATIO",
+			"PULSE_BALANCE_DOWN", "PULSE_BALANCE_UP", "PULSE_BALNCE_DOWN", "PULSE_BALNCE_UP", "PULSE_BASS_DOWN",
+			"PULSE_BASS_UP", "PULSE_CHANNEL_DOWN", "PULSE_CHANNEL_UP", "PULSE_INPUT", "PULSE_TREBLE_DOWN",
+			"PULSE_TREBLE_UP", "PULSE_VOL_DOWN", "PULSE_VOL_UP", "PVR", "RECALL", "SEARCH_DOWN", "SEARCH_UP",
+			"SET_BALANCE", "SET_BALANCE_UP", "SET_BASS_LEVEL", "SET_DEFAULT_INPUT", "SET_DEAFULT_INPUT", "SET_INPUT",
+			"SET_LOUDNESS", "SET_PRESET", "SET_TREBLE_LEVEL", "SET_UP_DOWN_SWAP", "SET_VOLUME_LEVEL", "SET_VOL_UP",
+			"STAR", "START_BALANCE_DOWN", "START_BALANCE_UP", "START_BASS_UP", "START_CH_DOWN", "START_PAGE_DOWN",
+			"START_PAGE_UP", "START_PAGE_RIGHT", "START_RIGHT", "START_SCAN_FWD", "START_SCAN_REV", "START_SEARCH_DOWN",
+			"START_SEARCH_UP", "START_UP", "START_VOL_DOWN", "STOP_BALANCE_DOWN", "STOP_BALANCE_UP", "STOP_BASS_DOWN",
+			"STOP_PAGE_DOWN", "STOP_PAGE_UP", "TV_VIDEO",
+		}
+		local DID = { power = true, input = true, key = true, refused = true, logged = true, unsupported = true }
+
+		it("gives every command of the projector pages one defined outcome, and never a hold (L6)", function()
+			for _, name in ipairs(PROJECTOR_PAGES) do
+				local px = world({ kind = "projector", ready = true })
+				local did = px:command(name, { INPUT = 1001 })
+				assert.truthy(DID[did], name .. " did " .. tostring(did))
+				assert.truthy(#calls + #records + (did == "logged" and 1 or 0) >= 1, name .. ": a trace")
+				assert.truthy(#records <= 1, name .. ": at most one record")
+				for _, c in ipairs(calls) do
+					assert.is_true(c[1] ~= "keys:hold" and c[1] ~= "keys:release", name)
+				end
+				assert.same({}, sent, name)
+			end
+		end)
+
+		it("ends START_SCAN_FWD and START_SCAN_REV as not supported: the projector has no transport (L6)", function()
+			for _, name in ipairs({ "START_SCAN_FWD", "START_SCAN_REV" }) do
+				local px = world({ kind = "projector" })
+				assert.equal("unsupported", px:command(name, {}))
+				assert.same({ "21:09 Not supported by the projector: " .. name }, texts_of(records))
+				assert.equal("unsupported", records[1].reason)
+			end
+		end)
+
+		it("makes START_<dir> one press, never a repeating hold (L5, departure D5)", function()
+			for start, key in pairs(HELD) do
+				local px = world({ kind = "projector" })
+				assert.equal("key", px:command("START_" .. start, {}))
+				assert.same({ { "keys:press", key, "proxy" } }, calls, "START_" .. start)
+			end
+		end)
+
+		it("logs every STOP_<dir> it receives, whatever Debug Mode says, and releases nothing (L5, K4)", function()
+			for stop in pairs(HELD) do
+				local px = world({ kind = "projector" })
+				assert.equal("logged", px:command("STOP_" .. stop, {}))
+				assert.same({}, calls)
+				assert.same({}, records, "no Last Action for a STOP_")
+				assert.is_true(logged("always", "STOP_" .. stop .. " received from the projector proxy"), stop)
+			end
+		end)
+
+		it("keeps v1's holds for any other kind, logging the STOP_ at debug", function()
+			for _, kind in ipairs({ "tv", false }) do
+				local px = world({ kind = kind or nil })
+				assert.equal("hold", px:command("START_UP", {}))
+				assert.equal("release", px:command("STOP_UP", {}))
+				assert.same({ { "keys:hold", "up" }, { "keys:release", "up" } }, calls)
+				assert.is_true(logged("debug", "STOP_UP received"))
+			end
+		end)
+
+		describe("under the proxy guard (L3)", function()
+			local function guarded()
+				return world({ kind = "projector", ready = true, blocked = function() return "the device has the tv proxy" end })
+			end
+
+			it("refuses every command with wrong_proxy, one record each, and calls nothing", function()
+				local cases = {
+					{ "ON", "on" }, { "OFF", "off" }, { "SET_INPUT", "input" }, { "UP", "key", "up" },
+					{ "START_UP", "key", "up" }, { "BACK", "key", "back" }, { "PULSE_VOL_UP", "unsupported", "PULSE_VOL_UP" },
+					{ "START_SCAN_FWD", "unsupported", "START_SCAN_FWD" }, { "SOMETHING_NEW", "unsupported", "SOMETHING_NEW" },
+				}
+				for _, case in ipairs(cases) do
+					local px = guarded()
+					assert.equal("refused", px:command(case[1], { INPUT = 1001 }), case[1])
+					assert.same({}, calls, case[1])
+					assert.same({}, sent, case[1])
+					assert.equal(1, #records, case[1])
+					assert.same({ case[2], case[3], "refused", "wrong_proxy", "proxy" }, { records[1].cmd, records[1].what,
+						records[1].result, records[1].reason, records[1].from }, case[1])
+					assert.is_true(logged("warn", case[1] .. " refused: the device has the tv proxy"), case[1])
+				end
+			end)
+
+			it("keeps a STOP_<dir> and the logged-only commands logged only, and runs PASSTHROUGH's command once", function()
+				for _, name in ipairs({ "STOP_UP", "GET_DEFAULT_INPUT", "DISCONNECT_OUTPUT", "CONNECT_OUTPUT" }) do
+					local px = guarded()
+					assert.equal("logged", px:command(name, {}))
+					assert.same({}, records, name)
+				end
+				local px = guarded()
+				assert.equal("refused", px:command("PASSTHROUGH", { PASSTHROUGH_COMMAND = "ON" }))
+				assert.equal(1, #records)
+				assert.equal("on", records[1].cmd)
+			end)
+
+			it("says why in Last Action, and the refusal is a fault (Power On Failed and the like fire)", function()
+				local px = guarded()
+				px:command("ON", {})
+				assert.same({ "21:09 On: not sent: this package does not drive this device's proxy (see Attention)" },
+					texts_of(records))
+				assert.is_true(texts.FAULTS.wrong_proxy)
+			end)
 		end)
 	end)
 

@@ -4,7 +4,7 @@
 	     c), K14, K15 and K16 of docs/v1-design.md section 11.5,
 	     docs/edge-cases-control4.md section 12 and docs/address-follow-design.md
 	     section 13; tools/probes/README.md is the runbook. It is not the real
-	     driver (src/awol_projector), lives outside src/ so tools/build.sh and
+	     driver (src/awol_ltv3500), lives outside src/ so tools/build.sh and
 	     the Release workflow never see it, and is packed by
 	     tools/probes/build.sh. Its file, <name>, <model> and proxy name are its
 	     own (docs/edge-cases-control4.md section 12: never the real file's).

@@ -42,12 +42,13 @@
 # symbolic link among its inputs or its output folder; a display probe that
 # differs from the base beyond its declared delta, or whose folder holds a
 # driver.lua of its own or an icon; a base display probe whose <capabilities> or
-# <connections> differ from src/awol_projector/driver.xml's (but for the four
-# audio flags and the proxy connection's name: K12, K13 and K19 are read on
-# that frame); a navigator_display_option anywhere (a capability, so a reboot,
+# <connections> differ from src/awol_ltv3500/driver.xml's (but for the four
+# audio flags, the proxy connection's name and the real driver's own
+# navigator_display_option of 2.0: K12, K13 and K19 are read on that frame);
+# a navigator_display_option in any probe (a capability, so a reboot,
 # and K17 is measured without it); an icon declaration in any probe but icons
 # (V55: the others are K17's control); an icons probe whose Composer pair is not
-# in src/awol_projector/www at 16 and 32 px, or whose Navigator group
+# in src/awol_ltv3500/www at 16 and 32 px, or whose Navigator group
 # make_icons.py does not draw at its sizes; and, in every package, a declared
 # image_source="c4z" icon path that is not under www/ in the package
 # (icons-design 8.5: a missing icon is silent in Composer).
@@ -59,7 +60,7 @@
 # check) it removes every package of the run: a failed run leaves nothing stale
 # or partial to be served.
 #
-# The icons probe takes the Composer pair from src/awol_projector/www (the files
+# The icons probe takes the Composer pair from src/awol_ltv3500/www (the files
 # the real driver ships) and the Navigator group from
 # `tools/make_icons.py --navigator --out <scratch>`; no icon is copied under
 # tools/probes/.
@@ -136,9 +137,13 @@ IGNORED = ("name", "model", "created", "modified", "version")
 # A check of the text, not a parser: a name assembled at run time ("Allow" .. "Execute") is not found, and no
 # probe does that.
 OPENS_WINDOW = re.compile(rb"AllowExecute(?!\.md\b|\W+(?:C4\W+)?false\b)|gIsDevelopmentVersionOfDriver")
-ICON_SM, ICON_LG = "images/devices_sm/awol_projector_16.png", "images/devices_lg/awol_projector_32.png"
+ICON_SM, ICON_LG = "images/devices_sm/awol_ltv3500_16.png", "images/devices_lg/awol_ltv3500_32.png"
 NAVIGATOR = {size: "icons/device/experience_%d.png" % size for size in (70, 90, 300, 512, 1024)}
 CAPABILITY_FLAGS = ("has_audio", "has_up_down_volume_control", "has_discrete_mute_control", "has_toggle_mute_control")
+# What the real driver's <capabilities> carries that no probe may (check() refuses it in every probe): the Navigator
+# icons of 2.0 (docs/projector-driver-design.md F4). The frame comparison leaves it out on both sides, so the base
+# display probe still measures the real frame (K12, K13, K19) without it.
+REAL_DRIVER_ONLY = ("navigator_display_option",)
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
@@ -373,9 +378,13 @@ def section(root, tag, where):
 
 def frame_of(root, where):
     """The parts of a driver.xml the base display probe must share with the real driver: its <capabilities>
-    (but the four audio flags) by tag, and its <connections> by id, with the proxy's own connection (the one
-    the proxy binds to) nameless, since each driver names that one itself."""
-    capabilities = {e.tag: e for e in section(root, "capabilities", where) if e.tag not in CAPABILITY_FLAGS}
+    (but the four audio flags and the real driver's Navigator icons) by tag, and its <connections> by id, with the
+    proxy's own connection (the one the proxy binds to) nameless, since each driver names that one itself."""
+    capabilities = {
+        e.tag: e
+        for e in section(root, "capabilities", where)
+        if e.tag not in CAPABILITY_FLAGS and e.tag not in REAL_DRIVER_ONLY
+    }
     proxy_binding = proxy_of(root).get("proxybindingid")
     connections = {}
     for connection in section(root, "connections", where):
@@ -390,15 +399,16 @@ def frame_of(root, where):
 def check_frame(root, base):
     """K12, K13 and K19 are measured on the base display probe, which must stay the real driver's frame
     (docs/v1-design.md 3.2, 3.3, 3.12): the same <capabilities> and <connections>, but for the four audio
-    flags, which the probes vary, and the name of the proxy's connection, which each driver gives itself."""
-    path = os.path.join(root, "src", "awol_projector", "driver.xml")
+    flags, which the probes vary, the name of the proxy's connection, which each driver gives itself, and the
+    real driver's navigator_display_option, which no probe declares."""
+    path = os.path.join(root, "src", "awol_ltv3500", "driver.xml")
     if os.path.islink(path) or not os.path.isfile(path):
-        fail("src/awol_projector/driver.xml is missing or a link: the base probe's frame cannot be compared with it")
-    mine, theirs = frame_of(base, "the base display probe"), frame_of(parse(path), "src/awol_projector/driver.xml")
+        fail("src/awol_ltv3500/driver.xml is missing or a link: the base probe's frame cannot be compared with it")
+    mine, theirs = frame_of(base, "the base display probe"), frame_of(parse(path), "src/awol_ltv3500/driver.xml")
     for label in mine:
         if sorted(mine[label]) != sorted(theirs[label]):
             fail(
-                "the base display probe's %s and src/awol_projector/driver.xml's differ in %s: the probe measures a"
+                "the base display probe's %s and src/awol_ltv3500/driver.xml's differ in %s: the probe measures a"
                 " frame the driver does not have (K12, K13 and K19 are read on it)"
                 % (label, sorted(set(mine[label]) ^ set(theirs[label])))
             )
@@ -406,7 +416,7 @@ def check_frame(root, base):
             difference = first_difference(theirs[label][key], mine[label][key])
             if difference:
                 fail(
-                    "the base display probe's %s differs from src/awol_projector/driver.xml's at %s: %s (the probe"
+                    "the base display probe's %s differs from src/awol_ltv3500/driver.xml's at %s: %s (the probe"
                     " must keep the real frame, but for the four audio flags and the proxy connection's name)"
                     % (label, key, difference)
                 )
@@ -429,10 +439,10 @@ def draw_navigator(root, out):
 
 def icon_files(root, tree, navigator):
     """The files the icons package takes from elsewhere, [(path under www/, source file)], each one checked: the
-    two icons driver.xml declares must be the Composer pair of src/awol_projector/www, at 16 and 32 px, and
+    two icons driver.xml declares must be the Composer pair of src/awol_ltv3500/www, at 16 and 32 px, and
     the five Navigator files must be what make_icons.py drew, at their sizes. check() runs this before anything
     is staged; stage() runs it again for the files it copies."""
-    real = os.path.join(root, "src", "awol_projector", "www")
+    real = os.path.join(root, "src", "awol_ltv3500", "www")
     declared = icon_paths(tree)
     if sorted(declared) != sorted((ICON_SM, ICON_LG)):
         fail("awol_probe_icons/driver.xml names the icons %s, not %s" % (declared, [ICON_SM, ICON_LG]))
@@ -440,12 +450,12 @@ def icon_files(root, tree, navigator):
     for path, size in ((ICON_SM, 16), (ICON_LG, 32)):
         source = os.path.join(real, path)
         if not os.path.isfile(source) or os.path.islink(source):
-            fail("driver.xml declares the icon %s but src/awol_projector/www/%s is missing" % (path, path))
+            fail("driver.xml declares the icon %s but src/awol_ltv3500/www/%s is missing" % (path, path))
         if png_size(source) != (size, size):
-            fail("src/awol_projector/www/%s is not a %dx%d PNG" % (path, size, size))
+            fail("src/awol_ltv3500/www/%s is not a %dx%d PNG" % (path, size, size))
         files.append((path, source))
     for size, path in NAVIGATOR.items():
-        source = os.path.join(navigator, "src", "awol_projector", "www", path)
+        source = os.path.join(navigator, "src", "awol_ltv3500", "www", path)
         if not os.path.isfile(source) or os.path.islink(source):
             fail("tools/make_icons.py --navigator did not write %s" % path)
         if png_size(source) != (size, size):
@@ -581,7 +591,7 @@ def read_png(path):
 
 
 def stage_icons(root, www, tree, invert, navigator):
-    """The Composer pair from src/awol_projector/www (the files the real driver ships) and the Navigator group
+    """The Composer pair from src/awol_ltv3500/www (the files the real driver ships) and the Navigator group
     drawn into NAVIGATOR by make_icons.py (never a second copy under tools/probes/), after icon_files has
     checked them again. The pair's 16 and 32 px files are inverted for K17 step 3 when asked."""
     for path, source in icon_files(root, tree, navigator):

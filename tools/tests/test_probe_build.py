@@ -26,8 +26,8 @@ DP3 = os.environ.get("DP3", os.path.expanduser("~/c4-tools/drivers-driverpackage
 NEEDS_DP3 = unittest.skipUnless(os.path.isfile(DP3), "the dp3 packager is not installed")
 TV_CALL = 'call("AllowExecute", false)'
 NET_CALL = 'call(C4, "AllowExecute", false)'
-ICON_SM = "src/awol_projector/www/images/devices_sm/awol_projector_16.png"
-ICON_LG = "src/awol_projector/www/images/devices_lg/awol_projector_32.png"
+ICON_SM = "src/awol_ltv3500/www/images/devices_sm/awol_ltv3500_16.png"
+ICON_LG = "src/awol_ltv3500/www/images/devices_lg/awol_ltv3500_32.png"
 
 
 def load_embedded():
@@ -95,7 +95,7 @@ class Tree(unittest.TestCase):
         return str(caught.exception.code)
 
     def accepts(self, probes):
-        releases = [self.path("src", "awol_projector", "driver.xml")]
+        releases = [self.path("src", "awol_ltv3500", "driver.xml")]
         options = {"navigator": self.navigator, "icons": "declared", "powerdelay": "10"}
         EMBEDDED["check"](self.root, options, list(probes), releases)
 
@@ -165,7 +165,7 @@ class Declarations(Tree):
         self.edit(
             "tools/probes/awol_probe_tv/driver.xml",
             "<version>1</version>",
-            '<version>1</version><small image_source="c4z">images/devices_sm/awol_projector_16.png</small>',
+            '<version>1</version><small image_source="c4z">images/devices_sm/awol_ltv3500_16.png</small>',
         )
         self.assertIn("declares an icon", self.refusal(["awol_probe_tv"]))
 
@@ -240,15 +240,29 @@ class BaseFrame(Tree):
         # The committed tree already differs in both (the real driver has the flags False, the probe True).
         self.accepts(["awol_probe_tv"])
         self.edit(
-            "src/awol_projector/driver.xml",
+            "src/awol_ltv3500/driver.xml",
             "<connectionname>AWOL LTV-3500 Pro</connectionname>",
             "<connectionname>Other</connectionname>",
         )
         self.accepts(["awol_probe_tv"])
 
+    def test_the_real_drivers_navigator_icons_are_not_the_probes_frame(self):
+        """2.0 declares navigator_display_option in the real driver's <capabilities> (docs/projector-driver-design.md
+        F4); no probe may (K17's control), so the comparison leaves it out on both sides, with or without it."""
+        real = self.path("src", "awol_ltv3500", "driver.xml")
+        text = read(real)
+        block = re.search(r"\s*<navigator_display_option\b.*?</navigator_display_option>", text, re.S)
+        self.assertIsNotNone(block, "the real driver declares the Navigator icons (F4)")
+        self.accepts(["awol_probe_tv"])
+        write(real, text.replace(block.group(0), ""))
+        self.accepts(["awol_probe_tv"])
+        # A capability the real driver gains beside it is still a difference.
+        write(real, text.replace(block.group(0), block.group(0) + "\n\t\t<has_feedback>False</has_feedback>"))
+        self.assertIn("has_feedback", self.refusal(["awol_probe_tv"]))
+
     def test_a_real_driver_connection_the_probe_lacks_is_refused(self):
         self.edit(
-            "src/awol_projector/driver.xml",
+            "src/awol_ltv3500/driver.xml",
             "<connectionname>HDMI 2 eARC Out</connectionname>",
             "<connectionname>X</connectionname>",
         )
@@ -418,7 +432,7 @@ class Packages(Tree):
                     self.assertEqual(z.read("driver.lua"), tv_lua)
         with self.package("icons") as z:
             self.assertEqual(len(z.namelist()), 4 + 7)
-            self.assertIn("www/images/devices_sm/awol_projector_16.png", z.namelist())
+            self.assertIn("www/images/devices_sm/awol_ltv3500_16.png", z.namelist())
             self.assertIn("www/icons/device/experience_1024.png", z.namelist())
 
     def test_a_package_without_a_declared_icon_is_refused_by_the_check_of_the_packed_file(self):
@@ -428,18 +442,18 @@ class Packages(Tree):
         damaged = package + ".damaged"
         with zipfile.ZipFile(package) as old, zipfile.ZipFile(damaged, "w") as new:
             for info in old.infolist():
-                if not info.filename.endswith("awol_projector_16.png"):
+                if not info.filename.endswith("awol_ltv3500_16.png"):
                     new.writestr(info, old.read(info))
         with self.assertRaises(SystemExit) as caught:
             EMBEDDED["verify"](self.root, "awol_probe_icons", damaged, stage, "1234", "declared")
-        self.assertIn("not www/images/devices_sm/awol_projector_16.png in the package", str(caught.exception.code))
+        self.assertIn("not www/images/devices_sm/awol_ltv3500_16.png in the package", str(caught.exception.code))
 
     def test_icons_none_keeps_the_files_and_drops_the_declaration(self):
         self.build_ok("icons", env={"PROBE_ICONS": "none"})
         with self.package("icons") as z:
             tree = ET.fromstring(z.read("driver.xml"))
             self.assertFalse(EMBEDDED["declares_icons"](tree))
-            self.assertIn("www/images/devices_sm/awol_projector_16.png", z.namelist())
+            self.assertIn("www/images/devices_sm/awol_ltv3500_16.png", z.namelist())
         self.build_ok("icons")
         with self.package("icons") as z:
             self.assertTrue(EMBEDDED["declares_icons"](ET.fromstring(z.read("driver.xml"))))
@@ -458,7 +472,7 @@ class Packages(Tree):
         with self.package("icons") as z:
             plain = {
                 n: z.read("www/" + n)
-                for n in (ICON_SM[len("src/awol_projector/www/") :], ICON_LG[len("src/awol_projector/www/") :])
+                for n in (ICON_SM[len("src/awol_ltv3500/www/") :], ICON_LG[len("src/awol_ltv3500/www/") :])
             }
             navigator = z.read("www/icons/device/experience_70.png")
         self.build_ok("icons", env={"PROBE_ICONS_INVERT": "1"})

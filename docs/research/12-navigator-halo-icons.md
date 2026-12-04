@@ -1,7 +1,7 @@
 # 12 — The driver's own picture on Navigators and Halo remotes
 
 The owner wants the driver's icon, the grey faceted figure of the LTV-3500 Pro
-(the 16 and 32 px pair under `src/awol_projector/www/images/`), shown on
+(the 16 and 32 px pair under `src/awol_ltv3500/www/images/`), shown on
 Navigators (T3, T4 and T5 touch screens, the Control4 app on phones and
 tablets) and on Halo remotes, in place of the generic TV picture (issue #40,
 un-parked on 2026-12-04). This note finds what each of those surfaces draws for
@@ -270,7 +270,7 @@ settle none of them for a `tv` or `projector` device:
   ASSUMED).
 - Navigator's stock pictures are its own, and no document describes them.
 - The house device declares no Navigator icons (VERIFIED,
-  `src/awol_projector/driver.xml`), so whatever the owner sees on a Navigator
+  `src/awol_ltv3500/driver.xml`), so whatever the owner sees on a Navigator
   today is the stock `tv` picture (ASSUMED, consistent with his report).
 
 ### 3.2 `<small>`, `<large>`, `small_image`, `large_image`
@@ -577,8 +577,8 @@ not show the art.
   Projector Nav Icons") and `awol_probe_navicons_projector` in each `Icon`
   path. It carries the pair and the five files too.
 - Files in both new packages:
-  - `www/images/devices_sm/awol_projector_16.png` and
-    `www/images/devices_lg/awol_projector_32.png` (the committed pair);
+  - `www/images/devices_sm/awol_ltv3500_16.png` and
+    `www/images/devices_lg/awol_ltv3500_32.png` (the committed pair);
   - `www/icons/device/experience_70.png`, `_90`, `_300`, `_512` and `_1024`.
     For the first run these are the group `make_icons.py --navigator` draws
     (`icons-design.md` §7.6, enlarged from the 32 px icon), exactly as

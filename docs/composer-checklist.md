@@ -15,7 +15,7 @@ steps every driver needs; sections B to H are the projector's, with the
 property names, action names and exact texts of the contract
 ([`v1-design.md`](v1-design.md), sections 3 and 10) and of the
 Documentation tab
-([`documentation.html`](../src/awol_projector/www/documentation.html)).
+([`documentation.html`](../src/awol_ltv3500/www/documentation.html)).
 No build of v1 has been installed yet, so every step is **Open**. A step
 marked **pending** expects the contract's default and names the hardware
 or Composer check that may change it
@@ -34,6 +34,13 @@ projector's timings and settled some expectations marked pending below. No step 
 build is installed and every step is still **Open**. What changed in the steps: 3 and 42 (the icon is a grey
 figure of the projector itself), 12 (the measured times), 13 (the off is confirmed with one OK: the projector is dark about 6 s after the key, Control4 reports it at about 20 s),
 17 and 18 (H23 and G1 in part), 25 (2 minutes), 40 and 41 (PTH2 ran), and a new step 49 (the confirming OK).
+
+**Amended 2026-12-04 for release 2.0** ([`projector-driver-design.md`](projector-driver-design.md), #42, #43, #40). From 2.0 the driver is a new
+package, `awol_ltv3500.c4z`, "AWOL Vision LTV-3500 Pro Projector (community)", on the `projector` proxy; 1.0's
+`awol_projector.c4z` (`tv`) gets no further build, and a 1.0 device moves by a cutover, never by an update.
+Steps 1, 3 and 42 name the new package, and **section J** (steps 50 to 63) holds the house cutover from the
+1.0 device (the contract's §7, C0 to C9) and the beta's checks B1 to B4 (its §9), which replace K12 and K17
+for this package. No step number moved.
 
 ## Before you start
 
@@ -63,13 +70,17 @@ figure of the projector itself), 12 (the measured times), 13 (the off is confirm
   written yet. Where a step does not quote, paste what you see.
 
 The house on 2026-12-02 ([`status.md`](status.md)): the projector on AWOL's
-own Control4 driver, and nothing of this driver installed.
+own Control4 driver, and nothing of this driver installed. Since 2026-12-03 it
+runs release 1.0, build 40, one device of `awol_projector.c4z` (Discussion
+#41), and AWOL's device stays in the project, switched off.
 
 ## A. Install and update
 
-1. Driver » "Add or Update Driver or Agent…", select `awol_projector.c4z`
-   of the release, Open. For an update, expect "Update Succeeded: Drivers or
-   agents were successfully updated: awol_projector.c4z" (the text Composer
+1. Driver » "Add or Update Driver or Agent…", select the release's package
+   (`awol_ltv3500.c4z` from 2.0 on; 1.0's was `awol_projector.c4z`, another
+   driver, never applied to a device of the other: section J), Open. For an
+   update, expect "Update Succeeded: Drivers or agents were successfully
+   updated: awol_ltv3500.c4z" (the text Composer
    Pro 3.4.2 shows for the owner's other drivers), and within a minute every
    device of this driver showing the new `Driver Version`; what Composer
    shows for the first install is recorded at the first install. A
@@ -112,8 +123,10 @@ one: while AWOL's device holds the PJLink port, expect `PJLink: busy …` in
    forgotten (address-follow AF4); and with AWOL's device armed the
    driver's own checks are slow (v1 section 9.2 C1). Read the room's end
    points at once and record whether Composer made the new device the Video
-   End Point (K6); set them back if it did. **Pending K12:** the proxy name and how the device shows
-   in the tree follow the proxy K12 chooses.
+   End Point (K6); set them back if it did. *(2026-12-04: from 2.0 expect
+   **AWOL Vision LTV-3500 Pro Projector (community)**, a projector-type
+   device, listed apart from 1.0's "AWOL Vision LTV-3500 Pro (community)";
+   how Composer lists, tags and draws it is step 60, B1. K12 did not run.)*
    - **Open.**
 4. **Type the address.** Connections ▸ Network: the device's "Projector
    Network" row. Record Composer's exact wording for entering an address
@@ -506,7 +519,10 @@ candidate: it answers a search too.
     picture needs the Navigator set, which does not ship before K17). After
     the first update that changes the image files (an art commit), the
     device's icon follows without re-adding it, since the pair was declared
-    in the first build (v1 V55). **Pending K17.**
+    in the first build (v1 V55). **Pending K17.** *(2026-12-04: for 2.0's
+    `awol_ltv3500.c4z` the pair is renamed `awol_ltv3500_16.png` and
+    `_32.png` and the Navigator set is declared in its first build; the
+    check is step 62, B3, in place of K17.)*
     - **Open.**
 43. **Adoption** (the fake; a device that is the project's only one of this
     driver, never given an address, `Find And Follow Address` `On`, on
@@ -623,6 +639,136 @@ candidate: it answers a search too.
     that the unit turned off about as fast (`OFF_CONFIRM_READ_MS` 1000 is not measured). Last, a
     Room Off followed within 1 s by a source pick: no OK is sent after the pick, and
     the wake follows once the unit is off.
+    - **Open.**
+
+## J. The projector driver: from the 1.0 device to 2.0 (added 2026-12-04)
+
+The house cutover of [`projector-driver-design.md`](projector-driver-design.md) §7, in the Windows session's words, and the checks of its §9 that the
+same sitting reads. 2.0 is a new package, `awol_ltv3500.c4z`, on the `projector` proxy, so the house's
+1.0 device (`awol_projector.c4z`, `tv`) cannot be updated to it: a new device takes over and the 1.0
+device is deleted at the end. The manual's section 6, "Moving from 1.0", is the same order for any dealer.
+**The room is free throughout**; the owner looks once at step 56 and at a Navigator, the app and a Halo at
+step 58; standing approval covers every step, deletes included, and goes in the brief. The session keeps
+every value it clears in its local record on the Windows machine, never in the repository, and reports
+with placeholders. **Never two armed devices** (an address on the Network tab): the 1.0 device is
+disarmed at step 53 before the new one is armed at step 54. **Never** right-click ▸ Update Driver on the
+1.0 device with `awol_ltv3500.c4z`, and never delete and re-add a device to fix one. No controller reboot
+is expected (the package's whole frame is in its first build); if Composer asks "Restart Director?" at
+step 51, answer Yes, stop, and the owner reboots from System Manager before the round goes on. Each step
+names its way back.
+
+50. **C0, the record.** Back up the project. Record the room's three end
+    points, the 1.0 device's Connections (top pane), Copy All of every script
+    and agent script that names it, screenshots of its properties
+    (`Power On Delay (s)`, `Input Switch Delay (s)`, `Find And Follow
+    Address`, `MAC Address Override`, `MAC Address`), its Navigator
+    visibility, the room's Watch list in its order and every Halo device's
+    pages. Read whether the projector's PJLink remote IP points at the
+    controller (status.md's open item). If the end points or the
+    Connections differ from what status.md says, stop: the plan is redone.
+    - **Open.**
+51. **C1, the new device.** Driver » "Add or Update Driver or Agent…" with
+    `awol_ltv3500.c4z` of the release (expect it reported as added, not
+    updated, and no "Restart Director?"; the 1.0 device's Driver Version
+    unchanged). Read B1 (step 60). Add the device to the projector's room,
+    named "AWOL LTV-3500 Pro (new)", **its address left empty**. Read the
+    room's end points at once; if adding moved them, set them back (K6 for
+    this proxy). Copy `Power On Delay (s)`, `Input Switch Delay (s)` and
+    `Find And Follow Address` from step 50 with Set; never type the 1.0
+    device's learned MAC into the override. Expect `Status` to say it has no
+    address and does not pick the projector by itself (the 1.0 device counts
+    as a device of the same driver, L1, and holds UDP 4352, L2), nothing
+    bound to its inputs, and no `[ERROR]` in its Lua tab. Way back: delete
+    the new device.
+    - **Open.**
+52. **C2, the projector on.** With the 1.0 device, pick a source in the
+    room: the 1.0 device reads `Power State` `On` and `Current Input` `HDMI
+    2`. The new device learns the MAC from the projector's first answer at
+    step 54. Way back: Room Off.
+    - **Open.**
+53. **C3, the 1.0 device disarmed.** Disable its programming lines (Copy All
+    before and after), then clear its Network tab address and its `MAC
+    Address Override` if one was typed (Set). Expect its `Status` to say it
+    has no address. The gap starts. Way back: the address and the override
+    back, the lines enabled.
+    - **Open.**
+54. **C4, the new device armed.** Type the address (and the override, only
+    if step 50 found one typed) on the new device. Expect within seconds
+    `Status` `On, HDMI 2`, `Control Ports` `PJLink: answering · 4660: …`,
+    and `MAC Address` equal to the 1.0 device's (report "match" only);
+    `Control Ports` may read `UDP 4352: held by another driver` and
+    `Attention` `Instant updates and automatic address finding are off
+    until UDP 4352 is free: device <id> of this driver, or another driver,
+    holds it (tried again every minute)` until step 59 (the 1.0 device
+    keeps the port, L2). Run Test Connection. `Attention` must not read
+    `Also controlled by device …` (L4): if it does, the 1.0 device still
+    has the address (a 1.0 device is matched by its Network tab address
+    only; it answers no message of this driver, so no MAC is compared); go
+    back to step 53. On a MAC mismatch or
+    `PJLink: switched off`, stop and undo steps 54 and 53. Way back: clear
+    the address (the new device stops).
+    - **Open.**
+55. **C5, the connections and the end point.** Disconnect the receiver's
+    HDMI output from the 1.0 device's HDMI 2 and drag it onto the new
+    device's HDMI 2; move any other row step 50 recorded the same way. Set
+    the room's Video End Point to the new device, and the audio end points as
+    step 50 recorded them; bind the room connection by hand only if it did
+    not bind itself (B2). Read the Watch list against step 50's. Way back:
+    the reverse.
+    - **Open.**
+56. **C6, the test.** The owner picks a source, Room Off, picks another,
+    Room Off. After each the session reads `Power-On Timing`, `Last Action`
+    and `Power State`: every command lands on the first press (`<hh:mm> On:
+    landed in <n> s (HDMI 2 confirmed)`, `<hh:mm> Off: landed in <n> s (OK
+    pressed on the projector's power-off screen)`). The gap ends. Way back:
+    steps 55 to 53 in reverse.
+    - **Open.**
+57. **C7, programming.** For each line disabled at step 53, drag the same
+    item from the new device (the driver's own events, commands,
+    conditionals and variables have the same names in both packages); agents
+    too. A line on a `tv` proxy item with no counterpart on the projector
+    device goes on a list for the owner. Copy All of each script: every old
+    line disabled, every new one enabled. Way back: delete the new lines.
+    - **Open.**
+58. **C8, names and screens.** Rename the new device "AWOL LTV-3500 Pro"
+    (the 1.0 device first takes "(old)"). Hide the 1.0 device on the
+    Navigators, then File » Refresh Navigators. The owner looks at a
+    Navigator, the app and a Halo (B3, step 62) and remakes any favourite
+    that named the 1.0 device. Way back: names and visibility back.
+    - **Open.**
+59. **C9, the 1.0 device deleted.** Delete the 1.0 device (the prompt names
+    it) and its disabled lines, script by script, then File » Refresh
+    Navigators and back up again. Within about a minute the new device's
+    `Control Ports` reads `UDP 4352: listening` (L2: retries at 2, 10 and 60
+    s, then every 60 s). AWOL's device is not touched. `python3
+    tools/deploy.py done --devices 1` records the install. Way back: load
+    step 50's backup, or add a 1.0 device from the v1.0 release and run
+    this section in reverse.
+    - **Open.**
+60. **B1, the search.** At step 51: Composer's Items ▸ Search for `AWOL`
+    lists the new package as a projector and tags it IP (#43), apart from
+    1.0's "AWOL Vision LTV-3500 Pro (community)" and AWOL's "AWOL Projector".
+    Record the exact words and a screenshot.
+    - **Open.**
+61. **B2, the frame.** Steps 51 to 55: the new device's Properties,
+    Connections and Programming events match the 1.0 device's (the same
+    names and order), Composer accepts the TV capability names under the
+    `projector` proxy (no error, the input list offered), the room
+    connection binds (or is bound by hand), and the room's end point can be
+    set to it. Record what Composer lists as the `projector` proxy's own
+    programming (for the manual's section 11).
+    - **Open.**
+62. **B3, the pictures.** At step 58, the owner: the Navigator, the app and
+    the Halo show the driver's own art for the projector, at the quality of
+    the stock art beside it in the Watch list (smooth edges, soft shadow,
+    transparent background, the device filling the frame), and whether the
+    projector still appears in Watch (it may not: it is not a source).
+    Screenshots kept in `local/` only.
+    - **Open.**
+63. **B4, the d-pad hold.** After step 56, `Debug Mode` On: the owner holds
+    a direction on a remote or a Navigator once; the session reads the Lua
+    log for a `STOP_<direction>` line (L5) and checks that the hold moved
+    the menu one step. `Debug Mode` Off again.
     - **Open.**
 
 ## What to paste back

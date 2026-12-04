@@ -11,8 +11,9 @@
 --   --      switch = fn() -> bool             the property Find And Follow Address (an empty property reads On)
 --   --      measured = fn() -> bool           C4:GetVersionInfo().version is in MEASURED_OS (AF24)
 --   --      controller = fn() -> host | nil   C4:GetControllerNetworkAddress()
---   --      devices = fn() -> table | nil     C4:GetDevices({ C4iNames = C4:GetDriverFileName() }); nil = unknown,
---   --                                        never "none"
+--   --      devices = fn() -> table | nil     C4:GetDevices({ C4iNames = <the family's file names> }) through
+--   --                                        projector/family.lua (2.0: both packages, docs/projector-driver-design.md
+--   --                                        L1); nil = unknown, never "none"
 --   --      my_id = fn() -> id                this device's id. REQUIRED with `devices`: an enumeration that lacks the
 --   --                                        device's own id is unknown (AF3), so without it no lookup is ever known
 --   --                                        and nothing is adopted by itself

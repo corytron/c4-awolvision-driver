@@ -3,7 +3,7 @@
 	     throwaway package for the Composer checks K3, K4, K5, K6, K8, K12,
 	     K13, K19, AFK1 and PTK1 of docs/v1-design.md section 11.5 and
 	     docs/edge-cases-control4.md section 12; tools/probes/README.md is the
-	     runbook. It is not the real driver (src/awol_projector), lives outside
+	     runbook. It is not the real driver (src/awol_ltv3500), lives outside
 	     src/ so tools/build.sh and the Release workflow never see it, and is
 	     packed by tools/probes/build.sh. Its file, <name>, <model> and proxy
 	     name are its own (docs/edge-cases-control4.md section 12).

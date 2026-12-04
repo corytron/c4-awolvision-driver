@@ -1,5 +1,5 @@
 -- The driver's own flows end to end (docs/v1-design.md §11.2, §11.3): the
--- real driver (src/awol_projector/driver.lua in the fake runtime,
+-- real driver (src/awol_ltv3500/driver.lua in the fake runtime,
 -- tests/helpers/fake_c4.lua) against the Python fake projector's real
 -- loopback sockets, through the socket bridge (tests/helpers/real_net.lua,
 -- docs/fake-projector-design.md §7.6). The same core cases as
@@ -31,14 +31,14 @@
 -- reason, until the driver is integrated (driver.lua wired to the modules,
 -- driver.xml's frame of §3). Exit 1 when a check failed.
 
-package.path = "tests/?.lua;src/?.lua;src/awol_projector/?.lua;" .. package.path
+package.path = "tests/?.lua;src/?.lua;src/awol_ltv3500/?.lua;" .. package.path
 
 local fake = require("helpers.fake_c4")
 local real_net = require("helpers.real_net")
 local log = require("common.log")
 local config = require("projector.config")
 
-local DRIVER = "awol_projector"
+local DRIVER = "awol_ltv3500"
 local HOST = "10.0.2.160"         -- the placeholder projector (docs/scaffold-design.md)
 local MOVED = "10.0.2.161"        -- where the fake moves to
 local PROXY, NET = 5001, 6001
@@ -68,17 +68,17 @@ local function missing()
 	local out = {}
 	for _, name in ipairs({ "transport", "queue", "power", "wol", "inputs", "keys", "picture", "identity", "listener",
 		"store", "texts", "surface", "proxy", "actions", "pjlink", "k01" }) do
-		if not read_file("src/awol_projector/projector/" .. name .. ".lua") then
+		if not read_file("src/awol_ltv3500/projector/" .. name .. ".lua") then
 			out[#out + 1] = "projector/" .. name .. ".lua"
 		end
 	end
 	for _, name in ipairs({ "tcp_tx", "md5" }) do
 		if not read_file("src/common/" .. name .. ".lua") then out[#out + 1] = "common/" .. name .. ".lua" end
 	end
-	if not (read_file("src/awol_projector/driver.lua") or ""):find("projector%.%a") then
+	if not (read_file("src/awol_ltv3500/driver.lua") or ""):find("projector%.%a") then
 		out[#out + 1] = "driver.lua wired to the modules (§4.18)"
 	end
-	local xml = (read_file("src/awol_projector/driver.xml") or ""):gsub("<!%-%-.-%-%->", "")
+	local xml = (read_file("src/awol_ltv3500/driver.xml") or ""):gsub("<!%-%-.-%-%->", "")
 	if not (xml:find('proxybindingid="5001"', 1, true) and xml:find("<id>6001</id>", 1, true)) then
 		out[#out + 1] = "driver.xml's frame of §3 (proxy 5001, connection 6001)"
 	end
@@ -118,7 +118,8 @@ World.__index = World
 
 -- opts.armed: the address feature on, as on a controller whose software K3 measured (AF24), the controller's
 -- ARP table following the bound address; opts.no_address: the device is added with no address on its page (the
--- adoption's start); opts.standby_at_start is not needed: power does that.
+-- adoption's start); opts.before(w): called once the transport is installed and before the device's init (the
+-- project it starts in: a 1.0 device, say); opts.standby_at_start is not needed: power does that.
 local function world(power, opts)
 	opts = opts or {}
 	local w = setmetatable({ actions = {}, proxy = {}, writes = {} }, World)
@@ -166,6 +167,7 @@ local function world(power, opts)
 	w.T:route(HOST, pj.id, "fake")
 	w.T:install(fake)
 	expect(w.T.attached, "the fake runtime did not take the transport")
+	if opts.before then opts.before(w) end   -- the project as Director starts the device in it
 	fake.as(w.env, w.env.OnDriverInit, "DIT_ADDING")
 	fake.as(w.env, w.env.OnDriverLateInit, "DIT_ADDING")
 	w.start_seq = w:mark("start")
@@ -548,6 +550,52 @@ check("the wake of FW2: moved in standby, a Control4 ON wakes it at its new addr
 			expect(w:state("power") == "on" and w:state("source") == "hdmi2", "the projector is not on HDMI 2")
 			expect(w:fired(5) == 0, "Power On Failed")
 			expect(#w:notified(0, "ON") >= 1, "no proxy ON")
+		end)
+		w:close()
+		if not ok then error(err, 0) end
+	end)
+
+-- 2.0 (docs/projector-driver-design.md L2, the cutover of its section 7) --------------------------------
+
+-- C4 to C9 over the real sockets: a 1.0 device (build 40, no runtime here: fake.add_v1_device) holds UDP 4352 and
+-- keeps it after its address is cleared, so the new device controls the projector by its reads alone and its
+-- binds fail; once the 1.0 device is deleted, the new device holds the port within a minute (L2 (c)), and the
+-- projector's own notification reaches it there: a source picked with the projector's remote shows long before
+-- the next poll.
+check("the cutover: a 1.0 device holds UDP 4352; deleted, the new device binds within 60 s and hears the projector",
+	function()
+		local old
+		local w = world("on", { before = function() old = fake.add_v1_device({ address = "" }) end })
+		local ok, err = pcall(function()
+			local function udp() return tostring(w.env.Properties["Control Ports"]):match("UDP 4352: (.*)$") end
+			local function binds()
+				local n = 0
+				for _, args in ipairs(w.c4.calls_to("CreateServer")) do
+					if args[1] == 4352 then n = n + 1 end
+				end
+				return n
+			end
+			w:settle("On")
+			expect(binds() >= 1, "the new device never tried UDP 4352")
+			expect(udp() == "held by another driver", "UDP 4352 ", tostring(udp()))
+			w:run(function() return false end, 3 * 60000)
+			local tries = binds()
+			expect(tries >= 5 and tries <= 7, tries, " binds in the first 3 min: 2 s, 10 s, 60 s, then every 60 s")
+			local deleted = w.c4.now_ms
+			fake.delete_device(old)                                    -- C9
+			local bound = w:run(function() return udp() ~= nil and udp():find("^listening") ~= nil end, 61000)
+			expect(bound, "not listening 61 s after the 1.0 device's deletion: ", tostring(udp()))
+			expect(w.c4.now_ms - deleted <= config.LISTEN_RETRY_MS, "bound ", w.c4.now_ms - deleted, " ms after")
+			w:run(function() return false end, 2000)
+			-- the projector's own remote picks HDMI 2: its %2INPT=32 reaches the new device, which reads at once
+			local polls = w:count({ kind = "rx", server = "pjlink", cmd = "INPT ?" })
+			w.T:control("key", { key = "pick_hdmi2" })
+			local heard = w:run(function()
+				return tostring(w.env.Properties["Current Input"]):find("^HDMI 2") ~= nil
+			end, 10000)
+			expect(heard, "the notification was not heard: Current Input ", tostring(w.env.Properties["Current Input"]))
+			expect(w:count({ kind = "rx", server = "pjlink", cmd = "INPT ?" }) > polls, "no read after the notification")
+			expect(udp():find("^listening %(last %d%d:%d%d%)$"), "UDP 4352 ", tostring(udp()))
 		end)
 		w:close()
 		if not ok then error(err, 0) end

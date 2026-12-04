@@ -10,7 +10,7 @@
 	     package. The delta: the icon pair in the header (<small>, <large>, right
 	     after <version>) and on the proxy (image_source, small_image,
 	     large_image); it is the only probe that declares it (V55: the others are
-	     K17's control). The builder puts the pair (from src/awol_projector/www,
+	     K17's control). The builder puts the pair (from src/awol_ltv3500/www,
 	     the files the real driver ships) and the Navigator group
 	     (tools/make_icons.py with its Navigator option and an output folder: five
 	     files under www/icons/device/) into this package only, and refuses to
@@ -21,7 +21,7 @@
 	     19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md (the path is below
 	     the package's www folder).
 
-	     It is not the real driver (src/awol_projector), lives outside src/ so
+	     It is not the real driver (src/awol_ltv3500), lives outside src/ so
 	     tools/build.sh and the Release workflow never see it, and is packed by
 	     tools/probes/build.sh. Its file, <name>, <model> and proxy name are its
 	     own.
@@ -40,8 +40,8 @@
 	<!-- tools/probes/build.sh stamps <version> (minutes since 2026-01-01 UTC)
 	     and <modified> through dp3 [XML 15_common_xml/_25-version.md]. -->
 	<version>1</version>
-	<small image_source="c4z">images/devices_sm/awol_projector_16.png</small>
-	<large image_source="c4z">images/devices_lg/awol_projector_32.png</large>
+	<small image_source="c4z">images/devices_sm/awol_ltv3500_16.png</small>
+	<large image_source="c4z">images/devices_lg/awol_ltv3500_32.png</large>
 	<control>lua_gen</control>
 	<controlmethod>IP</controlmethod>
 	<driver>DriverWorks</driver>
@@ -284,7 +284,7 @@
 	     FUND 8_proxies_and_proxy_types/_2-MODIFYINGTHEDEFAULTNAMINGOFPROXIES.md
 	     for the name attribute, the default device name]. -->
 	<proxies>
-		<proxy proxybindingid="5001" primary="True" name="AWOL Probe Icons" image_source="c4z" small_image="images/devices_sm/awol_projector_16.png" large_image="images/devices_lg/awol_projector_32.png">tv</proxy>
+		<proxy proxybindingid="5001" primary="True" name="AWOL Probe Icons" image_source="c4z" small_image="images/devices_sm/awol_ltv3500_16.png" large_image="images/devices_lg/awol_ltv3500_32.png">tv</proxy>
 	</proxies>
 	<!-- docs/v1-design.md 3.12, the AUDIO FRAME, with 4001 counted
 	     (audio_provider_count 2). The names are those of the TV example [XML

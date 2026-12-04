@@ -1696,7 +1696,7 @@ describe("the fake projector", function()
 		-- fake.restart hands the transport to the new runtime (t:rebind); without that the unit read the clock
 		-- of a runtime that no longer moved (every spec of a restart with a projector attached depends on it).
 		describe("a runtime restarted with the projector attached (fake.restart, t:rebind)", function()
-			local DRIVER = "awol_projector"
+			local DRIVER = "awol_ltv3500"
 
 			-- The same boot with and without a restart half-way: what the projector reports at each step.
 			local function boot_timeline(restart)

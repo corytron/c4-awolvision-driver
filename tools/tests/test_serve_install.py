@@ -65,7 +65,7 @@ class Case(unittest.TestCase):
         self.dir = os.path.join(self.tmp.name, "build")
         os.mkdir(self.dir)
         self.sums = {}
-        for name in ("awol_projector.c4z", "awol_screen.c4z"):
+        for name in ("awol_ltv3500.c4z", "awol_screen.c4z"):
             self.sums[name] = make_package(os.path.join(self.dir, name), kind="dev", devkey=True)
         # What must never be reachable: other packages and files beside the named ones.
         make_package(os.path.join(self.dir, "awol_other.c4z"))
@@ -73,23 +73,23 @@ class Case(unittest.TestCase):
             handle.write("{}")
 
     def named(self, *names):
-        return [os.path.join(self.dir, name) for name in names or ("awol_projector.c4z", "awol_screen.c4z")]
+        return [os.path.join(self.dir, name) for name in names or ("awol_ltv3500.c4z", "awol_screen.c4z")]
 
 
 class CheckPackagesTest(Case):
     def test_only_existing_c4z_packages_each_once(self):
         self.assertEqual(
-            [("awol_projector.c4z", self.named()[0]), ("awol_screen.c4z", self.named()[1])],
+            [("awol_ltv3500.c4z", self.named()[0]), ("awol_screen.c4z", self.named()[1])],
             serve_install.check_packages(list(reversed(self.named()))),
         )
-        other = os.path.join(self.tmp.name, "awol_projector.c4z")
+        other = os.path.join(self.tmp.name, "awol_ltv3500.c4z")
         make_package(other)
         for paths, reason in (
             ([], "at least one"),
             ([os.path.join(self.dir, "manifest.json")], "only <driver>.c4z packages"),
             ([os.path.join(self.dir, "missing.c4z")], "no such file"),
             ([self.dir], "only <driver>.c4z packages"),
-            ([self.named()[0], other], "two packages named awol_projector.c4z"),
+            ([self.named()[0], other], "two packages named awol_ltv3500.c4z"),
             ([os.path.join(self.dir, "-x.c4z")], "only <driver>.c4z packages"),
         ):
             with self.subTest(paths=paths):
@@ -104,7 +104,7 @@ class StageTest(Case):
         self.addCleanup(lambda: os.path.isdir(root) and shutil.rmtree(root))
         self.assertRegex(segment, r"^[0-9a-f]{32}$")
         self.assertEqual([segment], os.listdir(root))
-        self.assertEqual(["awol_projector.c4z", "awol_screen.c4z"], sorted(os.listdir(os.path.join(root, segment))))
+        self.assertEqual(["awol_ltv3500.c4z", "awol_screen.c4z"], sorted(os.listdir(os.path.join(root, segment))))
         self.assertEqual(0o700, stat.S_IMODE(os.stat(root).st_mode))
         self.assertEqual(0o700, stat.S_IMODE(os.stat(os.path.join(root, segment)).st_mode))
         for entry in entries:
@@ -169,9 +169,9 @@ class ServerTest(Case):
 
     def test_serves_exactly_the_staged_files(self):
         self.start(until_fetched=False)
-        status, body = self.get("/%s/awol_projector.c4z" % self.segment)
+        status, body = self.get("/%s/awol_ltv3500.c4z" % self.segment)
         self.assertEqual(200, status)
-        self.assertEqual(self.sums["awol_projector.c4z"], hashlib.sha256(body).hexdigest())
+        self.assertEqual(self.sums["awol_ltv3500.c4z"], hashlib.sha256(body).hexdigest())
         self.assertEqual((200, b""), self.get("/%s/awol_screen.c4z" % self.segment, method="HEAD"))
         for path in (
             "/",
@@ -180,28 +180,28 @@ class ServerTest(Case):
             "/%s/" % self.segment,
             "/%s/awol_other.c4z" % self.segment,
             "/%s/manifest.json" % self.segment,
-            "/%s/../%s/awol_projector.c4z" % (self.segment, self.segment),
-            "/%s/awol_projector.c4z" % ("0" * 32),
-            "/awol_projector.c4z",
-            "/%s/awol_projector.c4z/" % self.segment,
-            "/%s%%2Fawol_projector.c4z" % self.segment,
+            "/%s/../%s/awol_ltv3500.c4z" % (self.segment, self.segment),
+            "/%s/awol_ltv3500.c4z" % ("0" * 32),
+            "/awol_ltv3500.c4z",
+            "/%s/awol_ltv3500.c4z/" % self.segment,
+            "/%s%%2Fawol_ltv3500.c4z" % self.segment,
         ):
             with self.subTest(path=path):
                 status, body = self.get(path)
                 self.assertEqual(404, status)
                 self.assertEqual(b"not found\n", body)
-        self.assertEqual(501, self.get("/%s/awol_projector.c4z" % self.segment, method="POST")[0])
+        self.assertEqual(501, self.get("/%s/awol_ltv3500.c4z" % self.segment, method="POST")[0])
 
     def test_stops_once_every_package_was_downloaded(self):
         self.start()
-        self.get("/%s/awol_projector.c4z" % self.segment)
-        self.get("/%s/awol_projector.c4z" % self.segment, method="HEAD")
+        self.get("/%s/awol_ltv3500.c4z" % self.segment)
+        self.get("/%s/awol_ltv3500.c4z" % self.segment, method="HEAD")
         self.get("/nothing")
         self.assertTrue(self.thread.is_alive(), "one package is still to come")
         self.get("/%s/awol_screen.c4z" % self.segment)
         self.thread.join(5)
         self.assertFalse(self.thread.is_alive())
-        self.assertEqual({"awol_projector.c4z": 1, "awol_screen.c4z": 1}, self.server.downloads)
+        self.assertEqual({"awol_ltv3500.c4z": 1, "awol_screen.c4z": 1}, self.server.downloads)
         self.assertIn("every package has been downloaded once: stopping", self.out.text())
 
     def test_request_lines_are_cleaned(self):
@@ -250,25 +250,25 @@ class MainTest(Case):
 
     def test_serves_then_deletes_the_folder(self):
         thread, out, result = self.run_main(["--bind", "127.0.0.1", "--port", "0", "--timeout", "30"] + self.named())
-        match = self.wait_for(out, r"Uri '(http://127\.0\.0\.1:\d+/[0-9a-f]{32}/)awol_projector\.c4z'")
+        match = self.wait_for(out, r"Uri '(http://127\.0\.0\.1:\d+/[0-9a-f]{32}/)awol_ltv3500\.c4z'")
         root = self.wait_for(out, r"serving 2 package\(s\) from (\S+) ").group(1)
         self.assertTrue(os.path.isdir(root))
         self.assertIn("WARNING dev packages carry the dev key", out.text())
-        for name in ("awol_projector.c4z", "awol_screen.c4z"):
+        for name in ("awol_ltv3500.c4z", "awol_screen.c4z"):
             with urllib.request.urlopen(match.group(1) + name, timeout=10) as resp:
                 self.assertEqual(self.sums[name], hashlib.sha256(resp.read()).hexdigest())
         thread.join(10)
         self.assertFalse(thread.is_alive())
         self.assertEqual(0, result["code"])
         self.assertFalse(os.path.exists(root), "the temporary folder is deleted when the server stops")
-        self.assertIn("stopped; downloads: awol_projector.c4z 1, awol_screen.c4z 1", out.text())
+        self.assertIn("stopped; downloads: awol_ltv3500.c4z 1, awol_screen.c4z 1", out.text())
         self.assertTrue(os.path.isfile(self.named()[0]), "the sources stay where they are")
 
     def test_the_timeout_stops_it(self):
         thread, out, result = self.run_main(["--bind", "127.0.0.1", "--port", "0", "--timeout", "0.3"] + self.named())
         thread.join(10)
         self.assertFalse(thread.is_alive())
-        self.assertIn("stopped; downloads: awol_projector.c4z 0, awol_screen.c4z 0", out.text())
+        self.assertIn("stopped; downloads: awol_ltv3500.c4z 0, awol_screen.c4z 0", out.text())
 
     def test_refusals_serve_nothing(self):
         err = io.StringIO()

@@ -565,7 +565,7 @@ v1's 5 s settle:
   moment Control4 is told today, so the default 0 changes nothing; the timing
   row shows both moments so a dealer can pick D.
 - **The native `<power_delay>` and `<power_command_delay>` elements**: not
-  declared in `driver.xml`'s `<config>` today (`src/awol_projector/driver.xml`
+  declared in `driver.xml`'s `<config>` today (`src/awol_ltv3500/driver.xml`
   has a `<config>` with no `power_*` elements). Their effect on a DriverWorks
   display is undocumented (3.1 fact 10), so they are neither used nor ruled
   out: **PTK2** reads what Director does with them, **before the first
@@ -1084,7 +1084,7 @@ checks have run.
 | PTA3 | **Readiness.** With the defaults, ready is v1's: a PJLink answer and 5 s since the first contact, found at once, and 4660's rule while PJLink is unusable (including `ready_4660` at `BOOT_WINDOW_MS`). With `TVAPP_EVIDENCE` on, `31` to `34` twice ends BOOTING at the second read, never before a PJLink answer, and `ERR3` or `0` resets the run. The recorder and `tv_run` are cleared wherever `first_up` is: boot, off, boot reads the second boot's marks, not the first's. | `readiness_spec.lua` (pure) and `power_spec.lua` |
 | PTA4 | **The input after a boot.** With a boot whose TV app comes late and loses sets before it, the `ON` lands within the window by repeats; no set precedes the step's start + margin + `Input Switch Delay (s)`; none is sent when the fresh read already shows the input; a set follows a disagreeing read (rechecked after a wait); a repeat follows a disagreeing read and at least the gap after the previous set; the hold read never sends; a reverted hold read ends the `ON` failed `input_reverted`; failed and accepted end at once. | `inputs_spec.lua`, `power_spec.lua`, `complaint_spec.lua` with the fake's `timing.<kind>.picture_s` set late and `input.from_android` = `ignored` |
 | PTA5 | **The PJLink thread.** In a boot, never two of the driver's own exchanges at once; no PJLink exchange before something answered; at most one `INPT ?` per `POLL_TRANSITION_MS` before ready (not counting the four identity reads once and the unblank pair); after ready only `POLL_ON_MS` polls, whatever is pending; at most one refresh read at a release; no `IRES` line in the fake's log. | Fake log counts |
-| PTA6 | **The row and the frame.** `Power-On Timing` names every stage reached with times from the Wake-on-LAN (or the first contact); it reads the none text after every late init; the ledger holds the two new writable properties with their types, **ranges and defaults**. | `texts_spec.lua`, `surface_spec.lua`, `awol_projector_driver_spec.lua`, `ledger_spec.lua` |
+| PTA6 | **The row and the frame.** `Power-On Timing` names every stage reached with times from the Wake-on-LAN (or the first contact); it reads the none text after every late init; the ledger holds the two new writable properties with their types, **ranges and defaults**. | `texts_spec.lua`, `surface_spec.lua`, `awol_ltv3500_driver_spec.lua`, `ledger_spec.lua` |
 | PTA7 | **One writer of the input.** While a Control4 `ON` runs and its input step has not finished, a `SET_INPUT` folds into it (one record) and starts no sequence; after the step a `SET_INPUT` is a lone one with V11's profile. | `proxy_spec.lua`, `power_spec.lua` |
 
 AC2 (the owner's complaint) runs once more with `Power On Delay (s)` at 15 s.
@@ -1100,7 +1100,7 @@ AC2 (the owner's complaint) runs once more with `Power On Delay (s)` at 15 s.
 | `proxy_spec.lua`, `surface_spec.lua` | `ON` held and released; `INPUT_CHANGED` held, sent after `ON`, dropped on cancel and on leaving BOOTING and ON; `takes_input`; `Surface:power` unchanged with observed ON and the proxy still held; the timing row written as stages arrive |
 | `texts_spec.lua` | every text of 10.5 and the row's forms exactly, including the Status suffix |
 | `ledger_spec.lua`, `tests/fixtures/ledger.lua` | the two writable properties and the read-only row with names, `RANGED_INTEGER`, range and default. The spec's type match `cells[3]:match("^(%u+)")` stops at the underscore (`RANGED_INTEGER` reads as `RANGED`): it becomes `^([%u_]+)`, the fixture gains range and default columns, and the release XML's `<minimum>`, `<maximum>` and `<default>` are compared. The coordinator's fold of §3.5 into `v1-design.md` lands in the same step as the fixture and the XML, or the ledger stays red |
-| `awol_projector_driver_spec.lua` | the closures read `Properties` at receipt; empty and non-numeric tables (PE1); the replay of a restored project's properties finds no handler; `first_rows()` resets the timing row at every late init, including after a recorded boot |
+| `awol_ltv3500_driver_spec.lua` | the closures read `Properties` at receipt; empty and non-numeric tables (PE1); the replay of a restored project's properties finds no handler; `first_rows()` resets the timing row at every late init, including after a recorded boot |
 | `complaint_spec.lua` | AC2 with the delay at 15 s; PTA1 to PTA7 end to end |
 | `lifecycle_spec.lua` | update and Director start in the middle of a hold; address follow in BOOTING; a restore with the properties set |
 | `tests/e2e/projector_e2e.lua` | a wake with a late TV app and lost sets against the Python fake |
@@ -1261,7 +1261,7 @@ actions of the one probe).
 | Hardware tool | `tools/hwcheck.py`, `tools/tests/test_hwcheck.py` |
 | End-to-end specs (v1 §12 agent K) | `tests/spec/complaint_spec.lua`, `lifecycle_spec.lua`, `tests/e2e/projector_e2e.lua` (green once `driver.lua` is integrated) |
 | Documentation (v1 §12 agent H) | `www/documentation.html` (the property table and sentence, the Sequencing paragraph with its PENDING comment, the Default Source step, the Q1 comment of the power-on steps), `CHANGELOG.md` (the `Unreleased` line, written for owners and dealers, with the issue number), `docs/composer-checklist.md` (PTK1, PTK2 and the first-update-adds-properties step of PE3), `docs/c4-av-guidelines.md` (the rows of section 9) |
-| Coordinator | `driver.lua`, `driver.xml`, `projector/config.lua`, `tests/spec/awol_projector_driver_spec.lua`, the fold into `docs/v1-design.md`, `docs/README.md`, `docs/status.md`, the marking of `av-compliance-review.md` §6.3, `K18` and `A91` as superseded |
+| Coordinator | `driver.lua`, `driver.xml`, `projector/config.lua`, `tests/spec/awol_ltv3500_driver_spec.lua`, the fold into `docs/v1-design.md`, `docs/README.md`, `docs/status.md`, the marking of `av-compliance-review.md` §6.3, `K18` and `A91` as superseded |
 
 ## 11. Open questions for the owner
 

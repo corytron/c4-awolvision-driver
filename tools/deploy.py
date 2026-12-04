@@ -27,7 +27,7 @@ Subcommands (exit codes: 0 success or in sync, 1 error, 3 drift; a usage error e
       Schema and value checks of deploy/house.yaml (section 6). --online also downloads the
       release's manifest.json and fails when its build differs from the file's, or its packages
       from the file's drivers; with release: none there is nothing to download.
-  start [--tag TAG] [--supersede] [--note TEXT]
+  start [--tag TAG] [--supersede] [--note TEXT] [--in-place | --cutover]
       Downloads manifest.json and SHA256SUMS.txt of the release, then every package the manifest
       names (deploy/house.yaml's drivers must be exactly those), into build/release/<tag>/ (a
       fresh directory); verifies every sha256 against both files; that the manifest names this
@@ -44,6 +44,18 @@ Subcommands (exit codes: 0 success or in sync, 1 error, 3 drift; a usage error e
       (the desired state leads).
       Then creates the GitHub Deployment with status in_progress, writes deployment.json and
       BRIEF.md next to the packages, and prints the brief's path and the deployment's URL.
+      The brief says what the install does to the house (install_kind): an UPDATE in place when
+      every package of the release is on the house already, or nothing is recorded; a CUTOVER when
+      a package of the release is on no device of the house yet, in the place of one that is (2.0's
+      awol_ltv3500.c4z after 1.0's awol_projector.c4z: a released driver never changes its proxy,
+      so the new package means a new device), and then it carries the steps C0 to C9 of
+      docs/projector-driver-design.md section 7, as docs/composer-checklist.md section J words them,
+      with the checks B1 to B4 of its section 9, and never says the devices are updated in place; or
+      a NEW driver when a package is new and takes no other's place. What is on the house is the
+      package list of the newest deployment that reached success and names its packages (a
+      development build records none, so it is passed over with a warning). --in-place or
+      --cutover overrides that reading, when the coordinator knows better (a development build of
+      the new package already took the house over, say).
   done [--devices N] [--note TEXT] [--deployment ID] [--tag TAG]
       Re-reads the release's manifest (the assets must not have changed since start, and it must
       still be the release's own), sets the deployment's status to success and runs the drift
@@ -134,6 +146,16 @@ GH_MIN_FOR_VERIFY = (2, 102, 0)
 MAIN_REF = "refs/heads/main"
 TAG_REF_PREFIX = "refs/tags/"
 GITHUB_HOSTED = "github-hosted"
+
+# What an install does to the house (install_kind). A release whose packages are all on the house
+# updates every device in place. One whose package is on no device of the house yet, in the place
+# of one that is, is a CUTOVER: a released driver can never change its proxy (Fundamentals
+# 14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md), so 2.0's projector package is a
+# new driver beside 1.0's tv package, and the house moves to it with a new device by the steps of
+# CUTOVER_CONTRACT, section 7, never by updating the old device. A package that is new and takes
+# no other's place is a NEW driver: Composer takes it into the project, and no device of it exists.
+INSTALL_UPDATE, INSTALL_CUTOVER, INSTALL_NEW = "update", "cutover", "new"
+CUTOVER_CONTRACT = "docs/projector-driver-design.md"
 
 # Release tags v1.0 and prerelease tags v1.1-beta.1 (docs/prerelease-design.md): for
 # deploy/house.yaml's release, --tag and the deploy issue's title, always matched whole.
@@ -435,8 +457,8 @@ def drivers_problems(text):
     bad = [name for name in names if not DRIVER_RE.fullmatch(name)]
     if bad:
         problems.append(
-            "drivers must be driver names, the directories src/<name>/ that hold a driver.xml (awol_projector, "
-            "not awol_projector.c4z), not %s" % ", ".join(repr(name) for name in bad)
+            "drivers must be driver names, the directories src/<name>/ that hold a driver.xml (awol_ltv3500, "
+            "not awol_ltv3500.c4z), not %s" % ", ".join(repr(name) for name in bad)
         )
     repeated = sorted({name for name in names if names.count(name) > 1})
     if repeated:
@@ -885,12 +907,33 @@ class Deployments:
             raise DeployError("no deployment %s in %s" % (deployment_id, self.repo))
         return deployment
 
-    def latest_status(self, deployment_id):
+    def statuses(self, deployment_id):
+        """Every status of a deployment, newest first."""
         if deployment_id not in self._statuses:
             listed = api("repos/%s/deployments/%s/statuses?per_page=100" % (self.repo, deployment_id)) or []
-            ordered = self._newest_first(listed)
-            self._statuses[deployment_id] = ordered[0] if ordered else None
+            self._statuses[deployment_id] = self._newest_first(listed)
         return self._statuses[deployment_id]
+
+    def latest_status(self, deployment_id):
+        ordered = self.statuses(deployment_id)
+        return ordered[0] if ordered else None
+
+    def installed(self):
+        """What the records say is on the house: (packages, deployment, passed_over). packages are the
+        sorted package names of the newest deployment that ever reached success (GitHub sets an older
+        one inactive when a newer one succeeds) and names its packages: a release install, or a
+        release's packages recorded by hand. passed_over are the newer successful deployments that name
+        none (a development build records no package). (None, None, passed_over) when no record names
+        any: nothing of this project's is recorded on the house."""
+        passed_over = []
+        for deployment in self.all():
+            if not any(status.get("state") == "success" for status in self.statuses(deployment["id"])):
+                continue
+            packages = payload_of(deployment).get("packages")
+            if isinstance(packages, dict) and packages:
+                return sorted(packages), deployment, passed_over
+            passed_over.append(deployment)
+        return None, None, passed_over
 
     def observed(self):
         """The newest deployment whose latest status is success, as {"tag", "build", "dev",
@@ -1179,18 +1222,98 @@ def online_check(repo, house, strict):
 # ---------------------------------------------------------------------------
 
 
-def render_brief(repo, tag, build, commit, house, deployment, hashes, attestations, note, verified_with=None):
+def install_kind(packages, installed, force=None):
+    """What installing the release's packages does to the house: {"kind", "new", "replaced"}. kind is
+    INSTALL_UPDATE when every package is installed already, or when nothing is recorded (installed
+    None: the brief then reads as it always has); INSTALL_CUTOVER when a package is installed on no
+    device yet and an installed one is not the release's, whose place the new ones take; INSTALL_NEW
+    when a package is new and every installed one is the release's too. new are the release's
+    packages that are not installed, replaced the installed ones the release does not carry. force,
+    INSTALL_UPDATE or INSTALL_CUTOVER, overrides the kind (start --in-place, --cutover); a forced
+    cutover with nothing new names every package of the release as new."""
+    packages = sorted(packages)
+    if installed is None:
+        new, replaced = [], []
+    else:
+        new = sorted(set(packages) - set(installed))
+        replaced = sorted(set(installed) - set(packages))
+    kind = INSTALL_UPDATE if not new else INSTALL_CUTOVER if replaced else INSTALL_NEW
+    if force == INSTALL_UPDATE:
+        kind = INSTALL_UPDATE
+    elif force == INSTALL_CUTOVER:
+        kind, new = INSTALL_CUTOVER, new or packages
+    return {"kind": kind, "new": new, "replaced": replaced}
+
+
+def _ticked(names):
+    """Package names in backticks, as English ("`a` and `b`"); "" for none."""
+    return listing(["`%s`" % name for name in names]) if names else ""
+
+
+def render_cutover(repo, commit, install):
+    """The cutover's own section of the brief: CUTOVER_CONTRACT section 7, short, its steps named as there and
+    worded as docs/composer-checklist.md section J words them (steps 50 to 59), with the checks of the contract's
+    section 9: B4, the d-pad hold, as a step of its own after C6, and B1 to B4 in the report."""
+    new = _ticked(install["new"])
+    old_device = "the device of %s" % _ticked(install["replaced"]) if install["replaced"] else None
+    old_device = old_device or "the device the new one replaces"
+    contract = "https://github.com/%s/blob/%s/%s" % (repo, commit, CUTOVER_CONTRACT)
+    lines = [
+        "The steps of %s §7 (%s), short; each one's way back is in that table. A step that does not go as "
+        "written ends the round there: undo it, report, stop. The old device below is %s."
+        % (CUTOVER_CONTRACT, contract, old_device),
+        "",
+        "- **C0.** Back up the project. Record the room's end points, the old device's Connections, every script "
+        "and agent line that names it (Copy All), its properties (`Power On Delay (s)`, `Input Switch Delay (s)`, "
+        "`Find And Follow Address`, `MAC Address Override`, `MAC Address`) and the Watch list.",
+        "- **C1.** Section 2's step 1, then add a device of %s to the old device's room, named as the old one with "
+        '" (new)", its address left empty. Read the end points at once; if adding moved them, set them back. Copy '
+        "`Power On Delay (s)`, `Input Switch Delay (s)` and `Find And Follow Address` from C0's record with Set. "
+        "Never type the old device's learned `MAC Address` into the override." % new,
+        "- **C2.** With the old device, pick a source so that the projector is on.",
+        "- **C3.** Disable the old device's programming lines, then clear its address and its MAC override.",
+        "- **C4.** Type the address on the new device, and the MAC override only if C0 found one typed on the old "
+        'device (never the learned MAC). Expect Status On, the input the old device showed and "PJLink: answering" '
+        'within seconds, and `MAC Address` equal to the old device\'s (report "match", never the MAC); UDP 4352 may '
+        "read not listening until C9.",
+        "- **C5.** Move the HDMI connection into the old device's input to the same input of the new device. Set the "
+        "room's Video End Point (and the audio end points, as C0 recorded them) to the new device.",
+        "- **C6.** The owner: pick a source, Room Off, pick another, Room Off. Read Power-On Timing and Last Action "
+        "after each.",
+        "- **B4.** After C6, the owner holds a d-pad direction once, on a remote or a Navigator; read the new "
+        "device's Lua log for a `STOP_` line (the driver logs every one it receives).",
+        "- **C7.** Recreate the disabled lines on the new device, by drag.",
+        '- **C8.** Rename the old device first, adding " (old)", then give the new device the name the old one had '
+        '(its own without " (new)"). Hide the old device on Navigators, then Refresh Navigators. The owner looks at '
+        "a Navigator, the app and a Halo (B3).",
+        "- **C9.** Delete the old device and its disabled lines. Within about a minute the new device reads "
+        '"UDP 4352: listening". Back up again.',
+        "",
+        "Report as well what the contract's §9 asks of this session: at C1 how Composer's driver search lists the "
+        "new package (B1); from C1 to C5 the new device's Properties, Connections and programming events beside the "
+        "old one's (B2); at C8 what the owner saw on the Navigator, the app and the Halo, and whether the projector "
+        "still appears in Watch (B3); and at B4 whether a `STOP_` line arrived, quoted as the log shows it.",
+    ]
+    return lines
+
+
+def render_brief(
+    repo, tag, build, commit, house, deployment, hashes, attestations, note, verified_with=None, install=None
+):
     base = "https://github.com/%s/releases/download/%s/" % (repo, tag)
     folder = "%s\\%s" % (WINDOWS_DRIVERS, tag)
     packages = sorted(hashes)
     drivers = [package_driver(name) for name in packages]
     one = len(packages) == 1
+    install = install or {"kind": INSTALL_UPDATE, "new": [], "replaced": []}
+    kind = install["kind"]
+    cutover = kind == INSTALL_CUTOVER
     lines = []
     add = lines.append
-    if is_prerelease(tag):
-        add("# Install build %d (%s, a prerelease) on the house" % (build, tag))
-    else:
-        add("# Install build %d (%s) on the house" % (build, tag))
+    title = "# Install build %d (%s%s) on the house" % (build, tag, ", a prerelease" if is_prerelease(tag) else "")
+    if cutover:
+        title += ": a CUTOVER to a new device"
+    add(title)
     add("")
     add(
         "Deployment %s on the GitHub environment `%s`, created %s by `tools/deploy.py start` (%s; environment page %s)."
@@ -1215,6 +1338,23 @@ def render_brief(repo, tag, build, commit, house, deployment, hashes, attestatio
         "The rules that are not approvals stay (docs/composer-remote.md): read first, click second; stop on surprises "
         "and report; no ALT taps; System Manager is out of reach."
     )
+    if cutover:
+        source = install.get("source")
+        recorded = (
+            "the house's recorded install (deployment %s, %s build %s) carried %s, which this release does not"
+            % (source["id"], ref_name(source["tag"]), source["build"], _ticked(install["replaced"]))
+            if source and install["replaced"]
+            else "the coordinator says so (start --cutover)"
+        )
+        add("")
+        add(
+            "**This install is a CUTOVER, not an update in place.** %s %s on no device of the house yet: %s. A "
+            "released driver can never change its proxy, so the new package is a new driver, and the house moves to "
+            "it with a new device by the steps of section 3 below (%s §7); the old device is deleted only at their "
+            "end. The room must be free for the whole sitting (the owner tells the coordinator before this brief is "
+            "sent), and C6, B4 and C8 need the owner."
+            % (_ticked(install["new"]), "is" if len(install["new"]) == 1 else "are", recorded, CUTOVER_CONTRACT)
+        )
     if note:
         add("")
         add('Note from the coordinator: "%s"' % note)
@@ -1263,20 +1403,42 @@ def render_brief(repo, tag, build, commit, house, deployment, hashes, attestatio
     add("## 2. Install in Composer Pro")
     add("")
     if one:
-        add(
-            '1. Driver ▸ "Add or Update Driver or Agent…"; pick `%s` in `%s\\`. Composer updates every existing '
-            "device of this driver in place." % (packages[0], folder)
-        )
+        pick = '1. Driver ▸ "Add or Update Driver or Agent…"; pick `%s` in `%s\\`.' % (packages[0], folder)
     else:
         files = "both files" if len(packages) == 2 else "all %d files" % len(packages)
-        add(
-            '1. Driver ▸ "Add or Update Driver or Agent…"; pick %s from `%s\\` at once (%s). Composer '
-            "updates every existing device of these drivers in place." % (files, folder, listing(packages))
+        pick = '1. Driver ▸ "Add or Update Driver or Agent…"; pick %s from `%s\\` at once (%s).' % (
+            files,
+            folder,
+            listing(packages),
         )
-    add(
-        "2. Never delete and re-add a device: its state would be lost, and every connection and programming line "
-        "that names it with it."
-    )
+    new = _ticked(install["new"])
+    if cutover:
+        old = _ticked(install["replaced"]) if install["replaced"] else "the package it replaces"
+        add(
+            "%s No device runs %s yet, so Composer only takes it into the project; the devices of %s keep their "
+            "driver. Never Update Driver a device of %s with %s: a device never changes its proxy."
+            % (pick, new, old, old, new)
+        )
+        add(
+            "2. Never delete and re-add a device to mend it: its state, and every connection and programming line "
+            "that names it, would go with it. The one deletion of this round is C9's, of the old device, once the "
+            "new one has taken its place."
+        )
+    else:
+        if one:
+            add("%s Composer updates every existing device of this driver in place." % pick)
+        else:
+            add("%s Composer updates every existing device of these drivers in place." % pick)
+        if kind == INSTALL_NEW:
+            add(
+                "   %s %s new to the house: no device of %s exists, so there is nothing of it to update, and this "
+                "round adds none. Report that Composer lists it among the project's drivers."
+                % (new, "is" if len(install["new"]) == 1 else "are", "it" if len(install["new"]) == 1 else "them")
+            )
+        add(
+            "2. Never delete and re-add a device: its state would be lost, and every connection and programming line "
+            "that names it with it."
+        )
     add(
         '3. If Composer asks "Overwrite Driver or Agent?" with the reason "Current version is newer", once per '
         "package, answer Yes for exactly these package names and say so in the report: the house runs a newer "
@@ -1292,8 +1454,15 @@ def render_brief(repo, tag, build, commit, house, deployment, hashes, attestatio
         "5. Re-orient after the update (Composer reloads the project view): re-select each device and open its "
         "Properties tab before reading."
     )
+    section = 3
+    if cutover:
+        add("")
+        add("## %d. The cutover" % section)
+        add("")
+        lines.extend(render_cutover(repo, commit, install))
+        section += 1
     add("")
-    add("## 3. Read back and report")
+    add("## %d. Read back and report" % section)
     add("")
     add(
         "- Every device's `%s` = %d (every device of the %s %s); name any device that shows another value. A value "
@@ -1312,6 +1481,11 @@ def render_brief(repo, tag, build, commit, house, deployment, hashes, attestatio
         "- Every other read-only row of each device (the projector's status texts) exactly as Composer shows it, "
         "and any dialog Composer shows or `[ERROR]` line in a device's Lua tab during the install."
     )
+    if cutover:
+        add(
+            "- After C9, no device of %s is left on the house, or the step the round stopped at and what was undone."
+            % (_ticked(install["replaced"]) if install["replaced"] else "the replaced package")
+        )
     add("- Exact texts as UIA reports them; screenshots under %s\\." % WINDOWS_SHOTS)
     add("")
     add(
@@ -1319,7 +1493,7 @@ def render_brief(repo, tag, build, commit, house, deployment, hashes, attestatio
         '(or `python3 tools/deploy.py failed --note "..."`).'
     )
     add("")
-    add("## 4. Provenance")
+    add("## %d. Provenance" % (section + 1))
     add("")
     for name in packages:
         found = attestations[name]
@@ -1526,6 +1700,45 @@ def cmd_start(args):
         attestations[name]["signers"] = signers
         print("attestation %s: verified (gh %s), signed by %s" % (name, verified_with, ", ".join(signers)))
 
+    # What the install does to the house: read before the new deployment exists, from what the records
+    # say is installed (docs/projector-driver-design.md section 7 for a cutover).
+    installed, source, passed_over = deployments.installed()
+    install = install_kind(packages, installed, force=args.install)
+    for skipped in passed_over:
+        payload = payload_of(skipped)
+        print(
+            "deployment %s (%s build %s) is a success that names no package (a development build): what is on the "
+            "house is read from %s; pass --in-place or --cutover if that is wrong"
+            % (
+                skipped["id"],
+                ref_name(payload.get("tag") or skipped.get("ref")),
+                payload.get("build"),
+                "deployment %s" % source["id"] if source else "no record",
+            ),
+            file=sys.stderr,
+        )
+    if source:
+        payload = payload_of(source)
+        install["source"] = {
+            "id": source["id"],
+            "tag": payload.get("tag") or source.get("ref"),
+            "build": payload.get("build"),
+        }
+    if install["kind"] == INSTALL_CUTOVER:
+        print(
+            "a CUTOVER: %s on no device of the house yet%s; the brief carries %s section 7%s"
+            % (
+                listing(install["new"]),
+                ", in the place of %s" % listing(install["replaced"]) if install["replaced"] else "",
+                CUTOVER_CONTRACT,
+                " (forced with --cutover)" if args.install else "",
+            )
+        )
+    elif install["kind"] == INSTALL_NEW:
+        print("%s new to the house: no device of it exists, and the brief adds none" % listing(install["new"]))
+    elif args.install:
+        print("an update in place (forced with --in-place)")
+
     if active:
         deployment, state = active
         deployments.set_status(
@@ -1535,7 +1748,10 @@ def cmd_start(args):
         )
         print("superseded deployment %s (%s -> inactive)" % (deployment["id"], state))
 
-    deployment = deployments.create(tag, build, commit, hashes, args.note)
+    extra = {"install": install["kind"]}
+    if install["kind"] != INSTALL_UPDATE:
+        extra.update(new_packages=install["new"], replaces=install["replaced"])
+    deployment = deployments.create(tag, build, commit, hashes, args.note, extra)
     record = {
         "id": deployment["id"],
         "url": deployment.get("url"),
@@ -1548,12 +1764,17 @@ def cmd_start(args):
         "environment_page": environment_page(repo),
         "packages": hashes,
         "note": args.note or "",
+        "install": install["kind"],
+        "new_packages": install["new"],
+        "replaces": install["replaced"],
     }
     write_json(os.path.join(directory, "deployment.json"), record)
     print("deployment %s created: %s" % (deployment["id"], deployment.get("url")))
     deployments.set_status(deployment["id"], "in_progress", STATUS_IN_PROGRESS)
 
-    brief = render_brief(repo, tag, build, commit, house, deployment, hashes, attestations, args.note, verified_with)
+    brief = render_brief(
+        repo, tag, build, commit, house, deployment, hashes, attestations, args.note, verified_with, install
+    )
     refuse_private(brief, "the brief")
     brief_path = os.path.join(directory, "BRIEF.md")
     with open(brief_path, "w", encoding="utf-8") as handle:
@@ -1735,7 +1956,22 @@ def parse_args(argv):
     p.add_argument("--tag", help="the release tag (default: release from deploy/house.yaml)")
     p.add_argument("--supersede", action="store_true", help="mark a deployment still in progress inactive and go on")
     p.add_argument("--note", help="quoted in the brief and kept in the deployment's payload")
-    p.set_defaults(func=cmd_start)
+    kind = p.add_mutually_exclusive_group()
+    kind.add_argument(
+        "--in-place",
+        dest="install",
+        action="store_const",
+        const=INSTALL_UPDATE,
+        help="brief an update in place whatever the records say (the new package already runs on the house)",
+    )
+    kind.add_argument(
+        "--cutover",
+        dest="install",
+        action="store_const",
+        const=INSTALL_CUTOVER,
+        help="brief a cutover to a new device whatever the records say (%s section 7)" % CUTOVER_CONTRACT,
+    )
+    p.set_defaults(func=cmd_start, install=None)
 
     p = sub.add_parser("done", parents=[common], help="record success and close the deploy issue")
     p.add_argument("--devices", type=int, help="how many devices showed the new Driver Version")

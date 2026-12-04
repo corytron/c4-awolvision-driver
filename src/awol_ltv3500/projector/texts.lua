@@ -23,6 +23,7 @@
 -- any record. The driver speaks the PJLink protocol; no text claims compliance.
 --
 -- What `texts.status(s)` reads (the first case that applies; every field optional):
+--   wrong_proxy (2.0: the proxy this device has when it is not the one this package drives, L3),
 --   os_old, min_os, address, held, other_line, power (section 6.1 state), elapsed_ms, since (epoch), input (an
 --   input row | "android" | "other" | nil), pjlink (PJLink health state), wake_failed_at, wake_again,
 --   report_at (epoch: Control4 will be told the projector is on then; adds "; Control4 told it is on at hh:mm:ss"
@@ -126,7 +127,12 @@ function M.status(s)
 	-- while Control4's ON is held back (the Power On Delay): when it will be told, as a clock time
 	local told = timing.told_suffix(s.report_at)
 	told = told and ("; " .. told) or ""
-	if s.os_old then
+	if s.wrong_proxy then
+		-- 2.0 (docs/projector-driver-design.md L3): the proxy guard; Attention says why and the way back
+		local proxy = type(s.wrong_proxy) == "string" and s.wrong_proxy or "another"
+		return "Stopped: this package does not drive a device with the " .. proxy .. " proxy; nothing is sent (see "
+			.. "Attention)"
+	elseif s.os_old then
 		return "Needs controller OS " .. (s.min_os or M.MIN_OS) .. " or later"
 	elseif address == nil or address == "" then
 		return addr.find_status(s.find)
@@ -217,6 +223,11 @@ end
 -- The placeholders of the items above, from the item's fields. A placeholder with no field here renders "?"
 -- (M.render), so the refresh of the Attention row never fails; the spec walks every template to prove each
 -- of its placeholders has one.
+local function text_or(v, none)
+	if type(v) == "number" or (type(v) == "string" and v:match("%S")) then return tostring(v) end
+	return none
+end
+
 local FIELDS = {
 	address = function(i) return words.address(i.address, "the address") end,
 	controller = function(i) return tostring(i.controller or "this controller") end,
@@ -252,6 +263,14 @@ local FIELDS = {
 	end,
 	-- the address the dealer typed
 	typed = function(i) return words.address(i.typed, "another address") end,
+	-- 2.0 (also_controlled, wrong_proxy): another device's id, its package and room; this device's proxy and the
+	-- package to go back to (wrong_proxy names this package by its identity in its own words, never by the file it
+	-- runs as)
+	device = function(i) return words.count(i.device, 1, 999999999) or "?" end,
+	package = function(i) return text_or(i.package, "another package of this driver") end,
+	room = function(i) return text_or(i.room, "no room") end,
+	proxy = function(i) return text_or(i.proxy, "another") end,
+	way_back = function(i) return text_or(i.way_back, "the package it was created with") end,
 }
 M.FIELDS = FIELDS
 

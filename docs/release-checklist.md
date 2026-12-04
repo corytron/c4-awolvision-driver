@@ -28,6 +28,13 @@ features and the samples the cutover adds for the timing rule. Where the
 checks of the amended contract and this file differ, the contract's section
 11.5 wins.
 
+**Amended 2026-12-04 for release 2.0** ([`projector-driver-design.md`](projector-driver-design.md), #42, #43, #40). From 2.0 every release
+ships one package, `awol_ltv3500.c4z`, on the `projector` proxy; release 1.0's `awol_projector.c4z` (`tv`)
+gets no further build. The commands below name the new file. The first install of 2.0 on a house that runs
+1.0 is a **cutover**, not an update: a new device, then the 1.0 device deleted
+([`composer-checklist.md`](composer-checklist.md) section J, the contract's §7), and the deploy brief says
+so. The frame of the new package is the contract's §2 to §4, settled before its first device anywhere.
+
 Two rules hold for every pass on the house (`CLAUDE.md`): nothing that needs
 more than about a minute of waiting blocks a build (the projector's boot and
 shutdown are designed around, not waited out; questions only time answers
@@ -58,14 +65,14 @@ as it found it.
   refuses to package a release stage that still has one). Each dev package
   has the dev loop, carries the dev key as `common/devkey.lua` and is
   written 0600. A release build shows the five actions of the v1 contract
-  (`unzip -p build/awol_projector.c4z driver.xml | grep -c '<action>'` is
+  (`unzip -p build/awol_ltv3500.c4z driver.xml | grep -c '<action>'` is
   5: Test Connection, Find Projector, Use This Address, Use This Projector,
   Use Previous Projector).
   `build/manifest.json` names the build, the commit, `"dev": false` or
   `true`, and each package's checksum and size. Afterwards run
   `tools/build.sh` once more, so that no dev package stays in `build/`.
-- `unzip -l build/awol_projector.c4z` lists `LICENSE` and `NOTICE` (Apache
-  2.0, section 4), and `unzip -p build/awol_projector.c4z
+- `unzip -l build/awol_ltv3500.c4z` lists `LICENSE` and `NOTICE` (Apache
+  2.0, section 4), and `unzip -p build/awol_ltv3500.c4z
   www/documentation.html | grep -c '<!-- CHANGELOG -->'` is 0: the
   Documentation tab ends with the changelog rendered in place of its marker
   line.
@@ -108,9 +115,13 @@ that adds to the frame:
    controller software (K3, K8, K16, AFK1). No build of the real driver is
    installed before this pull request (v1 V55): the probes measure the
    frame, and the first device is created under the settled frame with the
-   icon pair already declared.
+   icon pair already declared. For 2.0's new package the proxy, the binding
+   class, the capabilities and the Navigator icon set are the 2.0
+   contract's F1 to F4 (the owner's decisions, not K12 and K17), in its
+   first build, and the beta's checks B1 to B4 read them
+   ([`composer-checklist.md`](composer-checklist.md) steps 60 to 63).
 2. The Documentation tab carries no stale `PENDING` marker: `grep -n
-   'PENDING' src/awol_projector/www/documentation.html` lists only markers
+   'PENDING' src/awol_ltv3500/www/documentation.html` lists only markers
    whose check is still open, and a release (not a beta) has none. Each
    settled marker's text was made true to its check's result, and so were
    the `## Unreleased` lines of [`CHANGELOG.md`](../CHANGELOG.md) that
@@ -125,7 +136,7 @@ that adds to the frame:
 Build the `--dev` package with `tools/build.sh --dev` from the commit under
 test and install it through the Windows session the way `CLAUDE.md`
 (Deploy) describes for a dev build: served by `python3 -I
-tools/serve_install.py build/awol_projector.c4z` (only that file, under a
+tools/serve_install.py build/awol_ltv3500.c4z` (only that file, under a
 random path, on port 8093 until it was downloaded; never `http.server` over
 `build/` or `build/release/`), briefed with the URL and sha256 it prints,
 recorded afterwards with `python3 tools/deploy.py record ... --no-manifest`
@@ -219,7 +230,11 @@ controller from System Manager). The first install of the driver is not an
 update: it adds the device beside AWOL's own and follows the cutover of
 [`composer-checklist.md`](composer-checklist.md) section H (the v1
 contract's section 9.2), which disarms AWOL's device before this one is
-tested. Read:
+tested. Neither is the first install of 2.0 where 1.0 runs: it adds a
+device of `awol_ltv3500.c4z` beside the 1.0 device and follows section J
+of the same checklist (the 2.0 contract's §7), which disarms the 1.0
+device before the new one is armed and deletes it at the end. Never
+right-click ▸ Update Driver a 1.0 device with `awol_ltv3500.c4z`. Read:
 
 1. `Driver Version` on every device of this driver = the build (a value
    ending in `-dev` is a development build, not the release); `Debug Mode`
@@ -326,8 +341,8 @@ it), and the release waits.
 
 - **Versions and tags.** A release is a version `X.Y`, tagged `vX.Y`,
   published as a GitHub release titled `X.Y "<codename>"` with the Release
-  workflow's assets: every package of the manifest (today
-  `awol_projector.c4z`), `SHA256SUMS.txt`, `manifest.json` and the
+  workflow's assets: every package of the manifest (from 2.0
+  `awol_ltv3500.c4z`; 1.0 shipped `awol_projector.c4z`), `SHA256SUMS.txt`, `manifest.json` and the
   provenance in two forms ("How a release is cut" below). A later build of
   the same version is cut by running the workflow with that version again:
   it moves the tag and replaces the attached files. When a new version

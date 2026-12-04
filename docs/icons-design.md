@@ -17,6 +17,14 @@
 > rules O1 to O5, the eleven-colour palette and the generator of hand-typed
 > maps); §7.1 says what replaced each, so that a reference to them elsewhere can
 > still be followed.
+>
+> **Amended 2026-12-04 for the Navigator set** (issue #40): the projector
+> package of 2.0 ships the five Navigator sizes and declares them in its first
+> build, under the contract
+> [`projector-driver-design.md`](projector-driver-design.md) §4 (N1 to N5) and
+> F4, which wins where the two disagree. The amendment changes I4, I8, I11,
+> §2, §3, §7.6 (now the Navigator set's specification), §8 and K17 (§10); the
+> Composer pair and its rules are unchanged.
 
 Three kinds of statement run through this text, marked as the other
 contracts mark them: **SDK** (read in the Control4 reference under
@@ -31,15 +39,15 @@ documents say nothing, this text says so and does not invent.
 | --- | --- | --- |
 | I1 | The device has **its own icon: the projector itself**, a faceted low-poly figurine of the LTV-3500 Pro in its real grey, seen from above at three quarters, with a soft ground shadow; two rendered sizes, 16 and 32 px. | The owner's answer to Q11 and his choice of 2026-12-03 (§7.1). |
 | I2 | The icon pair is declared **in the first build of the real driver that creates any device anywhere** (a probe does not count, V55), a beta, a dev build in a scratch room or the house's own: in the header (`<small>`, `<large>`) and on the proxy (`small_image`, `large_image`). Art that is not ready yet is replaced by placeholder art of the same names and sizes, never by an undeclared pair. | A proxy device's tree icon is decided at creation: a device created under a build that declared a custom icon follows every later change of the file, one created without keeps Composer's default for good (HOUSE, Hue builds 125 and 135; `edge-cases-control4.md` F28 and section 11 item 6). |
-| I3 | **Composer pair**: `awol_projector_16.png` (16x16) and `awol_projector_32.png` (32x32), PNG, 96 DPI, under `www/images/devices_sm/` and `www/images/devices_lg/` (§2). Shipped in v1. | SDK Fundamentals 19 (§1). |
-| I4 | **Navigator set**: 70, 90, 300, 512 and 1024 px, `www/icons/device/experience_<size>.png`, drawn for the K17 probe (§7.6, §8) but **not shipped, and `navigator_display_option` not declared, until the check K17 (§10) shows Navigator uses them for a display proxy**. Adding the files later is a plain update; declaring the capability later costs one controller reboot (HOUSE, `edge-cases-control4.md` F5). | Nothing in the TV or projector proxy documents Navigator icons (§4). A `<capabilities>` entry that nothing documents for the proxy is not worth a reboot on a guess. |
+| I3 | **Composer pair**: `awol_ltv3500_16.png` (16x16) and `awol_ltv3500_32.png` (32x32), PNG, 96 DPI, under `www/images/devices_sm/` and `www/images/devices_lg/` (§2). Shipped in v1. | SDK Fundamentals 19 (§1). |
+| I4 | **Navigator set**: 70, 90, 300, 512 and 1024 px, `www/icons/device/experience_<size>.png`, **shipped from 2.0 in the projector package `awol_ltv3500.c4z` and declared by `navigator_display_option` with `display_icons` in its first build** ([`projector-driver-design.md`](projector-driver-design.md) F4, N1), each rendered at its own size (§7.6). *Amended 2026-12-04*: until then the set was held back until K17 (§10) showed Navigator uses it; the owner decided it with the projector proxy (projector-driver-design O5), and a new package's first build loads the capability without a controller reboot (research 12 §5). | The owner's decision O5. Nothing in the TV or projector proxy documents Navigator icons (§4); the beta's B3 (projector-driver-design §9) is the look that shows whether a Navigator, the app and a Halo draw them. |
 | I5 | No OS 4 vector icon ships (§5.4). | Its README describes artwork for Control4's driver database, not a file of the package [ASSUMED]. |
 | I6 | The icon follows the rules of §6 and the brief of §7: RGBA with **soft alpha allowed** (an anti-aliased edge and a soft ground shadow, as the Hue drivers' icons have), one object that fills its canvas, a mid-tone body that holds on white, #f0f0f0 and the dark wallpaper, no text or logo. | Legibility at 16 px, on three backgrounds. |
 | I7 | The art **depicts the projector the driver controls**, built as numbers from its published size and the reviews' descriptions: nothing traced, sampled or pasted from any image (R12), and no logo, wordmark or lettering, AWOL's or anyone's (R11). The film likeness of the first brief is withdrawn with the pixel art, and with it the copyright question it raised. | The owner's choice; the repository is public. |
-| I8 | **The committed PNGs are the source of truth.** `tools/icons/render_device.py` (needs numpy; run by hand when the art changes) writes them; `tools/make_icons.py` (standard library only, so that CI runs it) checks only their properties and draws the K17 probe's Navigator group from the 32 px file; a unit test checks the files and the checker (§8). `tools/build.sh` runs neither. | CI installs only `tools/requirements-checks.txt` (lint tools, no numpy), and a check of properties keeps CI free of numpy's floating point. |
+| I8 | **The committed PNGs are the source of truth**, the pair and the Navigator set. `tools/icons/render_device.py` (needs numpy; run by hand when the art changes) writes all seven; `tools/make_icons.py` (standard library only, so that CI runs it) checks only their properties and copies the checked Navigator set for the probe builder; a unit test checks the files and the checker (§8). `tools/build.sh` runs neither. | CI installs only `tools/requirements-checks.txt` (lint tools, no numpy), and a check of properties keeps CI free of numpy's floating point. |
 | I9 | The icon does not depend on K12: the art is the same for the `tv` and the `projector` proxy; only the `<proxy>` text differs. | Q10 is answered (his reply 13: `tv` unless K12 shows otherwise); K12 is pending. |
 | I10 | The icon's **style** is a departure from Control4's house style, recorded as D4, **narrowed**: the icon meets the template in subject and function (the device's own shape and colours, simplified, no text or logo, a soft shadow), and departs only in its faceted, figurine look (§9). | His choice of the look (§7.1). |
-| I11 | **Withdrawn with the pixel art**: the optional hand-drawn 64x64 master. The renderer's 512 px master and its 128 and 64 px reductions are review files, never committed; a Navigator set rendered at its own sizes is a later change, made only if K17 ships one (§7.6). | The art is rendered now, at any size. |
+| I11 | **Withdrawn with the pixel art**: the optional hand-drawn 64x64 master. The renderer's 512 px master and its 128 and 64 px reductions are review files, never committed. *Amended 2026-12-04*: the Navigator set is rendered at its own sizes from the same model and materials, never scaled up from 16 or 32 px or reduced from a master ([`projector-driver-design.md`](projector-driver-design.md) N2; §7.6). | The art is rendered now, at any size. |
 
 ## 1. Sources
 
@@ -63,29 +71,32 @@ documents say nothing, this text says so and does not invent.
 ## 2. What the package needs
 
 Every path below is inside the `.c4z` and, in the repository, under
-`src/awol_projector/`. `image_source="c4z"` makes the path relative to the
+`src/awol_ltv3500/`. `image_source="c4z"` makes the path relative to the
 package's `www/` folder [SDK FUND 19]; the controller serves that folder at
 `/driver/<driver file name>/…` [SDK FUND 6/_1], and the driver file is
-`awol_projector.c4z` (v1 §3.1). All names are lower case: the controller's
+`awol_ltv3500.c4z` from 2.0 ([`projector-driver-design.md`](projector-driver-design.md)
+P1; 1.0's was `awol_projector.c4z`, v1 §3.1). All names are lower case: the controller's
 file system is case sensitive and FUND 19's own example mixes cases.
 
 | Size (WxH) | Purpose | File in the package | Referenced by | Ships |
 | --- | --- | --- | --- | --- |
-| 16x16 | Composer: the System Design tree and the Items pane (SDK FUND 19: the "small image") | `www/images/devices_sm/awol_projector_16.png` | `<small image_source="c4z">` and the proxy's `small_image` | v1 |
-| 32x32 | Composer: the List View (SDK FUND 19: the "large image") | `www/images/devices_lg/awol_projector_32.png` | `<large image_source="c4z">` and the proxy's `large_image` | v1 |
-| 70x70 | Navigator device icon, smallest | `www/icons/device/experience_70.png` | by convention, or `display_icons` if K17 says so | after K17 |
-| 90x90 | Navigator device icon | `www/icons/device/experience_90.png` | as above | after K17 |
-| 300x300 | Navigator device icon | `www/icons/device/experience_300.png` | as above | after K17 |
-| 512x512 | Navigator, high-resolution screens | `www/icons/device/experience_512.png` | as above | after K17 |
-| 1024x1024 | Navigator, high-resolution screens | `www/icons/device/experience_1024.png` | as above | after K17 |
+| 16x16 | Composer: the System Design tree and the Items pane (SDK FUND 19: the "small image") | `www/images/devices_sm/awol_ltv3500_16.png` | `<small image_source="c4z">` and the proxy's `small_image` | v1 |
+| 32x32 | Composer: the List View (SDK FUND 19: the "large image") | `www/images/devices_lg/awol_ltv3500_32.png` | `<large image_source="c4z">` and the proxy's `large_image` | v1 |
+| 70x70 | Navigator device icon, smallest | `www/icons/device/experience_70.png` | `navigator_display_option` / `display_icons` on binding 5001 (projector-driver-design F4) | 2.0 |
+| 90x90 | Navigator device icon | `www/icons/device/experience_90.png` | as above | 2.0 |
+| 300x300 | Navigator device icon | `www/icons/device/experience_300.png` | as above | 2.0 |
+| 512x512 | Navigator, high-resolution screens | `www/icons/device/experience_512.png` | as above | 2.0 |
+| 1024x1024 | Navigator, high-resolution screens | `www/icons/device/experience_1024.png` | as above | 2.0 |
 
 The Navigator names are Control4's own for a driver's device artwork: its
 minidriver guide asks for 16x16 `device_sm.png`, 32x32 `device_lg.png` and
 `device/experience_70.png`, `_90`, `_300` under `www/icons/` [SDK FUND 21/_1],
 and an example listing of a Control4 package shows `www/icons/device/
 experience_80.png` and `_90` [SDK API 8/_16]. That those names are read by a
-**display** proxy's Navigator is **not documented** (§4); 512 and 1024 follow
-the same pattern [ASSUMED]. The `device_sm.png` and `device_lg.png` names of
+**display** proxy's Navigator is **not documented** (§4), so the package
+declares them (§3, step 3); 512 and 1024 follow the same pattern and are the
+sizes Snap One's icon guide asks of every driver that declares `display_icons`
+(research 12 §4). The `device_sm.png` and `device_lg.png` names of
 that guide are not used: the Composer pair above is the one the Hue drivers
 proved on this controller.
 
@@ -110,15 +121,15 @@ exactly this form on this controller [HOUSE].
 them), replacing the comment "No icons in v1 … PENDING Q11":
 
 ```xml
-<small image_source="c4z">images/devices_sm/awol_projector_16.png</small>
-<large image_source="c4z">images/devices_lg/awol_projector_32.png</large>
+<small image_source="c4z">images/devices_sm/awol_ltv3500_16.png</small>
+<large image_source="c4z">images/devices_lg/awol_ltv3500_32.png</large>
 ```
 
 **2. On the proxy**, the row of v1 §3.1 gains three attributes and keeps its
 others, text and binding (it says `tv` while K12 has not settled the proxy):
 
 ```xml
-<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro" image_source="c4z" small_image="images/devices_sm/awol_projector_16.png" large_image="images/devices_lg/awol_projector_32.png">tv</proxy>
+<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro" image_source="c4z" small_image="images/devices_sm/awol_ltv3500_16.png" large_image="images/devices_lg/awol_ltv3500_32.png">tv</proxy>
 ```
 
 FUND 19 says the proxy's own binding id is needed for the right icon to show,
@@ -127,13 +138,17 @@ a `<capabilities>` change, so no controller reboot is expected [HOUSE: the Hue
 drivers gained their icons in build 125 by an ordinary in-place update]. The
 change of the art on 2026-12-03 changes neither line: the names and sizes stay.
 
-**3. Only if K17 says Navigator uses the set (I4)**, one more entry inside the
-existing `<capabilities>`, which is the reboot:
+**3. The Navigator set (I4)**, one more entry inside the existing
+`<capabilities>`, in the projector package's first build, so that it costs no
+controller reboot ([`projector-driver-design.md`](projector-driver-design.md)
+F4; *amended 2026-12-04*: it was held for K17 and for a reboot of the `tv`
+package, which never got it). The address carries the package's own file
+name, `awol_ltv3500`, exactly:
 
 ```xml
 <navigator_display_option proxybindingid="5001">
 	<display_icons>
-		<Icon width="70" height="70">controller://driver/awol_projector/icons/device/experience_70.png</Icon>
+		<Icon width="70" height="70">controller://driver/awol_ltv3500/icons/device/experience_70.png</Icon>
 		<!-- the same line for 90, 300, 512 and 1024 -->
 	</display_icons>
 </navigator_display_option>
@@ -163,7 +178,10 @@ Composer is known to show for a device created under a build that declared
 it; the renderer gives it its own, coarser facets, R1), make the 32 px the
 same model with finer facets and the trim line, and treat Navigator as a bonus
 that K17 may or may not confirm. The proxy's `name` is the only thing
-Navigator is documented to show.
+Navigator is documented to show. *Amended 2026-12-04*: from 2.0 the Navigator
+set is rendered to the stock art's standard and declared anyway (I4, §7.6);
+whether the surfaces draw it is the beta's look, B3 of
+[`projector-driver-design.md`](projector-driver-design.md) §9.
 
 Not checked anywhere: Composer Pro releases for OS 4.x (HUE-ICONS, "Not
 checked"). The attributes are the SDK's own and are assumed to behave the same.
@@ -229,8 +247,9 @@ of polygons on a solid background, scaled to about 70 %, is an export of what
 it already computes, and nothing in it is a raster.
 
 The files are small: the committed pair is about 2.2 KB in all (609 and 1602
-bytes) and the K17 probe's Navigator group about 29 KB, measured on this VM
-(Python 3.14.4, zlib 1.3.1). The package limit is not a concern.
+bytes) and the Navigator set about 490 KB (3.9, 5.4, 40, 99 and 345 KB from 70
+to 1024 px), measured on this VM (Python 3.14.4, zlib 1.3.1). The package limit
+is not a concern.
 
 ## 6. What a rendered icon must do to stay legible at 16 px
 
@@ -248,14 +267,14 @@ art's P1 to P14 (§7.1).
 | R4 | **The silhouette says projector.** The wide, low box with the bullnose front, seen from above at three quarters with the dark well in its top, reads at 16 px; the icon is the unit itself, so a dealer who knows the projector knows the icon. |
 | R5 | **Neither empty nor a filled square**: at least 25 % of the pixels opaque and at least 10 % fully transparent, and the two top corners transparent **T**. |
 | R6 | **One object**: the opaque pixels form a single 4-connected region, no stray speck **T**. |
-| R7 | **It fills its canvas**: the opaque pixels' bounding box spans at least 7/8 of the canvas's width and half its height (14 by 8 at 16 px, 28 by 16 at 32 px) **T**; the committed pair spans the full width (16 by 10 and 32 by 20). The shadow may run to the canvas's edge. |
+| R7 | **It fills its canvas**: the opaque pixels' bounding box spans at least 7/8 of the canvas's width and half its height (14 by 8 at 16 px, 28 by 16 at 32 px) **T**; the committed pair spans the full width (16 by 10 and 32 by 20). The shadow may run to the canvas's edge. The Navigator set has its own rules instead, the template box and a border clear all round (R16, R18, §7.6). |
 | R8 | **A mid-tone on every background**: the opaque pixels' mean colour holds at least **3:1** (WCAG's relative-luminance ratio, as a yardstick) against white, #f0f0f0 and the dark Navigator wallpaper (24, 30, 44) **T**: 4.75, 4.17 and 3.50 at 16 px, 4.86, 4.26 and 3.43 at 32 px for the committed pair. A near-black body would vanish on the wallpaper, a pale one on white. |
 | R9 | **Light from the upper left**: a warm key light with soft shadows, a cool fill, sky and ground bounce; matte, no gloss and no reflections. |
 | R10 | **Shape before colour.** The lid, the band under it and the well differ in luminance, not only in hue; the facets' tones differ by a small tilt of each facet's shading normal, never by noise across a facet (the master's faint grain apart, which the 16 and 32 px renders leave out). |
 | R11 | **No text, letter, logo, wordmark or serial plate** anywhere, at any size: the AWOL mark and the lettering on the real lid are left out, and none of AWOL Vision's, Snap One's, Control4's or PJLink's marks appears. |
-| R12 | **Made from numbers, not pictures.** The model is the published size and the measurements of §7.2, held as numbers in the renderer; no photograph, render or other image is traced, sampled, imported or used as an underlay, and no image is committed but the pair: no master, review sheet, candidate or reference picture **T**. |
+| R12 | **Made from numbers, not pictures.** The model is the published size and the measurements of §7.2, held as numbers in the renderer; no photograph, render or other image is traced, sampled, imported or used as an underlay, and no image is committed but the seven shipped files (the pair and the Navigator set): no master, review sheet, candidate or reference picture **T**. |
 | R13 | **The format of §5.1** **T**. |
-| R14 | **Look at it small.** The review sheet (§8.3) shows the pair at 1x, 4x and 8x on white, #f0f0f0 and the dark wallpaper; a change of the art is read at 1x, in place, not magnified, before it is merged. |
+| R14 | **Look at it small.** The review sheet (§8.3) shows the pair at 1x, 4x and 8x on white, #f0f0f0 and the dark wallpaper, and the Navigator sheets show each Navigator file at 100 % on #f0f0f0 and the dark wallpaper; a change of the art is read at 1x, in place, not magnified, before it is merged. |
 
 ## 7. The art
 
@@ -408,35 +427,60 @@ move a pixel by a level; a re-render that does is an art change, reviewed as
 one (§7.3), and until then the committed files stand. The scratch renders of
 the four rounds, the masters and the sheets are never committed (R12).
 
-### 7.6 Navigator placement (drawn for K17, shipped only after it)
+### 7.6 The Navigator set (shipped from 2.0)
 
-The K17 probe (§10) needs a Navigator group to see whether Navigator reads a
-display driver's files at all; the picture in them does not matter to that
-reading. So `tools/make_icons.py --navigator` draws the group as **the
-committed 32 px icon enlarged by a whole number k** (each pixel becomes k by k
-pixels, nearest neighbour, alpha included, nothing else), centred on a
-transparent square. Every margin is a whole number of pixels and the same on
-both sides, so the art is exactly centred.
+*Amended 2026-12-04.* The contract is
+[`projector-driver-design.md`](projector-driver-design.md) §4: five files,
+rendered at their own sizes from the model and materials of the pair (N1, N2),
+in Snap One's template box with a soft contact shadow, filling the frame as the
+stock art does in the owner's Watch list, legible on light and dark (N3),
+checked without numpy (N4), and shown to the owner before anything is
+installed (N5). This section is how the renderer and the checker meet it.
+Until this amendment the section specified a probe group, the 32 px icon
+enlarged by whole numbers (k = 2, 2, 7, 12 and 24, the art at 71 to 91 % of the
+canvas); that group is withdrawn, and nothing is scaled up any more.
 
-| File | k, art, margin each side, art / canvas |
+**What the owner's screenshot shows** (the Control4 app's Watch list on a
+phone, kept in `local/`, read for its layout only): each stock icon is drawn at
+about half of its tile, roughly 300 device pixels in a tile of about 584 at the
+phone's 3x scale, and its art spans about 87 % of the icon's own frame, centred
+across and a little above the middle, with the name below. That is Snap One's
+template box, so the 300 px file is the likely one there; 512 and 1024 serve
+larger tiles and screens (research 12 §4). The stock art is glossy; this art
+stays matte, the look the owner chose (R9, D4 in §9).
+
+The rules, after R1 to R14 (a bare R15 to R20 is one of these; **T** marks what
+`tools/make_icons.py` and its test check):
+
+| # | Rule |
 | --- | --- |
-| `experience_70.png` | 2, 64x64, 3, 91 % |
-| `experience_90.png` | 2, 64x64, 13, 71 % |
-| `experience_300.png` | 7, 224x224, 38, 75 % |
-| `experience_512.png` | 12, 384x384, 64, 75 % |
-| `experience_1024.png` | 24, 768x768, 128, 75 % |
+| R15 | **One model, rendered at each size** (N2): the five files are renders of R1's model in §7.4's materials and light, re-tessellated per size: the master's 72 mm facets and faint grain from 300 px up, 100 mm facets and no grain at 70 and 90 px, the shading tilt 13 and 15 degrees. Each is supersampled 8 times in each direction (6 times at 1024 px) and box-averaged, with no sharpening and no hardened alpha (those are the pair's, R2). None is an enlargement of a smaller file or a reduction of a larger one: no row that holds anything repeats the row above it **T**. |
+| R16 | **The template box** (N3): the silhouette spans 888/1024 of the canvas's width, centred across, and is centred down the box (rows 32 to 920 of 1024), so its base is below the canvas's centre and the bottom is left for the shadow. Checked: the opaque pixels span 75 to 90 % of the width, centred within 1 % (one pixel at least), their rows inside the box (one pixel of slack), the base below the centre **T**. |
+| R17 | **A soft contact shadow** (N3): black with partial alpha, the ground's ambient occlusion around the footprint (a dark core of about 10 mm and a skirt of about 26 mm) and the key light's cast shadow kept only near the base, all faded to nothing 46 mm from the footprint's outline. Checked: at least 0.5 % of the canvas below the art is partly transparent **T**. The pair keeps its cast shadow, cropped by its tight frame: here it would run some 130 mm past the art's right end and leave the canvas, or push the art off centre. |
+| R18 | **Nothing clipped**: the canvas's border is transparent all round, the corners included **T**. |
+| R19 | **The pair's other rules hold**: R3 (soft alpha only at the edge and in the shadow, transparent pixels (0, 0, 0, 0)), R5's coverage (25 % opaque, 10 % transparent), R6 (one object), R8 (3:1 against white, #f0f0f0 and the dark wallpaper), R11 and R12 **T** where marked there. |
+| R20 | **The format and the names** of §5.1 and §2 **T**. |
 
-70 px cannot take a second whole step, so its art is tight; the large sizes
-sit at 75 %, leaving the room Control4's templates leave for a shadow and a
-name beneath (SDK-OS3 is silent on figures; the OS 4 icon asks for about 70 %
-[SDK-OS4, by summary]). At 512 and 1024 px the enlargement shows blocks of 12
-and 24 pixels: enough for a probe, not for a product. **If K17 ships the
-group, it is rendered**, not enlarged: the renderer draws the model at each
-size with the master's facets (72 mm) and a margin for 75 %, the files are
-committed and checked like the pair, and `SHIPPED` in `make_icons.py` gains
-`navigator`; that change also amends this section, §8 and §11. The renderer's
-`--masters` output (a 512 px master and its 128 and 64 px area averages) is
-what that work starts from, for review only.
+The committed set, measured on this VM:
+
+| File | Facets, supersampling | Art (opaque box), across | Rows of the art | Partly transparent below | Contrast: white, #f0f0f0, dark |
+| --- | --- | --- | --- | --- | --- |
+| `experience_70.png` | 100 mm, 8x | 60 px, 85.7 % | 13 to 51 | 1.7 % | 4.91, 4.31, 3.39 |
+| `experience_90.png` | 100 mm, 8x | 77 px, 85.6 % | 17 to 66 | 1.6 % | 4.93, 4.33, 3.38 |
+| `experience_300.png` | 72 mm, 8x | 260 px, 86.7 % | 54 to 224 | 1.4 % | 4.94, 4.34, 3.37 |
+| `experience_512.png` | 72 mm, 8x | 443 px, 86.5 % | 92 to 383 | 1.4 % | 4.95, 4.35, 3.36 |
+| `experience_1024.png` | 72 mm, 6x | 887 px, 86.6 % | 183 to 768 | 1.3 % | 4.96, 4.35, 3.36 |
+
+The opaque pixels are 29 to 31 % of each canvas, their mean colour about
+(110, 113, 114), the pair's cool mid grey.
+
+**What the owner sees first (N5).** `python3 tools/make_icons.py --inspect
+DIR` writes `navigator_<size>.png` for each file, the icon at 100 % on #f0f0f0
+beside the same on the dark wallpaper, next to the pair's sheet; the
+coordinator adds a mock of the Watch tiles (the 300 px file at 100 % in plain
+dark maroon squares beside grey placeholder shapes, no Control4 art). Both go
+under a scratch directory, never into the repository (R12), and into the pull
+request and Discussions.
 
 ## 8. `tools/make_icons.py`, the renderer and their tests
 
@@ -469,7 +513,7 @@ the files are its output.
 
 ### 8.2 Commit the files, do not build them
 
-Decided with the precedent: the PNGs are committed under `src/awol_projector/www/`
+Decided with the precedent: the PNGs are committed under `src/awol_ltv3500/www/`
 and `tools/build.sh` is unchanged. Reasons: `build.sh` stages only the files
 git tracks under `src/` and builds from a clean checkout in CI, so a generated
 icon would have to be written into each stage and every build would depend on
@@ -483,7 +527,7 @@ out of every package.
 The renderer, run by hand (numpy):
 
 ```
-python3 tools/icons/render_device.py                  render the 16 and 32 px icons into the repository
+python3 tools/icons/render_device.py                  render the seven icons (the pair and the Navigator set) into the repository
 python3 tools/icons/render_device.py --out DIR        the same files under DIR (DIR replaces the repository root)
 python3 tools/icons/render_device.py --check          write nothing; exit 1 and name each committed file whose pixels differ
 python3 tools/icons/render_device.py --masters DIR    also the 512 px master and its 128 and 64 px area averages (review only)
@@ -493,51 +537,59 @@ python3 tools/icons/render_device.py --variant NAME   facet_real (the default, t
 The checker, standard library only (CI, the probe builder):
 
 ```
-python3 tools/make_icons.py                           check the committed pair (the same as --check)
-python3 tools/make_icons.py --root DIR                check the pair under DIR instead
-python3 tools/make_icons.py --navigator --out DIR     write the K17 probe's Navigator group under DIR (§7.6)
-python3 tools/make_icons.py --inspect DIR             also write the review sheet under DIR
+python3 tools/make_icons.py                           check the seven committed files (the same as --check)
+python3 tools/make_icons.py --root DIR                check the files under DIR instead
+python3 tools/make_icons.py --navigator --out DIR     copy the checked Navigator set under DIR (the probe builder's source)
+python3 tools/make_icons.py --inspect DIR             also write the review sheets under DIR
 ```
 
 - **Groups.** `make_icons.py` holds the paths: `COMPOSER` (16 and 32 px),
-  `NAVIGATOR` (the five sizes, with `NAV_STEPS`) and `SHIPPED =
-  ("composer",)`; adding `navigator` to `SHIPPED` is part of shipping the
-  group after K17 (§7.6). The renderer takes the pair's paths from it, so the
-  two tools cannot disagree.
-- **Rendering.** The renderer builds the mesh per size (R1), rasterises it
-  with a z-buffer, lights it (R9, R10) and reduces the supersampled image
-  (R2); every fully transparent pixel becomes (0, 0, 0, 0). Before it writes
+  `NAVIGATOR` (the five sizes), `ICONS` (both) and `SHIPPED = ("composer",
+  "navigator")` (*amended 2026-12-04*: the group of the K17 probe, the 32 px
+  icon enlarged with `NAV_STEPS`, is withdrawn, §7.6). The renderer takes
+  every path from it, so the two tools cannot disagree.
+- **Rendering.** The renderer builds the mesh per size (R1, R15), rasterises
+  it with a z-buffer, lights it (R9, R10) and reduces the supersampled image
+  (R2 for the pair, R15 for the Navigator set), a band of rows at a time so
+  that the 1024 px render needs about 300 MB; every fully transparent pixel
+  becomes (0, 0, 0, 0). Before it writes
   anything it runs `make_icons.problems` on each file it would write; a file
   the check would refuse stops the run, and nothing is written. A file whose
   pixels already match is left alone ("unchanged"), so a run that changes
   nothing leaves `git status` clean.
 - **Checking.** `make_icons.problems(data, size)` names every way a file
-  breaks §5.1 or R3 and R5 to R8. `--navigator` reads and checks only its
-  source, the 32 px file, so that the probe builder's own messages about the
-  16 px file stay its own; without that file it fails, writes nothing and says
-  the file "is missing".
+  breaks §5.1 or R3 and R5 to R8, at 16 and 32 px, and R15 to R20 at any other
+  size, the Navigator set's. It scans each row's alpha as bytes (runs of
+  opaque pixels, joined into objects by a union-find), so the seven files take
+  about a tenth of a second. `--navigator --out DIR` reads and checks only the
+  five Navigator files and copies them, byte for byte, to their paths under
+  DIR: the probe builder calls it for its icons probe (`tools/probes/build.sh`
+  `draw_navigator`), so that probe now carries the shipped renders, and the
+  builder's own messages about the pair stay its own. A missing or failing file
+  stops it before anything is copied, with "is missing" for a missing one.
 - **PNG writer.** `make_icons.encode_png`, `struct` and `zlib` only:
   signature; `IHDR` (width, height, 8, 6, 0, 0, 0); `pHYs` 3780, 3780, 1; one
   `IDAT` of `zlib.compress(raw, 9)` where `raw` is every row preceded by a 0
   filter byte; `IEND`; each chunk with its CRC-32. Both tools write through it.
-- **`--inspect`.** A sheet (a PNG written by the same writer): the 16 and 32
-  px icons at 1x, 4x and 8x (nearest neighbour), composited on white, on
-  #f0f0f0 and on the dark wallpaper (24, 30, 44), one panel each. It goes
-  under a scratch directory and is never tracked; it is what a change of the
-  art shows in its pull request (§7.3, R14).
+- **`--inspect`.** Sheets (PNGs written by the same writer): `sheet.png`,
+  the 16 and 32 px icons at 1x, 4x and 8x (nearest neighbour), composited on
+  white, on #f0f0f0 and on the dark wallpaper (24, 30, 44), one panel each; and
+  `navigator_<size>.png`, each Navigator file at 100 % on #f0f0f0 beside the
+  same on the dark wallpaper. They go under a scratch directory and are never
+  tracked; they are what a change of the art shows in its pull request (§7.3,
+  R14).
 - **Determinism.** No clock or environment is read and the renderer's
   randomness is fixed seeds and a coordinate hash, so a second run on the same
-  machine yields the same bytes; the Navigator group is a pure function of the
-  32 px file. A zlib of another version may compress the same pixels to other
+  machine yields the same bytes. A zlib of another version may compress the same pixels to other
   bytes, so **the test compares decoded pixels and structure, not compressed
   bytes**.
 - **Parallelism** (the owner's rule to look at it for every new tool). The
   renderer runs its renders in a process pool, at most `JOBS` at once
-  (default: nproc; `JOBS=1` one after the other): the 16 and 32 px icons take
-  about 0.2 and 0.3 s each and the master about 4 s and 1 GB on this VM, so
-  with `--masters` the pool saves the small renders' time. The checker is left
-  serial: it reads two small files, and the Navigator group, its largest work,
-  takes well under a second; it does not read `JOBS`.
+  (default: nproc; `JOBS=1` one after the other), the longest first: on this
+  VM the 1024 px render takes about 28 s and bounds the run (about 30 s with
+  the pool), the 512 px about 12 s, the others a few seconds or less, each
+  about 300 MB at most. The checker is left serial: it scans seven files in
+  about a tenth of a second and copies five at most; it does not read `JOBS`.
 - **Style.** Both tools and the test pass `ruff check tools` and `ruff format
   --check tools` (line length 120, `ruff.toml`); `python3 -I` runs either.
 
@@ -547,43 +599,56 @@ Standard library only, so it always runs, in CI's `python-test` as in
 `tools/check.sh` (`tools/parallel.py unittest` runs each test file as its own
 process); it never imports the renderer. A small PNG reader and writer in the
 test (chunk walk, CRC check, `zlib`, filter 0) are its own, so the tool's are
-not trusted to check themselves. The paths, the Navigator plan and the
-thresholds are restated in the test, so a change of one is seen.
+not trusted to check themselves, and so are its measures of a picture (a
+pixel loop and a flood fill, where the tool scans bytes and joins runs). The
+paths, the template box and the thresholds are restated in the test, so a
+change of one is seen.
 
-1. **The committed files**: each is a PNG of its size, colour type 6, depth
+1. **The committed files**, all seven: each is a PNG of its size, colour type 6, depth
    8, not interlaced, filter 0 on every row, chunks exactly `IHDR`, `pHYs`,
    `IDAT`, `IEND`, a `pHYs` of 3780 by 3780 per metre and unit 1 (§5.1, R13).
 2. **Their pictures**: every fully transparent pixel is (0, 0, 0, 0) (R3); R5
-   (coverage and the top corners), R6 (one object), R7 (the bounding box) and
-   R8 (the mean colour against the three backgrounds), each computed in the
-   test; and `make_icons.py` accepts them.
+   (coverage, and the pair's top corners), R6 (one object), R7 (the pair's
+   bounding box) and R8 (the mean colour against the three backgrounds); for
+   the Navigator set R16 (the template box), R17 (the shadow beneath), R18 (the
+   border) and R15 (no repeated rows); each computed in the test; and
+   `make_icons.py` accepts them.
 3. **The checker** names each defect, on files the test writes: not a PNG, a
    truncated file, a bad CRC, a text, time or gamma chunk, no or another
    `pHYs`, two `IDAT` chunks, the wrong size, RGB, 16 bits, interlacing, a row
    filter other than 0, a coloured transparent pixel, an empty icon, a filled
    square, an opaque top corner, a stray speck, half the machine, a body too
-   dark for the wallpaper and one too light for white; its command line names
-   each file with a problem and writes nothing; its usage errors write nothing.
+   dark for the wallpaper and one too light for white; for the Navigator set,
+   on a synthetic picture and on the 300 px render, art at the canvas's edge,
+   too narrow, too wide, off centre, above or below the template box, a base
+   above the centre, no shadow (and the render with its shadow removed), two
+   objects and a body too dark; its command line names each file with a
+   problem and writes nothing; its usage errors write nothing.
 4. **No stray files**: the PNGs under `www/images/` and `www/icons/` are
-   exactly the shipped set.
-5. **The Navigator group** (drawn into a temporary directory whether shipped
-   or not): exactly the five files, each square, in the form of §5.1, equal to
-   the 32 px icon enlarged by its k with the margins of §7.6; two runs write
-   the same bytes and a third changes nothing; it reads only the 32 px file
-   and writes nothing without it. The review sheet is written, opaque.
+   exactly the seven shipped files.
+5. **The Navigator copy**: `--navigator --out` writes exactly the five files,
+   byte for byte the committed ones, and a second run changes nothing; it
+   reads only those five, and a missing or failing one stops it with nothing
+   written. The review sheets are written, opaque, each Navigator sheet the
+   test's own composite of its file on the two backgrounds.
 6. **`driver.xml`**: `<small>` and `<large>` have `image_source="c4z"`; the
    proxy 5001 carries `image_source="c4z"`, `small_image` and `large_image`;
    the four paths name the same two files; each resolves under
-   `src/awol_projector/www/` and is 16 and 32 px square; and nothing else in
-   `driver.xml` names a picture but the shipped icons. If `navigator` is
-   shipped, the files exist (and the `display_icons` entries, if declared,
-   name exactly them with the matching `width` and `height`).
-7. **Provenance and CI**: no image under `src/` or `tools/` but the shipped
-   pair (R12: no master, sheet, candidate or reference picture); neither tool
-   holds image data; `make_icons.py` imports only the standard library; no
-   file of `tools/` or `tools/tests/` imports numpy, Pillow or the renderer;
-   and the renderer writes through `make_icons.encode_png`, checks with
-   `make_icons.problems` and takes its paths from `make_icons.COMPOSER`.
+   `src/awol_ltv3500/www/` and is 16 and 32 px square; and nothing else in
+   `driver.xml` names a picture but the shipped icons. Exactly one
+   `navigator_display_option`, on binding 5001, with no `state` group, whose
+   `display_icons` name exactly the five files as
+   `controller://driver/awol_ltv3500/icons/device/experience_<size>.png` with
+   the matching `width` and `height` (projector-driver-design F4); the test
+   refuses the 1.0 package's file name, another case, a missing or a wrong
+   size, another binding and an internet address.
+7. **Provenance and CI**: no image under `src/` or `tools/` but the seven
+   shipped files (R12: no master, sheet, candidate or reference picture);
+   neither tool holds image data; `make_icons.py` imports only the standard
+   library; no file of `tools/` or `tools/tests/` imports numpy, Pillow or the
+   renderer; and the renderer writes through `make_icons.encode_png`, checks
+   with `make_icons.problems`, takes its paths from `make_icons.COMPOSER` and
+   `make_icons.NAVIGATOR`, and calls nothing that scales an image (N2).
 
 ### 8.5 Beside the tool
 
@@ -593,7 +658,11 @@ should also require every `image_source="c4z"` icon path of the `driver.xml`
 missing icon is silent in Composer (a generic icon appears) and, once a device
 exists, cannot be put right for it (I2). `tools/probes/build.sh` needs the
 same for the K17 probe (§10). Both are in place; neither reads the art, and
-the change of the art on 2026-12-03 needs no change of either.
+the change of the art on 2026-12-03 needs no change of either. *Amended
+2026-12-04*: projector-driver-design N4 adds a check of the same kind for the
+Navigator set in `tools/build.sh` (the coordinator's file): every
+`display_icons` address must start with `controller://driver/<the package's
+exact base name>/` and name a file under `www/` in the package.
 
 ## 9. Control4 guidelines
 
@@ -603,7 +672,7 @@ contract touches is met.
 | Item | Met how |
 | --- | --- |
 | **A57** a 16x16 small and a 32x32 large icon at 96 DPI, shipped in the `.c4z` under `www/` with `image_source="c4z"`; the proxy's images override the header's | Met: §2 and §3 declare both in the header and on the proxy, PNG with a 96 DPI `pHYs` chunk (§5.1). The icon is in the first build that creates a device (I2), the one condition that cannot be repaired later. |
-| **A58** simplified artwork of the device's recognisable shape and colour, not a photo, no added text or logo beyond what is on the device; Navigator sizes 70, 90, 300, 512, 1024 only for drivers that declare `display_icons`; OS 4's 1024 px vector | Met in subject and function: the device's own recognisable shape in its own colours (R4, §7.2, §7.4), simplified into facets, rendered from numbers and not a photo (R12), centred, with a soft shadow, and with less marking than the device itself carries: no text and no logo (R11). The Navigator set is specified (§7.6) and shipped only if K17 finds a use, with `display_icons` then declared; the OS 4 vector is not shipped (§5.4). **Departure D4, narrowed, for the style**, below. |
+| **A58** simplified artwork of the device's recognisable shape and colour, not a photo, no added text or logo beyond what is on the device; Navigator sizes 70, 90, 300, 512, 1024 only for drivers that declare `display_icons`; OS 4's 1024 px vector | Met in subject and function: the device's own recognisable shape in its own colours (R4, §7.2, §7.4), simplified into facets, rendered from numbers and not a photo (R12), centred, with a soft shadow, and with less marking than the device itself carries: no text and no logo (R11). The Navigator set ships from 2.0 at the five sizes, each rendered at its own size in the template's box with a soft shadow (§7.6), with `display_icons` declared (§3, step 3; projector-driver-design F4); the OS 4 vector is not shipped (§5.4). **Departure D4, narrowed, for the style**, below. |
 | **A46** the proxy `name` is the device's default name in Composer and on Navigators | Unchanged: "AWOL LTV-3500 Pro"; it is the one thing FUND 19 documents Navigator showing (§4). |
 | **A47** `lua_gen`, `IP`, `DriverWorks`, `Audio/Video` frozen | Unchanged; the icon lines touch none of them. |
 | A33 transports, A34 binding class | Not touched. |
@@ -618,9 +687,24 @@ a raster, rather than Control4's smooth vector illustration. Why: not a limit
 of the projector but the owner's choice of the look (§7.1, "go with round 2
 icons"). The first D4, neo-noir pixel art in a film prop's likeness, is
 withdrawn with that art. Decided by: the owner chose the look; the contract
-records the departure, and he was not asked to call it an exception.
+records the departure, and he was not asked to call it an exception. The
+Navigator set departs the same way and no further: beside it in the Watch list
+the stock art is glossy, while this art stays matte (R9, §7.6), because the
+owner turned the glossy round down; it meets the template's box, size and
+shadow (R16, R17).
 
 ## 10. The Composer check: K17
+
+> *Amended 2026-12-04.* For the Navigator set K17 is overtaken: the set ships
+> and is declared in the projector package's first build
+> ([`projector-driver-design.md`](projector-driver-design.md) §4, F4), and
+> whether a Navigator, the app and a Halo draw it is the beta's check B3 there
+> (§9 of that contract), with research 12 §7's probe plan for a deeper look.
+> What follows stays as the record of the Composer half (the tree, the List
+> View, the Items pane, an update in place), which the pair still answers. Its
+> probe now carries the shipped Navigator renders, copied by `make_icons.py
+> --navigator` (§8.3), instead of the enlarged group, and the last two rows of
+> the table below no longer decide anything.
 
 **K17** (v1 §11.5). It joins step A3, in the scratch room where K12's two
 probes are, and answers what §4 leaves open before any real device exists.
@@ -636,9 +720,10 @@ leaves K12 alone: `awol_probe_tv` and `awol_probe_projector` keep differing
 only in the proxy, with no custom icon, so the comparison "own icon or
 proxy's" is `awol_probe_tv` against `awol_probe_icons`. The check does not
 judge the drawing. The probe builder takes the Composer pair from
-`src/awol_projector/www/` and draws the Navigator group with `python3
-tools/make_icons.py --navigator --out <tmp>`, the 32 px icon enlarged (§7.6),
-and copies the five files from `<tmp>/src/awol_projector/www/icons/device/`
+`src/awol_ltv3500/www/` and the Navigator set from `python3
+tools/make_icons.py --navigator --out <tmp>` (since 2026-12-04 the shipped
+renders, copied after the check; until then the 32 px icon enlarged), and
+copies the five files from `<tmp>/src/awol_ltv3500/www/icons/device/`
 into the probe's `www/icons/device/` (`--out` replaces the repository root,
 §8.3; never a second copy of an icon under `tools/probes/`), and its "exactly
 four files" rule grows for this probe only.
@@ -692,9 +777,11 @@ names who writes them now.
 
 | Owner | Files |
 | --- | --- |
-| Art and tool agent (this amendment) | `tools/icons/render_device.py` (new), `tools/make_icons.py`, `tools/tests/test_make_icons.py`, `docs/icons-design.md`, and the rendered `src/awol_projector/www/images/devices_sm/awol_projector_16.png` and `…/devices_lg/awol_projector_32.png` |
-| Probe agent (P15), unchanged | `tools/probes/`: `awol_probe_icons` and its builder, which call `tools/make_icons.py --navigator --out <tmp>` exactly as before (§10); nothing there changes with the art |
-| The coordinator, or the documents agent he names | `NOTICE`, `src/awol_projector/www/documentation.html`, `CHANGELOG.md`, `docs/c4-av-guidelines.md`, `docs/composer-checklist.md`, `docs/v1-design.md`, `docs/status.md`, `docs/README.md` |
+| Art and tool agent (this amendment) | `tools/icons/render_device.py` (new), `tools/make_icons.py`, `tools/tests/test_make_icons.py`, `docs/icons-design.md`, and the rendered `src/awol_ltv3500/www/images/devices_sm/awol_ltv3500_16.png` and `…/devices_lg/awol_ltv3500_32.png` |
+| Icons agent of 2.0 (the amendment of 2026-12-04) | the same tools, test and document, and the rendered `src/awol_ltv3500/www/icons/device/experience_{70,90,300,512,1024}.png` (projector-driver-design §4) |
+| Probe agent (P15), unchanged | `tools/probes/`: `awol_probe_icons` and its builder, which call `tools/make_icons.py --navigator --out <tmp>` exactly as before (§10); nothing there changes with the art, and since 2026-12-04 the call copies the shipped renders |
+| The coordinator, for 2.0 | `src/awol_ltv3500/driver.xml` (F4's declaration) and `tools/build.sh` (N4's check of the `display_icons` addresses, §8.5) |
+| The coordinator, or the documents agent he names | `NOTICE`, `src/awol_ltv3500/www/documentation.html`, `CHANGELOG.md`, `docs/c4-av-guidelines.md`, `docs/composer-checklist.md`, `docs/v1-design.md`, `docs/status.md`, `docs/README.md` |
 
 What changes in the other files, by the writer of each:
 
@@ -738,19 +825,24 @@ unittest tools/tests/test_make_icons.py`; the probe builder's tests
 (`tools/tests/test_probe_build.py`), which run `make_icons.py --navigator`;
 `ruff check` and `ruff format --check` on the three Python files; `python3
 tools/check_links.py`; then the coordinator runs `tools/check.sh` and
-`tools/build.sh` and opens the built package to see both PNGs in it.
+`tools/build.sh` and opens the built package to see both PNGs in it (and,
+since 2.0, the five Navigator files).
 
 ## 12. Constraints for a change of the art, in one list
 
 1. Two rendered files, 16x16 and 32x32, each a render of the one model with
-   facets sized for it; neither a reduction of the other (R1, R2).
+   facets sized for it; neither a reduction of the other (R1, R2). Five more,
+   70 to 1024 px, rendered the same way at their own sizes, never scaled up
+   (R15).
 2. PNG, RGBA, 8 bits, not interlaced, filter 0, 96 DPI (`pHYs` 3780 by 3780
    per metre), no other chunk; transparent pixels (0, 0, 0, 0) (§5.1).
 3. Soft alpha only at the body's edge and in its ground shadow; a transparent
    background (R3).
 4. At least 25 % opaque and 10 % transparent pixels, the top corners clear;
    one object; a box of at least 7/8 of the width and half the height (R5 to
-   R7).
+   R7). The Navigator set instead: in the template box, 75 to 90 % of the
+   width, centred, the base below the centre, a soft shadow beneath and a
+   clear border (R16 to R18).
 5. A mid-tone body: its mean colour at least 3:1 against white, #f0f0f0 and
    (24, 30, 44) (R8).
 6. The projector itself, recognisable at 1x as a wide, low box with a bullnose
@@ -758,9 +850,9 @@ tools/check_links.py`; then the coordinator runs `tools/check.sh` and
 7. No text, letters, logo, wordmark or serial plate; none of AWOL's, Snap
    One's, Control4's or PJLink's marks (R11).
 8. Made from numbers in the renderer; nothing traced, sampled or pasted from a
-   photograph, a render or any picture, and no picture committed but the pair
-   (R12).
-9. The file names are `awol_projector_16.png`, `awol_projector_32.png` and
+   photograph, a render or any picture, and no picture committed but the seven
+   shipped files (R12).
+9. The file names are `awol_ltv3500_16.png`, `awol_ltv3500_32.png` and
    `experience_<size>.png`, all lower case, under the paths of §2.
 10. The renderer's `--check` agrees with the committed files on this VM, and
     `tools/make_icons.py` accepts them; the look is the owner's to approve

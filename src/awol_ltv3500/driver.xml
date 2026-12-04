@@ -6,7 +6,7 @@
 	     Innovo: docs/research/02-existing-drivers-teardown.md). -->
 	<creator>c4-awolvision-driver</creator>
 	<manufacturer>AWOL Vision</manufacturer>
-	<name>AWOL Vision LTV-3500 Pro (community)</name>
+	<name>AWOL Vision LTV-3500 Pro Projector (community)</name>
 	<model>LTV-3500 Pro (community driver, local network)</model>
 	<created>12/02/2026 12:00 PM</created>
 	<modified>12/02/2026 12:00 PM</modified>
@@ -22,12 +22,11 @@
 	     15_common_xml/_26-small.md, _27-large.md; image_source="c4z" and the
 	     proxy's small_image and large_image: Fundamentals
 	     19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md (the path is below
-	     the package's www folder). PENDING K17: Navigator's own icon set
-	     (navigator_display_option and display_icons inside the capabilities, and
-	     the five experience PNG files) is not declared; it is added only if K17
-	     shows Navigator uses it, which costs one controller reboot (V56). -->
-	<small image_source="c4z">images/devices_sm/awol_projector_16.png</small>
-	<large image_source="c4z">images/devices_lg/awol_projector_32.png</large>
+	     the package's www folder). Navigator's own icon set is declared inside
+	     <capabilities> (navigator_display_option, docs/projector-driver-design.md
+	     F4), in this package's first build, so it costs no reboot. -->
+	<small image_source="c4z">images/devices_sm/awol_ltv3500_16.png</small>
+	<large image_source="c4z">images/devices_lg/awol_ltv3500_32.png</large>
 	<!-- The release-1 frame of docs/v1-design.md section 3. What the first
 	     device on the house freezes: connections, commands, events and LIST
 	     items can be added later but never changed or removed (Fundamentals
@@ -40,7 +39,10 @@
 	     (docs-driverworks-xml 7_xml_data_hierarchy/_0-header.md); each
 	     section below names its page. -->
 	<control>lua_gen</control>
-	<controlmethod>IP</controlmethod>
+	<!-- Lower case: Composer's driver search shows the Control word only for
+	     a value it knows, and every value it knows is lower case (#43,
+	     docs/projector-driver-design.md P4). -->
+	<controlmethod>ip</controlmethod>
 	<driver>DriverWorks</driver>
 	<!-- XML 15_common_xml/_100-composercatagories.md. -->
 	<composer_categories>
@@ -53,16 +55,14 @@
 	     Fundamentals 14_updating_released_drivers/_1-UPDATINGRELEASEDDRIVERS.md];
 	     what it does for a manual install is not documented. -->
 	<minimum_os_version>3.3.0</minimum_os_version>
-	<!-- The tv proxy on 5001 (V2). PENDING K12: if K12 shows the projector
-	     proxy gives something tv does not, the proxy text and 5001's class
-	     change here, before the first device exists; no Lua changes
-	     (projector/proxy.lua handles both proxies' commands). The three icon
-	     attributes after name are the pair declared in the header above (V55).
-	     XML 15_common_xml/_31-proxies.md, _32-proxy.md (which lists
-	     proxybindingid, name and primary; the image attributes are
-	     Fundamentals 19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md's). -->
+	<!-- The projector proxy on 5001 (docs/projector-driver-design.md F1; the
+	     owner's decision of 2026-12-04, #42). A released driver can never change
+	     its proxy (Fundamentals 14_updating_released_drivers/_2), so this is a
+	     new package with its own file name; 1.0's tv package stays at build 40.
+	     XML 15_common_xml/_31-proxies.md, _32-proxy.md; the image attributes are
+	     Fundamentals 19_driver_icon_management/_1-DRIVERICONMANAGEMENT.md's. -->
 	<proxies>
-		<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro" image_source="c4z" small_image="images/devices_sm/awol_projector_16.png" large_image="images/devices_lg/awol_projector_32.png">tv</proxy>
+		<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro" image_source="c4z" small_image="images/devices_sm/awol_ltv3500_16.png" large_image="images/devices_lg/awol_ltv3500_32.png">projector</proxy>
 	</proxies>
 	<!-- Section 3.2; the names are those of the TV example in XML
 	     15_common_xml/_33-capabilities.md. The build carries the fallback
@@ -107,6 +107,19 @@
 		     install. -->
 		<audio_provider_count>2</audio_provider_count>
 		<video_provider_count>0</video_provider_count>
+		<!-- The Navigator, app and Halo icon set (docs/projector-driver-design.md
+		     F4, N1-N3): declared in the package's first build, so it costs no
+		     controller reboot. Elements: UI Button proxy capabilities
+		     (docs-driverworks-proxyprotocol 104_ui_button_proxy_capabilities). -->
+		<navigator_display_option proxybindingid="5001">
+			<display_icons>
+				<Icon width="70" height="70">controller://driver/awol_ltv3500/icons/device/experience_70.png</Icon>
+				<Icon width="90" height="90">controller://driver/awol_ltv3500/icons/device/experience_90.png</Icon>
+				<Icon width="300" height="300">controller://driver/awol_ltv3500/icons/device/experience_300.png</Icon>
+				<Icon width="512" height="512">controller://driver/awol_ltv3500/icons/device/experience_512.png</Icon>
+				<Icon width="1024" height="1024">controller://driver/awol_ltv3500/icons/device/experience_1024.png</Icon>
+			</display_icons>
+		</navigator_display_option>
 	</capabilities>
 	<config>
 		<script jit="1" file="driver.lua"/>
@@ -511,7 +524,8 @@
 	<!-- Section 3.3; XML 15_common_xml/_34-connections.md (whose TV example
 	     gives the class names) to _51-keepconnection.md. -->
 	<connections>
-		<!-- PENDING K12: the class follows the proxy. -->
+		<!-- The class Control4's certified projector drivers give their projector
+		     proxy binding (docs/projector-driver-design.md F2). -->
 		<connection>
 			<id>5001</id>
 			<facing>6</facing>

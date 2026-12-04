@@ -39,15 +39,15 @@ OTHER_KEY = ("fedcba9876543210" * 4).encode("ascii")
 # them, so a change on either side fails a test.
 TEST_FINGERPRINT = "a420e000a9367cfe"
 OTHER_FINGERPRINT = "cb9b48f87408dfd7"
-SHARED_PAYLOAD = b'{"files":{"driver.lua":"return 1"},"tree":"awol_projector","version":"v1"}'
-SHARED_BUNDLE_MAC = "74509d6c67e545277b0511b42a365a1eb7ba325cd7ea2d1e2eb828eba9498575"
+SHARED_PAYLOAD = b'{"files":{"driver.lua":"return 1"},"tree":"awol_ltv3500","version":"v1"}'
+SHARED_BUNDLE_MAC = "4d93aa00678efcd0b37f7df28a356e84290fb1d7aab032bd31f294f5bfb5f641"
 DOMAIN = b"c4-awol-devloop/1\n"
 # The token a server would derive from the key (the "admin-token" MAC of nothing), as the Modern
 # Forms project's server did: anyone holding a dev package could compute it (the Hue project's
 # I-1), so no server may accept it.
 KEY_DERIVED_TOKEN = hmac.new(TEST_KEY, DOMAIN + b"admin-token\n", hashlib.sha256).hexdigest()
 NONCE = "0123456789abcdef0123456789abcdef"
-OWN = "awol_projector"
+OWN = "awol_ltv3500"
 
 
 def check(key, label, body):
@@ -72,12 +72,12 @@ def make_root(root, second_tree=False):
     devkey.lua in either place, a hidden file, the manual) and a directory that is no driver; with
     `second_tree`, a second driver, awol_screen."""
     files = {
-        "src/awol_projector/driver.lua": "-- projector ‚\n",
-        "src/awol_projector/driver.xml": "<devicedata/>\n",
-        "src/awol_projector/projector/pjlink.lua": "return {}\n",
-        "src/awol_projector/projector/devkey.lua": "return 'nested key file'\n",
-        "src/awol_projector/.scratch.lua": "return 'hidden'\n",
-        "src/awol_projector/www/documentation.html": "<p>manual</p>\n",
+        "src/awol_ltv3500/driver.lua": "-- projector ‚\n",
+        "src/awol_ltv3500/driver.xml": "<devicedata/>\n",
+        "src/awol_ltv3500/projector/pjlink.lua": "return {}\n",
+        "src/awol_ltv3500/projector/devkey.lua": "return 'nested key file'\n",
+        "src/awol_ltv3500/.scratch.lua": "return 'hidden'\n",
+        "src/awol_ltv3500/www/documentation.html": "<p>manual</p>\n",
         "src/common/log.lua": "return {}\n",
         "src/common/devkey.lua": "return '%s'\n" % OTHER_KEY.decode(),
         "src/notes/readme.lua": "-- no driver.xml: no tree\n",
@@ -684,7 +684,7 @@ class ServerTest(unittest.TestCase):
         for path in ("/manifest", "/bundle", "/file?path=driver.lua"):
             status, _, body = other.request("GET", path)
             self.assertEqual(400, status, path)
-            self.assertIn("awol_projector or awol_screen", json.loads(body)["error"])
+            self.assertIn("awol_ltv3500 or awol_screen", json.loads(body)["error"])
         _, _, body = other.request("GET", "/bundle?tree=awol_screen")
         payload = json.loads(check(TEST_KEY, "bundle", body))
         self.assertEqual("awol_screen", payload["tree"])
@@ -821,8 +821,8 @@ class ServerTest(unittest.TestCase):
         summary = [line for line in self.live.lines if "REPORT refused" in line][0]
         for part in (
             "dev=15",
-            "tree=awol_projector",
-            "refused=awol_projector@0123456789ab",
+            "tree=awol_ltv3500",
+            "refused=awol_ltv3500@0123456789ab",
             "fwd=awol_screen:fedcba987654",
         ):
             self.assertIn(part, summary)
@@ -974,7 +974,7 @@ class DevctlTest(unittest.TestCase):
         self.assertEqual((0, "3\n", ""), self.devctl("reload"))
         code, out, _ = self.devctl("pin")
         self.assertEqual(0, code)
-        self.assertRegex(out, r"^pinned awol_projector +[0-9a-f]{12}\n$")
+        self.assertRegex(out, r"^pinned awol_ltv3500 +[0-9a-f]{12}\n$")
         self.assertEqual((0, "serving the live tree\n", ""), self.devctl("unpin"))
         code, _, err = self.devctl("pin", "--tree", "nothing")
         self.assertEqual(1, code)
@@ -999,7 +999,7 @@ class DevctlTest(unittest.TestCase):
 
     def test_status_shows_every_tree_and_the_polling_device(self):
         out = self.devctl("status")[1]
-        self.assertIn("tree awol_projector\n  running              -  (no device has reported this tree yet)\n", out)
+        self.assertIn("tree awol_ltv3500\n  running              -  (no device has reported this tree yet)\n", out)
         self.assertIn("device                 none has reported yet\n", out)
         local = self.live.status()["trees"][OWN]["local_version"]
         self.live.request(
@@ -1010,7 +1010,7 @@ class DevctlTest(unittest.TestCase):
         out = self.devctl("status")[1]
         self.assertIn("  running              %s  (matches local)\n" % local[:12], out)
         self.assertIn("  local                %s\n" % local[:12], out)
-        self.assertIn("device                 15 (awol_projector)\n", out)
+        self.assertIn("device                 15 (awol_ltv3500)\n", out)
         self.assertIn("last_event             reload\n", out)
         self.assertIn("  Debug Mode = Off\n", out)
         self.live.request("POST", "/report", {"event": "heartbeat", "tree": OWN, "version": "0" * 40, "device_id": 16})

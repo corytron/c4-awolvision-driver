@@ -50,9 +50,11 @@ in any probe but `awol_probe_icons` (V55: the other probes are K17's control);
 the proxy and nothing else, K13 and K19 compare the two frames and nothing else,
 and K17 compares the icon pair and nothing else. The base itself keeps the real
 driver's frame: the builder compares its `<capabilities>` and `<connections>` with
-`src/awol_projector/driver.xml`'s and refuses a drift (the four audio flags and
-the proxy connection's name aside), so what K12, K13 and K19 measure is what the
-driver declares. The projector proxy documents
+`src/awol_ltv3500/driver.xml`'s and refuses a drift (the four audio flags, the
+proxy connection's name and the driver's own `navigator_display_option` of 2.0
+aside, which no probe declares:
+[`projector-driver-design.md`](../../docs/projector-driver-design.md) F4), so
+what K12, K13 and K19 measure is what the driver declares. The projector proxy documents
 no capabilities and no binding class, so the tv capabilities and class `TV`
 stand in both, as in the one projector driver research note 05 found
 ([`05-control4-side.md`](../../docs/research/05-control4-side.md) §1.1,
@@ -117,7 +119,7 @@ tools/probes/build.sh --list          # each probe and its declared delta
   default `~/c4-tools/drivers-driverpackager/dp3/driverpackager.py`), without
   `--allowexecute`; each package holds `driver.xml`, `driver.lua`, `LICENSE`
   and `NOTICE` (the icons probe also `www/`: the Composer pair from
-  `src/awol_projector/www`, so it is the pair the real driver ships, and the
+  `src/awol_ltv3500/www`, so it is the pair the real driver ships, and the
   Navigator group from `tools/make_icons.py --navigator --out <scratch>`, never
   a second copy under `tools/probes/`), and is opened again and checked against
   its stage. Hashes go to `build/probes/SHA256SUMS.txt`.
@@ -146,12 +148,13 @@ tools/probes/build.sh --list          # each probe and its declared delta
   of the call (`AllowExecute(true)`, `call("AllowExecute", true)`,
   `call(C4, "AllowExecute", true)`, a variable; a check of the text, so a name
   assembled at run time is not found, and no probe builds one), a
-  `navigator_display_option` anywhere, an icon declaration outside
+  `navigator_display_option` in any probe, an icon declaration outside
   `awol_probe_icons`, a display variant that differs from the base beyond its
   declared delta, a base display probe whose `<capabilities>` or `<connections>`
-  differ from `src/awol_projector/driver.xml`'s (but for the four audio flags and
-  the proxy connection's name: K12, K13 and K19 are read on that frame), an icons
-  probe whose Composer pair is not in `src/awol_projector/www` at 16 and 32 px
+  differ from `src/awol_ltv3500/driver.xml`'s (but for the four audio flags, the
+  proxy connection's name and the driver's `navigator_display_option`: K12, K13
+  and K19 are read on that frame), an icons
+  probe whose Composer pair is not in `src/awol_ltv3500/www` at 16 and 32 px
   or whose Navigator group `make_icons.py` does not draw at its sizes, and
   **in every package a declared `image_source="c4z"` icon path that is not under
   `www/` in the package**

@@ -21,7 +21,7 @@ Closes #<!-- the issue this pull request fixes; open one first for anything bigg
       `--strict`)
 - [ ] A change of behaviour comes with a spec
 - [ ] `tools/build.sh` builds every `.c4z` package (one per `src/*/driver.xml`; today
-      `awol_projector.c4z`)
+      `awol_ltv3500.c4z`)
 - [ ] On hardware: <!-- Control4 OS version, Composer Pro version, projector model and
       firmware, what feeds it (receiver, source), what you clicked or pressed and what
       you saw; or "not run on a controller", which is fine if said -->
@@ -39,7 +39,7 @@ Closes #<!-- the issue this pull request fixes; open one first for anything bigg
 - [ ] **No third-party text.** Nothing from Snap One's SDK repositories or documentation,
       nothing copied from AWOL Vision's materials, the PJLink specification or AWOL's own
       Control4 driver; a fact about the projector's control names its source.
-- [ ] **Manual.** `src/awol_projector/www/documentation.html` is updated if behaviour, a
+- [ ] **Manual.** `src/awol_ltv3500/www/documentation.html` is updated if behaviour, a
       property text, an action, a status line or a projector setting the driver needs
       changed.
 - [ ] **Changelog.** A change to what the driver does or what its documentation says
