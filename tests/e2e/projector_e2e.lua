@@ -122,7 +122,7 @@ World.__index = World
 -- project it starts in: a 1.0 device, say); opts.standby_at_start is not needed: power does that.
 local function world(power, opts)
 	opts = opts or {}
-	local w = setmetatable({ actions = {}, proxy = {}, writes = {} }, World)
+	local w = setmetatable({ actions = {}, proxy = {}, writes = {}, power = {} }, World)
 	log.sink = function() end
 	w.env, w.c4 = fake.load_driver(DRIVER, {})
 	local c4 = w.c4
@@ -153,6 +153,7 @@ local function world(power, opts)
 	end
 	c4.UpdateProperty = function(me, name, value)
 		if name == "Last Action" then w.actions[#w.actions + 1] = tostring(value) end
+		if name == "Power State" then w.power[#w.power + 1] = tostring(value) end
 		return update(me, name, value)
 	end
 	c4.SendToProxy = function(me, binding, cmd, params, kind)
@@ -258,6 +259,15 @@ function World:fired(id, from)
 		if self.events[i] == id then n = n + 1 end
 	end
 	return n
+end
+
+-- What Power State read from its write `from` on, each change once ("Turning Off,Off").
+function World:power_trail(from)
+	local out = {}
+	for i = from + 1, #self.power do
+		if out[#out] ~= self.power[i] then out[#out + 1] = self.power[i] end
+	end
+	return table.concat(out, ",")
 end
 
 function World:notified(from, cmd)
@@ -456,6 +466,91 @@ check("a wake with a late TV app and lost sets lands by repeats, each after a di
 	if not ok then error(err, 0) end
 end)
 
+-- Beta 2, E1 (#47; docs/projector-driver-design.md §10): the house timeline of the beta 1 cutover against the Python
+-- fake's settled wake (PJLink at 42 s, 4660 at 58 s). From an OFF until it lands Power State reads only Turning Off
+-- and then Off: an OFF during a wake turns off the boot its Wake-on-LAN started once 4660 can take the standby,
+-- with nothing "turned on outside Control4"; an OFF just after an ON landed waits for 4660 the same way.
+local function off_lands_as_e1(w, seq, from, said, power_from, events_from)
+	local text = w:outcome(from, "Off", ON_WINDOW)
+	w:run(function() return false end, SETTLE)
+	local confirmed = config.OFF_CONFIRM_OK and config.POWER_OFF_PATH ~= "shutdown"
+	local ok_word = confirmed and " %(OK pressed on the projector's power%-off screen%)" or ""
+	expect(text:find(HHMM .. "Off: landed in %d+ s" .. ok_word .. "$"), "Last Action ", text)
+	local trail = w:power_trail(power_from)
+	expect(trail == "Turning Off,Off", "Power State after the OFF: ", trail)
+	local offs = w:count({ kind = "rx", server = "k01", frame = "power_off", since = seq })
+		+ w:count({ kind = "rx", server = "pjlink", cmd = "POWR 0", since = seq })
+	expect(offs == 1, offs, " off lines")
+	local oks = w:count({ kind = "rx", server = "k01", frame = "key_enter", since = seq })
+	expect(oks == (confirmed and 1 or 0), oks, " OK frames")
+	local want = config.POWER_OFF_PATH == "shutdown" and "off" or "standby"
+	expect(w:state("power") == want, "power ", tostring(w:state("power")))
+	expect(#w:notified(said, "OFF") <= 1, "proxy OFF more than once")
+	expect(w:fired(3, events_from) == 0, "Turned On Outside Control4 fired")
+	for i = from + 1, #w.actions do   -- the set-up's remote power key is the one change outside Control4
+		expect(not w.actions[i]:find("outside Control4", 1, true), "Last Action ", w.actions[i])
+	end
+	return text
+end
+
+check("an OFF during a wake: Turning Off and then Off, the boot turned off once 4660 opens, nothing outside Control4 "
+	.. "(E1, #47)", function()
+	local w = world("on")   -- the MAC is learned only from an answer (EP A8): added while it was on
+	local ok, err = pcall(function()
+		w:settle("On")
+		w.T:control("key", { key = "power" })
+		w:settle("Off", 300000)
+		local seq = w:mark("press")
+		w:send("ON")
+		w:send("SET_INPUT", { INPUT = "1001" })
+		w:run(function() return false end, 20000)   -- the Wake-on-LAN is out; the fake answers PJLink at 42 s
+		expect(w:count({ kind = "wol", since = seq }) > 0, "no magic packet reached the fake")
+		expect(w.env.Properties["Power State"] == "Waking", "Power State ", tostring(w.env.Properties["Power State"]))
+		local said, events_from, power_from, from = #w.proxy, #w.events, #w.power, #w.actions
+		w:send("OFF")
+		off_lands_as_e1(w, seq, from, said, power_from, events_from)
+		expect(w:count({ kind = "exec", action = "power:resume", since = seq }) == 1, "not one boot")
+		expect(#w:notified(said, "ON") == 0, "the proxy was told ON")
+		expect(w:fired(1, events_from) == 0 and w:fired(2, events_from) == 0, "Powered On or Off fired: it was never On")
+		local timing = tostring(w.env.Properties["Power-On Timing"])
+		expect(not timing:find("outside Control4", 1, true), "Power-On Timing ", timing)
+	end)
+	w:close()
+	if not ok then error(err, 0) end
+end)
+
+check("an OFF 3 s after an ON landed: Turning Off and then Off while it waits for 4660, one standby (E1, #47)",
+	function()
+	local w = world("on")
+	local ok, err = pcall(function()
+		w:settle("On")
+		w.T:control("key", { key = "power" })
+		w:settle("Off", 300000)
+		-- The OFF meets a 4660 that is not open yet, as in the house (on the unit 4660 opened later than 60 s in eight
+		-- wakes of nine; the On lands at PJLink's answer). 4660 stays shut from the wake until the OFF has met it, then
+		-- opens: a timed opening raced the runtime, which lags the fake's clock on a loaded VM (review of beta 2).
+		w.T:control("set", { path = "switches.k01.enabled", value = false })
+		local seq, from = w:mark("press"), #w.actions
+		w:send("ON")
+		w:send("SET_INPUT", { INPUT = "1001" })
+		local text = w:outcome(from, "On", ON_WINDOW)
+		expect(text:find(HHMM .. "On: landed in %d+ s %(HDMI 2 confirmed%)$"), "Last Action ", text)
+		w:run(function() return false end, 3000)
+		local said, events_from, power_from = #w.proxy, #w.events, #w.power
+		from = #w.actions
+		w:send("OFF")
+		w:run(function() return false end, 6000)   -- three tries at the shut port, well inside OFF_K01_WAIT_MS
+		expect(w.env.Properties["Power State"] == "Turning Off", "Power State while 4660 is shut: ",
+			tostring(w.env.Properties["Power State"]))
+		expect(w:count({ kind = "rx", server = "k01", since = seq }) == 0, "a frame reached the shut 4660")
+		w.T:control("set", { path = "switches.k01.enabled", value = true })
+		off_lands_as_e1(w, seq, from, said, power_from, events_from)
+		expect(w:fired(2, events_from) == 1, "Powered Off ", w:fired(2, events_from), " times")
+	end)
+	w:close()
+	if not ok then error(err, 0) end
+end)
+
 check("an adoption: a broadcast search, three reads and one write of the page, nothing to the projector (AFA1, AFA4)",
 	function()
 		local w = world("on", { armed = true, no_address = true })
@@ -577,7 +672,9 @@ check("the cutover: a 1.0 device holds UDP 4352; deleted, the new device binds w
 			end
 			w:settle("On")
 			expect(binds() >= 1, "the new device never tried UDP 4352")
-			expect(udp() == "held by another driver", "UDP 4352 ", tostring(udp()))
+			-- beta 2, E4 (#48.3): a failed bind is the family's while another device of it is in the project, whatever
+			-- Director says of that device's address (texts_address.lua udp_text, which hedges the rest of the line)
+			expect((udp() or ""):find("^held by another device of this driver family") ~= nil, "UDP 4352 ", tostring(udp()))
 			w:run(function() return false end, 3 * 60000)
 			local tries = binds()
 			expect(tries >= 5 and tries <= 7, tries, " binds in the first 3 min: 2 s, 10 s, 60 s, then every 60 s")

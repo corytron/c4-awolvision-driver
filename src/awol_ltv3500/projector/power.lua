@@ -77,6 +77,24 @@
 --        An off whose 4660 connect was refused (the standby wrote nothing: 4660 opens after PJLink in a boot) waits for
 --        the port, OFF_K01_WAIT_MS at most, and then fails not_sent with detail.waited_ms (power_seq.lua).
 --
+-- Beta 2, E1 (#47, docs/projector-driver-design.md §10): from a Control4 Off until it lands, Power State reads only
+-- Turning Off and then Off. An Off that meets a wake (its Wake-on-LAN cannot be recalled, EC R6, R8) or a boot shows
+-- Turning Off from its receipt; the boot is awaited, inside what is left of the wake window, and the off goes once the
+-- projector is ready by the readiness rule that would have made it On (power_seq.lua off_ready), through the normal
+-- off path. A read that the projector answers during an Off is evidence for the off, never On: it neither starts a boot
+-- nor times one "from the first answer" (power_seq.lua came_up). A standby whose connect wrote nothing (4660 not open
+-- yet, a queue that expired it) keeps Turning Off while the off tries again or waits for 4660. Power State goes back to
+-- what the projector is only when the Off ends without landing (failed, refused, superseded by an On: off_undo), and an
+-- On that comes back after a boot the Off met fires Powered On then (back_on). An Off that cancelled a wake keeps
+-- Turning Off after the wake window too, to its deadline (LATE_ADOPT_MS from its receipt, as a failed wake's late
+-- window): a slow boot of that Wake-on-LAN is turned off through the normal off path and never reported outside, and
+-- with none the Off lands stayed_off then, Turning Off and then Off (power_seq.lua off_await_end). An Off received in
+-- Off is EC R9's one read, also inside a failed wake's late window: it only ends the late adoption, so a boot after it
+-- is turned on outside Control4 and left on (the projector's own remote, say). Every Control4 command ends a late
+-- boot's adoption and cancels its input step if it still runs (power_seq.lua drop_adopted). A boot an Off meets keeps
+-- BOOT_WINDOW_MS + OFF_K01_WAIT_MS of the Off's span to be ready and take the standby. A standby whose own connect went
+-- silent is not a projector going quiet: one retry, then not_sent (power_seq.lua off_done).
+--
 -- Never: sends Wake-on-LAN, an off or an input outside a sequence a Control4 command started;
 -- sends anything at start-up but reads (V20); sends POWR 1 (V8: no line for it exists); sends the
 -- 4660 standby without an answer from the projector in the last FRESH_READ_MS, or twice for one
@@ -273,7 +291,7 @@ end
 -- Intents -----------------------------------------------------------------------------------
 
 -- An ON's span: both windows, the dealer's two delays (read now, once: PE2), the input step's margin and
--- window and the hold read (§10.4); an Off's is LATE_ADOPT_MS.
+-- window and the hold read (§10.4); an Off's is LATE_ADOPT_MS (how long one that cancelled a wake waits for its boot).
 function P:new_intent(kind, opts, row)
 	local c, now = self.cfg, self:now()
 	local it = { kind = kind, input = opts.input, what = row and row.name or nil, from = opts.from or "proxy",
@@ -302,6 +320,9 @@ function P:end_intent(result, reason, detail, event)
 	-- not "report": the hold belongs to the boot, not to the intent (power-timing §10.3)
 	for _, name in ipairs({ "deadline", "wake", "offwin", "offhold", "offretry" }) do self:disarm(name) end
 	if it.kind == "off" then self:confirm_cancel(it) end   -- the OK's own timer and queued exchanges go with the off
+	-- E1: an Off that ends without landing gives Power State back to what the projector is, before its record (one
+	-- whose standby was written sets its own state: off_window_end)
+	if it.kind == "off" and result ~= "landed" then self:off_undo(it) end
 	if it.kind == "on" then self:obj("store", "delete", "awol.intent") end
 	self.log.info("power: %s %s (%s)", it.kind, result, tostring(reason))
 	self:record(it, result, reason, detail, event)
@@ -326,6 +347,9 @@ function P:request_on(opts)
 				{ input = opts.input, why = why })
 		end
 	end
+	-- the last command wins: a late boot is no longer the failed On's to adopt, and its input step ends if it still
+	-- runs; inputs:cancel forgets the wanted input, so this On's is named again
+	if self:drop_adopted("superseded by On") and row then self:obj("inputs", "want", opts.input) end
 	self.desired = "on"
 	local cur = self.intent
 	local target = (cur and cur.kind == "on" and cur) or self.next
@@ -342,7 +366,8 @@ function P:request_on(opts)
 	end
 	local it = self:new_intent("on", opts, row)
 	self.tell_blocked = nil   -- a new command: the proxy is told ON at ready as v1 does, the last command wins
-	if self.obs == "BOOTING" then self.outside = false end
+	-- a boot this On takes over is its own (also one an Off met, which Turning Off hides)
+	if self.obs == "BOOTING" or self.obs == "SHUTTING_DOWN" then self.outside = false end
 	if cur then   -- an Off runs: the last command wins
 		if cur.written or cur.job then
 			-- the off may have reached the projector: wake once it is off (EC R7), or once the
@@ -355,10 +380,15 @@ function P:request_on(opts)
 			end
 			return self:refresh("will_wake")
 		end
+		-- nothing of the off is out (a fresh read, the wait for 4660, a boot awaited): withdrawn, its timers with it
 		self.intent = nil
+		for _, name in ipairs({ "wake", "offretry", "settle" }) do self:disarm(name) end
 		self:record(cur, "superseded", "superseded_by_on")
 	end
 	self:begin_intent(it)
+	-- E1: Turning Off ends with the Off; this On meets the projector as it is (an awaited boot: Off, so it wakes; a boot
+	-- the Off met: Starting, the On's own power-on at ready)
+	if cur then self:off_undo(cur) end
 	self:drive()
 end
 
@@ -367,6 +397,10 @@ function P:request_off(opts)
 	opts = type(opts) == "table" and opts or {}
 	self.desired = "off"
 	self:hold_cancel("a Control4 OFF was received", true)   -- at receipt, not at ready (PE5)
+	-- the last command is an Off: a late boot after a failed wake is no longer that On's to adopt (§6.1), so one that
+	-- still comes is turned on outside Control4 and nothing turns it off; an adopted input step still running ends
+	self.late = nil
+	self:drop_adopted("superseded by Off")
 	if self.next then
 		local nx = self.next
 		self.next = nil
@@ -380,21 +414,33 @@ function P:request_off(opts)
 		return self:refresh("off")
 	end
 	local it = self:new_intent("off", opts)
+	local obs = self.obs
 	if cur then
 		self.intent = nil
 		self:disarm("wake")
-		if self.obs == "WAKING" then
-			self:wake_over("superseded by Off")
-			it.guard = true   -- if the projector comes up within LATE_ADOPT_MS: the off once ready (EC R6, R8)
-			self:set_state("OFF", { reason = "wake_stopped" })
-		end
 		if cur.applying then self:inputs_cancel(cur, "superseded by Off") end
 		self:obj("store", "delete", "awol.intent")
-		self:record(cur, "superseded", "superseded_by_off")
-	elseif self.obs == "OFF" then
-		it.r9 = true   -- EC R9: one read; if it answers, the off; else nothing
+	elseif obs == "OFF" then
+		-- EC R9: one read; if it answers, the off; else nothing. Also inside a failed wake's late window: Power State
+		-- already reads Off, and an Off kept open there would turn off any boot in the next minutes, the remote's too
+		it.r9 = true
 	end
+	-- E1: Turning Off from the receipt when the Off meets a wake or a boot. The Wake-on-LAN that went out cannot be
+	-- recalled (EC R6, R8): its boot is awaited for what is left of the wake window and turned off once it is ready; a
+	-- boot under way is turned off once it is ready. Nothing is sent before (the normal off path, off_ready).
+	if obs == "WAKING" then
+		self:wake_over("superseded by Off")
+		it.boot, it.await = true, true
+	elseif obs == "BOOTING" then
+		it.boot = true
+	end
+	if it.boot then self:set_state("SHUTTING_DOWN", { reason = "off" }) end
+	if cur then self:record(cur, "superseded", "superseded_by_off") end
 	self:begin_intent(it)
+	if it.await then
+		local left = (self.wake_started or self:now()) + self.cfg.WAKE_WINDOW_MS - self:now()
+		self:arm("wake", math.max(1, left), P.off_await_end)
+	end
 	self:drive()
 	if self.obs == "OFF" then self:poll_soon() end
 end
@@ -410,6 +456,7 @@ function P:drive()
 	end
 	if it.kind == "off" then
 		if obs == "ON" and not it.busy and not it.written then return self:begin_off() end
+		if obs == "SHUTTING_DOWN" then return self:off_ready() end   -- E1: the off once the projector can take it
 		if obs == "UNREACHABLE" then return self:end_intent("failed", "not_answering", nil, EV.OFF_FAILED) end
 		return
 	end
@@ -426,7 +473,12 @@ function P:intent_deadline()
 	if it.kind == "off" then
 		if it.written then return end
 		if self.obs == "OFF" then return self:end_intent("landed", "stayed_off") end
-		return self:end_intent("failed", self.obs == "BOOTING" and "never_ready" or "no_fresh_answer",
+		if it.await then   -- E1: the wake this Off cancelled never booted the projector: Turning Off, then Off
+			self:set_state("OFF", { reason = "stayed_off" })
+			return self:end_intent("landed", "stayed_off")
+		end
+		-- a boot the Off met (E1) that never became ready by the rule is never_ready, as a BOOTING one
+		return self:end_intent("failed", (self.obs == "BOOTING" or it.boot) and "never_ready" or "no_fresh_answer",
 			nil, EV.OFF_FAILED)
 	end
 	if self.obs == "WAKING" then

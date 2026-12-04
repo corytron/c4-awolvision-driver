@@ -20,6 +20,8 @@
 --   AUDIO_FRAME true only; K19's log line for the parameters of an audio command;
 --   a hold that ended with no call to the proxy (power's silent cancel) is treated
 --   as report_cancelled, so no INPUT_CHANGED goes before the boot's ON (TR4).
+-- 2.0 beta 2 (docs/projector-driver-design.md §10, #48): a SET_DEFAULT_INPUT naming no input is logged only (E2),
+-- and BINDING_CHANGE_ACTION goes to ctx.on_bindings (E5); neither makes a record.
 -- Spec doubles stand for power, inputs, keys and volume as sections 4.8, 4.10,
 -- 4.11 and 4.25 state them.
 
@@ -52,7 +54,8 @@ end
 -- out of ctx),
 -- no_halt (leave halt out of the volume double), halt_returns (what volume:halt answers: true when a run
 -- ended), no_state / no_takes (leave a method out of the power double), fail_send (a table of notification
--- names whose send raises). Returns the proxy, the power double, the volume double.
+-- names whose send raises). Every call of ctx.on_bindings (beta 2's E5: BINDING_CHANGE_ACTION, and Composer's page
+-- load) is a call too: { "on_bindings", id, why }. Returns the proxy, the power double, the volume double.
 local function world(opts)
 	opts = opts or {}
 	calls, sent, records, lines = {}, {}, {}, {}
@@ -108,6 +111,7 @@ local function world(opts)
 		by_binding = function(id) return ROWS[tonumber(id)] end,
 		epoch = function() return os.time({ year = 2026, month = 12, day = 3, hour = 21, min = 9 }) end,
 		kind = opts.kind, blocked = opts.blocked,
+		on_bindings = function(id, why) calls[#calls + 1] = { "on_bindings", id, why } end,
 	}), power, volume
 end
 
@@ -183,8 +187,11 @@ local LEVEL_OR_TONE = {
 local IS_LEVEL_OR_TONE = {}
 for _, n in ipairs(LEVEL_OR_TONE) do IS_LEVEL_OR_TONE[n] = true end
 
--- What section 4.16 says one command does, as { calls, records }, while AUDIO_FRAME is false.
+-- What section 4.16 says one command does, as { calls, records }, while AUDIO_FRAME is false, for a command with no
+-- parameters. Beta 2's E2: a SET_DEFAULT_INPUT that names no input is Composer's page load, logged only; it and a
+-- GET_DEFAULT_INPUT (the proxy's start, PP 18/_7: no page load) read the Inputs row again (E5), with no binding id.
 local function expected(name)
+	if name == "SET_DEFAULT_INPUT" or name == "GET_DEFAULT_INPUT" then return { { "on_bindings", nil, name } }, {} end
 	if name == "ON" then return { { "power:request_on", { from = "proxy" } } }, {} end
 	if name == "OFF" then return { { "power:request_off", { from = "proxy" } } }, {} end
 	if KEY[name] then return { { "keys:press", KEY[name], "proxy" } }, {} end
@@ -403,6 +410,127 @@ describe("projector.proxy", function()
 					texts_of(records))
 				assert.is_true(texts.FAULTS.wrong_proxy)
 			end)
+		end)
+	end)
+
+	-- Beta 2 (docs/projector-driver-design.md §10, #48): Composer's page load (E2) and a binding change (E5) make no
+	-- record, so Last Action keeps the real last action.
+	describe("commands that make no record (beta 2: E2, E5)", function()
+		-- What the house saw (BINDING_ID 0), the pages' key (InputBindingID), and none at all (the last: no table).
+		local NO_INPUT = { { BINDING_ID = "0" }, { BINDING_ID = 0 }, { InputBindingID = "0" }, { ["Input Binding ID"] = "" },
+			{ BINDING_ID = " 0 " }, {} }
+
+		it("E2: a SET_DEFAULT_INPUT naming no input is logged at debug, with no record and nothing sent", function()
+			for i = 1, #NO_INPUT + 1 do
+				local params = NO_INPUT[i]
+				for _, opts in ipairs({ {}, { kind = "projector", ready = true }, { audio = true } }) do
+					local px = world(opts)
+					assert.equal("logged", px:command("SET_DEFAULT_INPUT", params), tostring(i))
+					assert.same({}, records, tostring(i))
+					assert.same({ { "on_bindings", nil, "SET_DEFAULT_INPUT" } }, calls, tostring(i) .. ": E5, read again")
+					assert.same({}, sent, tostring(i))
+					assert.is_true(logged("debug", "SET_DEFAULT_INPUT naming no input logged, nothing sent"), tostring(i))
+					for _, line in ipairs(lines) do
+						assert.equal("debug:", line:sub(1, 6), "at debug only: " .. line)
+					end
+				end
+			end
+		end)
+
+		it("E2: one that names an input is still refused \"choose an input\" (AV A15), whatever key carries it", function()
+			for _, params in ipairs({ { BINDING_ID = "1001" }, { InputBindingID = 1000 }, { INPUT = "3001" },
+				{ BINDING_ID = "x" } }) do
+				local px = world({ ready = true })
+				assert.equal("refused", px:command("SET_DEFAULT_INPUT", params))
+				assert.same({ "21:09 Not supported: choose an input" }, texts_of(records))
+				assert.same({}, calls)
+			end
+		end)
+
+		it("E2: the same under the proxy guard, and through PASSTHROUGH", function()
+			local px = world({ kind = "tv", blocked = function() return "the device has the tv proxy" end })
+			assert.equal("logged", px:command("SET_DEFAULT_INPUT", { BINDING_ID = "0" }))
+			assert.same({}, records)
+			px = world()
+			assert.equal("logged", px:command("PASSTHROUGH", { PASSTHROUGH_COMMAND = "SET_DEFAULT_INPUT", BINDING_ID = "0" }))
+			assert.same({}, records)
+		end)
+
+		it("E5: BINDING_CHANGE_ACTION hands the binding to on_bindings and makes no record, under the guard too",
+			function()
+				for _, opts in ipairs({ {}, { kind = "projector" }, { blocked = function() return "tv" end } }) do
+					local px = world(opts)
+					assert.equal("logged", px:command("BINDING_CHANGE_ACTION", { ["BINDING ID"] = "1001" }))
+					assert.same({ { "on_bindings", 1001, "BINDING_CHANGE_ACTION" } }, calls)
+					assert.same({}, records)
+					assert.same({}, sent)
+				end
+				local px = world()
+				assert.equal("logged", px:command("BINDING_CHANGE_ACTION", {}))
+				assert.same({ { "on_bindings", nil, "BINDING_CHANGE_ACTION" } }, calls)
+			end)
+
+		-- E5's "read at the next page refresh": Composer's page load, which E2 recognises, reads the row again, so a
+		-- dealer who changes a connection and opens the device's page sees it then, the blocked device too (it polls
+		-- nothing, so its once-a-minute read never comes). The proxy's GET_DEFAULT_INPUT, which it sends at its
+		-- initialization (PP 18_projector_proxy_commands/_7-GETDEFAULTINPUT.md) and is no page load, reads it too.
+		it("E5: a page load (SET_DEFAULT_INPUT naming no input) and the proxy's start (GET_DEFAULT_INPUT) read the "
+			.. "Inputs row again, under the guard too", function()
+			for _, opts in ipairs({ {}, { kind = "projector", ready = true }, { audio = true },
+				{ kind = "tv", blocked = function() return "the device has the tv proxy" end } }) do
+				for _, case in ipairs({ { "SET_DEFAULT_INPUT", { BINDING_ID = "0" } }, { "SET_DEFAULT_INPUT", {} },
+					{ "GET_DEFAULT_INPUT", {} } }) do
+					local px = world(opts)
+					assert.equal("logged", px:command(case[1], case[2]), case[1])
+					assert.same({ { "on_bindings", nil, case[1] } }, calls, case[1])
+					assert.same({}, records, case[1])
+					assert.same({}, sent, case[1])
+					for _, line in ipairs(lines) do
+						assert.equal("debug:", line:sub(1, 6), "at debug only: " .. line)
+					end
+				end
+			end
+			-- through PASSTHROUGH as well; a SET_DEFAULT_INPUT that names an input is refused and reads nothing
+			local px = world()
+			assert.equal("logged", px:command("PASSTHROUGH", { PASSTHROUGH_COMMAND = "SET_DEFAULT_INPUT", BINDING_ID = "0" }))
+			assert.same({ { "on_bindings", nil, "SET_DEFAULT_INPUT" } }, calls)
+			px = world({ ready = true })
+			assert.equal("refused", px:command("SET_DEFAULT_INPUT", { BINDING_ID = "1001" }))
+			assert.same({}, calls)
+		end)
+
+		it("E5: a page load or the proxy's start whose on_bindings raises is logged, never raised, and makes no record",
+			function()
+			for _, name in ipairs({ "SET_DEFAULT_INPUT", "GET_DEFAULT_INPUT" }) do
+				records, lines = {}, {}
+				local px = proxy.new({ log = capture_log(), on_outcome = function(r) records[#records + 1] = r end,
+					on_bindings = function() error("boom") end })
+				assert.equal("logged", px:command(name, { BINDING_ID = "0" }), name)
+				assert.same({}, records, name)
+				assert.is_true(logged("error", "on_bindings failed"), name)
+			end
+			-- and a proxy built with no on_bindings at all still logs the proxy's GET_DEFAULT_INPUT only
+			records, lines = {}, {}
+			local px = proxy.new({ log = capture_log(), on_outcome = function(r) records[#records + 1] = r end })
+			assert.equal("logged", px:command("GET_DEFAULT_INPUT", {}))
+			assert.same({}, records)
+			assert.is_false(logged("error", "on_bindings"))
+		end)
+
+		it("E5: an on_bindings that raises is logged, never raised", function()
+			records, lines = {}, {}
+			local px = proxy.new({ log = capture_log(), on_outcome = function(r) records[#records + 1] = r end,
+				on_bindings = function() error("boom") end })
+			assert.equal("logged", px:command("BINDING_CHANGE_ACTION", { BINDING_ID = "2000" }))
+			assert.same({}, records)
+			assert.is_true(logged("error", "on_bindings failed"))
+		end)
+
+		it("registers BINDING_CHANGE_ACTION by name", function()
+			local handlers = {}
+			local px = world()
+			px:register({ binding = function() return handlers end })
+			assert.equal("function", type(rawget(handlers, "BINDING_CHANGE_ACTION")))
 		end)
 	end)
 

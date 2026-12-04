@@ -129,6 +129,11 @@
 -- describe 1.0's tv package, which left src/; fake.device_address, fake.set_device_address,
 -- fake.hold_udp and fake.release_udp model another device's address and its hold on UDP 4352, which
 -- fake.delete_device gives up.
+--
+-- Added for 2.0 beta 2 (docs/projector-driver-design.md §10, E5): system events. A loaded driver sees the
+-- C4SystemEvents global (fake.SYSTEM_EVENTS), C4:RegisterSystemEvent and C4:UnregisterSystemEvent record
+-- the registrations (c4.system_events), and fake.system_event(env, "OnPIP") fires one at a runtime that
+-- registered it. Nothing fires by itself: a spec that binds or unbinds says when Director would.
 
 local json = require("dkjson")
 
@@ -2304,6 +2309,21 @@ local function new_c4(env)
 		var.value = value
 	end
 
+	-- System events [verified: API 7_event/_5.5-RegisterSystemEvent.md, _6.1-UnRegisterSystemEvent.md]:
+	-- RegisterSystemEvent(eventId, deviceId) and UnregisterSystemEvent(eventId, deviceId); c4.system_events
+	-- holds the registrations as "event:device" = true. fake.system_event(env, name, data) fires one at a
+	-- runtime that registered it (added for beta 2's E5, docs/projector-driver-design.md §10).
+	c4.system_events = {}
+	function c4:RegisterSystemEvent(id, device)
+		record("RegisterSystemEvent", id, device)
+		assert(type(id) == "number", "C4:RegisterSystemEvent: an event id, not " .. tostring(id))
+		c4.system_events[tostring(id) .. ":" .. tostring(device or 0)] = true
+	end
+	function c4:UnregisterSystemEvent(id, device)
+		record("UnregisterSystemEvent", id, device)
+		c4.system_events[tostring(id) .. ":" .. tostring(device or 0)] = nil
+	end
+
 	-- [verified: API 7/_4]; c4.events_fired lists the event ids in order.
 	c4.events_fired = {}
 	function c4:FireEventByID(id)
@@ -2750,6 +2770,7 @@ function fake.load_driver(driver, properties, opts)
 		env.Properties[k] = v
 	end
 	env.C4 = new_c4(env)
+	env.C4SystemEvents = fake.SYSTEM_EVENTS
 	env.C4.driver_file = driver .. ".c4z"
 	if opts and opts.device_id then env.C4.device_id = opts.device_id end
 	env._G = env
@@ -2765,6 +2786,31 @@ function fake.load_driver(driver, properties, opts)
 	chunk()
 
 	return env, env.C4
+end
+
+-- The C4SystemEvents global a loaded driver sees: the event names and ids the SDK lists as useful [verified: API
+-- 7_event/_1-RegisteringforSystemEvents.md and _5.5-RegisterSystemEvent.md's table]. A spec takes it away with
+-- env.C4SystemEvents = nil (a runtime without system events).
+fake.SYSTEM_EVENTS = {
+	OnPIP = 6, OnNetworkBindingAdded = 17, OnNetworkBindingRemoved = 18, OnNetworkBindingRegistered = 19,
+	OnNetworkBindingUnregistered = 20, OnDeviceOnline = 48, OnDeviceOffline = 49, OnZipcodeChanged = 52,
+	OnLatitudeChanged = 53, OnLongitudeChanged = 54, OnLocaleChanged = 58, OnSDDPDeviceStatus = 78,
+	OnDirectorIPAddressChanged = 90,
+}
+
+-- fake.system_event(env, name [, data]) -> bool: Director fires the system event `name` (OnPIP when bindings, device
+-- names or media change, API 7_event/_1) at a runtime that registered it, for this device or for all (device 0):
+-- OnSystemEvent(data) runs with that runtime's globals [API 7_event/_4.2-OnSystemEvent.md; the data is event specific
+-- and undocumented, "" here unless given]. False when the runtime did not register it.
+function fake.system_event(env, name, data)
+	local id = fake.SYSTEM_EVENTS[name]
+	assert(id, "fake.system_event: no system event named " .. tostring(name))
+	local c4 = env.C4
+	local registered = c4.system_events[tostring(id) .. ":0"] or c4.system_events[tostring(id) .. ":"
+		.. tostring(c4.device_id)]
+	if not registered or type(env.OnSystemEvent) ~= "function" then return false end
+	fake.as(env, env.OnSystemEvent, data or "")
+	return true
 end
 
 -- A device of another driver (or of this one) that the project holds and no runtime of this harness
@@ -2968,6 +3014,7 @@ function fake.restart(env, opts)
 		env2.Properties[name] = value
 	end
 	env2.C4 = new_c4(env2)
+	env2.C4SystemEvents = env.C4SystemEvents
 	local c4 = env2.C4
 	for _, name in ipairs(CARRIED) do c4[name] = old[name] end
 	c4.driver_file, c4.device_id, c4.bindings = old.driver_file, old.device_id, old.bindings

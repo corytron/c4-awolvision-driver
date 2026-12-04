@@ -42,9 +42,23 @@
 -- Every command of the projector pages ends in a defined outcome (proxy_spec walks the list); START_SCAN_FWD
 -- and START_SCAN_REV, the two only those pages have, end as "not supported": the projector has no transport.
 --
+-- Beta 2 (docs/projector-driver-design.md §10, #48), two commands that make no record, under the guard too:
+--  * E2: Composer sends SET_DEFAULT_INPUT naming binding 0 each time a device's page loads (HOUSE, 2026-12-04).
+--    One that names no input (0, empty, or no binding id at all) is logged at debug only, so Last Action keeps the
+--    real last action; one that names an input is still refused "choose an input" (AV A15).
+--  * E5: BINDING_CHANGE_ACTION, the amplifier proxy's notice that a binding changed (PP 4_amplifier_proxy_commands/
+--    _2-BINDING_CHANGE_ACTION.md; no tv or projector page lists it), is logged and handed to ctx.on_bindings (the
+--    driver reads its Inputs row again), never "not supported". E5's "read at the next page refresh" is the page load
+--    E2 recognises (a SET_DEFAULT_INPUT naming no input, seen on the house): it goes to ctx.on_bindings too, with no
+--    binding id, so a dealer who changes a connection and opens the device's page sees it at that page load. A
+--    GET_DEFAULT_INPUT goes there the same way, but it is no sign of a page load: the proxy sends it at its own
+--    initialization (PP 18_projector_proxy_commands/_7-GETDEFAULTINPUT.md, 28_tv_proxy_commands/_7-GETDEFAULTINPUT.md),
+--    so it reads the row once more when the proxy starts, which costs a read of Director's project and nothing else.
+--
 --   local px = proxy.new({ log, send = fn(cmd, params), power, inputs, keys, volume, config, on_outcome,
 --                          by_binding = inputs.by_binding, epoch = os.time,
---                          kind = "projector" | "tv" | nil, blocked = fn() -> reason | nil })
+--                          kind = "projector" | "tv" | nil, blocked = fn() -> reason | nil,
+--                          on_bindings = fn(binding_id | nil, why) })   -- why: the command's name
 --                           -- config defaults to projector.config; volume only matters with AUDIO_FRAME
 --   px:register(dispatch)   -- dispatch.binding(5001)
 --   px:power(on)            -- ON or OFF, only when it differs from the last sent (the first always)
@@ -82,6 +96,8 @@ M.CHOOSE_INPUT = { PULSE_INPUT = true, INPUT_TOGGLE = true, TV_VIDEO = true, SET
 -- is on no tv or projector page (only DISCONNECT_OUTPUT is); it is here until K4
 -- shows what Director really sends with a source pick (V45, AR section 9 finding 6).
 M.LOG_ONLY = { GET_DEFAULT_INPUT = true, DISCONNECT_OUTPUT = true, CONNECT_OUTPUT = true }
+-- E5: a binding changed (the amplifier page's name; see the header).
+M.BINDING_CHANGE = "BINDING_CHANGE_ACTION"
 
 local Proxy = {}
 Proxy.__index = Proxy
@@ -101,6 +117,7 @@ function M.new(ctx)
 		epoch = ctx.epoch or os.time,
 		kind = ctx.kind,
 		blocked_fn = ctx.blocked,
+		on_bindings = ctx.on_bindings,
 		last_power = nil,
 		last_input = nil,
 		held_input = nil, -- the input to tell right after the ON that waits (TR4)
@@ -185,6 +202,51 @@ local function key_names(params)
 	end
 	table.sort(names)
 	return table.concat(names, ", ")
+end
+
+-- E2: a SET_DEFAULT_INPUT that names no input: no binding id, an empty one, or 0. The key is matched as SET_INPUT's
+-- is: the house saw BINDING_ID; the pages name InputBindingID (PP 18_projector_proxy_commands/_53 SETDEFAULTINPUT.md,
+-- 28_tv_proxy_commands/_54 SETDEFAULTINPUT.md).
+local function names_no_default(name, params)
+	if name ~= "SET_DEFAULT_INPUT" then
+		return false
+	end
+	local raw = param(params, "BINDINGID", "INPUTBINDINGID", "INPUT")
+	if raw == nil then
+		return true
+	end
+	local text = tostring(raw):match("^%s*(.-)%s*$")
+	return text == "" or tonumber(text) == 0
+end
+
+-- E5: the driver reads its Inputs row again (ctx.on_bindings, under pcall), `why` the command that asked.
+local function reread(self, id, why)
+	if type(self.on_bindings) == "function" then
+		try(self, "on_bindings", self.on_bindings, id, why)
+	end
+end
+
+-- The commands that make no record (the header's E2 and E5): true when `name` was one of them. A page load (E2's
+-- SET_DEFAULT_INPUT naming no input), the proxy's start (GET_DEFAULT_INPUT, PP 18/_7) and BINDING_CHANGE_ACTION read
+-- the Inputs row again.
+local function quiet(self, name, params)
+	if names_no_default(name, params) then
+		self.log.debug("proxy: SET_DEFAULT_INPUT naming no input logged, nothing sent (Composer sends it when a page "
+			.. "loads; parameters: %s); the Inputs row is read again", key_names(params))
+		reread(self, nil, name)
+		return true
+	elseif name == "GET_DEFAULT_INPUT" then
+		self.log.debug("proxy: GET_DEFAULT_INPUT logged, nothing sent (the proxy sends it when it starts); the Inputs "
+			.. "row is read again")
+		reread(self, nil, name)
+		return true
+	elseif name == M.BINDING_CHANGE then
+		local id = param(params, "BINDINGID")
+		self.log.debug("proxy: %s for binding %s: the Inputs row is read again", name, tostring(id))
+		reread(self, tonumber(id), name)
+		return true
+	end
+	return false
 end
 
 -- Audio (AUDIO_FRAME, V52; AR section 5.4) ------------------------------------------
@@ -577,6 +639,9 @@ function Proxy:command(name, params, depth)
 		self.log.debug("proxy: a command with no name")
 		return "logged"
 	end
+	if quiet(self, name, params) then
+		return "logged"
+	end
 	local why = name ~= "PASSTHROUGH" and blocked(self) or nil
 	if why then
 		return refuse_blocked(self, name, why)
@@ -660,7 +725,7 @@ end
 -- (common/dispatch.lua looks the handler up by name). The volume and mute
 -- names are registered whatever AUDIO_FRAME says: the frame is read when the
 -- command arrives.
-local NAMED = { "ON", "OFF", "SET_INPUT", "PASSTHROUGH" }
+local NAMED = { "ON", "OFF", "SET_INPUT", "PASSTHROUGH", M.BINDING_CHANGE }
 
 function Proxy:register(dispatch)
 	local handlers = dispatch.binding(M.BINDING)

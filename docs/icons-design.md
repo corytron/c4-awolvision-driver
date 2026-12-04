@@ -25,6 +25,18 @@
 > F4, which wins where the two disagree. The amendment changes I4, I8, I11,
 > §2, §3, §7.6 (now the Navigator set's specification), §8 and K17 (§10); the
 > Composer pair and its rules are unchanged.
+>
+> **Amended 2026-12-04 for round 5** (2.0 beta 2, issue #50,
+> [`projector-driver-design.md`](projector-driver-design.md) E6): all seven
+> files are redrawn as a crisp, mirrored low-poly figure of flat-shaded facets
+> in two dark tones, a deep charcoal to an iron grey and a darker iron ore,
+> and, after the owner's look at the first pass, zoomed in. [§13](#13-round-5-crisp-symmetric-low-poly-20-beta-2-50-2026-12-04)
+> holds the new rules and wins where it disagrees with the text before it: it
+> replaces R1, R2, R9, R10, R15, §7.2's stylizations, §7.4's materials and
+> light, §7.6's table of measurements and §8.3's renderer options, amends R8
+> for the dark figure (R27, a departure) and R16's width (R28), adds R21 (flat
+> facets, checked), R22 to R26 and R29, and keeps every other rule, the file
+> names, the format and the rest of R16 to R20 as they were.
 
 Three kinds of statement run through this text, marked as the other
 contracts mark them: **SDK** (read in the Control4 reference under
@@ -268,7 +280,7 @@ art's P1 to P14 (§7.1).
 | R5 | **Neither empty nor a filled square**: at least 25 % of the pixels opaque and at least 10 % fully transparent, and the two top corners transparent **T**. |
 | R6 | **One object**: the opaque pixels form a single 4-connected region, no stray speck **T**. |
 | R7 | **It fills its canvas**: the opaque pixels' bounding box spans at least 7/8 of the canvas's width and half its height (14 by 8 at 16 px, 28 by 16 at 32 px) **T**; the committed pair spans the full width (16 by 10 and 32 by 20). The shadow may run to the canvas's edge. The Navigator set has its own rules instead, the template box and a border clear all round (R16, R18, §7.6). |
-| R8 | **A mid-tone on every background**: the opaque pixels' mean colour holds at least **3:1** (WCAG's relative-luminance ratio, as a yardstick) against white, #f0f0f0 and the dark Navigator wallpaper (24, 30, 44) **T**: 4.75, 4.17 and 3.50 at 16 px, 4.86, 4.26 and 3.43 at 32 px for the committed pair. A near-black body would vanish on the wallpaper, a pale one on white. |
+| R8 | **A mid-tone on every background**: the opaque pixels' mean colour holds at least **3:1** (WCAG's relative-luminance ratio, as a yardstick) against white, #f0f0f0 and the dark Navigator wallpaper (24, 30, 44) **T**: 4.75, 4.17 and 3.50 at 16 px, 4.86, 4.26 and 3.43 at 32 px for the committed pair. A near-black body would vanish on the wallpaper, a pale one on white. *Amended for round 5's dark figure by R27 (§13): on the dark wallpaper the mean holds 1.5:1 and the lit facets 3:1.* |
 | R9 | **Light from the upper left**: a warm key light with soft shadows, a cool fill, sky and ground bounce; matte, no gloss and no reflections. |
 | R10 | **Shape before colour.** The lid, the band under it and the well differ in luminance, not only in hue; the facets' tones differ by a small tilt of each facet's shading normal, never by noise across a facet (the master's faint grain apart, which the 16 and 32 px renders leave out). |
 | R11 | **No text, letter, logo, wordmark or serial plate** anywhere, at any size: the AWOL mark and the lettering on the real lid are left out, and none of AWOL Vision's, Snap One's, Control4's or PJLink's marks appears. |
@@ -455,7 +467,7 @@ The rules, after R1 to R14 (a bare R15 to R20 is one of these; **T** marks what
 | # | Rule |
 | --- | --- |
 | R15 | **One model, rendered at each size** (N2): the five files are renders of R1's model in §7.4's materials and light, re-tessellated per size: the master's 72 mm facets and faint grain from 300 px up, 100 mm facets and no grain at 70 and 90 px, the shading tilt 13 and 15 degrees. Each is supersampled 8 times in each direction (6 times at 1024 px) and box-averaged, with no sharpening and no hardened alpha (those are the pair's, R2). None is an enlargement of a smaller file or a reduction of a larger one: no row that holds anything repeats the row above it **T**. |
-| R16 | **The template box** (N3): the silhouette spans 888/1024 of the canvas's width, centred across, and is centred down the box (rows 32 to 920 of 1024), so its base is below the canvas's centre and the bottom is left for the shadow. Checked: the opaque pixels span 75 to 90 % of the width, centred within 1 % (one pixel at least), their rows inside the box (one pixel of slack), the base below the centre **T**. |
+| R16 | **The template box** (N3): the silhouette spans 888/1024 of the canvas's width, centred across, and is centred down the box (rows 32 to 920 of 1024), so its base is below the canvas's centre and the bottom is left for the shadow. Checked: the opaque pixels span 75 to 90 % of the width, centred within 1 % (one pixel at least), their rows inside the box (one pixel of slack), the base below the centre **T**. *Its width is amended by R28 (§13): 96 %, checked at 90 to 97 %.* |
 | R17 | **A soft contact shadow** (N3): black with partial alpha, the ground's ambient occlusion around the footprint (a dark core of about 10 mm and a skirt of about 26 mm) and the key light's cast shadow kept only near the base, all faded to nothing 46 mm from the footprint's outline. Checked: at least 0.5 % of the canvas below the art is partly transparent **T**. The pair keeps its cast shadow, cropped by its tight frame: here it would run some 130 mm past the art's right end and leave the canvas, or push the art off centre. |
 | R18 | **Nothing clipped**: the canvas's border is transparent all round, the corners included **T**. |
 | R19 | **The pair's other rules hold**: R3 (soft alpha only at the edge and in the shadow, transparent pixels (0, 0, 0, 0)), R5's coverage (25 % opaque, 10 % transparent), R6 (one object), R8 (3:1 against white, #f0f0f0 and the dark wallpaper), R11 and R12 **T** where marked there. |
@@ -690,8 +702,11 @@ withdrawn with that art. Decided by: the owner chose the look; the contract
 records the departure, and he was not asked to call it an exception. The
 Navigator set departs the same way and no further: beside it in the Watch list
 the stock art is glossy, while this art stays matte (R9, §7.6), because the
-owner turned the glossy round down; it meets the template's box, size and
-shadow (R16, R17).
+owner turned the glossy round down; it meets the template's size and shadow
+(R16, R17). Since round 5's second pass it also leaves the template box's
+width: the owner asked for the long, low figure to fill more of its canvas
+(#50), so its silhouette spans 96 % of the width, not the box's 87 % (R28),
+while its rows stay inside the box.
 
 ## 10. The Composer check: K17
 
@@ -840,11 +855,12 @@ since 2.0, the five Navigator files).
    background (R3).
 4. At least 25 % opaque and 10 % transparent pixels, the top corners clear;
    one object; a box of at least 7/8 of the width and half the height (R5 to
-   R7). The Navigator set instead: in the template box, 75 to 90 % of the
-   width, centred, the base below the centre, a soft shadow beneath and a
-   clear border (R16 to R18).
-5. A mid-tone body: its mean colour at least 3:1 against white, #f0f0f0 and
-   (24, 30, 44) (R8).
+   R7). The Navigator set instead: 90 to 97 % of the width (R28), centred,
+   its rows inside the template box, the base below the centre, a soft
+   shadow beneath and a clear border (R16 to R18).
+5. It reads on every background: its mean colour at least 3:1 against white
+   and #f0f0f0; on (24, 30, 44) the mean at least 1.5:1 and the lightest
+   tenth of its opaque pixels at least 3:1 (R8 as R27 amends it).
 6. The projector itself, recognisable at 1x as a wide, low box with a bullnose
    front and a well in its top (R4); light from the upper left, matte (R9).
 7. No text, letters, logo, wordmark or serial plate; none of AWOL's, Snap
@@ -860,3 +876,158 @@ since 2.0, the five Navigator files).
 11. The first build of the real driver that creates a device anywhere (a probe
     does not count, V55) declares the pair; draft art in the right names and
     sizes is better than no declaration (I2).
+12. Since round 5 (§13): one mesh lofted from rings, mirrored about the
+    body's centre plane (R22); every facet one flat colour of one of two
+    tones (R23), no grain, at least half of the opaque pixels of the 300, 512
+    and 1024 px files inside a flat facet (R21); the window a recess, its far
+    wall its lightest plane (R29).
+
+## 13. Round 5: crisp, symmetric low-poly (2.0 beta 2, #50, 2026-12-04)
+
+### 13.1 What was asked and what changed
+
+The owner asked for the icon to be redrawn for beta 2 (issue #50, and
+[`projector-driver-design.md`](projector-driver-design.md) §10, E6), with a
+photograph of a faceted low-poly fox figurine as the style reference (kept in
+`local/refs/`, looked at for its style only; nothing of it is in the
+repository). What the reference shows, and what the round takes from it:
+large, regular, roughly symmetric triangular facets; flat-shaded planes, each
+one tone, meeting at sharp edges; a matte surface; one soft light from the
+upper left; and a calm look. What he turned down in the round-2 art he had
+chosen on 2026-12-03 (§7.1): its grain, its random triangulation and its
+noise. He asked for two tones from dark grey to iron ore (a deep charcoal and
+a slightly lighter iron grey, the darker one with at most a faint cool or rust
+undertone, no other colour), for the likeness of the LTV-3500 Pro (its long,
+low body, the recessed window in its top and the trim line), and for R8 to
+hold on the light and the dark Navigator backgrounds.
+
+So the renderer was rewritten (`tools/icons/render_device.py`, the same name,
+paths and command line) and all seven files were rendered again. The file
+names, the declarations in `driver.xml` and the format of §5.1 are unchanged,
+so beta 2 is an update in place with no reboot. A device's Composer tree icon
+may keep the old picture (edge-cases-control4 F28); the Navigator art follows
+the files.
+
+**The second pass** (2026-12-04). The owner looked at the first pass's sheets
+and answered on #50: the style is right, with two changes, "Darker: a
+charcoal-to-iron-ore body, not light silver" and "Zoom in: the projector
+should fill more of the canvas, matching the whitespace the stock Navigator
+icons leave"; the pose and the facets stay. A review of the first pass had
+found the same two things and a third: the first pass's body ran up to
+`#aeb2b9`, a light silver, because R8's 3:1 for the mean colour on the dark
+wallpaper cannot be met by a charcoal figure (the old R27), although the
+stock art beside it in his Watch list does not meet it either; and the
+window's walls all fell within nine levels of each other, so the window read
+as a flat inlay, not a recess. So the second pass:
+
+- takes the brief's own dark numbers for the body (R23) and replaces R8's
+  test on the dark wallpaper for this icon with one the stock art would
+  pass and a charcoal figure can (R27, a departure, below);
+- zooms the Navigator set in to 96 % of the canvas's width (R28);
+- lights the window as a recess (R29);
+- builds the owner's sheet of the Watch list from his own screenshot, with
+  the real stock art beside the icon (§13.6).
+
+The owner's answer on #50 settles the choice between the dark figure and R8
+that the review would have put to him as a question.
+
+### 13.2 The rules of round 5
+
+These replace R1, R2, R9, R10 and R15 (§6, §7.6), amend R8 (R27) and R16's
+width (R28); R3 to R7, R11 to R14, the rest of R16, and R17 to R20 stand.
+**T** marks what `tools/make_icons.py` and its test check; the renderer
+enforces R22 itself.
+
+| # | Rule |
+| --- | --- |
+| R21 | **Flat facets, no grain** **T**: in the Navigator files of 300 px and more, where a facet is many pixels across, at least 50 % of the opaque pixels have exactly the RGBA of all four neighbours. The committed files hold 62, 75 and 86 % (300, 512, 1024 px); the round-2 renders held 1.4 %, and the checker refuses them. Below 300 px a facet is a few pixels wide and the edges dominate, so the rule does not apply there. |
+| R22 | **A deliberate, mirrored mesh** (replaces R1 and R10's hash tilt): the body is lofted from horizontal rings (`BODY`): each ring is the plan's rounded rectangle at one height, cut into the same number of segments along the front, round each corner, along the side and along the rear, so all rings have the same vertices, mirrored about the body's centre plane x = 0. Rings alternate between the segments' ends and their middles; two rings of different kinds are joined by a regular lattice of triangles (each vertex meets six, the reference's pattern), two of the same kind by quads cut on a diagonal mirrored about x = 0. No vertex is jittered, hashed or displaced at random. The renderer counts the facets without a mirrored twin of the same material and refuses to render if there is one. |
+| R23 | **Two tones, flat** (replaces §7.4 and R9): two materials only, each a ramp between two sRGB colours: the body, from a deep charcoal `#35383c` to an iron grey `#71767e`, and the darker iron ore of the window and the trim, from `#1d1f22` to `#3e4146`. At 300 px the front and the right end average `#43474c` and `#42454a`, the bullnose `#5a5e65`, the top `#60646b` (lit facets up to `#71767e`), the trim `#25272b` and the window's walls `#2e3034` to `#3d4044`; the opaque pixels' mean is about (78, 82, 88). Those are the brief's dark numbers (shaded `#3a3d42` to `#4a4e55`, lit up to about `#6b7078`), with the lit end six levels lighter: at `#6b7078` the lit facets would hold only 2.87:1 at 16 px and 2.97:1 at 32 px, under R27's 3:1. The first pass's body ran from `#35383c` to `#aeb2b9`, a light silver (the old R27). Every pixel of a facet has the same colour: no texture, grain, noise or gradient inside a facet. The champagne trim and the separate band material of round 2 are gone; the trim is a band of the dark tone. Both tones are cool; a faint rust undertone in the dark tone was tried and read as brown, a second hue, so it was left out. |
+| R24 | **The light** (replaces R9): a facet's place on its ramp is 0.06 + 0.92 × the key + 0.14 × the fill + 0.04 × the sky; the key a soft light from the upper left (direction (-0.60, 0.76, 0.18)), the fill from the right ((0.95, 0.30, -0.05)), so the top is the lightest plane, the bullnose and the front step down and the right end is darkest, and nothing is black. Inside the window R29's light takes the key's place. |
+| R25 | **Planes that read as facets** (replaces R10): the long faces bow out a few millimetres and the top domes 6.5 mm (`BULGE`, `CROWN`), and the light reads each facet's orientation in the same mesh with that pillow 13.5 times deeper (`SHADING_PILLOW`): the same triangles in the same places, each turned further, so neighbouring planes differ enough to read as facets, like the reference's, while the silhouette and the trim line stay straight and true to the unit. The tones change smoothly and symmetrically across the figure, never at random. |
+| R26 | **The level of detail per size** (replaces R1's facet sizes and R15's): segments of each half-outline (front, each corner, side, rear) 2, 2, 1, 2 from 300 px up; 2, 1, 1, 2 at 70, 90 and 32 px; 1, 1, 1, 1 at 16 px, which also leaves out the trim and the top's hip. Each size is rendered at its own size, 8 times supersampled in each direction (6 at 1024 px) and box-averaged; the pair's coverage is firmed as before (R2) but nothing is sharpened. No file is an enlargement or a reduction of another (R15's check stands). |
+| R27 | **R8 on the dark wallpaper, for the dark figure: a departure** (amends R8 for these seven files; the owner's "darker" on #50). A charcoal figure cannot hold R8's 3:1 with its mean colour on the dark wallpaper (24, 30, 44): with the window a quarter of the art, the brief's dark numbers put the mean near 2:1, and the first pass met R8 only by lifting its lit facets to a light silver. Nor does the stock art beside it in the owner's Watch list (his screenshot, measured on its neutral pixels): the Apple TV's art holds about 1.25:1 by its mean and 1.75:1 by its lightest tenth, the AVR's 1.57:1 and 3.68:1 (its chrome feet and knobs), and both read well. So on the dark wallpaper the test is what draws a dark figure on a dark ground: the **lit facets**, the mean colour of the lightest tenth of the opaque pixels by relative luminance (the top's and the bullnose's facets that face the key and draw the upper outline), hold **3:1** (WCAG's yardstick for the parts of a graphic that carry its shape), and the **mean** holds **1.5:1**, above the darkest stock art, so the body is never near black **T**. Against white and #f0f0f0 the mean still holds 3:1 **T**. The committed files: the mean 7.77 to 7.86:1 on white, 6.82 to 6.90:1 on #f0f0f0 and 2.12 to 2.14:1 on the dark wallpaper; the lit facets, about (106, 111, 119), 3.08:1 at 16 px, 3.20 at 32 and 3.27 to 3.32 from 70 px up. Why it is allowed: not a limit of the projector but the owner's choice of the colour, and the stock art he compares it with reads by its lit edges, not its mean. |
+| R28 | **The frame, zoomed in** (amends R16's width; the owner on #50). A long, low body seen at three quarters cannot fill the template box's height without leaving the canvas, so at the box's width (87 %) it read smaller than the stock art's near-square devices. The silhouette now spans **96 %** of the canvas's width (`NAV_FRAME`), centred across, with its middle row still the middle of the template box (476 of 1024), so the base stays below the centre and the bottom is left for the shadow; the shadow beyond the ends fades out within 2 % of the sides (one pixel at least), so nothing reaches the border (R18). That is about the widest stock art in his Watch list: the app draws the icon at about 300 device pixels in its tile (ASSUMED from the screenshot's scale, §7.6), where the stock TV glyph spans about 95 %, the Apple TV's art 92 % and the AVR's 88 %. The figure's area grows by about a quarter over the first pass. Checked: 90 to 97 % of the width, centred, the rows inside the template box's rows, the base below the centre **T**. |
+| R29 | **The window reads as a recess** (the review of the first pass). With the true depth, every wall of the well faces up alike and takes the key alike. So inside the window the key's place is taken by a light from the front, above and a little left (`WELL_LIGHT`, (-0.30, 0.55, 0.78)), and the light reads the walls in a well three times deeper (`SHADING_WELL`), the same device as R25's pillow: the far wall, facing the viewer, is the window's lightest plane (`#3d4044` at 300 px), the end walls its darkest (the left `#2e3034`, the right `#34373b`), and the near part falls into shade. The silhouette and the window's outline are unchanged, and the mesh stays mirrored (R22). A lit lip on the far rim was not needed: the top's lit facets meet the far wall at a clear edge. |
+
+The view and the shadow keep their rules: round 2's view (yaw 34 degrees,
+elevation 36, from the front right and above), and a soft contact shadow
+(R17), now without the key light's cast part: black with partial alpha, a core
+of about 10 mm and a skirt of about 24 mm round the footprint, nudged 6 mm
+back, faded to nothing 40 mm out, and in the Navigator set also faded out
+near the canvas's sides (R28). The frame is R28's. The pair still fills its
+canvas (R7).
+
+### 13.3 The model
+
+The size is the published one, 599 x 353 x 145 mm, and §7.2's proportions
+stand: the plan's corners (55 mm at the front, 41 at the rear), the bullnose
+(64 deep, 58 tall, down to the lid's edge at 87 mm), and the lens well's
+opening, 512 x 142 mm, 72 behind the front. From the base up the rings are
+the base, curving under; the lower waist, bowing a little; the trim line, a
+9 mm band of the dark tone at 63 to 72 mm; the upper waist; the lid's edge,
+the widest ring; the bullnose's middle ring; and the top's outline. The top
+rises in a low hip (12 degrees, 7 at 32 px) from its outline to a ridge ring
+and falls to the window's rim, so the frame round the window is two rows of
+facets. The window is a recess of the dark tone, an inverted pyramid 62 mm
+deep down to the lens, which the view hides behind the window's front edge;
+its walls take their tones as R29 says.
+Left out as before: the side grilles, the feet, the ports, the power button,
+the sensors and every marking (R11).
+
+### 13.4 The committed set
+
+Measured on this VM (Python 3.14.4, numpy 2.3.5, zlib 1.3.1); `python3 -I
+tools/icons/render_device.py --check` reproduces every file.
+
+| File | Segments, facets | Art (opaque box) | Rows | Partly transparent below | Mean: white, #f0f0f0, dark | Lit facets, dark | Flat (R21) | Bytes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `awol_ltv3500_16.png` | 1 1 1 1, 150 | 16 x 9 | 3 to 11 | (R7) | 7.77, 6.82, 2.14 | 3.08 | — | 519 |
+| `awol_ltv3500_32.png` | 2 1 1 2, 294 | 32 x 20 | 5 to 24 | (R7) | 7.86, 6.90, 2.12 | 3.20 | — | 1254 |
+| `experience_70.png` | 2 1 1 2, 294 | 66 px, 94.3 % | 11 to 53 | 2.1 % | 7.84, 6.88, 2.13 | 3.27 | — | 3405 |
+| `experience_90.png` | 2 1 1 2, 294 | 85 px, 94.4 % | 14 to 68 | 2.2 % | 7.84, 6.88, 2.12 | 3.28 | — | 4645 |
+| `experience_300.png` | 2 2 1 2, 378 | 286 px, 95.3 % | 48 to 230 | 1.8 % | 7.84, 6.88, 2.12 | 3.31 | 62 % | 19320 |
+| `experience_512.png` | 2 2 1 2, 378 | 490 px, 95.7 % | 81 to 394 | 1.8 % | 7.84, 6.88, 2.12 | 3.32 | 75 % | 36814 |
+| `experience_1024.png` | 2 2 1 2, 378 | 982 px, 95.9 % | 161 to 790 | 1.7 % | 7.85, 6.88, 2.12 | 3.32 | 86 % | 84041 |
+
+The art's box counts only fully opaque pixels, so it is a pixel or two short of
+the 96 % the renderer frames. The opaque pixels are 35 to 36 % of each
+Navigator canvas and 36 and 38 % of the pair's. With flat facets the files are
+much smaller than round 2's (about 150 KB for all seven, where the Navigator
+set alone was about 490 KB, §5.4). The facet counts include the parts the view
+never shows (the base's underside, the lens).
+
+### 13.5 The renderer and the checker
+
+- `render_device.py` keeps its command line without `--masters` and
+  `--variant` (§8.3): there is one look and no master, since every size is
+  rendered natively. It still writes through `make_icons.encode_png`, refuses
+  a file `make_icons.problems` refuses, leaves a file whose pixels match
+  alone, and runs the renders in a process pool (about 10 s on this VM, the
+  1024 px render about 5 s of it).
+- `make_icons.py` adds R21 (`FLAT_FROM` 300, `MIN_FLAT` 0.5), measured with
+  whole-row byte comparisons, R27 (`MIN_DARK_MEAN` 1.5 for the mean on the
+  dark wallpaper, `LIT_SHARE` 0.1 for the lit facets, which hold
+  `MIN_CONTRAST` there), measured from a count of the opaque pixels' colours,
+  and R28's width (`NAV_WIDTH` 90 to 97 %), so the check of all seven files
+  still takes about a fifth of a second. Its test restates every number,
+  measures the flat share and the lit facets pixel by pixel, checks that the
+  tool agrees, and shows that a render with one level of grain on its facets,
+  a body too dark on average, a body with no lit facets and art at the old
+  template width are each refused by name.
+
+### 13.6 The owner's look (N5)
+
+Before beta 2 is released the owner sees four sheets, made by scratch scripts
+outside the repository and never committed (R12): every size at 100 % on
+white, #f0f0f0 and the dark wallpaper; the 512 px icon on light and dark; the
+reference photograph beside the 512 px icon; and **the Watch list as he sees
+it**, a crop of his own screenshot (kept in `local/refs/`) with the stock TV
+glyph in the projector's tile replaced by the 300 px icon, beside the real
+stock art of his AVR and Apple TV tiles, and, for comparison, the first pass
+in a copy of that tile. The screenshot is 0.78 of the phone's pixels, so the
+icon is drawn at the same 0.78 (234 px for the 300 px file) and placed with
+its art's middle where the stock art's is. That sheet is what N5's "next to
+the stock art" asks for: the first pass's sheet used flat grey stand-ins on a
+plain tile, which hid how pale it was beside the near-black stock art. The
+look is his to approve (§7.3); his answer on the first pass is §13.1's.

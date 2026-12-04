@@ -17,8 +17,17 @@ local PROXY = 5001
 local GUARD_TEXT = "This device has the tv proxy and this driver's 2.0 package, awol_ltv3500, drives only "
 	.. "projector-proxy devices: nothing is sent to the projector. Load the project backup from before the change, "
 	.. "or update this device back to awol_projector.c4z from the v1.0 release"
--- Neutral words (L2 (a)): the device the port is left to may drive another projector.
-local LEFT_TO = "left to device 1201 of this driver, which has an address"
+-- Neutral words (L2 (a)): the device the port is left to may drive another projector; beta 2's E3 names a 1.0 device
+-- by its package.
+local LEFT_TO = "left to the 1.0 device 1201 (awol_projector), which has an address"
+-- Beta 2's E4: the words while the 1.0 device holds the port, whatever Director says of its address; hedged as the
+-- Attention item is, since another driver may hold the port all the same.
+local FAMILY_STATUS = "No address: type this projector's address under Connections ▸ Network (another device of this "
+	.. "driver family, or another driver, holds UDP 4352; if that device drives this same projector, clear its address "
+	.. "first)"
+local FAMILY_PORT = "held by another device of this driver family or another driver"
+local FAMILY_ITEM = "Instant updates and automatic address finding are off until UDP 4352 is free: the 1.0 device "
+	.. "1201 (awol_projector), or another driver, holds it (tried again every minute)"
 
 local function quiet()
 	log.sink = function() end
@@ -110,8 +119,8 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 			assert.equal(0, binds(c4), "no bind while device 1201 has the address")
 			assert.equal(LEFT_TO, udp_row(env))
 			assert.equal("No address: type this projector's address under Connections ▸ Network (UDP 4352 is left to "
-				.. "device 1201 of this driver, which has an address; if it drives this same projector, clear its "
-				.. "address first)", env.Properties["Status"])
+				.. "the 1.0 device 1201 (awol_projector), which has an address; if it drives this same projector, clear "
+				.. "its address first)", env.Properties["Status"])
 			assert.is_nil(env.Properties["Attention"]:find("UDP 4352", 1, true), "leaving the port is no fault")
 			c4.advance(config.DISCOVER_LADDER_MS[1] + 20000)
 			assert.same({}, c4.calls_to("SendBroadcast"), "no search: nothing could hear its answers")
@@ -137,10 +146,9 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 			fake.set_device_address(OLD, "")                -- C3: the old device's address cleared
 			fake.identify_network(env, 6001, HOST)          -- C4: typed on the new device
 			assert.equal(1, binds(c4), "at once (L2 (b)), not at the next look")
-			assert.equal("held by another driver", udp_row(env), "the 1.0 device still holds the port")
+			assert.equal(FAMILY_PORT, udp_row(env), "the 1.0 device still holds the port")
 			c4.advance(0)
-			assert.truthy(env.Properties["Attention"]:find("device 1201 of this driver, or another driver, holds it",
-				1, true), env.Properties["Attention"])
+			assert.truthy(env.Properties["Attention"]:find(FAMILY_ITEM, 1, true), env.Properties["Attention"])
 			c4.advance(1999)
 			assert.equal(1, binds(c4))
 			c4.advance(1)
@@ -299,8 +307,8 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 				fake.identify_network(e, 6001, HOST)
 			end)
 			c4.advance(config.EDIT_SETTLE_MS + 10)
-			assert.truthy(env.Properties["Attention"]:find("Also controlled by device 1201 (awol_projector.c4z, Example "
-				.. "Room): two devices drive this projector; clear the address of the one not in use", 1, true),
+			assert.truthy(env.Properties["Attention"]:find("Also controlled by the 1.0 device 1201 (awol_projector) in "
+				.. "Example Room: two devices drive this projector; clear the address of the one not in use", 1, true),
 				env.Properties["Attention"])
 			for _, name in ipairs({ "SetBindingAddress", "Bind", "Unbind", "RenameDevice", "AddDevice" }) do
 				assert.same({}, c4.calls_to(name), name)
@@ -334,6 +342,217 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 			env.ReceivedFromProxy(PROXY, "STOP_DOWN", {})
 			assert.is_true(has(lines, "STOP_DOWN received from the projector proxy"), table.concat(lines, "\n"))
 			assert.is_false(log.enabled("debug"), "Debug Mode is Off")
+		end)
+	end)
+end)
+
+-- Beta 2 (docs/projector-driver-design.md section 10): what the house's cutover of 2026-12-04 found (#48), in the
+-- whole driver.
+describe("the cutover's findings (beta 2, #48)", function()
+	before_each(quiet)
+	after_each(function()
+		log.set_debug(false)
+		log.set_prefix(nil)
+		fake.define_driver("awol_projector", nil)
+	end)
+
+	-- E3, E4 (#48.2, #48.3): at the house neither GetBindingsByDevice nor GetNetworkBindingsByDevice carried the 1.0
+	-- device's address as family.lua reads it. Modelled with c4.bindings_by "nil" and GetNetworkBindingsByDevice's
+	-- default answer, which lists the binding with no addr.
+	describe("E3, E4: no text depends on Director reporting the 1.0 device's address", function()
+		local function house(props, before)
+			return added(props, function(e, c4)
+				fake.add_v1_device({ address = HOST })
+				c4.bindings_by = "nil"
+				if before then before(e, c4) end
+			end)
+		end
+
+		it("C1: with no address it says another device of the family holds UDP 4352, and names the 1.0 device by its "
+			.. "package", function()
+			local env, c4 = house()
+			assert.equal(1, binds(c4), "tried: nothing says the 1.0 device has an address")
+			assert.equal(FAMILY_STATUS, env.Properties["Status"])
+			assert.equal(FAMILY_PORT, udp_row(env))
+			assert.truthy(env.Properties["Attention"]:find(FAMILY_ITEM, 1, true), env.Properties["Attention"])
+			for _, name in ipairs({ "Status", "Attention", "Control Ports" }) do
+				local text = env.Properties[name]
+				assert.is_nil(text:find("which has an address", 1, true), name)
+				assert.is_nil(text:find("device 1201 of this driver", 1, true), name .. ": a 1.0 device by its package")
+				assert.is_nil(text:find("which another driver holds", 1, true), name)
+			end
+			c4.advance(config.DISCOVER_LADDER_MS[1] + 20000)
+			assert.same({}, c4.calls_to("SendBroadcast"), "no search: nothing could hear its answers")
+		end)
+
+		it("C3 to C9: the same words while the 1.0 device holds the port, and listening within a minute of its deletion",
+			function()
+				local env, c4 = house()
+				fake.set_device_address(OLD, "")
+				fake.identify_network(env, 6001, HOST)
+				c4.advance(0)
+				assert.equal(FAMILY_PORT, udp_row(env))
+				assert.truthy(env.Properties["Attention"]:find(FAMILY_ITEM, 1, true), env.Properties["Attention"])
+				fake.delete_device(OLD)
+				c4.advance(60000)
+				assert.equal("listening", udp_row(env))
+				assert.is_nil(env.Properties["Attention"]:find("UDP 4352", 1, true), env.Properties["Attention"])
+			end)
+
+		it("a device of another 2.0 package is \"device N of this driver\", never \"the 1.0 device\"", function()
+			local env = added(nil, function(_, c4)
+				fake.add_device("awol_ltv3500.c4z", { address = HOST, udp = { 4352 } })
+				c4.bindings_by = "nil"
+			end)
+			assert.equal(FAMILY_STATUS, env.Properties["Status"])
+			assert.truthy(env.Properties["Attention"]:find("free: device 1201 of this driver, or another driver, holds it",
+				1, true), env.Properties["Attention"])
+		end)
+
+		it("logs the raw shape of the two lookups once, at info, and never the other device's address", function()
+			local lines = capture_log()
+			local env, c4 = house({ ["Debug Mode"] = "On" })
+			c4.advance(config.SYNC_MS * 3)
+			env.OnPropertyChanged("MAC Address Override")   -- a refresh of the rows, the lookup again
+			local n = 0
+			for _, line in ipairs(lines) do
+				if line:find("(K8, PQ4)", 1, true) then
+					n = n + 1
+					assert.truthy(line:find("[INFO]", 1, true), line)
+				end
+				if line:find("family:", 1, true) then assert.is_nil(line:find(HOST, 1, true), line) end
+			end
+			assert.equal(1, n, table.concat(lines, "\n"))
+		end)
+	end)
+
+	-- E2 (#48.1): Composer sends SET_DEFAULT_INPUT with BINDING_ID 0 each time a device's page loads.
+	describe("E2: Composer's page load", function()
+		it("leaves Last Action as it was, fires nothing and sends nothing", function()
+			local env, c4 = added()
+			env.ReceivedFromProxy(PROXY, "PULSE_INPUT", {})
+			local before = env.Properties["Last Action"]
+			assert.truthy(before:find("Not supported: choose an input", 1, true), before)
+			c4.calls = {}
+			env.ReceivedFromProxy(PROXY, "SET_DEFAULT_INPUT", { BINDING_ID = "0" })
+			env.ReceivedFromProxy(PROXY, "SET_DEFAULT_INPUT", {})
+			c4.advance(1000)
+			assert.equal(before, env.Properties["Last Action"])
+			assert.same({}, c4.calls_to("FireEventByID"))
+			nothing_sent(c4)
+			env.ReceivedFromProxy(PROXY, "SET_DEFAULT_INPUT", { BINDING_ID = "1001" })
+			assert.truthy(env.Properties["Last Action"]:find("Not supported: choose an input", 1, true),
+				"one that names an input is still refused (AV A15)")
+		end)
+	end)
+
+	-- E5 (#48.4): the Inputs row took about an hour to show a source newly connected to HDMI 2.
+	describe("E5: the Inputs row follows binding changes", function()
+		local EMPTY = "HDMI 1: nothing bound · HDMI 2: nothing bound · HDMI 3: nothing bound · AV In: nothing bound"
+		local BOUND = "HDMI 1: nothing bound · HDMI 2: AV Receiver · HDMI 3: nothing bound · AV In: nothing bound"
+
+		-- The receiver's HDMI output connected to the new device's HDMI 2 (1001), as Composer's Connections view does:
+		-- no OnBindingChanged reaches a protocol driver for an AV binding [API 9_helper/_12-OnBindingChanged.md].
+		local function connect(env, c4)
+			local avr = fake.add_device("example_avr.c4z", { name = "AV Receiver" })
+			c4:Bind(avr, 2000, fake.proxy_id(env, PROXY), 1001, "HDMI")
+			return avr
+		end
+
+		it("registers for OnPIP at late init, once, and gives it up at teardown", function()
+			local env, c4 = added()
+			assert.same({ { fake.SYSTEM_EVENTS.OnPIP, 0 } }, c4.calls_to("RegisterSystemEvent"))
+			env.OnDriverLateInit("DIT_UPDATING")   -- a late init run again (the dev loop's reload)
+			assert.same({ { fake.SYSTEM_EVENTS.OnPIP, 0 } }, c4.calls_to("UnregisterSystemEvent"))
+			local n = 0
+			for _ in pairs(c4.system_events) do n = n + 1 end
+			assert.equal(1, n, "one registration")
+			env.OnDriverDestroyed()
+			assert.same({}, (function()
+				local out = {}
+				for k in pairs(c4.system_events) do out[#out + 1] = k end
+				return out
+			end)())
+		end)
+
+		it("reads the row again at OnPIP, and logs that it changed and why", function()
+			local lines = capture_log()
+			local env, c4 = added({ ["Debug Mode"] = "On" })
+			assert.equal(EMPTY, env.Properties["Inputs"])
+			connect(env, c4)
+			assert.equal(EMPTY, env.Properties["Inputs"], "Director says nothing to the driver by itself")
+			assert.is_true(fake.system_event(env, "OnPIP", "<event>OnPIP</event>"))
+			assert.equal(BOUND, env.Properties["Inputs"])
+			assert.is_true(has(lines, "the Inputs row changed (read at OnPIP)"), table.concat(lines, "\n"))
+		end)
+
+		it("reads it again at the proxy's BINDING_CHANGE_ACTION, with no Last Action", function()
+			local env, c4 = added()
+			local before = env.Properties["Last Action"]
+			connect(env, c4)
+			env.ReceivedFromProxy(PROXY, "BINDING_CHANGE_ACTION", { ["BINDING ID"] = "1001" })
+			assert.equal(BOUND, env.Properties["Inputs"])
+			assert.equal(before, env.Properties["Last Action"])
+		end)
+
+		-- E5's "read at the next page refresh": the dealer changes a connection and opens the device's page; Composer's
+		-- page load (E2's SET_DEFAULT_INPUT naming binding 0) reads the row again, with no OnPIP and before any refresh
+		it("reads it again at Composer's page load, with no Last Action, OnPIP or not", function()
+			local lines = capture_log()
+			local env, c4 = added({ ["Debug Mode"] = "On" }, function(e) e.C4SystemEvents = nil end)
+			local before = env.Properties["Last Action"]
+			connect(env, c4)
+			assert.equal(EMPTY, env.Properties["Inputs"], "Director says nothing to the driver by itself")
+			env.ReceivedFromProxy(PROXY, "SET_DEFAULT_INPUT", { BINDING_ID = "0" })
+			assert.equal(BOUND, env.Properties["Inputs"])
+			assert.equal(before, env.Properties["Last Action"])
+			assert.is_true(has(lines, "the Inputs row changed (read at SET_DEFAULT_INPUT)"), table.concat(lines, "\n"))
+			-- the proxy's GET_DEFAULT_INPUT, sent at its initialization and no page load (PP 18/_7), reads it too: the
+			-- connection removed again shows at once
+			c4:Unbind(fake.proxy_id(env, PROXY), 1001)
+			env.ReceivedFromProxy(PROXY, "GET_DEFAULT_INPUT", {})
+			assert.equal(EMPTY, env.Properties["Inputs"])
+			assert.equal(before, env.Properties["Last Action"])
+		end)
+
+		-- A device under the proxy guard polls nothing, so the once-a-minute read never comes: the page load is its way.
+		it("reads it again at a page load under the proxy guard too, sending nothing", function()
+			local env, c4 = added(nil, function(e, c)
+				c.config_info.proxies = '<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro">tv</proxy>'
+				e.C4SystemEvents = nil
+			end)
+			assert.truthy(env.Properties["Status"]:find("^Stopped: this package does not drive"), env.Properties["Status"])
+			local before = env.Properties["Last Action"]
+			connect(env, c4)
+			c4.calls = {}
+			env.ReceivedFromProxy(PROXY, "SET_DEFAULT_INPUT", { BINDING_ID = "0" })
+			assert.equal(BOUND, env.Properties["Inputs"])
+			assert.equal(before, env.Properties["Last Action"])
+			nothing_sent(c4)
+		end)
+
+		it("without either notification, at a refresh of the rows once the last read is a minute old", function()
+			local env, c4 = added(nil, function(e) e.C4SystemEvents = nil end)
+			assert.same({}, c4.calls_to("RegisterSystemEvent"), "a runtime without system events")
+			connect(env, c4)
+			c4.advance(30000)
+			env.OnPropertyChanged("MAC Address Override")   -- a refresh of the rows
+			assert.equal(EMPTY, env.Properties["Inputs"], "not before the minute")
+			c4.advance(30000)
+			env.OnPropertyChanged("MAC Address Override")
+			assert.equal(BOUND, env.Properties["Inputs"])
+		end)
+
+		it("ignores an OnSystemEvent before late init or after the teardown", function()
+			local env, c4 = fake.load_driver(DRIVER, {})
+			env.OnSystemEvent("early")
+			assert.same({}, c4.calls_to("GetBoundConsumerDevices"))
+			env.OnDriverInit("DIT_ADDING")
+			env.OnDriverLateInit("DIT_ADDING")
+			env.OnDriverDestroyed()
+			c4.calls = {}
+			env.OnSystemEvent("late")
+			assert.same({}, c4.calls_to("GetBoundConsumerDevices"))
 		end)
 	end)
 end)

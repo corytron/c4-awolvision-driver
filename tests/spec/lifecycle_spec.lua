@@ -1356,10 +1356,13 @@ end
 AC1[#AC1 + 1] = { "proxy SET_VOLUME_LEVEL (V15)", "on", proxy("SET_VOLUME_LEVEL", { LEVEL = "30" }), "Not supported",
 	VOLUME, "now", nothing_sent }
 
-for _, cmd in ipairs({ "PULSE_INPUT", "INPUT_TOGGLE", "TV_VIDEO", "SET_DEFAULT_INPUT" }) do
+for _, cmd in ipairs({ "PULSE_INPUT", "INPUT_TOGGLE", "TV_VIDEO" }) do
 	AC1[#AC1 + 1] = { "proxy " .. cmd .. " (AV A14, A15)", "on", proxy(cmd), "Not supported", CHOOSE, "now",
 		nothing_sent }
 end
+-- A SET_DEFAULT_INPUT that names an input; one naming none (Composer's page load) makes no record (beta 2's E2, below).
+AC1[#AC1 + 1] = { "proxy SET_DEFAULT_INPUT of HDMI 2 (AV A15)", "on",
+	proxy("SET_DEFAULT_INPUT", { BINDING_ID = "1001" }), "Not supported", CHOOSE, "now", nothing_sent }
 
 for _, cmd in ipairs({ "PULSE_CHANNEL_UP", "NUMBER_1", "PLAY", "INFO", "GUIDE", "RECALL", "PAGE_UP", "PIP",
 	"CLOSED_CAPTION", "PULSE_ASPECT_RATIO", "EMIT_CODE", "A_COMMAND_NO_PROXY_SENDS" }) do
@@ -1448,6 +1451,18 @@ describe("the driver over its life (docs/v1-design.md §1.3)", function()
 			assert.equal(1, s:key_presses(m, "up"), "one press injected")
 			assert.equal(1, s:key_lines(m, "up"), "and one sent")
 			assert.equal(0, s:key_lines(released, "up"), "pressed again after STOP_UP")
+		end)
+
+		-- Beta 2's E2 (docs/projector-driver-design.md section 10, #48.1): Composer sends SET_DEFAULT_INPUT naming
+		-- binding 0 each time a device's page loads; it is logged only, so Last Action keeps the real last action.
+		case("proxy SET_DEFAULT_INPUT naming binding 0 (Composer's page load) leaves Last Action alone (E2)", function(s)
+			s:installed()
+			local m = s:mark("command")
+			s:proxy("SET_DEFAULT_INPUT", { BINDING_ID = "0" })
+			s:advance(H.SETTLE)
+			nothing_sent(s, m)
+			assert.same({}, s:last_actions(m), "no record for Composer's page load")
+			assert.equal("on", s.pj:get("power"))
 		end)
 
 		for _, cmd in ipairs({ "GET_DEFAULT_INPUT", "DISCONNECT_OUTPUT" }) do

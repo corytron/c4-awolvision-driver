@@ -1029,4 +1029,75 @@ describe("projector.rows", function()
 			assert.same({ bound = true, receiving = true, role = "none", last = { epoch = NOW_EPOCH } }, w.listener)
 		end)
 	end)
+
+	-- Beta 2 (docs/projector-driver-design.md section 10, #48): a 1.0 device by its package (E3), and no row that
+	-- depends on Director reporting another device's address (E4). S.siblings and S.sibling_files are driver.lua's.
+	describe("the family's devices (beta 2: E3, E4)", function()
+		local V1, V2 = "awol_projector.c4z", "awol_ltv3500.c4z"
+		local HELD = { bound = false, receiving = false, role = "none", err = "address in use" }
+
+		it("Status: a failed bind beside a device of the family is the family's, whatever its address", function()
+			w.bound = nil
+			w.info = armed({ listening = false })
+			w.listener = HELD
+			w.S.siblings, w.S.sibling_files = { 1201 }, { [1201] = V1 }
+			local s = rows.status(w.ctx())
+			assert.same({ kind = "no_listener", family = true }, s.find)
+			assert.equal("No address: type this projector's address under Connections ▸ Network (another device of this "
+				.. "driver family, or another driver, holds UDP 4352; if that device drives this same projector, clear its "
+				.. "address first)", texts.status(s))
+			w.info = armed({ discovery = { kind = "none", why = "not_listening", at = NOW_EPOCH } })
+			assert.same({ kind = "no_listener", family = true }, rows.status(w.ctx()).find)
+			-- not while the listener is switched off, nor with no other device of the family
+			w.listener = { bound = false, receiving = false, err = "switched off" }
+			w.info = armed({ listening = false })
+			assert.same({ kind = "no_listener" }, rows.status(w.ctx()).find)
+			w.listener, w.S.siblings = HELD, nil
+			assert.same({ kind = "no_listener" }, rows.status(w.ctx()).find)
+		end)
+
+		it("Status and Control Ports: the device the port is left to, by its package", function()
+			w.bound = nil
+			w.info = armed({ listening = false })
+			w.listener = { bound = false, receiving = false, role = "none", yielded = 1201 }
+			w.S.siblings, w.S.sibling_files = { 1201 }, { [1201] = V1 }
+			local s = rows.status(w.ctx())
+			assert.same({ kind = "yielded", device = 1201, package = V1 }, s.find)
+			assert.truthy(texts.status(s):find("UDP 4352 is left to the 1.0 device 1201 (awol_projector), which has an "
+				.. "address", 1, true), texts.status(s))
+			assert.equal("PJLink: answering · 4660: answering · UDP 4352: left to the 1.0 device 1201 (awol_projector), "
+				.. "which has an address", rows.ports(w.ctx()))
+			w.S.sibling_files = { [1201] = V2 }
+			assert.equal("PJLink: answering · 4660: answering · UDP 4352: left to device 1201 of this driver, which has "
+				.. "an address", rows.ports(w.ctx()))
+			w.S.sibling_files = nil
+			assert.same({ kind = "yielded", device = 1201 }, rows.status(w.ctx()).find, "no file known: no package")
+		end)
+
+		it("Control Ports: held by another device of the family while one is in the project", function()
+			w.listener = HELD
+			w.S.siblings, w.S.sibling_files = { 1201 }, { [1201] = V1 }
+			assert.equal("PJLink: answering · 4660: answering · UDP 4352: held by another device of this driver family "
+				.. "or another driver", rows.ports(w.ctx()))
+			w.S.siblings = {}
+			assert.equal("PJLink: answering · 4660: answering · UDP 4352: held by another driver", rows.ports(w.ctx()))
+			assert.same(HELD, w.listener, "the listener's status is not changed")
+		end)
+
+		it("Attention: udp_family and also_controlled carry the device's package", function()
+			w.listener = HELD
+			w.S.siblings, w.S.sibling_files = { 1201, 1205 }, { [1201] = V1, [1205] = V2 }
+			w.S.also = { { id = 1205, room = "Example Room" } }
+			local items = rows.attention(w.ctx())
+			assert.same({ key = "also_controlled", device = 1205, package = V2, room = "Example Room" }, items[1])
+			assert.same({ key = "udp_family", device = 1201, package = V1 }, items[2])
+			assert.equal("Also controlled by device 1205 of this driver in Example Room: two devices drive this projector; "
+				.. "clear the address of the one not in use · Instant updates and automatic address finding are off until "
+				.. "UDP 4352 is free: the 1.0 device 1201 (awol_projector), or another driver, holds it (tried again every "
+				.. "minute)", texts.attention(items))
+			w.S.also = { { id = 1201, package = V1, room = "Example Room" } }
+			assert.same({ key = "also_controlled", device = 1201, package = V1, room = "Example Room" },
+				rows.attention(w.ctx())[1], "the family's own package wins")
+		end)
+	end)
 end)

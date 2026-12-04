@@ -732,7 +732,7 @@ describe("projector.power", function()
 			h.pw:request_on({ from = "proxy" })
 			h.run(1000)
 			h.pw:request_off({ from = "proxy" })
-			assert.equal("OFF", h.obs(), "the wake stops")
+			assert.equal("SHUTTING_DOWN", h.obs(), "the wake stops; Turning Off while its boot is awaited (E1)")
 			assert.is_false(h.wol:running())
 			h.run(1000)
 			h.pw:request_on({ input = 1002, from = "proxy" })
@@ -1034,12 +1034,14 @@ describe("projector.power", function()
 			assert.same({ "ON" }, h.proxy)
 		end)
 
-		it("WAKING | Control4 OFF: OFF, wol stopped; a boot within LATE_ADOPT_MS is put back off once ready", function()
+		it("WAKING | Control4 OFF: Turning Off, wol stopped; the boot the packets started is put back off once ready, "
+			.. "Turning Off and then Off alone (E1, #47)", function()
 			h = harness({ start = "standby" }).settled()
 			h.pw:request_on({ from = "proxy" })
 			h.run(2000)   -- the packets went out: the boot will come
+			local mark = #h.states
 			h.pw:request_off({ from = "proxy" })
-			assert.equal("OFF", h.obs())
+			assert.equal("SHUTTING_DOWN", h.obs())
 			assert.is_false(h.wol:running())
 			assert.equal("superseded_by_off", h.last().reason)
 			h.run(60000)
@@ -1048,19 +1050,76 @@ describe("projector.power", function()
 			local off = rec_of(h, "off")
 			assert.equal(1, #off)
 			assert.equal("landed", off[1].result)
+			local trail = {}
+			for i = mark + 1, #h.states do
+				if h.states[i].new ~= h.states[i].old then trail[#trail + 1] = h.states[i].new end
+			end
+			assert.same({ "SHUTTING_DOWN", "OFF" }, trail, "never Starting or On in between")
+			assert.same({}, h.events, "never On: no Powered On, no Powered Off")
+			assert.same({ "OFF" }, h.proxy)
+			for _, t in ipairs(h.timings) do
+				assert.is_true(t.kind ~= "first_answer", "not timed as a boot turned on outside Control4")
+			end
 		end)
 
-		it("WAKING | Control4 OFF and no boot comes: the Off lands when LATE_ADOPT_MS ends", function()
+		it("WAKING | Control4 OFF and no boot comes: Turning Off past the wake window, the Off lands stayed_off when "
+			.. "LATE_ADOPT_MS ends, Turning Off and then Off (E1)", function()
 			h = harness({ start = "standby", sim = { wol_from_standby = false } }).settled()
 			h.pw:request_on({ from = "proxy" })
 			h.run(1000)
+			local mark = #h.states
 			h.pw:request_off({ from = "proxy" })
-			h.run(config.LATE_ADOPT_MS + 1000)
+			assert.equal("SHUTTING_DOWN", h.obs(), "Turning Off while the boot is awaited (E1)")
+			h.run(config.WAKE_WINDOW_MS - 2000)
+			assert.equal("SHUTTING_DOWN", h.obs(), "its silence is the boot's, not the off's landing")
+			assert.same({}, rec_of(h, "off"))
+			h.run(4000)
+			assert.equal("SHUTTING_DOWN", h.obs(), "the wake window ended with no answer: Turning Off kept for a late boot")
+			h.run(config.LATE_ADOPT_MS - config.WAKE_WINDOW_MS - 4000)
+			assert.same({}, rec_of(h, "off"), "open until its deadline")
+			assert.equal("SHUTTING_DOWN", h.obs())
+			h.run(2000)
+			assert.equal("OFF", h.obs())
 			local off = rec_of(h, "off")
 			assert.equal(1, #off)
 			assert.equal("landed", off[1].result)
 			assert.equal("stayed_off", off[1].reason)
+			assert.is_nil(off[1].event)
 			assert.equal(0, #h.jobs("power_off"))
+			local trail = {}
+			for i = mark + 1, #h.states do
+				if h.states[i].new ~= h.states[i].old then trail[#trail + 1] = h.states[i].new end
+			end
+			assert.same({ "SHUTTING_DOWN", "OFF" }, trail, "never Off before the record")
+			assert.same({}, h.events)
+			assert.same({ "OFF" }, h.proxy)
+		end)
+
+		it("WAKING | Control4 OFF, the boot of its Wake-on-LAN answers after WAKE_WINDOW_MS: Turning Off throughout, the "
+			.. "boot put back off once ready, nothing outside (E1)", function()
+			-- PJLink answers 130 s after the wake: past the window the Off cancelled
+			h = harness({ start = "standby", sim = { boot = { up = 125000, pj = 130000, k01 = 131000 } } }).settled()
+			h.pw:request_on({ from = "proxy" })
+			h.run(2000)
+			local mark = #h.states
+			h.pw:request_off({ from = "proxy" })
+			h.run(config.WAKE_WINDOW_MS)
+			assert.equal("SHUTTING_DOWN", h.obs(), "the window ended: still Turning Off, never Off before the record")
+			assert.equal(0, #h.jobs("power_off"))
+			h.run(120000)
+			assert.equal(1, #h.jobs("power_off"), "the off once the late boot was ready (EC R6, R8)")
+			assert.equal("OFF", h.obs())
+			local off = rec_of(h, "off")
+			assert.equal(1, #off)
+			assert.equal("landed", off[1].result, tostring(off[1].reason))
+			local trail = {}
+			for i = mark + 1, #h.states do
+				if h.states[i].new ~= h.states[i].old then trail[#trail + 1] = h.states[i].new end
+			end
+			assert.same({ "SHUTTING_DOWN", "OFF" }, trail, "Turning Off and then Off alone")
+			assert.same({}, h.events, "never On, never outside")
+			assert.same({ "OFF" }, h.proxy)
+			for _, r in ipairs(h.records) do assert.is_true(r.from ~= "outside", "an outside record") end
 		end)
 
 		it("BOOTING | ready with an intent: picture, then the input; Powered On; no Turned On Outside", function()
@@ -1185,10 +1244,11 @@ describe("projector.power", function()
 			assert.equal("HDMI 3", h.last().what)
 		end)
 
-		it("SHUTTING_DOWN | the off failed with written = false: back to ON, one more attempt", function()
+		it("SHUTTING_DOWN | the off failed with written = false: Turning Off kept (E1, #47), one more attempt", function()
 			h = harness().settled()
 			h.freshen()
 			h.queue.paused = true
+			local mark = #h.states
 			h.pw:request_off({ from = "proxy" })
 			assert.equal("SHUTTING_DOWN", h.obs())
 			h.run(config.FRESH_READ_MS + 10)   -- the standby's deadline passes in the queue
@@ -1199,6 +1259,44 @@ describe("projector.power", function()
 			assert.equal(1, h.sim.offs, "the projector got exactly one")
 			h.run(30000)
 			assert.equal("OFF", h.obs())
+			local changes = {}
+			for i = mark + 1, #h.states do
+				if h.states[i].new ~= h.states[i].old then changes[#changes + 1] = h.states[i].new end
+			end
+			assert.same({ "SHUTTING_DOWN", "OFF" }, changes, "never back to On between the two (beta 1 went On)")
+		end)
+
+		it("SHUTTING_DOWN | silence confirmed while the standby is out, then nothing written: landed already off, never "
+			.. "On (E1)", function()
+			h = harness().settled()
+			h.freshen()
+			local silent = { server = "pjlink", op = "input_read", outcome = "connect_timeout", written = false,
+				host = HOST }
+			h.pw:note(silent)   -- the projector goes quiet (the remote, a cut)
+			h.queue.paused = true
+			h.sim.power = "standby"
+			h.run(2000)
+			local mark = #h.states
+			h.pw:request_off({ from = "proxy" })
+			assert.equal("SHUTTING_DOWN", h.obs(), "the answer is still fresh: the standby is out")
+			h.run(config.CONFIRM_SILENCE_MS - 2000)
+			h.pw:note(silent)   -- silence confirmed while the standby waits in the queue: the hold keeps it out
+			assert.is_true(config.CONFIRM_SILENCE_MS - 2000 < config.OFF_MIN_HOLD_MS, "inside the hold")
+			assert.equal("SHUTTING_DOWN", h.obs())
+			h.queue.paused = false
+			h.queue.kick()
+			h.run(10000)
+			assert.equal("OFF", h.obs())
+			local off = rec_of(h, "off")
+			assert.equal(1, #off)
+			assert.equal("landed", off[1].result)
+			assert.equal("already_off", off[1].reason)
+			assert.equal(0, h.sim.offs)
+			local changes = {}
+			for i = mark + 1, #h.states do
+				if h.states[i].new ~= h.states[i].old then changes[#changes + 1] = h.states[i].new end
+			end
+			assert.same({ "SHUTTING_DOWN", "OFF" }, changes)
 		end)
 
 		it("SHUTTING_DOWN | the off answered nak, no_reply or reply_timeout: watch for silence, no second off", function()
@@ -1750,11 +1848,13 @@ describe("projector.power", function()
 			invariants(h)
 			-- a Control4 OFF at receipt, not at ready (PE5)
 			h = held()
+			local n = #h.states
 			h.pw:request_off({ from = "proxy" })
 			assert.is_nil(h.pw:state().report_at)
-			assert.equal("report_cancelled", h.states[#h.states].why.reason)
-			assert.same({}, h.states[#h.states].why.events)
-			assert.equal("BOOTING", h.obs(), "the off waits for ready, as v1")
+			assert.equal("report_cancelled", h.states[n + 1].why.reason)
+			assert.same({}, h.states[n + 1].why.events)
+			assert.equal("SHUTTING_DOWN", h.obs(), "Turning Off at receipt (E1); the off waits for ready, as v1")
+			assert.equal(0, #h.jobs("power_off"))
 			h.run(200000)
 			assert.equal("OFF", h.obs())
 			assert.same({ "OFF" }, h.proxy, "never ON, the OFF deduped on told")
@@ -1845,14 +1945,16 @@ describe("projector.power", function()
 			invariants(h)
 		end)
 
-		it("a Control4 OFF during the hold: the off at ready, the proxy never told ON, the events pair", function()
+		it("a Control4 OFF during the hold: the off at ready, the proxy never told ON, the events pair (none: never On, E1)",
+			function()
 			h = boot_on({ report_ms = 60000 })
 			h.wait_for("BOOTING")
 			h.pw:request_off({ from = "proxy" })
 			h.run(120000)
 			assert.equal("OFF", h.obs())
 			assert.same({ "OFF" }, h.proxy)
-			assert.same({ 1, 2 }, h.events, "Powered On at ready, Powered Off with the off")
+			assert.same({ "OFF", "WAKING", "BOOTING", "SHUTTING_DOWN", "OFF" }, h.path(), "Turning Off from the Off")
+			assert.same({}, h.events, "never On: no Powered On, so no Powered Off")
 			assert.equal("superseded", rec_of(h, "on")[1].result)
 			assert.equal("landed", rec_of(h, "off")[1].result)
 		end)
@@ -1896,7 +1998,8 @@ describe("projector.power", function()
 				local contact = first_at(h, "BOOTING")
 				h.pw:request_off({ from = "proxy" })
 				h.run(config.BOOT_SETTLE_MS / 2)   -- not ready yet: the off waits for it
-				assert.equal("BOOTING", h.obs())
+				assert.equal("SHUTTING_DOWN", h.obs(), "Turning Off from the Off (E1)")
+				assert.equal(0, #h.jobs("power_off"))
 				h.pw:request_on({ from = "proxy" })
 				h.run(60000)
 				assert.equal("ON", h.obs())
@@ -4041,11 +4144,17 @@ describe("projector.power", function()
 			local s = landed_before_4660()
 			assert.is_true(s.pj:get("ports.k01") ~= "serve", "set-up: 4660 is not open yet")
 			local asked = s.c4:GetTime() - T0
+			local mark = #s.states
 			s.pw:request_off({ from = "proxy" })
 			s.run(1000)
 			assert.equal(0, standby_offs(s), "nothing sent to a port that is not there")
-			assert.equal("ON", s.obs(), "nothing is turning off yet")
+			assert.equal("SHUTTING_DOWN", s.obs(), "Turning Off while the Off waits for 4660 (E1, #47)")
 			s.wait_for("OFF", 150000)
+			local changes = {}
+			for i = mark + 1, #s.states do
+				if s.states[i].new ~= s.states[i].old then changes[#changes + 1] = s.states[i].new end
+			end
+			assert.same({ "SHUTTING_DOWN", "OFF" }, changes, "never On between the tries (beta 1's bounce)")
 			local off = s.outcomes("off")
 			assert.equal(1, #off, "one record")
 			assert.equal("landed", off[1].result, tostring(off[1].reason))
@@ -4065,7 +4174,7 @@ describe("projector.power", function()
 			s.pw:request_off({ from = "proxy" })
 			s.run(config.OFF_K01_WAIT_MS - 5000)
 			assert.same({}, s.outcomes("off"), "still waiting")
-			assert.equal("ON", s.obs())
+			assert.equal("SHUTTING_DOWN", s.obs(), "Turning Off while it waits (E1)")
 			s.run(15000)
 			local off = s.outcomes("off")
 			assert.equal(1, #off)

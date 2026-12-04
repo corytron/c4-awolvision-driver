@@ -379,11 +379,19 @@ describe("projector.texts", function()
 			{ { key = "controller_moved", controller = "10.0.2.10" }, "This controller is now 10.0.2.10: set the "
 				.. "projector's PJLink remote IP to it" },
 			-- 2.0 (docs/projector-driver-design.md L4, L3)
+			-- beta 2's E3 (section 10): a 1.0 device by its package, a device of 2.0 or later as "of this driver"
 			{ { key = "also_controlled", device = 1201, package = "awol_projector.c4z", room = "Example Room" },
-				"Also controlled by device 1201 (awol_projector.c4z, Example Room): two devices drive this projector; "
-				.. "clear the address of the one not in use" },
-			{ { key = "udp_family", device = 1201 }, "Instant updates and automatic address finding are off until UDP "
-				.. "4352 is free: device 1201 of this driver, or another driver, holds it (tried again every minute)" },
+				"Also controlled by the 1.0 device 1201 (awol_projector) in Example Room: two devices drive this "
+				.. "projector; clear the address of the one not in use" },
+			{ { key = "also_controlled", device = 1205, package = "awol_ltv3500.c4z", room = "Example Room" },
+				"Also controlled by device 1205 of this driver in Example Room: two devices drive this projector; clear "
+				.. "the address of the one not in use" },
+			{ { key = "udp_family", device = 1201, package = "awol_projector.c4z" }, "Instant updates and automatic "
+				.. "address finding are off until UDP 4352 is free: the 1.0 device 1201 (awol_projector), or another "
+				.. "driver, holds it (tried again every minute)" },
+			{ { key = "udp_family", device = 1205, package = "awol_ltv3500.c4z" }, "Instant updates and automatic "
+				.. "address finding are off until UDP 4352 is free: device 1205 of this driver, or another driver, holds "
+				.. "it (tried again every minute)" },
 			-- the package by its identity, whatever file it runs as (a stray `file` is not read), and the way back with
 			-- its release, as projector/family.lua's proxy_check gives it
 			{ { key = "wrong_proxy", proxy = "tv", file = "awol_projector.c4z",
@@ -412,7 +420,12 @@ describe("projector.texts", function()
 		it("has one text for each item of sections 10.3 and 10.6, and no other", function()
 			local n = 0
 			for _ in pairs(texts.ATTENTION_KEYS) do n = n + 1 end
-			assert.equal(#items, n)
+			local keys, distinct = {}, 0
+			for _, case in ipairs(items) do
+				if not keys[case[1].key] then distinct = distinct + 1 end
+				keys[case[1].key] = true
+			end
+			assert.equal(distinct, n)
 			assert.equal(23, n)
 		end)
 
@@ -658,6 +671,11 @@ describe("projector.texts", function()
 		it("nothing can be heard, stopped, and the switch Off", function()
 			assert.equal("No address: type the projector's address under Connections ▸ Network (searching needs UDP "
 				.. "4352, which another driver holds)", find({ kind = "no_listener" }))
+			-- beta 2's E4 (section 10): another device of the family is in the project, its address read or not; hedged
+			-- as udp_family is, since another driver may hold the port all the same
+			assert.equal("No address: type this projector's address under Connections ▸ Network (another device of this "
+				.. "driver family, or another driver, holds UDP 4352; if that device drives this same projector, clear its "
+				.. "address first)", find({ kind = "no_listener", family = true }))
 			assert.equal("No address: identify the projector under Connections ▸ Network", find({ kind = "stopped" }))
 			assert.equal("No address: identify the projector under Connections ▸ Network", find(nil))
 			assert.equal("No address: identify the projector under Connections ▸ Network",
@@ -1152,6 +1170,16 @@ describe("projector.texts", function()
 				ports({ bound = false, yielded = 1201 }))
 			assert.equal(head .. "left to another device of this driver, which has an address",
 				ports({ bound = false, yielded = "x" }))
+			-- beta 2: a 1.0 device by its package (E3); a failed bind beside a device of the family (E4)
+			assert.equal(head .. "left to the 1.0 device 1201 (awol_projector), which has an address",
+				ports({ bound = false, yielded = 1201, yielded_package = "awol_projector.c4z" }))
+			assert.equal(head .. "left to device 1205 of this driver, which has an address",
+				ports({ bound = false, yielded = 1205, yielded_package = "awol_ltv3500.c4z" }))
+			assert.equal(head .. "held by another device of this driver family or another driver",
+				ports({ bound = false, receiving = false, role = "none", err = "in use", family = true }))
+			assert.equal(head .. "switched off (polling only)",
+				ports({ bound = false, err = "switched off", family = true }), "switched off wins")
+			assert.equal(head .. "not listening", ports({ bound = false, family = true }), "no bind failed: nothing held")
 			assert.equal(head .. "via device 1204", ports({ bound = false, receiving = true, role = "subscriber",
 				hub = 1204, yielded = 1201 }), "a device that hears the hub says so first")
 		end)
@@ -1174,10 +1202,33 @@ describe("projector.texts", function()
 			assert.equal("No address: type this projector's address under Connections ▸ Network (UDP 4352 is left to "
 				.. "another device of this driver, which has an address; if it drives this same projector, clear its "
 				.. "address first)", texts.status({ find = { kind = "yielded" } }))
+			-- beta 2's E3: a 1.0 device by its package
+			assert.equal("No address: type this projector's address under Connections ▸ Network (UDP 4352 is left to "
+				.. "the 1.0 device 1201 (awol_projector), which has an address; if it drives this same projector, clear "
+				.. "its address first)", texts.status({ find = { kind = "yielded", device = 1201,
+				package = "awol_projector.c4z" } }))
 			for _, text in ipairs({ texts.status({ find = { kind = "yielded", device = 1201 } }),
-				texts.udp_text({ yielded = 1201 }) }) do
+				texts.udp_text({ yielded = 1201 }), texts.status({ find = { kind = "no_listener", family = true } }) }) do
 				assert.is_nil(text:find("the projector's address", 1, true), "never says it is this projector's: " .. text)
 			end
+		end)
+
+		-- Beta 2's E3 (docs/projector-driver-design.md section 10, #48.2): one wording for a device of the family.
+		it("names a 1.0 device by its package and release, whatever the file's case or suffix", function()
+			local family = require("projector.family")
+			local addr = require("projector.texts_address")
+			assert.equal(family.V1, addr.V1_PACKAGE, "the 1.0 package is the family's")
+			for _, file in ipairs({ "awol_projector.c4z", "AWOL_PROJECTOR.C4Z", "awol_projector.c4i", "awol_projector",
+				" awol_projector.c4z " }) do
+				assert.equal("the 1.0 device 1201 (awol_projector)", addr.family_device(1201, file), file)
+			end
+			assert.equal("a 1.0 device (awol_projector)", addr.family_device(nil, "awol_projector.c4z"))
+			for _, file in ipairs({ "awol_ltv3500.c4z", "my_copy.c4z", "", 42 }) do
+				assert.equal("device 1201 of this driver", addr.family_device("1201", file), tostring(file))
+			end
+			assert.equal("device 1201 of this driver", addr.family_device(1201))
+			assert.equal("another device of this driver", addr.family_device("x", "awol_ltv3500.c4z"))
+			assert.equal("another device of this driver", addr.family_device())
 		end)
 
 		-- The manual (src/awol_ltv3500/www/documentation.html, section 6 and the tables of section 12) quotes these
@@ -1188,13 +1239,21 @@ describe("projector.texts", function()
 			if f then f:close() end
 			return text
 		end
+		local V1 = "awol_projector.c4z"
 		local QUOTED = {
 			{ "the guard's Status", function() return texts.status({ wrong_proxy = "tv" }) end },
-			{ "the yielded Status", function() return texts.status({ find = { kind = "yielded", device = 1201 } }) end },
-			{ "Control Ports' UDP part", function() return texts.udp_text({ yielded = 1201 }) end },
+			{ "the yielded Status", function()
+				return texts.status({ find = { kind = "yielded", device = 1201, package = V1 } })
+			end },
+			{ "the family's Status (E4)", function() return texts.status({ find = { kind = "no_listener", family = true } })
+			end },
+			{ "Control Ports' UDP part", function() return texts.udp_text({ yielded = 1201, yielded_package = V1 }) end },
+			{ "Control Ports' family part (E4)", function() return texts.udp_text({ err = "in use", family = true }) end },
 			{ "also_controlled", function()
-				return texts.attention_item({ key = "also_controlled", device = 1201, package = "awol_projector.c4z",
-					room = "Example Room" })
+				return texts.attention_item({ key = "also_controlled", device = 1201, package = V1, room = "Example Room" })
+			end },
+			{ "udp_family", function()
+				return texts.attention_item({ key = "udp_family", device = 1201, package = V1 })
 			end },
 			{ "wrong_proxy", function()
 				return texts.attention_item({ key = "wrong_proxy", proxy = "tv",
@@ -1208,16 +1267,11 @@ describe("projector.texts", function()
 			end)
 		end
 
-		it("the manual quotes udp_family word for word", function()
-			local text = texts.attention_item({ key = "udp_family", device = 1201 })
-			if not manual():find(text, 1, true) then
-				pending("the manual does not list " .. text .. " yet (section 12's Attention table)")
-			end
-		end)
-
 		it("the two Attention items render without their fields", function()
-			assert.equal("Also controlled by device ? (another package of this driver, no room): two devices drive "
-				.. "this projector; clear the address of the one not in use", texts.attention_item("also_controlled"))
+			assert.equal("Also controlled by another device of this driver: two devices drive this projector; clear the "
+				.. "address of the one not in use", texts.attention_item("also_controlled"))
+			assert.equal("Instant updates and automatic address finding are off until UDP 4352 is free: another device "
+				.. "of this driver, or another driver, holds it (tried again every minute)", texts.attention_item("udp_family"))
 			assert.equal("This device has the another proxy and this driver's 2.0 package, awol_ltv3500, drives only "
 				.. "projector-proxy devices: nothing is sent to the projector. Load the project backup from before the "
 				.. "change, or update this device back to the package it was created with",
@@ -1341,7 +1395,8 @@ describe("projector.texts", function()
 					"write_refused", "some_new_why" }) do
 					out[#out + 1] = texts.attention_item({ key = key, address = "10.0.2.160", seen = MAC2, stored = MAC1,
 						controller = "10.0.2.10", password = SECRET, digest = DIGEST, was = "10.0.2.159", why = why, n = 3,
-						time = at(21, 2), typed = "10.0.2.162" })
+						time = at(21, 2), typed = "10.0.2.162", device = 1201, package = "awol_projector.c4z",
+						room = "Example Room" })
 				end
 			end
 			for _, kind in ipairs({ "looking", "none_found", "unchecked", "capped", "password", "several", "claimed",
@@ -1352,6 +1407,11 @@ describe("projector.texts", function()
 						class = "other_model", status = "busy", at = at(21, 2), next_at = at(21, 17), password = SECRET } })
 				end
 			end
+			-- beta 2 (E3, E4): the family's words
+			out[#out + 1] = texts.status({ find = { kind = "no_listener", family = true, mac = MAC2 } })
+			out[#out + 1] = texts.status({ find = { kind = "yielded", device = 1201, package = "awol_projector.c4z" } })
+			out[#out + 1] = texts.udp_text({ bound = false, err = "in use", family = true })
+			out[#out + 1] = texts.udp_text({ bound = false, yielded = 1201, yielded_package = "awol_projector.c4z" })
 			out[#out + 1] = texts.status({ address = "10.0.2.160", following = "10.0.2.161", mac = MAC2 })
 			out[#out + 1] = texts.status({ address = "10.0.2.160", power = "UNREACHABLE", since = at(14, 2),
 				changed_at = at(21, 2) })

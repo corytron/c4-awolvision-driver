@@ -4,42 +4,64 @@ The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this
 page disagree about the present, this page and the code win.
 
-**The house runs release 1.0 "Deckard", build 40, since 2026-12-03; 2.0, the projector driver, is in
-progress.** 1.0 is `awol_projector.c4z`, a TV-type device (the `tv` proxy): it went to the house as
-`1.0-beta.1`, build 36 (deploy issue #35), where the owner tried it in the room it serves (power on, source
-changes and power off each landed on the first press, the quick off took about 6 s: Discussion #39), and the
-same evening it was updated in place to build 40 with no "Restart Director?" (issue #38, Discussion #41).
-**2.0** makes the driver a projector in Control4: the `projector` proxy (#42), Composer's IP tag (#43) and
-the driver's own picture on Navigators, the app and Halo remotes (#40), all in a new package,
-`awol_ltv3500.c4z`, "AWOL Vision LTV-3500 Pro Projector (community)". The contract is
+**The house runs prerelease 2.0-beta.1 "Rachael", build 45, since 2026-12-04; beta 2 is in progress.**
+**2.0** makes the driver a projector in Control4: the `projector` proxy (#42), Composer's IP tag (#43) and the
+driver's own picture on Navigators, the app and Halo remotes (#40), all in a new package, `awol_ltv3500.c4z`,
+"AWOL Vision LTV-3500 Pro Projector (community)". The contract is
 [`projector-driver-design.md`](projector-driver-design.md) (its evidence: research notes
-[09](research/09-projector-proxy.md) to [12](research/12-navigator-halo-icons.md)); the work is on the branch
-`feature/projector-proxy-42`, pull request #44 (draft). The owner decided on 2026-12-04: **projector only**
-(no further build of the tv package; `awol_projector.c4z` stays at 1.0, build 40, on its GitHub release),
-and the new package's permanent file name and Composer name above. A released driver can never change its
-proxy, so the house moves by a **cutover** (contract §7: a new device beside the 1.0 device, the room moved
-to it, the 1.0 device deleted), one sitting with the room free, through the Windows session.
+[09](research/09-projector-proxy.md) to [12](research/12-navigator-halo-icons.md)). The owner decided on
+2026-12-04: **projector only** (no further build of the tv package; `awol_projector.c4z` stays at 1.0, build 40,
+on its GitHub release), and the new package's permanent file name and Composer name above. A released driver can
+never change its proxy, so the house moved by a **cutover** (contract §7: a new device beside the 1.0 device, the
+room moved to it, the 1.0 device deleted). Before 2.0, the house ran release 1.0 "Deckard", build 40, since
+2026-12-03: `awol_projector.c4z`, a TV-type device (the `tv` proxy), which went to the house as `1.0-beta.1`,
+build 36 (deploy issue #35), and was updated in place to build 40 the same evening (issue #38, Discussion #41).
 
-**Built on the branch, not yet released or installed** (2026-12-04):
+**Beta 1 on the house** (2026-12-04, deploy issue #46, Discussion #49). Pull request #44 merged the 2.0 work,
+`v2.0-beta.1` "Rachael" (build 45) was released, and the Windows session and the owner made the cutover in one
+sitting; deployment 8280964932 records it, and the house is in sync. B1 passed (Composer's search lists the
+package as Projector and IP, no "Restart Director?"), C0 to C9 went as written (no programming named the old
+device; the room's end point moved to the new device), each of the owner's presses at C6 landed the first time (a
+wake from off in 42 to 45 s, a clean off reported 18 s after Room Off, as 1.0), B3 passed (the new picture in the
+Watch list on a Navigator, the app and a Halo), and within 9 s of the 1.0 device's deletion the new device held
+UDP 4352 with Attention None. B4 could not run: the projector proxy's d-pad is not reachable from a Navigator or a
+Halo, so departure D5 stays as written. #42, #43 and #40 are closed. What beta 1 built: the Lua of contract §5 (L1
+to L5: the family of file names, UDP 4352 following the device that needs it, the proxy guard, "Also controlled
+by", the d-pad's single press), the five native Navigator renders (N1 to N4) and the cutover brief of
+`tools/deploy.py` (T2). The sitting left three issues.
 
-- **The Lua of contract §5, L1 to L5.** `projector/family.lua` lists the devices of both file names in every
-  sibling lookup (L1) and finds the other devices of the family on this projector for the Attention item
-  "Also controlled by device N" (L4: by the address on their Network tab; by the MAC as well only while the
-  UDP hub is on, so a 1.0 device is matched by its address only). The proxy guard (L3) reads the device's own
-  proxy at late init and, on a `tv` device, sends nothing and names the way back. UDP 4352 (L2) is left to a
-  family device that has an address while this one has none, bound as soon as an address arrives, and a
-  failed bind is retried at 2, 10 and 60 s, then every minute, never hourly. On the `projector` proxy a d-pad
-  `START_<dir>` is one press, and every `STOP_<dir>` is logged for the beta's check B4 (L5).
-- **The five native Navigator renders (N1 to N4).** `www/icons/device/experience_{70,90,300,512,1024}.png`,
-  each rendered at its own size by `tools/icons/render_device.py` from the round-2 model, checked by
-  `tools/make_icons.py`, and `tools/build.sh` refuses a package whose `display_icons` name a missing file.
-- **The cutover brief (T2).** `tools/deploy.py start` reads a release whose package is on no device of the
-  house yet, in the place of one that is, as a **cutover** (`--in-place` and `--cutover` override it) and
-  writes contract §7's steps C0 to C9 into the brief, with B4 as a step after C6 and B3 at C8, and asks for the checks B1 to B4 in its report.
+**Beta 2, in progress** (contract §10, E1 to E6; branch `fix/beta2-47`, pull request #51, draft). None of it
+changes the frame of contract §3, so beta 2 is an update in place with no reboot.
 
-**Open for 2.0:** N5, the owner's look at the five renders at 100 % on a light and a dark background beside
-the stock art, before anything is installed; then `v2.0-beta.1`; then the cutover with the checks B1 to B4
-of contract §9 in the same sitting.
+- **#47 (E1), the power-state bounce.** An Off during a wake, or soon after an On landed, made Power State
+  alternate between Turning Off and On every 2 s (one off took 52 s). From an Off until it lands Power State is
+  to read only Turning Off and then Off, and an Off that cancels a wake after Wake-on-LAN went out finishes
+  through the normal off path once the projector can take the standby, not as "turned on outside Control4".
+  The standby is a 4660 frame, so an Off during a wake or just after an On goes once 4660 opens (15 s or more
+  after PJLink first answers on the unit) and lands about 20 s after that, not 18 to 20 s after the first answer
+  as E1's last sentence reads; the manual, the changelog and checklist step 65 say so.
+- **#48 (E2 to E5), the small findings.** Built on the branch: Composer's `SET_DEFAULT_INPUT` naming binding 0 at
+  every page load is logged at debug only, so Last Action keeps the real last action (E2); Status, Control Ports
+  and Attention name a 1.0 device "the 1.0 device N (awol_projector)" (E3); no text depends on Director reporting
+  another device's address, which it did not at the cutover: while another device of the family is in the
+  project and UDP 4352 cannot be bound, Control Ports, and Status while the device has no address and looks for
+  the projector by itself, read that another device of this driver family, or another driver, holds UDP 4352
+  (hedged as the Attention item is: two devices of this driver beside another vendor's projector driver both
+  fail to bind), with L2's advice, and the raw shape of both lookups is logged once at info for K8/PQ4, every
+  key that is not a number or a short word printed only as its length (E4); the Inputs row follows binding
+  changes through Director's OnPIP event (registered at late init), the proxy's `BINDING_CHANGE_ACTION` should
+  it arrive, Composer's page load (the `SET_DEFAULT_INPUT` naming no input of E2), and, as a last resort, a
+  refresh of the rows once the last read is a minute old, which comes within about two minutes while Power
+  State reads On or Off, not while it reads Not Answering (the polls back off to five minutes) and not while the
+  device has no address (E5). The row is also read at the proxy's `GET_DEFAULT_INPUT`, which is no page load:
+  the projector and tv proxy pages say the proxy sends it at its initialization (PP 18/_7, 28/_7). The manual
+  and the changelog follow.
+- **#50 (E6), the icon.** Every size redrawn as a crisp, symmetric low-poly figure in two tones of dark grey; the
+  owner sees the sheets at 100 % on light and dark backgrounds before the release (N5).
+
+**Open for beta 2:** the three parts above integrated and checked, N5 for the redrawn icons, then `v2.0-beta.2`
+and its desired-state pull request; the install is an update in place through the Windows session, with a look at
+an Off during a power-on (#47) and at the Inputs row after a connection change (#48).
 
 **The record of version 1, 2026-12-03** (the paragraphs below, to "Scaffolded", are kept as that day left
 them, with dated notes where they no longer hold). The driver of [`v1-design.md`](v1-design.md) is written and merged to `main` with the amendments of
@@ -156,22 +178,26 @@ the dev loop and the Windows session's Composer automation. There is no release,
 
 ## What runs on the house
 
-- **Release 1.0 "Deckard", build 40**, one device of `awol_projector.c4z`
-  (the `tv` proxy), since 2026-12-03: `deploy/house.yaml` reads `release:
-  v1.0`, `build: 40`, `drivers: awol_projector`, and the environment `house`
-  records it as deployed (deploy issue #38). It came as `1.0-beta.1`, build
+- **Prerelease 2.0-beta.1 "Rachael", build 45**, one device of
+  `awol_ltv3500.c4z` (the `projector` proxy), since 2026-12-04:
+  `deploy/house.yaml` reads `release: v2.0-beta.1`, `build: 45`, `drivers:
+  awol_ltv3500`, and the environment `house` records it as deployed (deploy
+  issue #46, Discussion #49). It replaced the 1.0 device by the cutover of
+  [`projector-driver-design.md`](projector-driver-design.md) §7: the new
+  device is the room's Video End Point, fed by the receiver into its HDMI 2,
+  and the 1.0 device is deleted. Beta 2 will be an update in place.
+- **Until 2026-12-04: release 1.0 "Deckard", build 40**, one device of
+  `awol_projector.c4z` (the `tv` proxy), since 2026-12-03 (deploy issue #38).
+  It came as `1.0-beta.1`, build
   36 (#35), and was updated in place to build 40 with one "Update
   Succeeded" dialog, no "Restart Director?" and no reboot. Read back then
   (Discussion #41): Driver Version 40, Debug Mode Off, Status `On, HDMI 2`,
   Attention None, Control Ports `PJLink: answering · 4660: not tried yet ·
   UDP 4352: listening`, and no Lua error. That this device is the room's
-  Video End Point, fed by the receiver into its HDMI 2, is the owner's word;
-  step C0 of the 2.0 cutover reads it in Composer first.
+  Video End Point, fed by the receiver into its HDMI 2, was the owner's word;
+  step C0 of the 2.0 cutover read it in Composer and moved both to the new
+  device (Discussion #49).
 - **AWOL's own device** stays in the project, switched off and unchanged.
-- **2.0 is not on the house.** `v2.0-beta.1` goes there by the cutover of
-  [`projector-driver-design.md`](projector-driver-design.md) §7: a new
-  device of `awol_ltv3500.c4z`, after which the 1.0 device is deleted; the
-  desired-state pull request of that build names `drivers: awol_ltv3500`.
 - **Controller:** OS 3.4.3, managed with Composer Pro 3.4.2 on the Windows
   machine.
 - **The projector:** an AWOL Vision LTV-3500 Pro (model string
@@ -196,13 +222,14 @@ the dev loop and the Windows session's Composer automation. There is no release,
 
 ## On GitHub (read 2026-12-04)
 
-- **Releases:** `v1.0-beta.1` (build 36, a prerelease) and `v1.0` "Deckard"
-  (build 40, Latest). The environment `house` records both installs.
-- **Discussions** hold every report so far (#6 to #41: the scaffold, the
+- **Releases:** `v1.0-beta.1` (build 36, a prerelease), `v1.0` "Deckard"
+  (build 40, Latest) and `v2.0-beta.1` "Rachael" (build 45, a prerelease).
+  The environment `house` records every install.
+- **Discussions** hold every report so far (#6 to #49: the scaffold, the
   research, version 1, the hardware session, the 1.0 release and its install
-  round).
-- **`main`** holds 1.0 and its desired-state commit; the 2.0 work is on
-  `feature/projector-proxy-42`, pull request #44 (draft).
+  round, and the 2.0-beta.1 cutover round).
+- **`main`** holds 2.0-beta.1 (pull request #44) and its desired-state
+  commit (#45); beta 2 is on `fix/beta2-47`, pull request #51 (draft).
 
 The settings below were read on 2026-12-02:
 
@@ -227,22 +254,26 @@ The settings below were read on 2026-12-02:
 Every open item is an issue (`gh issue list --state open`); this list says
 where each stands on 2026-12-04.
 
+- **#47, #48, #50** 2.0 beta 2: the power-state bounce of an Off during or
+  just after a power-on (#47), the small findings of the cutover (#48: the
+  page-load `SET_DEFAULT_INPUT`, the naming of a 1.0 device, the other
+  device's address that Director did not report, the Inputs row) and the
+  redrawn icon (#50). Contract
+  [`projector-driver-design.md`](projector-driver-design.md) §10 (E1 to E6);
+  one branch (`fix/beta2-47`) and one pull request, #51 (draft), which closes
+  all three. Open: the integration, N5 for the icons, `v2.0-beta.2` and its
+  install in place (the first section of this page).
 - **#42, #43, #40** Version 2.0, the projector driver: the `projector` proxy
-  in the new package `awol_ltv3500.c4z`, Composer's IP tag (`<controlmethod>`
-  in lower case) and the Navigator, app and Halo pictures. Contract
+  in the new package `awol_ltv3500.c4z`, Composer's IP tag and the
+  Navigator, app and Halo pictures (contract
   [`projector-driver-design.md`](projector-driver-design.md), research
-  [`09`](research/09-projector-proxy.md),
-  [`10`](research/10-projector-migration-edge-cases.md),
-  [`11`](research/11-composer-ip-tag.md) and
-  [`12`](research/12-navigator-halo-icons.md); one branch
-  (`feature/projector-proxy-42`) and one pull request, #44 (draft), which
-  closes all three. Built on the branch: the Lua of L1 to L5, the five
-  Navigator renders (N1 to N4) and the cutover brief (the first section of
-  this page). Open: N5 (the owner's look at the renders), `v2.0-beta.1`, the
-  house cutover (§7) and the checks B1 to B4 (§9) in that sitting. The 2.0 codename and its
-  blurb are in `.github/codenames.json` and `.github/codename-notes.json`.
-- **#35, #38** The installs of `1.0-beta.1` (build 36) and 1.0 (build 40):
-  closed, recorded as deployed.
+  [`09`](research/09-projector-proxy.md) to
+  [`12`](research/12-navigator-halo-icons.md)): closed, merged in #44 and on
+  the house as `v2.0-beta.1` since the cutover of 2026-12-04 (#46, Discussion
+  #49). The 2.0 codename and its blurb are in `.github/codenames.json` and
+  `.github/codename-notes.json`.
+- **#35, #38, #46** The installs of `1.0-beta.1` (build 36), 1.0 (build 40)
+  and `2.0-beta.1` (build 45, the cutover): closed, recorded as deployed.
 
 - **#1** The scaffold: closed, merged in #3. Left from it: the first triage
   of the code scanning alerts and the first Discussion.

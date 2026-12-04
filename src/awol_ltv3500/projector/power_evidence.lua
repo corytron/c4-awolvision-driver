@@ -80,6 +80,8 @@ end
 
 function S:persist_seen()
 	local p = SEEN[self.obs]
+	-- E1: Turning Off for a boot the Off met (or awaited) was never ready, so it is not "on"
+	if self.obs == "SHUTTING_DOWN" and not self.announced then p = "off" end
 	if not p or not self.ctx.store then return end
 	local seen = self:obj("store", "get", "awol.seen")
 	seen = type(seen) == "table" and seen or {}
@@ -196,10 +198,16 @@ function S:contact_up(e, server, now, result)
 		return self:came_up(obs, pj_answered)
 	end
 	if pj_answered then self:stage_mark("pjlink") end
+	local it = self.intent
 	if obs == "BOOTING" then
 		self:check_ready()
-	elseif obs == "ON" and self.intent and self.intent.kind == "off" and not self.intent.busy then
+	elseif obs == "ON" and it and it.kind == "off" and not it.busy then
 		self:drive()   -- an Off that waited for an answer (its fresh read found the projector going quiet) goes on
+	elseif obs == "SHUTTING_DOWN" and it and it.kind == "off" and not it.written then
+		-- E1: an answer during an Off is evidence for it: the awaited boot of a cancelled wake has come (inside the wake
+		-- window or after it: off_met_answer keeps it the time to be ready and take the standby), or a boot the Off met
+		-- answers again; the off goes once the projector is ready (power_seq.lua off_ready)
+		if it.await then self:off_met_answer(obs) else self:off_ready() end
 	end
 	self:hold_retry()   -- a release that waited for a fresh contact goes on (power_hold.lua)
 end
@@ -210,11 +218,14 @@ end
 -- turns the projector on, and that projector's silence is an outage, and so is the silence an Off meets at its
 -- fresh read, before it has sent anything (FW29, AFA5: a projector that moved without a word is found while the
 -- Off waits on when_settled, never ended "already off" at an address that stopped answering).
+-- Turning Off with nothing sent yet (E1: a boot the Off met and waits to be ready) is the BOOTING it stands for; an
+-- awaited boot that has not answered yet is not, its silence is the boot's own.
 function S:outage_check()
 	local it = self.intent
 	if it and it.kind == "off" and (it.sent_at or it.written) then return end
 	local obs = self.obs
-	if obs == "ON" or obs == "BOOTING" then return self:addr("outage", "outage") end
+	local booting_off = obs == "SHUTTING_DOWN" and it ~= nil and it.kind == "off" and not it.await
+	if obs == "ON" or obs == "BOOTING" or booting_off then return self:addr("outage", "outage") end
 	if obs == "UNKNOWN" and self.resolve and self.resolve.before == "on" then return self:addr("outage", "start") end
 end
 
