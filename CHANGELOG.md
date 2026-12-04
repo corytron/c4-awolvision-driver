@@ -17,14 +17,17 @@ listed; what a prerelease brought is in the release that follows it.
 
 ### Added
 - Navigators, the Control4 app and Halo remotes show the driver's own picture
-  of the projector instead of a stock symbol, drawn for each size Control4
-  asks for (70 to 1024 pixels); choose File ▸ Refresh Navigators after adding
-  the device (#40).
+  of the projector instead of a stock symbol: a crisp, symmetric low-poly
+  drawing of the LTV-3500 Pro in two tones of dark grey, drawn for each size
+  Control4 asks for (70 to 1024 pixels); choose File ▸ Refresh Navigators
+  after adding the device (#40, #50).
 - A device counts a 1.0 device in the project as a device of the same
   driver: while one exists it never picks the projector by itself, and
-  Attention reads "Also controlled by device N" when the 1.0 device has the
-  same address on its Network tab (a 1.0 device is matched by its address
-  only). It only reports this and never changes the other device (#42).
+  Attention reads "Also controlled by the 1.0 device N (awol_projector)" when
+  the 1.0 device has the same address on its Network tab and Control4 reports
+  that address (a 1.0 device is matched by its address only). Status, Control
+  Ports and Attention name a 1.0 device that way wherever they name one. The
+  driver only reports this and never changes the other device (#42, #48).
 - A device made by another file, such as a 1.0 device updated with the new
   file by mistake, sends nothing to the projector, and Attention names the
   file it was made with and the way back (#42).
@@ -45,16 +48,47 @@ listed; what a prerelease brought is in the release that follows it.
   how a hold starts but not how it ends. Holding to scroll may come back once the beta
   shows that Control4 sends the end of a hold (#42).
 - UDP 4352, where the projector's status messages arrive: a device with no
-  address leaves the port to a device of this driver that has one, a device
-  takes it as soon as it gets an address, and a device that could not take it
-  tries again after 2, 10 and 60 seconds and then every minute, no longer
-  every hour. After a move from 1.0, the new device listens within about a
-  minute of the 1.0 device's deletion; until then its Attention says the
-  port is held, naming the other device of this driver (#42).
+  address leaves the port to a device of this driver that has one, when
+  Control4 reports that device's address; a device takes it as soon as it
+  gets an address; and a device that could not take it tries again after 2,
+  10 and 60 seconds and then every minute, no longer every hour. After a move
+  from 1.0, the new device listens within about a minute of the 1.0 device's
+  deletion. Until then, while the new device cannot take the port and
+  another device of this driver is in the project, Control Ports says that
+  another device of this driver family, or another driver, holds the port,
+  and Attention says the same, naming one of those devices (the 1.0 device
+  when it is the only one); Status says it too while the new device has no
+  address and looks for the projector by itself. Where Control4 reports the
+  1.0 device's address (it did not on the first controller moved), a new
+  device with no address leaves the port to it instead: Control Ports says
+  so, and Status too while the device looks for the projector, and Attention
+  says nothing of the port (#42, #48).
+- The device's icon in Composer is redrawn in the style of its Navigator
+  picture: a crisp, symmetric low-poly figure in two tones of dark grey (#50).
 
 ### Fixed
 - Composer's driver search tags the driver **IP**, as it does other network
   drivers (#43).
+- From a Room Off until the off lands, Power State reads only Turning Off and
+  then Off. An Off that arrives while a power-on is still under way, or soon
+  after one has landed, no longer makes Power State alternate between Turning
+  Off and On. An Off that cancels a power-on after the Wake-on-LAN went out
+  turns the projector off once it can take the standby, by the usual standby
+  and OK, and is not reported as turned on outside Control4. An off from a
+  projector that is on still lands in about 20 seconds. The standby goes
+  through the projector's second control port, which in a power-on opens 15
+  seconds or more after the projector first answers, so an Off during a
+  power-on, or just after one, goes once that port is open and lands about
+  20 seconds after that (#47).
+- Opening the device in Composer no longer writes "Not supported: choose an
+  input" into Last Action: Composer asks for a default input naming no input
+  each time it loads the device's page, and the driver now only logs that, so
+  Last Action keeps the real last action (#48).
+- The Inputs row follows a change of connections in Composer: it is read
+  again when Control4 announces the change and each time Composer opens the
+  device's page, and otherwise at the driver's next look at the projector
+  once the last read is a minute old (within about two minutes while Power
+  State reads On or Off), instead of at the next power-on (#48).
 
 ### Known limits
 - What Composer, Navigators and Halo remotes show for a projector-type

@@ -263,12 +263,15 @@ local FIELDS = {
 	end,
 	-- the address the dealer typed
 	typed = function(i) return words.address(i.typed, "another address") end,
-	-- 2.0 (also_controlled, wrong_proxy): another device's id, its package and room; this device's proxy and the
-	-- package to go back to (wrong_proxy names this package by its identity in its own words, never by the file it
-	-- runs as)
-	device = function(i) return words.count(i.device, 1, 999999999) or "?" end,
-	package = function(i) return text_or(i.package, "another package of this driver") end,
-	room = function(i) return text_or(i.room, "no room") end,
+	-- 2.0 (also_controlled, udp_family, wrong_proxy): another device of the family in texts_address.family_device's
+	-- words, from its id (`device`) and its file (`package`): beta 2's E3 names a 1.0 device "the 1.0 device 1201
+	-- (awol_projector)"; its room as " in <room>", nothing when none is known; this device's proxy and the package to
+	-- go back to (wrong_proxy names this package by its identity in its own words, never by the file it runs as)
+	device = function(i) return addr.family_device(i.device, i.package) end,
+	in_room = function(i)
+		local room = text_or(i.room, nil)
+		return room and (" in " .. room) or ""
+	end,
 	proxy = function(i) return text_or(i.proxy, "another") end,
 	way_back = function(i) return text_or(i.way_back, "the package it was created with") end,
 }

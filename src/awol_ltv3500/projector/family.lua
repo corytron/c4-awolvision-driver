@@ -224,12 +224,64 @@ local function answer_addr(answer, ids, mine)
 	return nil, page
 end
 
+-- The keys whose text the shape below shows: the binding's kind and state, never an address, a MAC or a name a
+-- dealer typed.
+local SHOWN = { class = true, type = true, status = true, ssdptype = true, addresstype = true, provider = true,
+	isbound = true }
+local SHAPE_MAX = 900
+
+-- A key of the shape below as it is only when it is a number or a word of letters and underscores of at most 24
+-- characters; any other key as <key:len N>, so no address, MAC or typed name can reach the log through a key either.
+local function key_text(k)
+	if type(k) == "number" then return tostring(k) end
+	local s = tostring(k)
+	if type(k) == "string" and #s <= 24 and s:find("^[%a_]+$") then return s end
+	return "<key:len " .. #s .. ">"
+end
+
+-- The raw shape of one answer, for the log (beta 2's E4, docs/projector-driver-design.md §10; K8, PQ4): its keys and
+-- what each holds, nested three levels; a key by key_text; a number or a boolean as itself, a string as its length
+-- (the addr field included, so no address is ever logged), "" as "", and the text of the SHOWN keys up to 24
+-- characters.
+local function shape(v, depth, key)
+	local t = type(v)
+	if t == "string" then
+		if v == "" then return '""' end
+		if key ~= nil and SHOWN[tostring(key):lower()] and #v <= 24 and not v:find("[^%w _%-]") then
+			return '"' .. v .. '"'
+		end
+		return "string(" .. #v .. ")"
+	elseif t == "number" or t == "boolean" then
+		return tostring(v)
+	elseif t ~= "table" then
+		return t
+	elseif depth >= 3 then
+		return "{...}"
+	end
+	local keys = {}
+	for k in pairs(v) do keys[#keys + 1] = k end
+	table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+	local parts = {}
+	for i, k in ipairs(keys) do
+		if i > 16 then
+			parts[#parts + 1] = "..."
+			break
+		end
+		parts[#parts + 1] = key_text(k) .. "=" .. shape(v[k], depth + 1, k)
+	end
+	return "{" .. table.concat(parts, ", ") .. "}"
+end
+M.shape = function(v) return shape(v, 0) end
+
 -- The address on another device's Network page: GetBindingsByDevice first, then, when no answer carries one,
 -- GetNetworkBindingsByDevice; each asked for the device's proxies' ids first (both pages' usage note), then its own
 -- id. -> address | nil, known: a GetBindingsByDevice answer was a table (its example is the Network page itself), or
 -- a GetNetworkBindingsByDevice answer listed the 6001 binding with an addr field (its example lists bindings with
--- none, which says nothing of the page). When neither carries an address for 6001, that is logged once per device,
--- at info.
+-- none, which says nothing of the page). Beta 2 (E4): the house's cutover found that neither carries a 1.0 device's
+-- address as read here (#48.3), so no text depends on this read; the calls are still made, and the raw shape of
+-- every answer is logged once per device and family object (each late init builds one), at info, the first time an
+-- info line is shown (Debug Mode On), so the house log answers K8 and PQ4. When neither carries an address for 6001,
+-- that is said in the same line.
 function F:address_of(id, entry)
 	local tries = proxy_ids(entry)
 	tries[#tries + 1] = tonumber(id) or id
@@ -237,24 +289,37 @@ function F:address_of(id, entry)
 	for _, pid in ipairs(proxy_ids(entry)) do ids[#ids + 1] = pid end
 	local mine = { self:my_id() }
 	local known, seen = false, false
+	local key = tostring(ids[1])
+	-- once it is shown: while Debug Mode is Off an info line goes nowhere, and the line waits for the next lookup
+	local shown = type(self.log.enabled) ~= "function" or self.log.enabled("info")
+	local shapes = (shown and not self.no_addr_logged[key]) and {} or nil
+	local found = nil
 	for _, source in ipairs({ "bindings", "network_bindings" }) do
 		for _, try in ipairs(tries) do
+			if found then break end
 			local ok, answer = self:call(source, try)
+			if shapes then
+				shapes[#shapes + 1] = (source == "bindings" and "GetBindingsByDevice(" or "GetNetworkBindingsByDevice(")
+					.. tostring(try) .. ") " .. (ok and shape(answer, 0) or "failed")
+			end
 			if ok and type(answer) == "table" then
 				local a, page = answer_addr(answer, ids, mine)
-				if a then return a, true end
+				if a then found = a end
 				known = known or source == "bindings" or page
 				seen = seen or page
 			end
 		end
 	end
-	local key = tostring(ids[1])
-	if not self.no_addr_logged[key] then
+	if shapes then
 		self.no_addr_logged[key] = true
-		self.log.info("family: device %s: neither GetBindingsByDevice nor GetNetworkBindingsByDevice carries an "
-			.. "address for its Network binding (6001), so it counts as having none (%s)", key,
-			seen and "the binding is listed with an empty address" or "no answer lists that binding")
+		local text = table.concat(shapes, "; ")
+		if #text > SHAPE_MAX then text = text:sub(1, SHAPE_MAX) .. "..." end
+		self.log.info("family: device %s: %s (K8, PQ4): %s", key, found and "its Network binding (6001) carries an "
+			.. "address" or ("neither GetBindingsByDevice nor GetNetworkBindingsByDevice carries an address for its "
+			.. "Network binding (6001), so it counts as having none; "
+			.. (seen and "the binding is listed with an empty address" or "no answer gives that binding an address")), text)
 	end
+	if found then return found, true end
 	return nil, known
 end
 

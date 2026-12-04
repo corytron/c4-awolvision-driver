@@ -25,7 +25,11 @@
 -- ctx.S.guard = family:proxy_check() (its `proxy` set when this package must not drive the device), ctx.S.also =
 -- family:also() (the other devices of the family on this projector: by address, the only match for a 1.0 device;
 -- by MAC too only while the hub is on, SHARE_UDP), ctx.S.siblings (the ids of the family's other
--- devices, for the UDP item) and listener:status().yielded.
+-- devices, for the UDP item) and listener:status().yielded. Beta 2 (docs/projector-driver-design.md §10):
+-- ctx.S.sibling_files (each other device's file, by id), so a 1.0 device is named by its package wherever a row
+-- names a family device (E3); and while another device of the family is in the project, a bind that failed is said
+-- to be that family's, whatever Director reports of the other device's address (E4: Status's no_listener with
+-- `family`, Control Ports' `family`).
 --
 -- The words are texts.lua's (texts_address.lua): these functions decide which row applies and hand over the
 -- fields the templates name, so that the same state is always said the same way.
@@ -91,6 +95,26 @@ end
 
 local function listener_status(ctx)
 	return table_or_nil(ask(ctx.O.listener, "status")) or {}
+end
+
+-- The family's other devices (ctx.S.siblings, ids) and their files (ctx.S.sibling_files, by id).
+local function siblings(ctx)
+	local S = ctx.S or {}
+	return type(S.siblings) == "table" and S.siblings or {}
+end
+
+local function file_of(ctx, id)
+	local files = ctx.S and ctx.S.sibling_files
+	if type(files) ~= "table" or id == nil then
+		return nil
+	end
+	return files[tonumber(id) or id]
+end
+
+-- E4: a failed bind is the family's to explain while another device of it is in the project, whatever Director says
+-- of that device's address (the house's 1.0 device, #48.3); not while the listener is switched off.
+local function family_holds(ctx, ls)
+	return #siblings(ctx) > 0 and ls.err ~= "switched off"
 end
 
 local function text(v)
@@ -172,12 +196,14 @@ end
 -- A device with no address that is armed: texts_address's find_status table (the row of section 10.6 that
 -- applies). A device that left UDP 4352 to a device of the family that has the address says which (2.0, L2 (a)).
 local function find_of(ctx, info)
-	local yielded = listener_status(ctx).yielded
+	local ls = listener_status(ctx)
+	local yielded = ls.yielded
 	if yielded ~= nil and info.listening ~= true then
-		return { kind = "yielded", device = yielded }
+		return { kind = "yielded", device = yielded, package = file_of(ctx, yielded) }
 	end
+	local no_listener = { kind = "no_listener", family = family_holds(ctx, ls) or nil }
 	if info.listening == false then
-		return { kind = "no_listener" }
+		return no_listener
 	end
 	local d = table_or_nil(info.discovery)
 	local cand = table_or_nil(info.candidate)
@@ -210,7 +236,7 @@ local function find_of(ctx, info)
 		local model = text(entry.model)
 		return { kind = "not_eligible", address = entry.address, class = why, model = model ~= "LTV" and model or nil }
 	elseif why == "not_listening" then
-		return { kind = "no_listener" }
+		return no_listener
 	end
 	return { kind = "looking" }
 end
@@ -355,7 +381,8 @@ function M.attention(ctx)
 	end
 	for _, other in ipairs(type(S.also) == "table" and S.also or {}) do
 		if type(other) == "table" then
-			add("also_controlled", { device = other.id, package = other.package, room = other.room })
+			add("also_controlled", { device = other.id, package = other.package or file_of(ctx, other.id),
+				room = other.room })
 		end
 	end
 	port_items(O, add)
@@ -366,9 +393,14 @@ function M.attention(ctx)
 	local can_hear = hears(ls)
 	if can_hear and (A.missed or 0) >= 2 then add("notifications", { controller = S.controller }) end
 	if not can_hear and ls.err and ls.err ~= "switched off" then
-		-- 2.0 (L2 (c)): with another device of the family in the project, that device may be the holder
-		local sibling = type(S.siblings) == "table" and S.siblings[1] or nil
-		if sibling ~= nil then add("udp_family", { device = sibling }) else add("udp_taken") end
+		-- 2.0 (L2 (c)): with another device of the family in the project, that device may be the holder (named by its
+		-- package when it is a 1.0 device, E3)
+		local sibling = siblings(ctx)[1]
+		if sibling ~= nil then
+			add("udp_family", { device = sibling, package = file_of(ctx, sibling) })
+		else
+			add("udp_taken")
+		end
 	end
 	if A.controller_moved then add("controller_moved", { controller = S.controller }) end
 	return items
@@ -388,6 +420,9 @@ function M.ports(ctx)
 	if role ~= nil then
 		udp.role, udp.hub = role, hub
 	end
+	-- beta 2: the 1.0 device the port is left to by its package (E3), a failed bind the family's (E4)
+	udp.yielded_package = file_of(ctx, udp.yielded)
+	udp.family = family_holds(ctx, udp) or nil
 	local hinfo = table_or_nil(ask(O.hub, "info"))
 	return texts.ports({ pjlink = O.transport:health("pjlink"), k01 = O.transport:health("k01"),
 		udp = udp, devices = udp.role == "hub" and hinfo and hinfo.devices or nil, now = ctx.now(), epoch = ctx.epoch() })

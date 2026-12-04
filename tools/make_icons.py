@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Check the AWOL projector driver's committed icons: the Composer pair and the Navigator set.
 
-The contracts are docs/icons-design.md (sections 5 to 8) and docs/projector-driver-design.md section 4 (N1 to
-N4). The icon is a render of the projector itself, a faceted low-poly figurine in its real grey (the owner's choice
-of 2026-12-03), made by tools/icons/render_device.py: the 16 and 32 px pair for Composer and the five Navigator
-sizes, 70, 90, 300, 512 and 1024 px, each rendered at its own size. That renderer needs numpy, which CI does not
-install, and is run by hand when the art changes; the seven PNGs it writes are committed and are the source of
-truth. This tool is standard library only, so that CI and tools/probes/build.sh can run it: it checks the committed
-files' properties (section 5.1, the format, and the rules of section 6 and section 7.6 marked T), never their art,
-and tools/build.sh does not run it.
+The contracts are docs/icons-design.md (sections 5 to 8, and section 13 for round 5) and
+docs/projector-driver-design.md sections 4 and 10 (N1 to N4, E6). The icon is a render of the projector itself, since
+round 5 (2.0 beta 2, issue #50) a crisp, mirrored low-poly figure of flat-shaded facets in two tones, a deep
+charcoal to an iron grey and a darker iron ore, made by tools/icons/render_device.py: the 16 and 32 px pair for
+Composer and the five Navigator sizes, 70, 90, 300, 512 and 1024 px, each rendered at its own size. That renderer
+needs numpy, which CI does not install, and is run by hand when the art changes; the seven PNGs it writes are
+committed and are the source of truth. This tool is standard library only, so that CI and tools/probes/build.sh can
+run it: it checks the committed files' properties (section 5.1, the format, and the rules of sections 6, 7.6 and 13
+marked T), never their art, and tools/build.sh does not run it.
 
     python3 tools/make_icons.py                   check the seven committed files (the same as --check)
     python3 tools/make_icons.py --check           the same, said explicitly
@@ -32,22 +33,30 @@ metadata, so no path, date or tool name travels in the file), filter type 0 on e
 transparent pixel (0, 0, 0, 0), so that its bytes are a function of its pixels alone (the renderer writes exactly
 that, through encode_png below). Soft alpha is allowed (an anti-aliased edge and a soft ground shadow), but no icon
 is empty or a filled square: at least MIN_OPAQUE of its pixels are opaque and MIN_CLEAR fully transparent, its
-opaque pixels are one 4-connected object, and their mean colour is a mid-tone that holds MIN_CONTRAST against
-white, #f0f0f0 and the dark Navigator wallpaper (R5, R6, R8). Beyond that the two groups differ:
+opaque pixels are one 4-connected object (R5, R6), and it reads on every background (R8 as round 5 amends it, R27):
+their mean colour holds MIN_CONTRAST against white and #f0f0f0 and MIN_DARK_MEAN against the dark Navigator
+wallpaper, and the mean colour of the lightest LIT_SHARE of them (the lit facets of the top and the bullnose, which
+draw the figure's upper outline on a dark ground) holds MIN_CONTRAST against the dark wallpaper. Beyond that the two
+groups differ:
 
 - the pair (R5, R7) fills its canvas: its top corners are transparent and its opaque pixels' box spans MIN_WIDTH
   of the canvas's width and MIN_HEIGHT of its height;
-- the Navigator set (icons-design 7.6, N3) sits in Snap One's template box with a soft shadow beneath: its border
-  is transparent all round (nothing is clipped at the canvas's edge), its opaque pixels span NAV_WIDTH of the
-  canvas's width, centred across, their rows lie inside the template box (TEMPLATE_ROWS) with the base below the
-  centre, and at least NAV_MIN_SHADOW of the canvas below them is partly transparent, the shadow.
+- the Navigator set (icons-design 7.6 and 13, N3) fills its frame with a soft shadow beneath: its border is
+  transparent all round (nothing is clipped at the canvas's edge), its opaque pixels span NAV_WIDTH of the canvas's
+  width (round 5 zoomed in past the 888 px width of Snap One's template box at the owner's word, R28), centred
+  across, their rows lie inside the template box's rows (TEMPLATE_ROWS) with the base below the centre, and at
+  least NAV_MIN_SHADOW of the canvas below them is partly transparent, the shadow; and from FLAT_FROM px up the art
+  is flat facets, not grain (R21): at least MIN_FLAT of its opaque pixels have exactly the colour of all four
+  neighbours.
 
 Parallelism (the owner's rule to look at it for every tool): looked at and left serial. The check reads seven files
-with byte-level scans (runs of a row's alpha, not pixel by pixel), about a second in all, and JOBS is not read.
+with byte-level scans (runs of a row's alpha, whole-row comparisons and a count of the opaque pixels' colours, not
+a loop over pixels), about a second in all, and JOBS is not read.
 """
 
 import argparse
 import collections
+import math
 import os
 import re
 import struct
@@ -81,16 +90,32 @@ MIN_WIDTH = 7 / 8  # of the canvas: the pair's opaque pixels' bounding box
 MIN_HEIGHT = 1 / 2
 MIN_CONTRAST = 3.0  # the opaque pixels' mean colour against each background (the WCAG ratio, as a yardstick)
 BACKGROUNDS = {"white": (255, 255, 255), "#f0f0f0": (240, 240, 240), "the dark wallpaper": (24, 30, 44)}
+# Round 5's second pass (icons-design section 13, R27, the owner's "darker" on #50): a charcoal figure cannot hold
+# 3:1 on the dark wallpaper by its mean, nor do the stock tiles beside it in his Watch list (the Apple TV's art about
+# 1.25:1, the AVR's 1.57:1). On that wallpaper the mean holds MIN_DARK_MEAN, above the darkest stock art, and the
+# lightest LIT_SHARE of the opaque pixels, the lit facets that draw the upper outline, hold MIN_CONTRAST.
+DARK = "the dark wallpaper"
+MIN_DARK_MEAN = 1.5
+LIT_SHARE = 0.1
 # The Navigator set: Snap One's OS 3 template puts the art in an 888 px box on the 1024 canvas, 68 from each side
-# and 32 from the top (research 12 section 4); the owner's Watch list shows the stock art filling 75 to 90 % of
-# its frame. So the art spans NAV_WIDTH of the width, centred within CENTRE_SLACK pixels (one pixel at least,
-# for the rounding at 70 px), and its rows lie within TEMPLATE_ROWS (fractions of the canvas, one pixel of slack).
-NAV_WIDTH = (0.75, 0.90)
+# and 32 from the top (research 12 section 4). A long, low body seen at three quarters fills far less of that box
+# than the stock art's near-square devices, so at the owner's word (#50, "zoom in") the art spans NAV_WIDTH of the
+# width, about the widest stock art in his Watch list (icons-design R28), centred within CENTRE_SLACK pixels (one
+# pixel at least, for the rounding at 70 px), and its rows lie within the box's rows, TEMPLATE_ROWS (fractions of
+# the canvas, one pixel of slack).
+NAV_WIDTH = (0.90, 0.97)
 CENTRE_SLACK = 0.01
 TEMPLATE_ROWS = (32 / 1024, 920 / 1024)
 NAV_MIN_SHADOW = 0.005  # of the canvas: partly transparent pixels below the art, the soft contact shadow
+# Round 5 (icons-design section 13, R21): flat-shaded facets, no grain. From FLAT_FROM px up, where a facet is many
+# pixels across, at least MIN_FLAT of the opaque pixels lie inside a facet: the same RGBA as the four pixels round
+# them. The round-5 renders hold 57 to 84 %; the grainy round-2 renders held about 1.4 %.
+FLAT_FROM = 300
+MIN_FLAT = 0.5
 
 IS_CLEAR = bytes([255] + [0] * 255)  # bytes.translate: 0xff where the alpha is 0, else 0
+NOT_OPAQUE = bytes([1] * 255 + [0])  # bytes.translate: 1 where the alpha is not 255, else 0
+NONZERO = bytes([0] + [1] * 255)  # bytes.translate: 1 where a byte is not 0, else 0
 OPAQUE_RUN = re.compile(rb"\xff+")
 ALPHA_RUN = re.compile(rb"\x00+|\xff+|[\x01-\xfe]+")
 
@@ -209,14 +234,14 @@ def objects(runs_by_row):
     return len({root(i) for i in range(len(parent))})
 
 
-Picture = collections.namedtuple("Picture", "size opaque clear dirty runs box mean border soft_below")
+Picture = collections.namedtuple("Picture", "size opaque clear dirty runs box mean border soft_below colours")
 
 
 def picture(rows, size):
     """What the rules need of SIZE x SIZE RGBA ROWS, from byte-level scans of each row's alpha."""
     opaque = clear = 0
     dirty = False
-    runs, sums = [], [0, 0, 0]
+    runs, sums, colours = [], [0, 0, 0], collections.Counter()
     for row in rows:
         alpha = row[3::4]
         clear += alpha.count(0)
@@ -229,6 +254,7 @@ def picture(rows, size):
             opaque += end - start
             for c in range(3):
                 sums[c] += sum(row[4 * start + c : 4 * end : 4])
+            colours.update(memoryview(row[4 * start : 4 * end]).cast("I"))  # one count per opaque RGBA value
     filled = [y for y, line in enumerate(runs) if line]
     box = mean = soft_below = None
     if filled:
@@ -239,7 +265,52 @@ def picture(rows, size):
         soft_below = sum(size - row[3::4].count(0) - row[3::4].count(255) for row in rows[filled[-1] + 1 :])
     edges = (rows[0][3::4], rows[-1][3::4], bytes(row[3] for row in rows), bytes(row[-1] for row in rows))
     border = any(edge.count(0) != size for edge in edges)
-    return Picture(size, opaque, clear, dirty, runs, box, mean, border, soft_below)
+    return Picture(size, opaque, clear, dirty, runs, box, mean, border, soft_below, colours)
+
+
+def lit_mean(pic):
+    """The mean colour of the lightest LIT_SHARE of PIC's opaque pixels (at least one), by relative luminance; of two
+    colours as light, the one with the larger (r, g, b) first."""
+    counted = sorted(
+        ((tuple(value.to_bytes(4, sys.byteorder)[:3]), count) for value, count in pic.colours.items()),
+        key=lambda item: (luminance(item[0]), item[0]),
+        reverse=True,
+    )
+    wanted = max(1, math.ceil(round(LIT_SHARE * pic.opaque, 6)))  # rounded first: 0.1 * 30 is 3.0000000000000004
+    taken, sums = 0, [0, 0, 0]
+    for rgb, count in counted:
+        count = min(count, wanted - taken)
+        for c in range(3):
+            sums[c] += rgb[c] * count
+        taken += count
+        if taken == wanted:
+            break
+    return tuple(total / wanted for total in sums)
+
+
+def flat_share(rows, size):
+    """The share of the opaque pixels of SIZE x SIZE RGBA ROWS that have exactly the RGBA of all four neighbours.
+
+    Whole rows are compared at once: a row XORed with the rows above and below and with itself shifted by one pixel
+    either way is zero exactly at the bytes that agree; a pixel is flat when its four bytes are zero there."""
+    flat = opaque = 0
+    edges = (1 << 8 * (size - 1)) | 1  # a pixel on the canvas's edge has no neighbour beyond it: never flat
+    for y in range(1, size - 1):
+        row = rows[y]
+        here = int.from_bytes(row, "big")
+        differs = here ^ int.from_bytes(rows[y - 1], "big")
+        differs |= here ^ int.from_bytes(rows[y + 1], "big")
+        differs |= here ^ int.from_bytes(row[4:] + row[-4:], "big")  # the pixel to the right
+        differs |= here ^ int.from_bytes(row[:4] + row[:-4], "big")  # the pixel to the left
+        diff = differs.to_bytes(len(row), "big")
+        per_pixel = 0
+        for channel in range(4):
+            per_pixel |= int.from_bytes(diff[channel::4].translate(NONZERO), "big")
+        alpha = row[3::4]
+        per_pixel |= int.from_bytes(alpha.translate(NOT_OPAQUE), "big") | edges
+        flat += per_pixel.to_bytes(size, "big").count(0)
+        opaque += alpha.count(255)
+    return flat / opaque if opaque else 0.0
 
 
 def problems(data, size):
@@ -297,10 +368,24 @@ def problems(data, size):
         found.append(
             "the opaque pixels span %dx%d, less than %g by %g of the canvas" % (width, height, MIN_WIDTH, MIN_HEIGHT)
         )
+    if navigator and size >= FLAT_FROM:
+        share = flat_share(png.rows, size)
+        if share < MIN_FLAT:
+            found.append(
+                "%.1f %% of the opaque pixels lie inside a flat facet, under %d %%: grain or noise, not flat-shaded"
+                " facets (R21)" % (100 * share, MIN_FLAT * 100)
+            )
     for name, background in BACKGROUNDS.items():
+        floor = MIN_DARK_MEAN if name == DARK else MIN_CONTRAST
         ratio = contrast(pic.mean, background)
-        if ratio < MIN_CONTRAST:
-            found.append("the mean colour holds %.2f:1 against %s, under %g:1" % (ratio, name, MIN_CONTRAST))
+        if ratio < floor:
+            found.append("the mean colour holds %.2f:1 against %s, under %g:1" % (ratio, name, floor))
+    ratio = contrast(lit_mean(pic), BACKGROUNDS[DARK])
+    if ratio < MIN_CONTRAST:
+        found.append(
+            "the lit facets (the lightest %d %% of the opaque pixels) hold %.2f:1 against %s, under %g:1 (R27)"
+            % (LIT_SHARE * 100, ratio, DARK, MIN_CONTRAST)
+        )
     return found
 
 
@@ -310,7 +395,7 @@ def placement(pic, size, left, top, right, bottom, width):
     low, high = NAV_WIDTH
     if not low * size <= width <= high * size:
         found.append(
-            "the art spans %d of %d pixels across (%.1f %%), not %d to %d %% (N3)"
+            "the art spans %d of %d pixels across (%.1f %%), not %d to %d %% (N3, R28)"
             % (width, size, 100.0 * width / size, low * 100, high * 100)
         )
     margins = (left, size - 1 - right)

@@ -14,6 +14,7 @@ Run: python3 -B -m unittest discover -s tools/tests -p test_make_icons.py -v
 
 import contextlib
 import io
+import math
 import os
 import re
 import shutil
@@ -46,9 +47,16 @@ PHYS = (3780, 3780, 1)
 # icons-design section 6, R5 to R8 (both groups, but R7 the pair's only)
 MIN_OPAQUE, MIN_CLEAR, MIN_WIDTH, MIN_HEIGHT, MIN_CONTRAST = 0.25, 0.10, 7 / 8, 1 / 2, 3.0
 BACKGROUNDS = {"white": (255, 255, 255), "#f0f0f0": (240, 240, 240), "the dark wallpaper": (24, 30, 44)}
-# icons-design 7.6 and projector-driver-design N3: the Navigator set in Snap One's template box (888 of 1024 wide,
-# 32 from the top), 75 to 90 % of the width, centred, a soft shadow beneath
-NAV_WIDTH, CENTRE_SLACK, TEMPLATE_ROWS, NAV_MIN_SHADOW = (0.75, 0.90), 0.01, (32 / 1024, 920 / 1024), 0.005
+# icons-design 13, R27 (R8 for the dark figure of round 5's second pass): on the dark wallpaper the mean colour holds
+# 1.5:1 and the lightest tenth of the opaque pixels (the lit facets) 3:1; on white and #f0f0f0 the mean holds 3:1
+DARK, MIN_DARK_MEAN, LIT_SHARE = "the dark wallpaper", 1.5, 0.1
+# icons-design 7.6 and 13 (R28), projector-driver-design N3: the Navigator set zoomed in past the width of Snap
+# One's template box (888 of 1024), 90 to 97 % of the width, centred, its rows inside the box's rows (32 to 920 of
+# 1024), a soft shadow beneath
+NAV_WIDTH, CENTRE_SLACK, TEMPLATE_ROWS, NAV_MIN_SHADOW = (0.90, 0.97), 0.01, (32 / 1024, 920 / 1024), 0.005
+# icons-design 13 (round 5, #50), R21: flat-shaded facets, no grain: from 300 px up, at least half of the opaque
+# pixels have exactly the RGBA of their four neighbours
+FLAT_FROM, MIN_FLAT = 300, 0.5
 CLEAR = (0, 0, 0, 0)
 
 
@@ -128,11 +136,34 @@ class Measure:
         self.opaque = len(opaque)
         self.clear = alpha.count(0)
         self.mean = tuple(total / max(len(opaque), 1) for total in sums)
+        self.lit = self.lit_mean(png, opaque)
         xs = [i % size for i in opaque] or [0]
         ys = [i // size for i in opaque] or [0]
         self.left, self.right, self.top, self.bottom = min(xs), max(xs), min(ys), max(ys)
         self.objects = self.flood(set(opaque))
         self.soft_below = sum(0 < a < 255 for a in alpha[(self.bottom + 1) * size :])
+        self.flat = self.flat_share(png.rows) if size >= FLAT_FROM else None
+
+    def flat_share(self, rows):
+        """The share of the opaque pixels whose RGBA equals that of the four pixels round them, pixel by pixel."""
+        size, flat = self.size, 0
+        for y in range(1, size - 1):
+            above, row, below = rows[y - 1], rows[y], rows[y + 1]
+            for x in range(1, size - 1):
+                i = 4 * x
+                p = row[i : i + 4]
+                if p[3] == 255 and p == above[i : i + 4] == below[i : i + 4] == row[i - 4 : i] == row[i + 4 : i + 8]:
+                    flat += 1
+        return flat / max(self.opaque, 1)
+
+    def lit_mean(self, png, opaque):
+        """The mean colour of the lightest LIT_SHARE of the opaque pixels (at least one), each pixel sorted by its
+        relative luminance and then by its (r, g, b)."""
+        size = self.size
+        colours = [tuple(png.rows[i // size][4 * (i % size) : 4 * (i % size) + 3]) for i in opaque]
+        colours.sort(key=lambda rgb: (luminance(rgb), rgb), reverse=True)
+        lit = colours[: max(1, math.ceil(round(LIT_SHARE * len(colours), 6)))] or [(0, 0, 0)]
+        return tuple(sum(rgb[c] for rgb in lit) / len(lit) for c in range(3))
 
     def flood(self, cells):
         size, count = self.size, 0
@@ -229,8 +260,9 @@ def copy_icons(root, sizes=tuple(ICONS)):
 
 def synthetic(size=300, left=None, right=None, top=None, bottom=None, shadow=6, colour=(110, 113, 114)):
     """A Navigator-like picture that passes every rule unless told otherwise: an opaque block of COLOUR in the
-    template box with SHADOW rows of black, partly transparent shadow beneath it; [(r, g, b, a)] row by row."""
-    width = round(0.86 * size)
+    frame (94 % of the width, inside the template box's rows) with SHADOW rows of black, partly transparent shadow
+    beneath it; [(r, g, b, a)] row by row."""
+    width = round(0.94 * size)
     left = (size - width) // 2 if left is None else left
     right = left + width - 1 if right is None else right
     top = round(0.18 * size) if top is None else top
@@ -265,9 +297,13 @@ class CommittedFiles(unittest.TestCase):
         self.assertEqual(make_icons.MIN_CONTRAST, MIN_CONTRAST)
         self.assertEqual(make_icons.BACKGROUNDS, BACKGROUNDS)
         self.assertEqual(
+            (make_icons.DARK, make_icons.MIN_DARK_MEAN, make_icons.LIT_SHARE), (DARK, MIN_DARK_MEAN, LIT_SHARE)
+        )
+        self.assertEqual(
             (make_icons.NAV_WIDTH, make_icons.CENTRE_SLACK, make_icons.TEMPLATE_ROWS, make_icons.NAV_MIN_SHADOW),
             (NAV_WIDTH, CENTRE_SLACK, TEMPLATE_ROWS, NAV_MIN_SHADOW),
         )
+        self.assertEqual((make_icons.FLAT_FROM, make_icons.MIN_FLAT), (FLAT_FROM, MIN_FLAT))
 
     def test_structure(self):
         for size in ICONS:
@@ -296,14 +332,14 @@ class CommittedFiles(unittest.TestCase):
                 self.assertGreaterEqual(m.right - m.left + 1, MIN_WIDTH * size, "R7")
                 self.assertGreaterEqual(m.bottom - m.top + 1, MIN_HEIGHT * size, "R7")
 
-    def test_the_navigator_set_sits_in_the_template_box(self):
+    def test_the_navigator_set_fills_its_frame(self):
         for size in NAVIGATOR:
             with self.subTest(size=size):
                 m = measure(size)
                 self.assertEqual(set(m.border()), {0}, "N3: nothing reaches the canvas's edge, corners included")
                 width = m.right - m.left + 1
-                self.assertGreaterEqual(width, NAV_WIDTH[0] * size, "N3: the art fills 75 to 90 % across")
-                self.assertLessEqual(width, NAV_WIDTH[1] * size, "N3: the art fills 75 to 90 % across")
+                self.assertGreaterEqual(width, NAV_WIDTH[0] * size, "N3, R28: the art fills 90 to 97 % across")
+                self.assertLessEqual(width, NAV_WIDTH[1] * size, "N3, R28: the art fills 90 to 97 % across")
                 self.assertLessEqual(abs(m.left - (size - 1 - m.right)), max(1, CENTRE_SLACK * size), "centred")
                 self.assertGreaterEqual(m.top, round(TEMPLATE_ROWS[0] * size) - 1, "inside the template box")
                 self.assertLessEqual(m.bottom, round(TEMPLATE_ROWS[1] * size) + 1, "inside the template box")
@@ -318,16 +354,33 @@ class CommittedFiles(unittest.TestCase):
                 repeats = sum(a == b for a, b in zip(rows, rows[1:], strict=False))
                 self.assertLessEqual(repeats, 0.01 * len(rows), "rows repeat: scaled up, not rendered")
 
+    def test_the_large_navigator_files_are_flat_facets_not_grain(self):
+        """R21 (round 5, #50): the facets are flat-shaded, with no grain or noise inside a facet."""
+        for size in (s for s in NAVIGATOR if s >= FLAT_FROM):
+            with self.subTest(size=size):
+                self.assertGreaterEqual(measure(size).flat, MIN_FLAT, "R21: flat facets, not grain")
+                share = make_icons.flat_share(committed(size).rows, size)
+                self.assertAlmostEqual(share, measure(size).flat, places=9, msg="the tool measures as the test does")
+
     def test_one_object(self):
         for size in ICONS:
             with self.subTest(size=size):
                 self.assertEqual(measure(size).objects, 1, "R6: one object")
 
-    def test_a_mid_tone_on_every_background(self):
+    def test_it_reads_on_every_background(self):
+        """R8 as R27 amends it: the mean holds 3:1 on white and #f0f0f0 and 1.5:1 on the dark wallpaper, where the
+        lit facets (the lightest tenth of the opaque pixels) hold 3:1."""
         for size in ICONS:
+            m = measure(size)
             for name, background in BACKGROUNDS.items():
                 with self.subTest(size=size, background=name):
-                    self.assertGreaterEqual(contrast(measure(size).mean, background), MIN_CONTRAST, "R8")
+                    floor = MIN_DARK_MEAN if name == DARK else MIN_CONTRAST
+                    self.assertGreaterEqual(contrast(m.mean, background), floor, "R8, R27: the mean")
+            with self.subTest(size=size, lit=True):
+                self.assertGreaterEqual(contrast(m.lit, BACKGROUNDS[DARK]), MIN_CONTRAST, "R27: the lit facets")
+                pic = make_icons.picture(committed(size).rows, size)
+                tool = make_icons.lit_mean(pic)
+                self.assertEqual([round(v, 9) for v in tool], [round(v, 9) for v in m.lit], "the tool agrees")
 
     def test_the_tool_accepts_the_committed_files(self):
         for argv in ([], ["--check"]):
@@ -424,7 +477,11 @@ class Checker(unittest.TestCase):
             "half the machine": (changed(lambda x, y, p: CLEAR if x < 16 else p), "span"),
             "too dark for the wallpaper": (
                 changed(lambda x, y, p: (20, 22, 25, 255) if p[3] == 255 else p),
-                "against the dark wallpaper",
+                "against the dark wallpaper, under 1.5:1",
+            ),
+            "dark enough on average, but no lit facets": (
+                changed(lambda x, y, p: (70, 72, 76, 255) if p[3] == 255 else p),
+                "the lit facets (the lightest 10 % of the opaque pixels) hold 1.82:1 against the dark wallpaper",
             ),
             "too light for white": (
                 changed(lambda x, y, p: (250, 250, 250, 255) if p[3] == 255 else p),
@@ -446,11 +503,18 @@ class Checker(unittest.TestCase):
         rendered = committed(300).pixels()
         bottom = measure(300).bottom
         shadowless = [CLEAR if i // 300 > bottom and 0 < p[3] < 255 else p for i, p in enumerate(rendered)]
+
+        def grain(i, p):  # a level of noise on every opaque pixel, a fixed pattern: the rejected look of round 2
+            step = (i * 7 + (i // 300) * 13) % 3 - 1
+            return tuple(min(255, max(0, c + step)) for c in p[:3]) + (255,) if p[3] == 255 else p
+
+        grainy = [grain(i, p) for i, p in enumerate(rendered)]
         cases = {
             "art at the canvas's edge": (self.check(png_from(parts_of(speck, 300)), 300), "the border"),
             "a coloured transparent pixel": (self.check(png_from(parts_of(dirty, 300)), 300), "(0, 0, 0, 0)"),
-            "too narrow": (nav(left=60, right=239), "not 75 to 90 %"),
-            "too wide": (nav(left=10, right=289), "not 75 to 90 %"),
+            "too narrow": (nav(left=60, right=239), "not 90 to 97 %"),
+            "the old template width": (nav(left=20, right=279), "(86.7 %), not 90 to 97 % (N3, R28)"),
+            "too wide": (nav(left=2, right=297), "not 90 to 97 %"),
             "not centred": (nav(left=30, right=287), "not centred across: 30 pixels clear on the left, 12"),
             "above the template box": (nav(top=5), "leave the template box"),
             "below the template box": (nav(bottom=280, shadow=8), "leave the template box"),
@@ -460,7 +524,13 @@ class Checker(unittest.TestCase):
                 self.check(png_from(parts_of(shadowless, 300)), 300),
                 "no soft shadow",
             ),
-            "too dark for the wallpaper": (nav(colour=(20, 22, 25)), "against the dark wallpaper"),
+            "too dark for the wallpaper": (nav(colour=(20, 22, 25)), "against the dark wallpaper, under 1.5:1"),
+            "no lit facets": (nav(colour=(70, 72, 76)), "hold 1.82:1 against the dark wallpaper, under 3:1 (R27)"),
+            "too light for white": (nav(colour=(200, 200, 200)), "against white, under 3:1"),
+            "the render with grain on its facets": (
+                self.check(png_from(parts_of(grainy, 300)), 300),
+                "lie inside a flat facet, under 50 %: grain or noise",
+            ),
             "two objects": (
                 self.check(
                     png_from(parts_of([CLEAR if x % 300 == 150 else p for x, p in enumerate(synthetic())], 300)),

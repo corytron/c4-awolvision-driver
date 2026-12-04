@@ -18,6 +18,7 @@
 --   address.found(list, window_ms, more) -> text    Found Projectors
 --   address.address_row(a) -> text       Projector Address: a = { address, pending, stopped }
 --   address.udp_text(udp, devices, at) -> text      the UDP part of Control Ports
+--   address.family_device(id, file) -> text         a device of this driver's family, by its id and file (E3)
 --   address.ATTENTION, address.WHY       the templates (data)
 --
 -- find_status kinds and their fields (the epochs are seconds; a missing field leaves its clause out):
@@ -35,10 +36,16 @@
 --                                                address module's keys); version is the controller software
 --   not_eligible    address, class, model        class "outside" | "other_model" | "not_ltv" | "other_unit" (the
 --                                                last: another unit than the one this device used)
---   no_listener                                  nothing can be heard: another driver holds UDP 4352
---   yielded         device                       2.0 (docs/projector-driver-design.md L2 (a)): another device of
+--   no_listener     family                       nothing can be heard: another driver holds UDP 4352; with family
+--                                                true (beta 2's E4: another device of this driver's family is in
+--                                                the project, whatever Director says of its address), another
+--                                                device of the family, or another driver, holds it (hedged as
+--                                                udp_family is: two devices of the family can both fail beside
+--                                                another vendor's driver), with L2's advice
+--   yielded         device, package              2.0 (docs/projector-driver-design.md L2 (a)): another device of
 --                                                this driver has an address, and UDP 4352 is left to it; worded
---                                                for any project: that device may drive another projector
+--                                                for any project: that device may drive another projector.
+--                                                package is that device's file, which names a 1.0 device (E3)
 --   override_missing mac                         the typed MAC Address Override answered nowhere (the contract's
 --                                                words, address-follow DS5 and 6.3)
 --   (anything else, or none)                     "No address: identify the projector under Connections ▸ Network"
@@ -75,13 +82,15 @@ M.ATTENTION = {
 	-- driver never changes that device): one on this device's address, the only match for a 1.0 device, or, only
 	-- while the hub is on (SHARE_UDP), a 2.0 device on its MAC; and a device whose proxy is not the one this package
 	-- drives, which names the package by its identity (projector/family.lua's IDENTITY), never by the file it runs
-	-- as, and {way_back} as the package and the release that carry it
-	also_controlled = "Also controlled by device {device} ({package}, {room}): two devices drive this projector; "
-		.. "clear the address of the one not in use",
+	-- as, and {way_back} as the package and the release that carry it. {device} is the device in M.family_device's
+	-- words, from the item's device (its id) and package (its file): beta 2's E3 names a 1.0 device by its package
+	-- and release, "the 1.0 device 1201 (awol_projector)"; {in_room} is " in <room>", or nothing for no room
+	also_controlled = "Also controlled by {device}{in_room}: two devices drive this projector; clear the address of "
+		.. "the one not in use",
 	-- `udp_taken` while another device of the family exists (the cutover: a 1.0 device holds the port until it is
-	-- deleted, L2 (c))
-	udp_family = "Instant updates and automatic address finding are off until UDP 4352 is free: device {device} "
-		.. "of this driver, or another driver, holds it (tried again every minute)",
+	-- deleted, L2 (c)); the device named is the family's first, which may be the one that holds it
+	udp_family = "Instant updates and automatic address finding are off until UDP 4352 is free: {device}, or "
+		.. "another driver, holds it (tried again every minute)",
 	wrong_proxy = "This device has the {proxy} proxy and this driver's 2.0 package, awol_ltv3500, drives only "
 		.. "projector-proxy devices: nothing is sent to the projector. Load the project backup from before the "
 		.. "change, or update this device back to {way_back}",
@@ -147,10 +156,28 @@ local function device_name(id)
 	return n and ("device " .. n) or nil
 end
 
--- "device 1201 of this driver", or "another device of this driver": the device of the family UDP 4352 is left to.
-local function family_device(id)
-	return (device_name(id) or "another device") .. " of this driver"
+-- The package of 1.0 (projector/family.lua's V1, which this pure file does not load; texts_spec holds the two equal).
+M.V1_PACKAGE = "awol_projector"
+
+-- Whether a file Director reports for a device (driverFileName: .c4z, .c4i or bare, any case) is 1.0's package.
+local function is_v1(file)
+	if type(file) ~= "string" then
+		return false
+	end
+	return (file:match("^%s*(.-)%s*$"):lower():gsub("%.c4[iz]$", "")) == M.V1_PACKAGE
 end
+
+-- A device of this driver's family (beta 2's E3, docs/projector-driver-design.md §10): a device of 1.0's package is
+-- "the 1.0 device 1201 (awol_projector)" ("a 1.0 device (awol_projector)" without a usable id); any other is
+-- "device 1201 of this driver", or "another device of this driver" when the id names no device.
+function M.family_device(id, file)
+	local name = device_name(id)
+	if is_v1(file) then
+		return name and ("the 1.0 " .. name .. " (" .. M.V1_PACKAGE .. ")") or ("a 1.0 device (" .. M.V1_PACKAGE .. ")")
+	end
+	return (name or "another device") .. " of this driver"
+end
+local family_device = M.family_device
 
 -- What the one found projector is when it is not an LTV-3500 Pro.
 local function not_eligible_what(f)
@@ -203,14 +230,22 @@ function M.find_status(f)
 	elseif kind == "not_eligible" then
 		return "No address: a projector answered at " .. address .. " but is not an LTV-3500 Pro ("
 			.. not_eligible_what(f) .. "); type its address to use it"
+	elseif kind == "no_listener" and f.family then
+		-- E4: Director may not say what address the other device has (a 1.0 device's, at the house's cutover), so
+		-- nothing here depends on it; the advice is the yielded text's, neutral for the same reason. Hedged as
+		-- udp_family is: a failed bind beside a device of the family may be another driver's doing (two devices of
+		-- this driver and another vendor's projector driver on UDP 4352), so it never says flatly who holds the port
+		return "No address: type this projector's address under Connections ▸ Network (another device of this "
+			.. "driver family, or another driver, holds UDP 4352; if that device drives this same projector, clear its "
+			.. "address first)"
 	elseif kind == "no_listener" then
 		return "No address: type the projector's address under Connections ▸ Network (searching needs UDP 4352, "
 			.. "which another driver holds)"
 	elseif kind == "yielded" then
 		-- neutral: in a project with two projectors the other device works and keeps its address
 		return "No address: type this projector's address under Connections ▸ Network (UDP 4352 is left to "
-			.. family_device(f.device) .. ", which has an address; if it drives this same projector, clear its "
-			.. "address first)"
+			.. family_device(f.device, f.package) .. ", which has an address; if it drives this same projector, "
+			.. "clear its address first)"
 	elseif kind == "override_missing" then
 		return "No projector with MAC " .. short_mac(f.mac) .. " answered"
 	end
@@ -334,10 +369,13 @@ end
 
 -- Control Ports, the UDP part: `listening (last 21:02)`, `listening (hub for 2 devices; last 21:02)` (a hub for
 -- two devices or more), `via device 1204 (last 21:02)`, `left to device 1201 of this driver, which has an address`
--- (2.0, L2 (a); neutral, since that device may drive another projector),
--- `held by another driver`, `switched off (polling only)`, `not listening`, `off`.
--- udp = listener:status() (bound, receiving, role, hub, err, yielded), devices = hub:info().devices, at = the epoch
--- of the last datagram (nil: none yet).
+-- or `left to the 1.0 device 1201 (awol_projector), which has an address` (2.0, L2 (a), E3; neutral, since that
+-- device may drive another projector), `held by another device of this driver family or another driver` (E4: the
+-- bind failed while another device of the family is in the project; hedged as udp_family is, since another driver
+-- may hold it all the same), `held by another driver`, `switched off (polling only)`, `not listening`, `off`.
+-- udp = listener:status() (bound, receiving, role, hub, err, yielded) plus what rows.lua adds: yielded_package (the
+-- file of the device the port is left to) and family (another device of the family is in the project);
+-- devices = hub:info().devices, at = the epoch of the last datagram (nil: none yet).
 function M.udp_text(udp, devices, at)
 	if type(udp) ~= "table" then
 		return "off"
@@ -355,9 +393,11 @@ function M.udp_text(udp, devices, at)
 	elseif udp.role == "subscriber" and udp.receiving then
 		return "via " .. (udp.hub ~= nil and ("device " .. tostring(udp.hub)) or "another device") .. paren(last)
 	elseif udp.yielded ~= nil then
-		return "left to " .. family_device(udp.yielded) .. ", which has an address"
+		return "left to " .. family_device(udp.yielded, udp.yielded_package) .. ", which has an address"
 	elseif udp.err == "switched off" then
 		return "switched off (polling only)"
+	elseif udp.err and udp.family then
+		return "held by another device of this driver family or another driver"
 	end
 	return udp.err and "held by another driver" or "not listening"
 end

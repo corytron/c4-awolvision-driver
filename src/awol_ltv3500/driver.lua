@@ -49,6 +49,13 @@
 -- started, sent, bound or written, and every command ends refused "wrong_proxy"), and finds the family devices on
 -- the same projector for Attention (L4, read only). A d-pad START_ on the projector proxy is one press (L5,
 -- proxy.lua).
+--
+-- Beta 2 (the contract's §10, #48): the rows name a 1.0 device by its package (E3, the family's files in
+-- S.sibling_files); no text depends on Director reporting another device's address (E4, rows.lua and family.lua);
+-- the Inputs row follows binding changes through OnPIP, the proxy's BINDING_CHANGE_ACTION, Composer's page load and,
+-- as a last resort, a refresh once a minute (E5, inputs_row). A SET_DEFAULT_INPUT naming no input, Composer's page
+-- load, is logged only (E2, proxy.lua), and the row is read again at it, as at the proxy's GET_DEFAULT_INPUT, which
+-- it sends at its initialization and which is no page load.
 
 -- OnServerDataIn is a DriverWorks entry point [API 33_server_sockets/_5-OnServerDataIn.md] and
 -- AwolDevAddressFlags the one global a dev build adds (see "Dev loop" below); .luacheckrc lists both.
@@ -364,16 +371,65 @@ end
 -- other devices of the family, which Attention names while UDP 4352 cannot be bound (L2 (c)).
 local function family_rows()
 	local fm = O.family
-	S.also, S.siblings = nil, nil
+	S.also, S.siblings, S.sibling_files = nil, nil, nil
 	if fm == nil or blocked() then return end
 	local others = fm:others_cached()
 	if type(others) == "table" and #others > 0 then
-		S.siblings = {}
-		for i, o in ipairs(others) do S.siblings[i] = o.id end
+		-- beta 2 (E3): each one's file too, so the rows name a 1.0 device by its package
+		S.siblings, S.sibling_files = {}, {}
+		for i, o in ipairs(others) do
+			S.siblings[i] = o.id
+			S.sibling_files[o.id] = o.file
+		end
 	end
 	local mac = O.identity and (O.identity:mac()) or nil
 	local claims = O.finder and O.finder:claimed(config.OFFER_MS) or nil
 	S.also = fm:also(address(), mac, claims)
+end
+
+-- Inputs (section 10.4): what is bound to each input of section 3.4, from the
+-- proxy device's bindings [API 32_serial_network_device/_3-GetBoundConsumerDevices.md
+-- for the proxy's id, _4-GetBoundProviderDevice.md for each input (0 means
+-- nothing bound, HOUSE), _6-GetDeviceDisplayName.md].
+--
+-- Beta 2 (docs/projector-driver-design.md E5, #48.4): the row follows binding changes. A protocol driver is not told
+-- of AV bindings by OnBindingChanged [API 9_helper/_12-OnBindingChanged.md, its usage note], and the inputs are its
+-- proxy's. It is read at late init, at each power-on (EC R17), when Director fires OnPIP, its "Refresh Navigator"
+-- event, which it fires when bindings, device names or media change [API 7_event/_1-RegisteringforSystemEvents.md,
+-- 23_notification/_7-Refresh_Navigator.md], when the proxy sends BINDING_CHANGE_ACTION (projector/proxy.lua), at
+-- Composer's page load (the SET_DEFAULT_INPUT naming no input that E2 recognises, seen on the house: proxy.lua hands
+-- it here, so a dealer who changes a connection and opens the device's page sees it), at the proxy's
+-- GET_DEFAULT_INPUT, which is no page load: the proxy sends it at its initialization [PP
+-- 18_projector_proxy_commands/_7-GETDEFAULTINPUT.md, 28_tv_proxy_commands/_7-GETDEFAULTINPUT.md], and, since
+-- neither notification has been seen on a controller yet, at a refresh of the rows once the last read is
+-- INPUTS_ROW_MS old. The rows refresh at each poll's result, so that last resort catches a change within about two
+-- minutes (the minute, then the next poll's result) while the polls run every 30 s (On), 60 s (Off: standby or
+-- silence) or 2 s (the states between): not while Power State reads Not Answering (the polls back off from
+-- POLL_BACKOFF_MS to POLL_BACKOFF_MAX_MS), and not while the device has no address (no polls; only the search
+-- ladder's steps and the other occasions refresh), or under the proxy guard; the manual says so. These are reads of
+-- Director's project, nothing on the network. `why` names the occasion; a change of the row is logged with it at
+-- info, so the beta's log shows which path caught a binding change.
+local INPUTS_ROW_MS = 60000
+
+local function inputs_row(why)
+	local ok, err = pcall(function()
+		S.inputs_at = now()
+		local proxy_id
+		for id in pairs(C4:GetBoundConsumerDevices(C4:GetDeviceID(), PROXY_BINDING) or {}) do proxy_id = id end
+		local list = {}
+		for _, r in ipairs(inputs.TABLE) do
+			local dev = proxy_id and C4:GetBoundProviderDevice(proxy_id, r.video) or nil
+			local bound = (dev ~= nil and dev ~= 0) and (C4:GetDeviceDisplayName(dev) or tostring(dev)) or nil
+			list[#list + 1] = { name = r.name, bound = bound }
+		end
+		local text = texts.inputs(list)
+		if S.inputs_text ~= nil and text ~= S.inputs_text then
+			log.info("the Inputs row changed (read at %s)", tostring(why or "a refresh"))
+		end
+		S.inputs_text = text
+		row("Inputs", text)
+	end)
+	if not ok then log.warn("the Inputs row could not be read: %s", tostring(err)) end
 end
 
 local function refresh()
@@ -383,6 +439,8 @@ local function refresh()
 	local ok, err = pcall(function()
 		local found, why = pcall(family_rows)
 		if not found then log.warn("the family lookup failed: %s", tostring(why)) end
+		-- E5's last resort: the Inputs row once a minute at most, at a refresh
+		if S.inputs_at ~= nil and now() - S.inputs_at >= INPUTS_ROW_MS then inputs_row("a refresh") end
 		local ctx = rows_ctx()
 		sf:status(rows.status(ctx))
 		sf:attention(rows.attention(ctx))
@@ -404,23 +462,35 @@ local function refresh()
 	if not ok then log.error("refreshing the rows failed: %s", tostring(err)) end
 end
 
--- Inputs (section 10.4): what is bound to each input of section 3.4, from the
--- proxy device's bindings [API 32_serial_network_device/_3-GetBoundConsumerDevices.md
--- for the proxy's id, _4-GetBoundProviderDevice.md for each input (0 means
--- nothing bound, HOUSE), _6-GetDeviceDisplayName.md].
-local function inputs_row()
-	local ok, err = pcall(function()
-		local proxy_id
-		for id in pairs(C4:GetBoundConsumerDevices(C4:GetDeviceID(), PROXY_BINDING) or {}) do proxy_id = id end
-		local list = {}
-		for _, r in ipairs(inputs.TABLE) do
-			local dev = proxy_id and C4:GetBoundProviderDevice(proxy_id, r.video) or nil
-			local bound = (dev ~= nil and dev ~= 0) and (C4:GetDeviceDisplayName(dev) or tostring(dev)) or nil
-			list[#list + 1] = { name = r.name, bound = bound }
-		end
-		row("Inputs", texts.inputs(list))
-	end)
-	if not ok then log.warn("the Inputs row could not be read: %s", tostring(err)) end
+-- E5: OnPIP, Director's "Refresh Navigator" event [API 7_event/_1-RegisteringforSystemEvents.md and
+-- _5.5-RegisterSystemEvent.md: C4:RegisterSystemEvent(C4SystemEvents["OnPIP"], 0), with OnSystemEvent(data)
+-- implemented, _4.2-OnSystemEvent.md; _6.1-UnRegisterSystemEvent.md: C4:UnregisterSystemEvent(eventId, deviceId)],
+-- registered at late init and given up at each teardown, so a late init run again (the dev loop's reload) holds one
+-- registration. A runtime without the event table (the module specs) goes without it.
+local function pip_event()
+	if type(C4SystemEvents) ~= "table" then return nil end
+	return C4SystemEvents["OnPIP"]
+end
+
+local function register_pip()
+	local id = pip_event()
+	if id == nil or type(C4.RegisterSystemEvent) ~= "function" then
+		return log.debug("system events unavailable in this runtime: the Inputs row is read at refreshes only")
+	end
+	local ok, err = pcall(C4.RegisterSystemEvent, C4, id, 0)
+	if ok then
+		S.pip = id
+	else
+		log.warn("RegisterSystemEvent OnPIP: %s", tostring(err))
+	end
+end
+
+local function unregister_pip()
+	local id = S.pip
+	S.pip = nil
+	if id == nil or type(C4.UnregisterSystemEvent) ~= "function" then return end
+	local ok, err = pcall(C4.UnregisterSystemEvent, C4, id, 0)
+	if not ok then log.debug("UnregisterSystemEvent OnPIP: %s", tostring(err)) end
 end
 
 -- The callbacks the objects report through ---------------------------------------
@@ -482,7 +552,7 @@ local function on_state(new, old, why)
 	call("proxy", "state", new, old, why)
 	if sf and (new == "OFF" or new == "UNREACHABLE") and new ~= old then sf:binding_status(false) end
 	if new == "BOOTING" or new == "ON" then A.wake_failed = nil end
-	if new == "ON" and old ~= "ON" then inputs_row() end   -- EC R17: at each power-on
+	if new == "ON" and old ~= "ON" then inputs_row("a power-on") end   -- EC R17: at each power-on
 	-- ARA1: a volume ramp ends when the projector leaves ON, whoever turned it off (the proxy halts one on a Control4
 	-- OFF itself); only an audio frame has a ramp, and the frame ships dark.
 	if old == "ON" and new ~= "ON" and config.AUDIO_FRAME == true then call("volume", "halt", "off") end
@@ -800,6 +870,10 @@ local function build_control()
 	O.proxy = M.proxy.new({ log = log, power = O.power, inputs = O.inputs, keys = O.keys, volume = O.volume,
 		config = config, on_outcome = on_outcome, by_binding = inputs.by_binding, epoch = epoch,
 		kind = g.proxy or family.PROXY, blocked = blocked,
+		-- E5: the proxy's BINDING_CHANGE_ACTION, should Director send it, Composer's page load (SET_DEFAULT_INPUT
+		-- naming no input) and the proxy's start (GET_DEFAULT_INPUT): the Inputs row is read again, `why` the
+		-- command's name
+		on_bindings = function(_, why) inputs_row(why or "BINDING_CHANGE_ACTION") end,
 		send = function(cmd, params) C4:SendToProxy(PROXY_BINDING, cmd, params) end })
 	O.proxy:register(dispatch)
 	O.actions = M.actions.new(base_ctx({ transport = O.transport, queue = O.queue, identity = O.identity,
@@ -824,6 +898,8 @@ local function teardown()
 	O, A = {}, {}
 	S.debug_timer, S.start_info, S.row_timer, S.row_at, S.os_version = nil, nil, nil, nil, nil
 	S.guard, S.also, S.siblings, S.listening, S.listen_addr = nil, nil, nil, nil, nil
+	S.sibling_files, S.inputs_at, S.inputs_text = nil, nil, nil
+	unregister_pip()
 end
 
 -- What late init writes before the first read: the read-only rows, and
@@ -1071,7 +1147,8 @@ function OnDriverLateInit(dit)
 	end
 	local intent = O.power:state().intent
 	S.start_info = { dit = dit, resumed = dit == "DIT_UPDATING" and intent ~= nil }
-	inputs_row()
+	inputs_row("start")
+	register_pip()   -- E5: the Inputs row follows binding changes
 	refresh()
 	late_init_done = true
 	-- Dev builds: the dev loop starts last, so a reload pushed through it
@@ -1111,6 +1188,18 @@ function OnNetworkBindingChanged(binding)
 	if tonumber(binding) ~= NET_BINDING or not O.address then return end
 	call("address", "edited")
 	listen_on_address()   -- L2 (b): at once, not EDIT_SETTLE_MS later
+end
+
+-- E5: Director's OnPIP, registered at late init (register_pip): bindings, device names or media changed [API
+-- 7_event/_1-RegisteringforSystemEvents.md]. The Inputs row is read again, and the family's cached lookup dropped,
+-- since a device of the family may have been added, renamed or deleted. The data is event specific and undocumented
+-- [API 7_event/_4.2-OnSystemEvent.md]: logged at debug, cut short, and not read.
+function OnSystemEvent(data)
+	if not late_init_done or not O.surface then return end
+	log.debug("OnSystemEvent: %s", tostring(data):sub(1, 200))
+	if O.family then O.family:forget() end
+	inputs_row("OnPIP")
+	refresh()
 end
 
 -- Route C never connects 6001 (V4): logged only [API 32_serial_network_device/_27-OnConnectionStatusChanged.md].

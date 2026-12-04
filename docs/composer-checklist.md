@@ -42,6 +42,12 @@ Steps 1, 3 and 42 name the new package, and **section J** (steps 50 to 63) holds
 1.0 device (the contract's §7, C0 to C9) and the beta's checks B1 to B4 (its §9), which replace K12 and K17
 for this package. No step number moved.
 
+**Amended 2026-12-04 for 2.0 beta 2** ([`projector-driver-design.md`](projector-driver-design.md) §10, #47, #48, #50).
+Section J ran on 2026-12-04 (Discussion #49): B1 and B3 passed, B4 could not run. Its steps 51 and 54 now quote
+the texts beta 2 writes, which name a 1.0 device by its package and no longer depend on Director reporting its
+address. Step 15 says what an Off during a power-on shows (#47), step 17 that the `Inputs` row follows a change of
+connections (#48), and the new **section K** (steps 64 to 68) is beta 2's update in place and its checks.
+
 ## Before you start
 
 - **Release builds.** A release reaches the house from GitHub
@@ -261,7 +267,11 @@ device is disarmed (step 33) or the cutover is done.
     - **Open.**
 15. **Commands during a power change.** Room Off while `Waking`: `Last
     Action` `<hh:mm> On cancelled by Off` and the projector off again once
-    ready. A source picked while `Turning Off`: `Status` `Turning off; will
+    it can take the standby (its 4660 port open, 15 s or more after its
+    first answer; the off lands about 20 s after that); from the Off on,
+    `Power State` reads `Turning Off` and then `Off`, never `On` between,
+    and no Turned On Outside Control4 fires (2.0 beta 2, #47; step 65). A
+    source picked while `Turning Off`: `Status` `Turning off; will
     wake again`, then on. A key while `Starting`: `Last Action` `<hh:mm>
     Key <name>: not sent (the projector is starting)`. The projector ends
     off.
@@ -280,7 +290,9 @@ device is disarmed (step 33) or the cutover is done.
 
 17. **The input.** After step 12: `Current Input` `HDMI <n> (since
     <hh:mm>)`, the input the receiver feeds; `Inputs` names the receiver on
-    it. Send Key Home (programming) or the Navigator's Home: `Current
+    it, and follows a change of connections at the next page load of the
+    device, or within about two minutes while `Power State` reads `On` or
+    `Off` (2.0 beta 2, #48; step 66). Send Key Home (programming) or the Navigator's Home: `Current
     Input` `Android home or app (since <hh:mm>)`, `Status` `On, Android
     home or app`. Pick the source again: `Last Action` `<hh:mm> HDMI <n>:
     landed in <n> s`, the picture back. **H23 in part (2026-12-03):** 31 and 32 were
@@ -677,7 +689,14 @@ names its way back.
     `Find And Follow Address` from step 50 with Set; never type the 1.0
     device's learned MAC into the override. Expect `Status` to say it has no
     address and does not pick the projector by itself (the 1.0 device counts
-    as a device of the same driver, L1, and holds UDP 4352, L2), nothing
+    as a device of the same driver, L1, and holds UDP 4352, L2): from beta
+    2, `No address: type this projector's address under Connections ▸
+    Network (another device of this driver family, or another driver, holds
+    UDP 4352; if that device drives this same projector, clear its address
+    first)` (beta 1 read `… (searching needs UDP 4352, which another driver
+    holds)`, #48; where Director reports the 1.0 device's address, `… (UDP
+    4352 is left to the 1.0 device <id> (awol_projector), which has an
+    address; …)` instead: report which), nothing
     bound to its inputs, and no `[ERROR]` in its Lua tab. Way back: delete
     the new device.
     - **Open.**
@@ -696,12 +715,13 @@ names its way back.
     if step 50 found one typed) on the new device. Expect within seconds
     `Status` `On, HDMI 2`, `Control Ports` `PJLink: answering · 4660: …`,
     and `MAC Address` equal to the 1.0 device's (report "match" only);
-    `Control Ports` may read `UDP 4352: held by another driver` and
-    `Attention` `Instant updates and automatic address finding are off
-    until UDP 4352 is free: device <id> of this driver, or another driver,
-    holds it (tried again every minute)` until step 59 (the 1.0 device
-    keeps the port, L2). Run Test Connection. `Attention` must not read
-    `Also controlled by device …` (L4): if it does, the 1.0 device still
+    `Control Ports` may read `UDP 4352: held by another device of this
+    driver family or another driver` and `Attention` `Instant updates and automatic address
+    finding are off until UDP 4352 is free: the 1.0 device <id>
+    (awol_projector), or another driver, holds it (tried again every
+    minute)` until step 59 (the 1.0 device keeps the port, L2; from beta 2:
+    beta 1 read `held by another driver` and `device <id> of this driver`). Run Test Connection. `Attention` must not read
+    `Also controlled by the 1.0 device …` (L4): if it does, the 1.0 device still
     has the address (a 1.0 device is matched by its Network tab address
     only; it answers no message of this driver, so no MAC is compared); go
     back to step 53. On a MAC mismatch or
@@ -769,6 +789,72 @@ names its way back.
     a direction on a remote or a Navigator once; the session reads the Lua
     log for a `STOP_<direction>` line (L5) and checks that the hold moved
     the menu one step. `Debug Mode` Off again.
+    - **Open.**
+
+## K. 2.0 beta 2: an update in place (added 2026-12-04)
+
+Beta 2 ([`projector-driver-design.md`](projector-driver-design.md) §10, E1 to E6) changes no part of the frame,
+so it is an update in place of the house's one `awol_ltv3500.c4z` device, with no "Restart Director?" and no
+reboot. Steps 65 and 66 switch the projector or touch the room's connections, so **the room is free** for them;
+standing approval covers every step and goes in the brief. Each step ends with the room as it was found.
+
+64. **The install, and a page load (E2, #48.1).** Driver » "Add or Update
+    Driver or Agent…" with `awol_ltv3500.c4z` of `v2.0-beta.2`: reported as
+    updated, no "Restart Director?", `Driver Version` the new build. Read
+    `Last Action`, open another device's page and come back: `Last Action`
+    is unchanged (beta 1 wrote `Not supported: choose an input` at each page
+    load). With `Debug Mode` On the Lua tab shows `proxy: SET_DEFAULT_INPUT
+    naming no input logged, nothing sent (Composer sends it when a page
+    loads; parameters: <names>); the Inputs row is read again`; report the
+    names. `Debug Mode` Off again.
+    - **Open.**
+65. **An Off during a power-on (E1, #47; room free).** `Debug Mode` On.
+    The projector in standby, the owner picks a source and presses Room Off
+    about 10 s later, while `Power State` reads `Waking`. The session reads
+    `Power State` every second or two until it reads `Off`: `Waking`, then
+    `Turning Off`, then `Off`, never `On` between; `Last Action` `<hh:mm>
+    On cancelled by Off` and then the Off's line; no Turned On Outside
+    Control4 in the Lua tab or the events. The standby is a 4660 frame, so
+    the off goes once 4660 opens (15 s or more after PJLink first answers;
+    the Lua tab reads `power: 4660 is not open yet: the off waits for it`
+    meanwhile) and lands about 20 s after that: about a minute or more from
+    the press (beta 1: 52 s). Then pick a source, wait for `On`, and press
+    Room Off about 3 s later: `Turning Off` then `Off`, never `On` between,
+    landing about 20 s after 4660 opens: about 25 to 30 s from the press
+    (beta 1: 25 s). Report each off's time from the press to `Off`, and the
+    time of the `4660 is not open yet` line if it shows. `Debug Mode` Off
+    again.
+    - **Open.**
+66. **The Inputs row follows a connection (E5, #48.4; room free).**
+    `Debug Mode` On. In the Connections view, connect a free video output
+    of any device to the projector device's unused `HDMI 3` (with none free,
+    move the receiver's HDMI output from `HDMI 2` to `HDMI 3`, and back at
+    the end), then go back to the projector device's page and read the
+    `Inputs` row at once and every 15 s: it names that device at once (the
+    page load reads it again) or within about two minutes (`Power State`
+    `On` or `Off`); if it does not at once, open another device's page and
+    the projector's again and read it. Report when it changed and the Lua
+    line `the Inputs row changed (read at <why>)`: `SET_DEFAULT_INPUT` means
+    the page load caught it, `OnPIP` that Director's Refresh Navigator event
+    reached the driver first, `BINDING_CHANGE_ACTION` that the proxy sent
+    that notice, `a refresh` that only the once-a-minute read caught it.
+    `GET_DEFAULT_INPUT` is no page load: the proxy sends it at its
+    initialization (PP 18/_7, 28/_7), so it names a proxy that started again
+    (after a Director restart, say); report it if it shows.
+    Disconnect it again (or move the receiver back to `HDMI 2`): the row
+    follows the same way. `Debug Mode` Off.
+    - **Open.**
+67. **The other device's address (E4, K8, PQ4).** Not on this house since
+    step 59: no other device of this driver is left in the project, so
+    the driver makes no family lookup to log. The fakes cover the texts;
+    the log line waits for a project that holds two devices of this driver.
+    - **Not applicable here.**
+68. **The redrawn icon (E6, #50).** File » Refresh Navigators. The owner
+    looks at a Navigator, the app and a Halo: the new low-poly art, in two
+    tones of dark grey, at the quality of the stock art beside it. The
+    device's tree icon in Composer may keep the old picture (a device's tree
+    icon is fixed when it is created, edge-cases-control4 F28); report what
+    it shows. Screenshots kept in `local/` only.
     - **Open.**
 
 ## What to paste back

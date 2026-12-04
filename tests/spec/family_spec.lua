@@ -264,12 +264,89 @@ describe("projector.family", function()
 			local other = new_family(c4)
 			c4.bindings_by = "nil"
 			other:others()
-			assert.equal(1, logged(other, "no answer lists that binding"))
+			assert.equal(1, logged(other, "no answer gives that binding an address"))
 			fake.set_device_address(old, HOST)
 			c4.bindings_by = nil
 			local found = new_family(c4)
 			found:others()
 			assert.equal(0, logged(found, "neither"), "an address found is not logged")
+		end)
+
+		-- Beta 2's E4 (docs/projector-driver-design.md section 10, #48.3; K8, PQ4): the raw shape of every answer, once
+		-- per device, at info, with no address in it, whether or not an address was found.
+		it("logs the raw shape of each answer once, at info, and never an address", function()
+			local old = fake.add_v1_device({ address = HOST })
+			local proxy = fake.project.devices[old].proxy_id
+			for _, shape in ipairs({ "flat", "list", "keyed" }) do
+				c4.bindings_shape = shape
+				local fm = new_family(c4)
+				fm:others()
+				fm:others()
+				assert.equal(1, logged(fm, "(K8, PQ4)"), shape)
+				assert.equal(1, logged(fm, "info: family: device " .. old .. ": its Network binding (6001) carries an "
+					.. "address (K8, PQ4): GetBindingsByDevice(" .. proxy .. ") {"), shape)
+				assert.equal(1, logged(fm, "addr=string(" .. #HOST .. ")"), shape)
+				for _, line in ipairs(fm.log.lines) do
+					assert.is_nil(line:find(HOST, 1, true), line)
+				end
+			end
+			c4.bindings_shape = nil
+			-- the house's case: neither call carries it; every call made is in the line
+			c4.bindings_by = "nil"
+			local fm = new_family(c4)
+			fm:others()
+			assert.equal(1, logged(fm, "neither GetBindingsByDevice nor GetNetworkBindingsByDevice carries an address "
+				.. "for its Network binding (6001), so it counts as having none; no answer gives that binding an "
+				.. "address (K8, PQ4): GetBindingsByDevice(" .. proxy .. ") nil; GetBindingsByDevice(" .. old .. ") nil; "
+				.. "GetNetworkBindingsByDevice(" .. proxy .. ") {1={bindingid=6001, class=\"TCP\", deviceid=" .. old
+				.. ", isbound=true, name=string(7), provider=false}}; GetNetworkBindingsByDevice(" .. old .. ") {1={"))
+			c4.bindings_by = "fail"
+			local failing = new_family(c4)
+			failing:others()
+			assert.equal(1, logged(failing, "GetBindingsByDevice(" .. proxy .. ") failed"))
+		end)
+
+		it("waits to log the shape until an info line is shown (Debug Mode On)", function()
+			local old = fake.add_v1_device({ address = HOST })
+			local fm = new_family(c4)
+			local shown = false
+			fm.log.enabled = function(level) return (level ~= "info" and level ~= "debug") or shown end
+			fm:others()
+			assert.equal(0, logged(fm, "(K8, PQ4)"))
+			shown = true
+			fm:others()
+			fm:others()
+			assert.equal(1, logged(fm, "info: family: device " .. old .. ": "))
+		end)
+
+		it("shapes an answer of any kind, deep or long, in bounded words", function()
+			assert.equal("nil", family.shape(nil))
+			assert.equal('""', family.shape(""))
+			assert.equal("string(10)", family.shape(HOST))
+			assert.equal('{class="TCP", status="online", type=string(31)}',
+				family.shape({ class = "TCP", status = "online", type = "a type that is longer than that" }))
+			assert.equal("{a={b={c={...}}}}", family.shape({ a = { b = { c = { d = 1 } } } }))
+			local many = {}
+			for i = 1, 20 do many[i] = i end
+			assert.truthy(family.shape(many):find(", ...}$"))
+			assert.equal("{addr=string(10), status=string(10)}", family.shape({ addr = HOST, status = HOST }),
+				"an address in a shown key is not shown either")
+		end)
+
+		it("prints a key as it is only when it is a number or a short word, so no address leaks through a key", function()
+			assert.equal("{6001={bindingid=6001}}", family.shape({ [6001] = { bindingid = 6001 } }))
+			assert.equal("{1=true, 2.5=1}", family.shape({ true, [2.5] = 1 }))
+			assert.equal("{addr_type=1, " .. string.rep("k", 24) .. "=1}",
+				family.shape({ addr_type = 1, [string.rep("k", 24)] = 1 }))
+			assert.equal("{<key:len 25>=1}", family.shape({ [string.rep("k", 25)] = 1 }), "a word over 24 characters")
+			assert.equal("{<key:len " .. #HOST .. ">=1}", family.shape({ [HOST] = 1 }), "an address as a key")
+			assert.equal("{<key:len " .. #MAC .. ">=string(5)}", family.shape({ [MAC] = "x6001" }), "a MAC as a key")
+			assert.equal("{<key:len 4>=1, <key:len 8>=2}", family.shape({ ["6001"] = 1, ["Media 2!"] = 2 }),
+				"digits or other signs in a string key")
+			assert.equal("{<key:len 5>=1}", family.shape({ [false] = 1 }), "a key of another type")
+			local nested = family.shape({ [HOST] = { [HOST] = { [MAC] = HOST } } })
+			assert.is_nil(nested:find(HOST, 1, true), nested)
+			assert.is_nil(nested:find(MAC, 1, true), nested)
 		end)
 	end)
 

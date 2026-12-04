@@ -1,77 +1,72 @@
 #!/usr/bin/env python3
-"""Render the AWOL projector driver's device icon: the LTV-3500 Pro as a faceted low-poly figurine.
+"""Render the AWOL projector driver's device icon: the LTV-3500 Pro as a crisp, symmetric low-poly figure.
 
-The contracts are docs/icons-design.md (sections 5 to 8) and docs/projector-driver-design.md section 4 (N1 to N3).
-The owner chose this look on 2026-12-03 ("go with round 2 icons"): the second round of renders, variant A,
-"faceted, real grey", the one its sheet recommended. This tool renders the 16 and 32 px Composer pair and the five
-Navigator sizes, 70, 90, 300, 512 and 1024 px, each natively at its own size (nothing is ever scaled up). It is run
-by hand, only when the art changes. It needs numpy (nothing else outside the standard library), which CI does not
-install, so nothing CI runs imports it: the seven PNGs it writes are committed and are the source of truth, and
-tools/make_icons.py (standard library only) checks their properties in CI. It writes through make_icons.py's PNG
-writer, takes its paths from make_icons.py, and refuses to write a file that make_icons.py's check would refuse.
+The contracts are docs/icons-design.md (sections 5 to 8, and section 13, round 5) and
+docs/projector-driver-design.md sections 4 and 10 (N1 to N3, E6). Round 5 (2.0 beta 2, issue #50) follows the
+owner's style reference, a faceted low-poly figurine: few, large, regular facets, mirrored left and right, each one
+flat colour with sharp edges, matte, calm, in two dark tones, a deep charcoal to an iron grey for the body and a
+darker iron ore for the window and the trim; its second pass made it darker and zoomed in, at the owner's word on
+the first. This tool renders the 16 and 32 px Composer pair and the five Navigator sizes, 70, 90, 300, 512 and 1024
+px, each natively at its own size (nothing is ever scaled up). It is run by hand, only when the art changes. It
+needs numpy (nothing else outside the standard library), which CI does not install, so nothing CI runs imports it:
+the seven PNGs it writes are committed and are the source of truth, and tools/make_icons.py (standard library only)
+checks their properties in CI. It writes through make_icons.py's PNG writer, takes its paths from make_icons.py, and
+refuses to write a file that make_icons.py's check would refuse.
 
-    python3 tools/icons/render_device.py                  render the seven icons into the repository
-    python3 tools/icons/render_device.py --out DIR        the same files under DIR (DIR replaces the repository
-                                                          root: DIR/src/awol_ltv3500/www/images/... and icons/...)
-    python3 tools/icons/render_device.py --check          write nothing; exit 1 and name each committed file
-                                                          whose pixels differ from the render (under --out DIR
-                                                          if given)
-    python3 tools/icons/render_device.py --masters DIR    also the 512 px master and its 128 and 64 px area
-                                                          averages, for review only (never committed)
-    python3 tools/icons/render_device.py --variant NAME   another candidate of the owner's round: facet_real (the
-                                                          default, the chosen one), chunky_warm, facet_low
+    python3 tools/icons/render_device.py              render the seven icons into the repository
+    python3 tools/icons/render_device.py --out DIR    the same files under DIR (DIR replaces the repository root:
+                                                      DIR/src/awol_ltv3500/www/images/... and icons/...)
+    python3 tools/icons/render_device.py --check      write nothing; exit 1 and name each committed file whose
+                                                      pixels differ from the render (under --out DIR if given)
 
 Exit status: 0 done (or every file up to date with --check); 1 a committed file differs (--check), or a render
 breaks a rule of make_icons.py and nothing is written; 2 a usage error.
 
-The model. The projector's shape is built from its published size, 599 x 353 x 145 mm (width, depth, height), and
-the reviews' descriptions: a low, wide box whose grey lid curves over the front as a bullnose, a near-square rear,
-a dark band under the lid with a thin champagne trim line, and the lens well, an inverted pyramid in the top with
-the lens window at its bottom. It is held as an implicit surface (a side profile, a rounded plan and a rounded
-front view, joined by smooth maxima). Points are scattered on the faces of its bounding box, triangulated (an own
-Bowyer-Watson Delaunay) and pulled onto the surface, so the whole form is broken into irregular triangles; curved
-parts become chunky faceted bevels, and every vertex gets a small relief offset along its normal so that
-neighbouring triangles on a flat area catch the light differently. The lid line, the lip and the trim are rows of
-points no relief moves, so they stay clean lines, and materials follow the undisplaced rows. The well is a
-faceted pyramid.
+The model (icons-design 13.2). The projector's published size, 599 x 353 x 145 mm (width, depth, height), lofted
+from horizontal rings (BODY): each ring is the plan's rounded rectangle at one height, cut into the same number of
+segments (LEVELS: so many along the front, round each corner, along the side and along the rear), so every ring has
+the same count of vertices and is mirrored about the body's centre plane x = 0. Rings alternate between the
+segments' ends and their middles, and two neighbouring rings of different kinds are joined by a regular strip of
+triangles (each vertex meets six), the lattice of the reference's facets; two rings of the same kind (the trim band,
+the upper waist) are joined by quads cut on a diagonal mirrored about x = 0. From the base up: the base, curving
+under; the lower waist; the trim line, a band of the dark tone; the upper waist; the lid's edge; the bullnose, two
+rows of facets that curve the lid over the front (64 deep, 58 tall) and round its sides and rear a little; the top's
+outline. The top rises in a low hip from that outline to a ridge ring and falls again to the window's rim, so the
+frame round the window is two rows of facets. The window is a recess of the dark tone, an inverted pyramid from the
+rim (the lens well's real opening, 512 x 142 mm, 72 behind the front) to the lens at its bottom. The long faces bow
+out a few millimetres and the top domes a little (BULGE, CROWN), so they break into planes. Nothing is random: no
+jitter, no hash, no relief, no grain.
 
-Stylizations, each small against the real proportions: the lid has a pillow crown of up to 10 mm, the front and
-sides bulge up to 7 and 5 mm, the well is 68 mm deep (the reference notes estimated 55) so its four planes read,
-and each facet's shading normal is tilted by a coordinate hash (up to 13 degrees at the master and the Navigator
-sizes from 300 px, 15 at 70 and 90 px, 18 at 32 px and 20 at 16 px) so that every facet has its own tone without
-making the silhouette lumpy. The AWOL mark and the
-lettering on the real lid are left out: the icon carries no logo, wordmark or text.
+The look. Two materials only, each a ramp between two sRGB colours (TONES): the body, from a deep charcoal to an
+iron grey, and the darker iron ore of the window and the trim. A facet's place on its ramp is a soft key light from
+the upper left, a soft fill from the right and a little sky (SHADE), the same for every pixel of the facet: flat
+colour, no gradient, texture or noise inside a facet, no black. The light reads each facet's orientation in the same
+mesh with its pillow SHADING_PILLOW times deeper, so that neighbouring planes differ enough to read as facets, like
+the reference's, while the silhouette and the trim line stay straight; the tones change smoothly and symmetrically
+across the figure, never at random. Inside the window the key's place is taken by WELL_LIGHT, from the front and
+above, and the light reads the walls in a well SHADING_WELL times deeper: the far wall, facing the viewer, is the
+window's lightest plane and the end walls its darkest, so the window reads as a recess, not a flat inlay. The ground
+is not drawn: its shadow is black with partial alpha, a soft contact shadow round the footprint (CONTACT), the
+icon's only soft area besides its edge.
 
-The look. Each triangle is flat-shaded: matte Lambert with a soft wrap, a warm key light from the upper left with a
-soft shadow map (self-shadows and the ground shadow), a cool fill, sky and ground bounce; at the master and the
-Navigator sizes from 300 px a faint world-space grain. No gloss, no reflections: the owner turned the glossy round
-down (icons-design 7.1). The ground is not drawn: its shadow is black with partial alpha, the
-icon's only soft area besides its anti-aliased edge.
-
-The sizes. No icon is a reduction of another or of a master: each is the same shape re-tessellated for its size
-(R1). The 16 and 32 px icons have fewer, bigger facets (190 mm at 16 px, without the trim and the lip; 130 mm at
-32 px), are rendered 8 times supersampled and averaged, then sharpened a little and given a firmer alpha (the
-coverage is hardened; the shadow keeps its soft alpha); they fill their canvas, which crops the key light's cast
-shadow. The Navigator set has the master's 72 mm facets and faint grain from 300 px up and 100 mm facets at 70 and
-90 px, is rendered 8 times supersampled in each direction (6 times at 1024 px) and box-averaged with no sharpening,
-and sits in Snap One's template box (TEMPLATE: the silhouette spans 888/1024 of the width, centred, in the middle
-of the box, the bottom left for the shadow) with a soft contact shadow (CONTACT: the ground's ambient occlusion
-around the footprint and the key light's shadow near the base, faded out well inside the canvas). Each
-supersampled image is shaded a band of rows at a time (BAND_SAMPLES), so the 1024 px render needs about 300 MB.
-The 512 px master (72 mm facets, 4 times supersampled, framed to fill) and its 128 and 64 px area averages are for
-review only, never committed.
+The sizes. No icon is a reduction of another or of a master: each is the model built at its own level of detail
+(LEVELS: fewer, larger facets at 70 and 90 px, fewer again at 32 and fewest at 16, where the trim and the hip are
+left out), rendered with its own supersampling (8 times in each direction, 6 at 1024 px) and box-averaged. The pair
+fills its canvas and its coverage is firmed a little, so its edge is crisp at 1x (the shadow keeps its soft alpha).
+The Navigator set fills its frame (NAV_FRAME: the silhouette spans 96 % of the width, past the 888/1024 of Snap
+One's template box at the owner's word, centred across, its middle row the middle of the box, the bottom left for
+the shadow, which fades out before the canvas's sides). Each supersampled image is drawn a band of rows at a time
+(BAND_SAMPLES), so the 1024 px render needs little memory.
 
 Provenance (icons-design 7.3). No photograph or other image is traced, sampled, imported or used as an underlay:
 the model is numbers in this file. The size is the published specification; a few proportions (the bullnose, the
-well's opening, the corner radii) and colours were read off public review photographs and the maker's product
-renders by eye, the way one reads a ruler held against a picture, and the pictures were never in the repository.
+well's opening, the corner radii) were read off public review photographs and the maker's product renders by eye,
+the way one reads a ruler held against a picture, and the pictures were never in the repository. The owner's style
+reference (a photograph of a faceted fox figurine, kept in local/) was looked at for its style only.
 
-Determinism: fixed seeds and a coordinate hash, no clock. The same numpy and zlib give the same bytes (the
-committed files were rendered on the project VM with Python 3.14.4, numpy 2.3.5 and zlib 1.3.1, and --check
-reproduces them there); another numpy may move a pixel by a level, and a re-render is then an art change,
-reviewed as one. Parallelism: the renders run in a process pool, at most JOBS at once (default: nproc), the
-longest first; JOBS=1 renders one after the other. A run takes about 30 s on the project VM, bounded by the 1024 px
-render, and no render needs much more than 300 MB.
+Determinism: no randomness and no clock. The same numpy and zlib give the same bytes; another numpy may move a
+pixel by a level, and a re-render is then an art change, reviewed as one. Parallelism: the renders run in a process
+pool, at most JOBS at once (default: nproc), the longest first; JOBS=1 renders one after the other.
 """
 
 import argparse
@@ -91,32 +86,91 @@ sys.path.insert(0, TOOLS)  # also under python3 -I, which leaves the script's di
 
 import make_icons  # noqa: E402
 
-# ---------------------------------------------------------------- dimensions (mm)
+# ---------------------------------------------------------------- dimensions (mm): x across, y up, z to the front
 W, D, H = 599.0, 353.0, 145.0
 HW, ZF, ZR = W / 2, D / 2, -D / 2
-R_FRONT, R_REAR = 55.0, 41.0
-OPEN = dict(x=256.0, zf=ZF - 72.0, zr=ZF - 214.0)  # the lens well's opening in the top
-LENS = dict(x=52.0, zf=ZF - 91.0, zr=ZF - 116.0)  # the lens window at the bottom of the well
-WELL_DEPTH = 68.0  # the reference notes estimated 55; the figurine deepens it so the funnel's planes read
-LID_Y = 87.0  # the lower edge of the lid (the bullnose's lip)
-LIP_Y = 84.0  # under the lip the waist steps back
-INSET = 4.0
-TRIM_LO, TRIM_HI = 67.8, 71.2
+R_FRONT, R_REAR = 55.0, 41.0  # the plan's corner radii at the lid's edge
+OPENING = dict(hx=256.0, zf=ZF - 72.0, zr=ZF - 214.0)  # the lens well's opening in the top
+LENS = dict(hx=52.0, zf=ZF - 91.0, zr=ZF - 116.0)  # the lens window at the bottom of the well
+WELL_DEPTH = 62.0
 
+# The rings of the body, from the base up: (name, y, inset at the sides, at the front, at the rear, corner radius at
+# the front, at the rear, phase: 0 at the segments' ends, 1 at their middles). An inset is measured in from the lid's
+# edge, the widest ring. The strip that ends at "trim_hi" is the trim line, in the dark tone.
+BODY = (
+    ("base", 0.0, 22.0, 40.0, 18.0, 38.0, 28.0, 1),
+    ("foot", 20.0, 9.0, 14.0, 7.0, 48.0, 35.0, 0),
+    ("belly", 44.0, 3.0, 4.0, 2.0, 53.0, 40.0, 1),
+    ("trim_lo", 63.0, 1.5, 2.0, 1.5, 54.0, 40.0, 0),
+    ("trim_hi", 72.0, 1.5, 2.0, 1.5, 54.0, 40.0, 0),
+    ("lid", 87.0, 0.0, 0.0, 0.0, R_FRONT, R_REAR, 0),
+    ("bevel", 127.0, 7.0, 19.0, 5.0, 50.0, 37.0, 1),
+    ("top", H, 24.0, 64.0, 26.0, 34.0, 24.0, 0),
+)
 
-def smoothstep(a, b, x):
-    t = np.clip((x - a) / (b - a), 0.0, 1.0)
-    return t * t * (3 - 2 * t)
+# How far each ring's straight sides bow out (mm, at the front and rear centre, at the middle of the sides): the
+# figure's slight pillow, so the long faces are broken into planes.
+BULGE = {
+    "base": (3.0, 1.0),
+    "foot": (5.5, 2.0),
+    "belly": (6.5, 2.5),
+    "trim_lo": (6.0, 2.0),
+    "trim_hi": (6.0, 2.0),
+    "lid": (6.0, 2.0),
+    "bevel": (4.5, 1.5),
+    "top": (2.0, 1.0),
+}
+CROWN = 6.5  # the top's dome (mm at the centre), the window's rim rising with it
+# The tones are read from the same mesh with its pillow (BULGE and CROWN) this many times deeper: the same triangles in
+# the same places, each turned further, so that neighbouring planes differ enough to read as facets while the
+# silhouette and the trim line stay straight and true to the unit.
+SHADING_PILLOW = 13.5
+# The light reads the window's walls in a well this many times deeper (the shading mesh only), so the walls turn
+# steeper and differ under WELL_LIGHT: the far wall, facing the viewer, lighter, the end walls darker, and the
+# recess reads as one (with the true depth they all face up alike and the window reads as a flat inlay).
+SHADING_WELL = 3.0
+FACET_GAIN = 1.0
 
+# The level of detail per output: segments of each half-outline (along the front, round each corner, along the
+# side, along the rear), the hip of the top (degrees; 0 leaves it flat) and whether the trim band is drawn. SIZES
+# gives each output its level, its supersampling in each direction and its frame.
+LEVELS = {
+    "nav": dict(seg=(2, 2, 1, 2), hip=12.0, trim=True),
+    "nav_small": dict(seg=(2, 1, 1, 2), hip=12.0, trim=True),
+    32: dict(seg=(2, 1, 1, 2), hip=7.0, trim=True),
+    16: dict(seg=(1, 1, 1, 1), hip=0.0, trim=False),
+}
+SIZES = {
+    1024: dict(level="nav", ss=6, frame="navigator"),
+    512: dict(level="nav", ss=8, frame="navigator"),
+    300: dict(level="nav", ss=8, frame="navigator"),
+    90: dict(level="nav_small", ss=8, frame="navigator"),
+    70: dict(level="nav_small", ss=8, frame="navigator"),
+    32: dict(level=32, ss=8, frame="fill"),
+    16: dict(level=16, ss=8, frame="fill"),
+}
 
-def lin(h):
-    c = np.array([int(h[i : i + 2], 16) for i in (1, 3, 5)], float) / 255.0
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-
-
-def to_srgb(c):
-    c = np.clip(c, 0.0, 1.0)
-    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
+# ---------------------------------------------------------------- the look
+# Each material is a ramp from its darkest to its lightest sRGB colour; a facet's shade (0 to 1) picks its colour.
+TONES = {
+    "body": ("#35383c", "#71767e"),  # deep charcoal to iron grey: the front and right end about #43474c, top #60646b
+    "dark": ("#1d1f22", "#3e4146"),  # iron ore: the trim about #25272b, the window's walls #2e3034 to #3d4044
+}
+L_KEY = (-0.60, 0.76, 0.18)  # a soft key from the upper left (and a little toward the viewer)
+L_FILL = (0.95, 0.30, -0.05)  # a soft fill from the right
+WELL_LIGHT = (-0.30, 0.55, 0.78)  # the key's place inside the window: from the front, above and a little left
+SHADE = dict(base=0.06, key=0.92, fill=0.14, sky=0.04)
+CAMERA = dict(yaw=34.0, elevation=36.0, distance=2600.0, target=(0.0, 40.0, 0.0))  # round 2's view
+# The Navigator frame (icons-design R28): the silhouette spans WIDTH of the canvas, centred across, and its middle row
+# is MIDDLE of the canvas down, the middle of Snap One's OS 3 template box (docs/research/12-navigator-halo-icons.md
+# section 4: an 888 by 888 box 32 from the top of a 1024 canvas), which leaves the bottom for the shadow. WIDTH is
+# past the box's 888/1024 at the owner's word ("zoom in", #50): a long, low body at three quarters otherwise reads
+# smaller than the stock art's near-square devices. The shadow beyond the ends fades out within EDGE of the sides.
+NAV_FRAME = dict(width=0.96, margin=0.0, middle=(32.0 + 888.0 / 2) / 1024, edge=0.02)
+# The contact shadow, in mm on the ground from the footprint's outline: a dark core and a wider soft skirt, nudged a
+# little back, away from the key light, faded to nothing by fade_mm so it ends well inside the canvas.
+CONTACT = dict(core=0.34, core_mm=10.0, skirt=0.20, skirt_mm=24.0, fade_mm=(12.0, 40.0), offset=(0.0, -6.0))
+BAND_SAMPLES = 600_000  # supersamples drawn at once: a band of rows
 
 
 def nrm(v):
@@ -124,446 +178,185 @@ def nrm(v):
     return v / np.linalg.norm(v, axis=-1, keepdims=True)
 
 
-# ---------------------------------------------------------------- the implicit shape
-def profile_loop():
-    """The side profile in (z, y), counter-clockwise: base, front (base curve, set-back waist, lid lip, bullnose),
-    top, rear (small rounded top edge, flat face, small bottom radius)."""
-    pts = [(ZR + 13.0, 0.0)]
-    for a in np.radians(np.linspace(-90, 0, 9)):
-        pts.append((ZF - INSET - 64 + 64 * math.cos(a), 50 + 50 * math.sin(a)))
-    pts.append((ZF - INSET, LIP_Y))
-    for a in np.radians(np.linspace(0, 90, 11)):
-        pts.append((ZF - 64 + 64 * math.cos(a), LID_Y + (H - LID_Y) * math.sin(a)))
-    pts.append((ZR + 29, H))
-    for a in np.radians(np.linspace(90, 180, 6)[1:]):
-        pts.append((ZR + 29 + 29 * math.cos(a), H - 15 + 15 * math.sin(a)))
-    pts.append((ZR, 9.0))
-    for a in np.radians(np.linspace(180, 270, 5)[1:-1]):
-        pts.append((ZR + 13 + 13 * math.cos(a), 9 + 9 * math.sin(a)))
-    return np.array(pts)
+def colour(text):
+    return np.array([int(text[i : i + 2], 16) for i in (1, 3, 5)], float) / 255.0
 
 
-PROFILE = profile_loop()
+def smoothstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
 
 
-def sd_poly(q, poly):
-    a, b = poly, np.roll(poly, -1, axis=0)
-    e = b - a
-    w = q[:, None, :] - a[None]
-    t = np.clip((w * e[None]).sum(-1) / (e * e).sum(-1)[None], 0, 1)
-    d2 = ((w - t[..., None] * e[None]) ** 2).sum(-1).min(1)
-    qy = q[:, 1:2]
-    cond = (a[None, :, 1] > qy) != (b[None, :, 1] > qy)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        xint = a[None, :, 0] + (qy - a[None, :, 1]) * (b[None, :, 0] - a[None, :, 0]) / (b[None, :, 1] - a[None, :, 1])
-    inside = ((cond & (q[:, 0:1] < xint)).sum(1) % 2) == 1
-    return np.sqrt(d2) * np.where(inside, -1.0, 1.0)
-
-
-def sd_rrect(px, pz, hx, hz, r):
-    qx = np.abs(px) - (hx - r)
-    qz = np.abs(pz) - (hz - r)
-    return np.hypot(np.maximum(qx, 0), np.maximum(qz, 0)) + np.minimum(np.maximum(qx, qz), 0) - r
-
-
-def smax(a, b, k):
-    h = np.clip(0.5 - 0.5 * (b - a) / k, 0, 1)
-    return a * h + b * (1 - h) + k * h * (1 - h)
-
-
-def body_sdf(p):
-    x, y, z = p[:, 0], p[:, 1], p[:, 2]
-    d1 = sd_poly(np.stack([z, y], 1), PROFILE)
-    d2 = np.where(z > 0, sd_rrect(x, z, HW, D / 2, R_FRONT), sd_rrect(x, z, HW, D / 2, R_REAR))
-    d3 = np.where(y > H / 2, sd_rrect(x, y - H / 2, HW, H / 2, 26.0), sd_rrect(x, y - H / 2, HW, H / 2, 10.0))
-    return smax(smax(d1, d2, 3.0), d3, 3.0)
-
-
-def sdf_grad(p, eps=0.25):
-    g = np.zeros_like(p)
-    for k in range(3):
-        dp = np.zeros(3)
-        dp[k] = eps
-        g[:, k] = (body_sdf(p + dp) - body_sdf(p - dp)) / (2 * eps)
-    return g
-
-
-def project(p, iters=16):
-    p = p.copy()
-    for _ in range(iters):
-        d = body_sdf(p)
-        g = sdf_grad(p)
-        p -= (d / np.maximum((g * g).sum(1), 1e-9))[:, None] * g
-    return p
-
-
-def funnel_t(x, z):
-    """0 on the opening's rim, 1 on the lens window: the inverted pyramid frustum is a height field."""
-    o, ln = OPEN, LENS
-    t = np.minimum.reduce(
-        [
-            (o["x"] - x) / (o["x"] - ln["x"]),
-            (o["x"] + x) / (o["x"] - ln["x"]),
-            (z - o["zr"]) / (ln["zr"] - o["zr"]),
-            (o["zf"] - z) / (o["zf"] - ln["zf"]),
-        ]
-    )
-    return np.clip(t, 0.0, 1.0)
-
-
-def in_opening(x, z, tol=1e-6):
-    return (np.abs(x) <= OPEN["x"] + tol) & (z >= OPEN["zr"] - tol) & (z <= OPEN["zf"] + tol)
-
-
-# ---------------------------------------------------------------- Delaunay (Bowyer-Watson)
-def delaunay(pts):
-    pts = np.asarray(pts, float)
-    n = len(pts)
-    lo, hi = pts.min(0), pts.max(0)
-    c = (lo + hi) / 2
-    d = max(hi - lo) * 20 + 1
-    every = np.vstack([pts, [c + [-2 * d, -d], c + [2 * d, -d], c + [0, 2 * d]]])
-
-    def circ(t):
-        (ax, ay), (bx, by), (cx, cy) = every[t[0]], every[t[1]], every[t[2]]
-        dd = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
-        if abs(dd) < 1e-12:
-            return (0.0, 0.0, -1.0)
-        ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / dd
-        uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / dd
-        return (ux, uy, (ax - ux) ** 2 + (ay - uy) ** 2)
-
-    tris = {(n, n + 1, n + 2): circ((n, n + 1, n + 2))}
-    for i in range(n):
-        px, py = every[i]
-        bad = [t for t, (ux, uy, r2) in tris.items() if (px - ux) ** 2 + (py - uy) ** 2 < r2 * (1 - 1e-12)]
-        edges = {}
-        for t in bad:
-            for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
-                k = (min(e), max(e))
-                edges[k] = edges.get(k, 0) + 1
-            del tris[t]
-        for (a, b), cnt in edges.items():
-            if cnt == 1:
-                t = (a, b, i)
-                tris[t] = circ(t)
+# ---------------------------------------------------------------- rings
+def half_outline(hx, zf, zr, rf, rr, seg):
+    """The right half (x >= 0) of a rounded rectangle, from the front centre to the rear centre, as a list of
+    segments, each a function of t in [0, 1] giving (x, z). SEG is (front, each corner, side, rear) counts."""
+    nf, nc, ns, nr = seg
     out = []
-    for t in tris:
-        if max(t) >= n:
-            continue
-        a, b, c2 = every[t[0]], every[t[1]], every[t[2]]
-        if abs((b[0] - a[0]) * (c2[1] - a[1]) - (c2[0] - a[0]) * (b[1] - a[1])) < 1e-6:
-            continue
-        out.append(t)
+
+    def line(a, b):
+        return lambda t: (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+    def arc(cx, cz, r, a0, a1):
+        def point(t):
+            a = math.radians(a0 + (a1 - a0) * t)
+            return (cx + r * math.cos(a), cz + r * math.sin(a))
+
+        return point
+
+    for i in range(nf):
+        out.append(line(((hx - rf) * i / nf, zf), ((hx - rf) * (i + 1) / nf, zf)))
+    for i in range(nc):
+        out.append(arc(hx - rf, zf - rf, rf, 90 - 90 * i / nc, 90 - 90 * (i + 1) / nc))
+    side = (zf - rf) - (zr + rr)
+    for i in range(ns):
+        out.append(line((hx, zf - rf - side * i / ns), (hx, zf - rf - side * (i + 1) / ns)))
+    for i in range(nc):
+        out.append(arc(hx - rr, zr + rr, rr, -90 * i / nc, -90 * (i + 1) / nc))
+    for i in range(nr):
+        out.append(line((hx - rr - (hx - rr) * i / nr, zr), (hx - rr - (hx - rr) * (i + 1) / nr, zr)))
     return out
 
 
-# ---------------------------------------------------------------- tessellation
-def hash01(a, seed):
-    """Deterministic pseudo-random values in [0, 1) from coordinates (rounded to 1e-3 mm)."""
-    q = np.round(np.asarray(a, float) * 1000).astype(np.int64)
-    h = np.full(q.shape[0], seed * 0x9E3779B1 + 0x85EBCA6B, dtype=np.uint64)
-    for k in range(q.shape[1]):
-        h ^= (q[:, k].astype(np.uint64) + np.uint64(0x7F4A7C15)) * np.uint64(0xBF58476D1CE4E5B9)
-        h = (h ^ (h >> np.uint64(31))) * np.uint64(0x94D049BB133111EB)
-        h ^= h >> np.uint64(29)
-    return (h >> np.uint64(11)).astype(np.float64) / float(1 << 53)
+def ring(hx, zf, zr, rf, rr, seg, phase, bulge=(0.0, 0.0)):
+    """The whole outline as 2S points (x, z), mirrored about x = 0: at the segments' ends (phase 0, starting at the
+    front centre) or at their middles (phase 1). Point i lies at parameter i (phase 0) or i + 1/2 (phase 1) round
+    the outline, so the two kinds interleave."""
+    segs = half_outline(hx, zf, zr, rf, rr, seg)
+    if phase == 0:
+        right = [segs[0](0.0)] + [s(1.0) for s in segs]
+        left = [(-x, z) for x, z in right[-2:0:-1]]
+    else:
+        right = [s(0.5) for s in segs]
+        left = [(-x, z) for x, z in right[::-1]]
+    pts = np.array(right + left, float)
+    # a pillow: the straight front and rear bow out by bulge[0] at the centre, the sides by bulge[1] at their middle
+    x, z = pts[:, 0], pts[:, 1]
+    on_front, on_rear, on_side = np.abs(z - zf) < 1e-6, np.abs(z - zr) < 1e-6, np.abs(np.abs(x) - hx) < 1e-6
+    pts[on_front, 1] += bulge[0] * np.clip(1 - (x[on_front] / max(hx - rf, 1e-6)) ** 2, 0.0, 1.0)
+    pts[on_rear, 1] -= bulge[0] * np.clip(1 - (x[on_rear] / max(hx - rr, 1e-6)) ** 2, 0.0, 1.0)
+    mid, half = ((zf - rf) + (zr + rr)) / 2, max(((zf - rf) - (zr + rr)) / 2, 1e-6)
+    pts[on_side, 0] += np.sign(x[on_side]) * bulge[1] * np.clip(1 - ((z[on_side] - mid) / half) ** 2, 0.0, 1.0)
+    return pts
 
 
-def axis_samples(lo, hi, s, rng, fixed=()):
-    n = max(1, int(round((hi - lo) / s)))
-    step = (hi - lo) / n
-    pos = lo + np.arange(1, n) * step + rng.uniform(-0.22, 0.22, max(n - 1, 0)) * step
-    pos = [p for p in pos if all(abs(p - f) > 0.42 * s for f in fixed)]
-    pos += [f for f in fixed if lo < f < hi]
-    return [lo] + sorted(pos) + [hi]
+class Mesh:
+    """The figure at one level of detail: vertices, triangles and a material per triangle."""
 
-
-def seg_points(a, b, s, ends=True):
-    a, b = np.asarray(a, float), np.asarray(b, float)
-    n = max(1, int(math.ceil(np.linalg.norm(b - a) / s)))
-    ts = np.linspace(0, 1, n + 1)
-    if not ends:
-        ts = ts[1:-1]
-    return [tuple(a + t * (b - a)) for t in ts]
-
-
-def dist_to_segs(p, segs):
-    p = np.asarray(p, float)
-    best = np.full(len(p), np.inf)
-    for a, b in segs:
-        a, b = np.asarray(a, float), np.asarray(b, float)
-        e = b - a
-        t = np.clip(((p - a) @ e) / (e @ e), 0, 1)
-        best = np.minimum(best, np.linalg.norm(p - (a + t[:, None] * e), axis=1))
-    return best
-
-
-def interior_points(u0, u1, v0, v1, s, rng, avoid_segs=(), avoid_rows=(), jit=0.12, dv_mul=0.87, row_gap=0.42):
-    pts = []
-    dv = s * dv_mul
-    nv = max(1, int(round((v1 - v0) / dv)))
-    dv = (v1 - v0) / nv
-    for j in range(1, nv):
-        v = v0 + j * dv
-        off = (j % 2) * 0.5 * s
-        for u in np.arange(u0 + off + 0.5 * s, u1 - 0.35 * s, s):
-            pts.append((u, v))
-    if not pts:
-        return []
-    pts = np.array(pts) + rng.uniform(-jit, jit, (len(pts), 2)) * [s, dv]
-    ok = (
-        (pts[:, 0] > u0 + 0.4 * s)
-        & (pts[:, 0] < u1 - 0.4 * s)
-        & (pts[:, 1] > v0 + 0.4 * dv)
-        & (pts[:, 1] < v1 - 0.4 * dv)
-    )
-    if avoid_segs:
-        ok &= dist_to_segs(pts, avoid_segs) > 0.42 * s
-    for r in avoid_rows:
-        ok &= np.abs(pts[:, 1] - r) > row_gap * s
-    return [tuple(p) for p in pts[ok]]
-
-
-def edge_sides(poly, pp):
-    """The cross product of each edge of the quadrilateral POLY with the point PP[0], edge by edge."""
-    return [
-        (poly[(k + 1) % 4] - poly[k])[0] * (pp[0, 1] - poly[k][1])
-        - (poly[(k + 1) % 4] - poly[k])[1] * (pp[0, 0] - poly[k][0])
-        for k in range(4)
-    ]
-
-
-class Tess:
-    """The figurine's mesh at one facet size s (mm)."""
-
-    def __init__(self, s, relief, seed=7, trim=True, lip=True, crown=10.0, bulge=(7.0, 5.0)):
-        rng = np.random.default_rng(seed)
-        self.s = s
-        rows = [LID_Y] + ([LIP_Y] if lip else []) + ([TRIM_LO, TRIM_HI] if trim else [])
-        sy = s * 0.8
-        xs = axis_samples(-HW, HW, s, rng)
-        ys = axis_samples(0.0, H, sy, rng, fixed=rows)
-        zs = axis_samples(ZR, ZF, s, rng)
-        self.keys = {}
-        self.box = []  # the points on the bounding box's faces
-        self.crisp = []
-        self.faces = []  # (i, j, k, tag)
-
-        def vid(p, crisp=False):
-            k = tuple(np.round(p, 4))
-            if k not in self.keys:
-                self.keys[k] = len(self.box)
-                self.box.append(np.array(p, float))
-                self.crisp.append(crisp)
-            elif crisp:
-                self.crisp[self.keys[k]] = True
-            return self.keys[k]
-
-        def face(us, vs, to3d, extra=(), avoid_segs=(), avoid_rows=(), tag="body", s_face=None, strips=(), dv_mul=0.87):
-            sf = s_face or s
-            pts = []
-            flags = []
-            for u in us:
-                for v in (vs[0], vs[-1]):
-                    pts.append((u, v))
-                    flags.append(False)
-            for v in vs[1:-1]:
-                for u in (us[0], us[-1]):
-                    pts.append((u, v))
-                    flags.append(v in rows)
-            for p, cr in extra:
-                pts.append(p)
-                flags.append(cr)
-            gap = 0.25 if strips else 0.42
-            for p in interior_points(
-                us[0], us[-1], vs[0], vs[-1], sf, rng, avoid_segs, avoid_rows, dv_mul=dv_mul, row_gap=gap
-            ):
-                pts.append(p)
-                flags.append(False)
-            # de-duplicate the 2D points
-            uniq = {}
-            p2, f2 = [], []
-            for p, f in zip(pts, flags, strict=True):
-                k = (round(p[0], 4), round(p[1], 4))
-                if k in uniq:
-                    f2[uniq[k]] = f2[uniq[k]] or f
-                    continue
-                uniq[k] = len(p2)
-                p2.append(p)
-                f2.append(f)
-            ids = [vid(to3d(*p), f) for p, f in zip(p2, f2, strict=True)]
-            if not strips:
-                for a, b, c in delaunay(p2):
-                    self.faces.append((ids[a], ids[b], ids[c], tag))
-                return
-            # each strip between the fixed rows is triangulated on its own, so a thin band (the trim, the lip) is
-            # a clean zigzag of triangles between its two rows; the rows are shared, so the mesh stays closed
-            p2a = np.array(p2)
-            cuts = [vs[0]] + sorted(strips) + [vs[-1]]
-            for lo, hi in zip(cuts[:-1], cuts[1:], strict=True):
-                sel = np.nonzero((p2a[:, 1] >= lo - 1e-6) & (p2a[:, 1] <= hi + 1e-6))[0]
-                for a, b, c in delaunay(p2a[sel]):
-                    self.faces.append((ids[sel[a]], ids[sel[b]], ids[sel[c]], tag))
-
-        def row_extra(us):
-            # the thin bands (trim, lip) get dense points so they follow the rounded corners instead of cutting
-            # flat chords across them; the lid line a little denser than the facets
-            ex = []
-            for r_i, r in enumerate(rows):
-                step = 0.5 * s if r == LID_Y else min(0.3 * s, 24.0)
-                off = (r_i % 2) * 0.5 * step
-                for u in np.arange(us[0] + 0.5 * step + off, us[-1] - 0.3 * step, step):
-                    ex.append(((u, r), True))
-            return ex
-
-        # the vertical faces: front, rear (u = x), right, left (u = z); v = y
-        face(xs, ys, lambda u, v: (u, v, ZF), row_extra(xs), avoid_rows=rows, strips=rows, dv_mul=0.42)
-        face(xs, ys, lambda u, v: (u, v, ZR), row_extra(xs), avoid_rows=rows, strips=rows, dv_mul=0.42)
-        face(zs, ys, lambda u, v: (HW, v, u), row_extra(zs), avoid_rows=rows, strips=rows, dv_mul=0.42)
-        face(zs, ys, lambda u, v: (-HW, v, u), row_extra(zs), avoid_rows=rows, strips=rows, dv_mul=0.42)
-        # the bottom
-        face(xs, zs, lambda u, v: (u, 0.0, v))
-        # the top, triangulated in regions that share their boundary points so that every crease is a real edge:
-        # the lid outside the opening, the four walls of the funnel (rim side, two valley lines, lens side), the lens
-        o, ln = OPEN, LENS
-        rim = [(o["x"], o["zf"]), (o["x"], o["zr"]), (-o["x"], o["zr"]), (-o["x"], o["zf"])]
-        lens = [(ln["x"], ln["zf"]), (ln["x"], ln["zr"]), (-ln["x"], ln["zr"]), (-ln["x"], ln["zf"])]
-
-        def top3d(u, v):
-            return (u, H, v)
-
-        rim_side = [seg_points(rim[i], rim[(i + 1) % 4], 0.8 * s) for i in range(4)]
-        lens_side = [seg_points(lens[i], lens[(i + 1) % 4], 0.8 * s) for i in range(4)]
-        valley = [seg_points(rim[i], lens[i], 0.8 * s) for i in range(4)]
-
-        def region(points, flags, drop=None):
-            uniq, p2, f2 = {}, [], []
-            for p, f in zip(points, flags, strict=True):
-                k = (round(p[0], 4), round(p[1], 4))
-                if k in uniq:
-                    f2[uniq[k]] = f2[uniq[k]] or f
-                    continue
-                uniq[k] = len(p2)
-                p2.append(p)
-                f2.append(f)
-            ids = [vid(top3d(*p), f) for p, f in zip(p2, f2, strict=True)]
-            p2a = np.array(p2)
-            for a, b, c in delaunay(p2):
-                cx, cz = (p2a[a] + p2a[b] + p2a[c]) / 3
-                if drop is not None and drop(cx, cz):
-                    continue
-                self.faces.append((ids[a], ids[b], ids[c], "body"))
-
-        # the lid around the opening
-        pts, fl = [], []
-        for u in xs:
-            for v in (zs[0], zs[-1]):
-                pts.append((u, v))
-                fl.append(False)
-        for v in zs[1:-1]:
-            for u in (xs[0], xs[-1]):
-                pts.append((u, v))
-                fl.append(False)
-        for side in rim_side:
-            pts += side
-            fl += [True] * len(side)
-        for p in interior_points(xs[0], xs[-1], zs[0], zs[-1], s, rng):
-            if in_opening(np.array([p[0]]), np.array([p[1]]), 0.42 * s)[0]:
+    def __init__(self, level, pillow=1.0, well=1.0):
+        seg, hip, trim = level["seg"], level["hip"], level["trim"]
+        depth = WELL_DEPTH * well
+        self.verts, self.tris, self.mats = [], [], []
+        rings = []  # (vertex ids, phase, name)
+        for name, y, side, front, rear, rf, rr, phase in BODY:
+            if not trim and name in ("trim_lo", "trim_hi"):
                 continue
-            pts.append(p)
-            fl.append(False)
-        region(pts, fl, drop=lambda cx, cz: bool(in_opening(np.array([cx]), np.array([cz]), -1e-6)[0]))
-        # the four walls
-        for i in range(4):
-            j = (i + 1) % 4
-            poly = np.array([rim[i], rim[j], lens[j], lens[i]])
-            pts = rim_side[i] + lens_side[i] + valley[i] + valley[j]
-            fl = [True] * len(pts)
-            lo, hi = poly.min(0), poly.max(0)
-            for p in interior_points(lo[0], hi[0], lo[1], hi[1], 0.9 * s, rng):
-                pp = np.array([p])
-                sides = edge_sides(poly, pp)
-                inside = all(side < 0 for side in sides) or all(side > 0 for side in sides)
-                if inside and dist_to_segs(pp, [(poly[k], poly[(k + 1) % 4]) for k in range(4)])[0] > 0.38 * s:
-                    pts.append(p)
-                    fl.append(False)
-            region(pts, fl)
-        # the lens window
-        pts = sum(lens_side, [])
-        region(pts, [True] * len(pts))
+            pts = ring(HW - side, ZF - front, ZR + rear, rf, rr, seg, phase, [pillow * b for b in BULGE[name]])
+            rings.append((self.add(pts, y), phase, name))
+        # the strips of the body's sides: the one up to the trim's upper ring is the dark trim line
+        for (a, pa, _), (b, pb, upper) in zip(rings[:-1], rings[1:], strict=True):
+            self.strip(a, pa, b, pb, "dark" if upper == "trim_hi" else "body")
+        # the top: from its outline up a low hip to a ridge and down to the window's rim, then the window, a recess
+        top_ids, _, _ = rings[-1]
+        _, y_top, side, front, rear, rf, rr, _ = BODY[-1]
+        o = OPENING
+        rim_pts = ring(o["hx"], o["zf"], o["zr"], 0.0, 0.0, seg, 0)
+        if hip > 0:
+            outer = ring(HW - side, ZF - front, ZR + rear, rf, rr, seg, 1, [pillow * b for b in BULGE["top"]])
+            inner = ring(o["hx"], o["zf"], o["zr"], 0.0, 0.0, seg, 1)
+            mid = (outer + inner) / 2
+            rise = math.tan(math.radians(hip)) * np.linalg.norm(outer - inner, axis=1) / 2
+            ridge = self.add(mid, y_top + rise)
+            rim = self.add(rim_pts, y_top)
+            self.strip(top_ids, 0, ridge, 1, "body")
+            self.strip(ridge, 1, rim, 0, "body")
+        else:
+            rim = self.add(rim_pts, y_top)
+            self.strip(top_ids, 0, rim, 0, "body")
+        ln = LENS
+        lens = self.add(ring(ln["hx"], ln["zf"], ln["zr"], 0.0, 0.0, seg, 1), y_top - depth)
+        first_wall = len(self.tris)
+        self.strip(rim, 0, lens, 1, "dark")
+        centre = len(self.verts)
+        self.verts.append((0.0, y_top - depth, (ln["zf"] + ln["zr"]) / 2))
+        n = len(lens)
+        for i in range(n):
+            self.tri(centre, lens[i], lens[(i + 1) % n], "dark")
+        self.well = np.arange(len(self.tris)) >= first_wall  # the facets inside the window: its walls and the lens
+        self.V = np.array(self.verts, float)
+        # the top's dome: the top and the window rise with a smooth bump, the bullnose's middle ring and the lid's
+        # edge do not; the rings below the trim's top rise with it too, a little, where the bump reaches them (the
+        # middle of the front and the rear), which turns the lower facets of the shading mesh (the look of round 5's
+        # first pass, kept); the well's bottom (the lens and its centre) rises with the rim above it
+        x, y, z = self.V[:, 0], self.V[:, 1], self.V[:, 2]
+        bump = np.clip(1 - (x / HW) ** 2, 0, 1) * np.clip(1 - (z / (D / 2)) ** 2, 0, 1)
+        weight = smoothstep(127.0, H, np.where(y < H - WELL_DEPTH + 1, H, y))
+        weight[lens[0] :] = 1.0
+        self.V[:, 1] += pillow * CROWN * bump * weight
+        self.T = np.array(self.tris, np.int64)
+        self.M = np.array(self.mats)
+        if self.unmirrored():
+            raise ValueError("the mesh is not mirrored about x = 0: %d facets have no twin" % self.unmirrored())
 
-        box = np.array(self.box)
-        self.crisp = np.array(self.crisp)
-        x, y, z = box[:, 0], box[:, 1], box[:, 2]
-        fun = (np.abs(y - H) < 1e-6) & in_opening(x, z)
-        verts = box.copy()
-        verts[fun, 1] = H - WELL_DEPTH * funnel_t(x[fun], z[fun])
-        rest = ~fun
-        verts[rest] = project(box[rest])
-        normals = np.zeros_like(verts)
-        normals[rest] = nrm(sdf_grad(verts[rest]))
-        normals[fun] = [0.0, 1.0, 0.0]
-        # relief: each vertex moves along its normal by up to +-relief (a coordinate hash, so it is stable)
-        rel = (hash01(box, seed) * 2 - 1) * relief
-        rel[self.crisp] = 0.0
-        # calmer near the lid line and the base, so that the lid edge and the footprint stay clean lines
-        calm = (~fun) & (
-            ((verts[:, 1] > LID_Y - 1) & (verts[:, 1] < H - 12) & (normals[:, 2] > 0.3)) | (verts[:, 1] < 16)
+    def unmirrored(self):
+        """How many facets (not collapsed to a line or a point) lack a twin of the same material mirrored about
+        x = 0 (icons-design R22)."""
+
+        def at(i, sign):
+            x, y, z = np.round(self.V[i], 5)
+            return (sign * x + 0.0, y, z)
+
+        facets = {}
+        for tri, mat in zip(self.T, self.M, strict=True):
+            corners = frozenset(at(i, 1) for i in tri)
+            if len(corners) == 3:
+                facets[corners] = mat
+        return sum(
+            facets.get(frozenset((-x + 0.0, y, z) for x, y, z in corners)) != mat for corners, mat in facets.items()
         )
-        rel[calm] *= 0.35
-        rel[fun] *= 0.3  # the funnel keeps its four planes and valley lines
-        on_rim = fun & (funnel_t(x, z) <= 1e-9)
-        rel[on_rim] = 0.0
-        verts += normals * rel[:, None]
-        # a slight pillow bulge of the front and the sides (a stylization of a few mm), so their facets turn too
-        yb = np.clip(1 - ((verts[:, 1] - 72.0) / 78.0) ** 2, 0, 1)
-        fz = np.clip(normals[:, 2], 0, 1) ** 2 * np.clip(1 - (verts[:, 0] / HW) ** 2, 0, 1) * yb * bulge[0]
-        fx = np.abs(normals[:, 0]) ** 2 * np.clip(1 - (verts[:, 2] / (D / 2)) ** 2, 0, 1) * yb * bulge[1]
-        verts[:, [0, 2]] += normals[:, [0, 2]] * ((fz + fx) * (~fun))[:, None]  # horizontal only: rows stay level
-        # a gentle pillow crown on the lid (a stylization: at most `crown` mm, at the centre of the top), so that the
-        # top's facets fan through different tones like a carved figure's; the funnel rides on it
-        bump = np.clip(1 - (verts[:, 0] / HW) ** 2, 0, 1) * np.clip(1 - (verts[:, 2] / (D / 2)) ** 2, 0, 1)
-        verts[:, 1] += crown * bump * smoothstep(LID_Y, H, np.minimum(verts[:, 1] + WELL_DEPTH * fun, H))
-        self.V = verts
-        self.fun = fun
-        tris = np.array([f[:3] for f in self.faces])
-        # orientation: outward for the body, up (out of the solid, into the hole) for the funnel
-        va, vb, vc = verts[tris[:, 0]], verts[tris[:, 1]], verts[tris[:, 2]]
-        fn = np.cross(vb - va, vc - va)
-        cen = (va + vb + vc) / 3
-        ref = np.zeros_like(cen)
-        tf = fun[tris].all(1)
-        ref[~tf] = sdf_grad(cen[~tf])
-        ref[tf] = [0, 1, 0]
-        flip = (fn * ref).sum(1) < 0
-        tris[flip] = tris[flip][:, [0, 2, 1]]
-        self.tris = tris
-        va, vb, vc = verts[tris[:, 0]], verts[tris[:, 1]], verts[tris[:, 2]]
-        self.fn = nrm(np.cross(vb - va, vc - va))
-        self.cen = (va + vb + vc) / 3
-        # the materials
-        tag = np.array(["body"] * len(tris), dtype=object)
-        tag[tf] = "well"
-        bx, bz = box[:, 0], box[:, 2]
-        lens_v = fun & (np.abs(bx) <= ln["x"] + 1e-6) & (bz <= ln["zf"] + 1e-6) & (bz >= ln["zr"] - 1e-6)
-        lens_t = tf & lens_v[tris].all(1)
-        tag[lens_t] = "lens"
-        tri_ys = box[tris][:, :, 1]  # materials follow the undisplaced rows, so the lid line and the trim stay clean
-        body = tag == "body"
-        tag[body & (tri_ys.min(1) >= LID_Y - 1e-6)] = "lid"
-        upright = np.abs(self.fn[:, 1]) < 0.45  # a sliver lying flat across a rounded corner is not the line
-        tag[body & (tri_ys.min(1) >= TRIM_LO - 1e-6) & (tri_ys.max(1) <= TRIM_HI + 1e-6) & upright & trim] = "trim"
-        tag[tag == "body"] = "band"
-        self.tag = tag
+
+    def add(self, pts, y):
+        ys = np.broadcast_to(np.asarray(y, float), (len(pts),))
+        first = len(self.verts)
+        self.verts += [(x, yy, z) for (x, z), yy in zip(pts, ys, strict=True)]
+        return list(range(first, first + len(pts)))
+
+    def tri(self, a, b, c, mat):
+        self.tris.append((a, b, c))
+        self.mats.append(mat)
+
+    def strip(self, a, pa, b, pb, mat):
+        """Join the rings A and B (vertex ids, the same count) with triangles: the regular lattice between rings of
+        different phases, quads cut on a diagonal mirrored about x = 0 between rings of the same phase."""
+        n = len(a)
+        if pa != pb:
+            even, odd = (a, b) if pa == 0 else (b, a)
+            for i in range(n):
+                j = (i + 1) % n
+                self.tri(even[i], even[j], odd[i], mat)
+                self.tri(odd[i], odd[j], even[j], mat)
+            return
+        # rings of phase 1 have no vertex on x = 0, so a quad would straddle the centre line and break the mirror
+        assert pa == 0, "quads join rings of phase 0 only"
+        half = n // 2
+        for i in range(n):
+            j = (i + 1) % n
+            if i < half:  # the right half: the diagonal from a[i] to b[j]
+                self.tri(a[i], a[j], b[j], mat)
+                self.tri(a[i], b[j], b[i], mat)
+            else:  # the left half, mirrored: from a[j] to b[i]
+                self.tri(a[i], a[j], b[i], mat)
+                self.tri(a[j], b[j], b[i], mat)
 
 
-# ---------------------------------------------------------------- camera, raster, shadow map
+# ---------------------------------------------------------------- camera and raster
 class Camera:
-    def __init__(self, yaw, elev, dist, target):
+    def __init__(self, yaw, elevation, distance, target):
         self.target = np.array(target, float)
-        y, e = math.radians(yaw), math.radians(elev)
-        self.eye = self.target + dist * np.array([math.sin(y) * math.cos(e), math.sin(e), math.cos(y) * math.cos(e)])
+        y, e = math.radians(yaw), math.radians(elevation)
+        self.eye = self.target + distance * np.array(
+            [math.sin(y) * math.cos(e), math.sin(e), math.cos(y) * math.cos(e)]
+        )
         self.f = nrm(self.target - self.eye)
         self.r = nrm(np.cross(self.f, [0.0, 1.0, 0.0]))
         self.u = np.cross(self.r, self.f)
@@ -574,346 +367,166 @@ class Camera:
         return (d @ self.r) / zc, (d @ self.u) / zc, zc
 
 
-def raster(px, py, dep, tris, nw, nh, persp, idx=None, row0=0):
-    """A z-buffer and the triangle id per sample of the NH rows from ROW0 (a band of the image; the sample
-    positions stay those of the whole image, so a band holds exactly what the whole image holds there)."""
-    zbuf = np.full((nh, nw), np.inf, np.float64)
-    tid = np.full((nh, nw), -1, np.int32)
-    ids = range(len(tris)) if idx is None else idx
+def raster(px, py, dep, tris, width, nrows, row0, ids):
+    """The triangle id per sample of the NROWS rows from ROW0 (a band of the image; the sample positions stay those
+    of the whole image), with a perspective-correct z-buffer."""
+    zbuf = np.full((nrows, width), np.inf)
+    tid = np.full((nrows, width), -1, np.int32)
     for t in ids:
         i0, i1, i2 = tris[t]
         x0, y0, x1, y1, x2, y2 = px[i0], py[i0], px[i1], py[i1], px[i2], py[i2]
         area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
-        if abs(area) < 1e-12:
+        if abs(area) < 1e-9:
             continue
-        xa, xb = max(int(math.floor(min(x0, x1, x2))), 0), min(int(math.ceil(max(x0, x1, x2))), nw - 1)
-        ya, yb = max(int(math.floor(min(y0, y1, y2))), row0), min(int(math.ceil(max(y0, y1, y2))), row0 + nh - 1)
+        xa, xb = max(int(math.floor(min(x0, x1, x2))), 0), min(int(math.ceil(max(x0, x1, x2))), width - 1)
+        ya, yb = max(int(math.floor(min(y0, y1, y2))), row0), min(int(math.ceil(max(y0, y1, y2))), row0 + nrows - 1)
         if xa > xb or ya > yb:
             continue
         gx, gy = np.meshgrid(np.arange(xa, xb + 1) + 0.5, np.arange(ya, yb + 1) + 0.5)
         w0 = ((x1 - gx) * (y2 - gy) - (x2 - gx) * (y1 - gy)) / area
         w1 = ((x2 - gx) * (y0 - gy) - (x0 - gx) * (y2 - gy)) / area
         w2 = 1 - w0 - w1
-        ins = (w0 >= -1e-9) & (w1 >= -1e-9) & (w2 >= -1e-9)
-        if not ins.any():
+        inside = (w0 >= -1e-9) & (w1 >= -1e-9) & (w2 >= -1e-9)
+        if not inside.any():
             continue
-        if persp:
-            z = 1.0 / (w0 / dep[i0] + w1 / dep[i1] + w2 / dep[i2])
-        else:
-            z = w0 * dep[i0] + w1 * dep[i1] + w2 * dep[i2]
+        z = 1.0 / (w0 / dep[i0] + w1 / dep[i1] + w2 / dep[i2])
         sub = zbuf[ya - row0 : yb - row0 + 1, xa : xb + 1]
-        upd = ins & (z < sub)
-        sub[upd] = z[upd]
-        tid[ya - row0 : yb - row0 + 1, xa : xb + 1][upd] = t
-    return zbuf, tid
+        nearer = inside & (z < sub)
+        sub[nearer] = z[nearer]
+        tid[ya - row0 : yb - row0 + 1, xa : xb + 1][nearer] = t
+    return tid
 
 
-class ShadowMap:
-    def __init__(self, verts, tris, light, res=1600):
-        self.L = nrm(light)
-        up = np.array([0.0, 1.0, 0.0]) if abs(self.L[1]) < 0.95 else np.array([1.0, 0.0, 0.0])
-        self.u = nrm(np.cross(up, self.L))
-        self.v = np.cross(self.L, self.u)
-        su, sv, sd = verts @ self.u, verts @ self.v, verts @ self.L
-        m = 60.0
-        self.u0, self.v0 = su.min() - m, sv.min() - m
-        span = max(su.max() + m - self.u0, sv.max() + m - self.v0)
-        self.scale = res / span
-        self.res = res
-        zb, _ = raster((su - self.u0) * self.scale, (sv - self.v0) * self.scale, -sd, tris, res, res, False)
-        self.top = np.where(np.isfinite(zb), -zb, -np.inf)  # the largest distance toward the light per texel
-
-    def lit(self, points, n, radius, taps=28, bias=1.2):
-        out = np.empty(len(points))
-        gold = math.pi * (3 - math.sqrt(5))
-        k = np.arange(taps)
-        r = np.sqrt((k + 0.5) / taps) * radius
-        offs = np.stack([r * np.cos(k * gold), r * np.sin(k * gold)], 1)
-        for a in range(0, len(points), 400000):
-            q = points[a : a + 400000] + n[a : a + 400000] * 0.8
-            nl = np.clip(n[a : a + 400000] @ self.L, 0.05, 1.0)
-            b = bias + np.minimum(radius * np.sqrt(1 - nl * nl) / nl, 40.0) * 0.6
-            su, sv, sd = q @ self.u, q @ self.v, q @ self.L
-            acc = np.zeros(len(q))
-            for du, dv in offs:
-                iu = np.clip(((su + du - self.u0) * self.scale).astype(np.int64), 0, self.res - 1)
-                iv = np.clip(((sv + dv - self.v0) * self.scale).astype(np.int64), 0, self.res - 1)
-                acc += self.top[iv, iu] <= sd + b
-            out[a : a + 400000] = acc / taps
-        return out
+def sd_rrect(px, pz, hx, hz, r):
+    qx = np.abs(px) - (hx - r)
+    qz = np.abs(pz) - (hz - r)
+    return np.hypot(np.maximum(qx, 0), np.maximum(qz, 0)) + np.minimum(np.maximum(qx, qz), 0) - r
 
 
-# ---------------------------------------------------------------- grain
-def value_noise(points, scale, seed):
-    q = points / scale
-    i = np.floor(q)
-    f = q - i
-    f = f * f * (3 - 2 * f)
-    out = 0.0
-    for dx in (0, 1):
-        for dy in (0, 1):
-            for dz in (0, 1):
-                c = i + [dx, dy, dz]
-                w = (
-                    (f[:, 0] if dx else 1 - f[:, 0])
-                    * (f[:, 1] if dy else 1 - f[:, 1])
-                    * (f[:, 2] if dz else 1 - f[:, 2])
-                )
-                out = out + w * hash01(c / 1000.0, seed)
-    return out
-
-
-# ---------------------------------------------------------------- the look
-PALETTES = {
-    "real": dict(lid="#666c73", band="#3e4145", trim="#cdbda7", well="#4a5056", lens="#1d2126"),
-    "warm": dict(lid="#827b72", band="#4a4643", trim="#d6c3a8", well="#655f58", lens="#2a2724"),
-}
-L_KEY = nrm([-0.55, 0.74, 0.38])
-L_FILL = nrm([0.75, 0.30, 0.60])
-
-# The owner's round of candidates; he chose facet_real (icons-design 7.1).
-VARIANTS = {
-    "facet_real": dict(label="A  faceted, real grey", s=72.0, relief=4.5, palette="real", yaw=34.0, elev=36.0),
-    "chunky_warm": dict(label="B  chunky, warm grey", s=100.0, relief=6.0, palette="warm", yaw=34.0, elev=36.0),
-    "facet_low": dict(label="C  faceted, lower view", s=72.0, relief=4.5, palette="real", yaw=26.0, elev=20.0),
-}
-CHOSEN = "facet_real"
-# The facets and the look per output (128 and 64 come from the master). The 16 and 32 px pair and the master are
-# the owner's round 2 as committed; the five Navigator sizes (docs/projector-driver-design.md section 4, N1 to N3)
-# are the same model in the same materials and light, each re-tessellated for its size (R1): the master's facets
-# from 300 px up, a little coarser at 70 and 90 px so that a facet stays several pixels wide. They are framed in
-# Snap One's template box ("template", TEMPLATE below) instead of filling the canvas, and their ground shadow is a
-# soft contact shadow ("contact") that ends inside the canvas, where the pair's is the key light's cast shadow,
-# cropped by its tight frame ("cast"). ss is the supersampling in each direction.
-_NAV = dict(relief=None, grain=1.0, trim=True, lip=True, amb=0.5, frame="template", shadow="contact")
-SIZES = {
-    "master": dict(s_mul=1.0, relief=None, grain=1.0, trim=True, lip=True, amb=0.5, tone=0.06, tilt=13.0),
-    32: dict(s_fixed=130.0, relief=5.0, grain=0.0, trim=True, lip=True, amb=0.5, tone=0.10, tilt=18.0),
-    16: dict(s_fixed=190.0, relief=6.0, grain=0.0, trim=False, lip=False, amb=0.5, tone=0.10, tilt=20.0),
-    1024: dict(_NAV, s_mul=1.0, tone=0.06, tilt=13.0, ss=6),
-    512: dict(_NAV, s_mul=1.0, tone=0.06, tilt=13.0, ss=8),
-    300: dict(_NAV, s_mul=1.0, tone=0.06, tilt=13.0, ss=8),
-    90: dict(_NAV, s_fixed=100.0, grain=0.0, tone=0.08, tilt=15.0, ss=8),
-    70: dict(_NAV, s_fixed=100.0, grain=0.0, tone=0.08, tilt=15.0, ss=8),
-}
-MASTER_SIZE = 512
-MASTER_REDUCTIONS = (128, 64)
-# Snap One's OS 3 icon template (docs/research/12-navigator-halo-icons.md section 4, read as numbers from the
-# template's layer geometry): on a 1024 canvas the artwork's box is 888 by 888, 68 from each side and 32 from the
-# top, which leaves the bottom for a shadow. The model's silhouette spans the box's width and is centred in it.
-TEMPLATE = dict(canvas=1024.0, top=32.0, box=888.0)
-# The contact shadow, in mm on the ground from the footprint's outline: a dark core and a wider soft skirt of
-# ambient occlusion, the key light's cast shadow kept only near the base, all faded to nothing by FADE_MM so that
-# it ends well inside the canvas on every side.
-CONTACT = dict(core=0.40, core_mm=10.0, skirt=0.24, skirt_mm=26.0, cast=0.55, fade_mm=(14.0, 46.0))
-BAND_SAMPLES = 600_000  # supersamples shaded at once: a band of rows, so the 1024 px render fits in little memory
-
-
-def build(variant, which):
-    var, sz = VARIANTS[variant], SIZES[which]
-    s = sz.get("s_fixed") or var["s"] * sz["s_mul"]
-    relief = sz["relief"] if sz["relief"] is not None else var["relief"]
-    return Tess(s, relief, seed=7, trim=sz["trim"], lip=sz["lip"])
-
-
-KEY_COL = np.array([1.0, 0.91, 0.78]) * 2.7
-FILL_COL = np.array([0.82, 0.88, 1.0]) * 0.30
-SKY_COL = np.array([0.88, 0.93, 1.0]) * 0.42
-BOUNCE_COL = np.array([1.0, 0.94, 0.86]) * 0.16
-
-
+# ---------------------------------------------------------------- one render
 class Scene:
-    """One output's mesh, camera, frame, shadow map and per-facet shading terms; band() shades a band of rows."""
+    """One output's mesh, camera, frame and the flat colour of every facet; band() draws a band of rows."""
 
-    def __init__(self, variant, which, size):
-        var = VARIANTS[variant]
-        self.look = look = SIZES[which]
-        self.pal = {k: lin(v) for k, v in PALETTES[var["palette"]].items()}
-        self.tess = tess = build(variant, which)
-        verts, tris, fn = tess.V, tess.tris, tess.fn
-        self.cam = cam = Camera(var["yaw"], var["elev"], 2600.0, (0.0, 40.0, 0.0))
-        self.size = size
-        self.ss = ss = look.get("ss") or (4 if size >= 256 else 8)
-        self.big_w = self.big_h = big = size * ss
-        a, b, self.zc = cam.plane(verts)
-        if look.get("frame") == "template":
-            # the silhouette spans the template box's width, centred across, and is centred in the box down
-            box, top, canvas = TEMPLATE["box"], TEMPLATE["top"], TEMPLATE["canvas"]
-            s_ = big * (box / canvas) / (a.max() - a.min())
-            ox = big / 2 - s_ * (a.min() + a.max()) / 2
-            oy = big * (top + box / 2) / canvas + s_ * (b.min() + b.max()) / 2
-        else:
-            margin = 0.04 if size >= 64 else 0.0
-            gpts = np.array([[x, 0.0, z] for x in (-HW, HW) for z in (ZR, ZF)])
-            _, gb, _ = cam.plane(gpts)
-            bmin = min(b.min(), b.min() * 0.8 + gb.min() * 0.2)
-            span = max(a.max() - a.min(), b.max() - bmin)
-            s_ = big * (1 - 2 * margin) / span
-            ox = big / 2 - s_ * (a.min() + a.max()) / 2
-            oy = big / 2 + s_ * (bmin + b.max()) / 2
-        self.s_, self.ox, self.oy = s_, ox, oy
-        self.px, self.py = ox + s_ * a, oy - s_ * b
-        facing = np.nonzero(np.einsum("ij,ij->i", fn, tess.cen - cam.eye) < 0)[0]
-        ty = self.py[tris[facing]]
-        self.facing, self.ty0, self.ty1 = facing, ty.min(1), ty.max(1)
-        self.smap = ShadowMap(verts, tris, L_KEY)
-        # each facet gets its own small tilt for shading (a carved figure's planes), but not the funnel or the trim
-        self.normals = fn
-        tilt = math.radians(look["tilt"])
-        if tilt > 0:
-            h1, h2 = hash01(tess.cen, 23), hash01(tess.cen, 29)
-            ang, mag = h1 * 2 * math.pi, np.sqrt(h2) * tilt
-            a1 = nrm(np.cross(fn, np.where(np.abs(fn[:, 1:2]) < 0.9, [[0.0, 1.0, 0.0]], [[1.0, 0.0, 0.0]])))
-            a2 = np.cross(fn, a1)
-            pert = nrm(fn + np.tan(mag)[:, None] * (np.cos(ang)[:, None] * a1 + np.sin(ang)[:, None] * a2))
-            keep = (tess.tag == "well") | (tess.tag == "lens") | (tess.tag == "trim")
-            pert[keep] = fn[keep]
-            self.normals = pert
-        # a faint per-facet tone variation, like a print's
-        self.tone = 1 + look["tone"] * (hash01(tess.cen, 11) * 2 - 1)
+    def __init__(self, size):
+        spec = SIZES[size]
+        self.size, self.ss = size, spec["ss"]
+        self.mesh = mesh = Mesh(LEVELS[spec["level"]])
+        self.cam = cam = Camera(**CAMERA)
+        self.big = big = size * self.ss
+        a, b, self.zc = cam.plane(mesh.V)
+        self.navigator = spec["frame"] == "navigator"
+        if self.navigator:
+            width = min(NAV_FRAME["width"], 1 - 2 * NAV_FRAME["margin"] / size)
+            scale = big * width / (a.max() - a.min())
+            ox = big / 2 - scale * (a.min() + a.max()) / 2
+            oy = big * NAV_FRAME["middle"] + scale * (b.min() + b.max()) / 2
+        else:  # the pair fills its canvas across, centred down with a little room for the shadow below
+            scale = big / (a.max() - a.min())
+            ox = big / 2 - scale * (a.min() + a.max()) / 2
+            oy = big * 0.47 + scale * (b.min() + b.max()) / 2
+        self.scale, self.ox, self.oy = scale, ox, oy
+        self.px, self.py = ox + scale * a, oy - scale * b
+        ty = self.py[mesh.T]
+        self.ty0, self.ty1 = ty.min(1), ty.max(1)
+        # the tones come from the same mesh with its pillow exaggerated (SHADING_PILLOW): the same triangles, so each
+        # facet keeps its place, but turned further, so neighbouring facets differ enough to read as planes
+        self.colours = facet_colours(mesh, Mesh(LEVELS[spec["level"]], SHADING_PILLOW, SHADING_WELL), cam)
 
     def band(self, row0, nrows):
-        """(premultiplied colour, alpha, the object's coverage) of the supersampled rows ROW0 .. ROW0 + NROWS."""
-        cam, tess, look, pal, smap = self.cam, self.tess, self.look, self.pal, self.smap
-        big_w, s_, ox, oy = self.big_w, self.s_, self.ox, self.oy
-        near = (self.ty1 >= row0 - 1) & (self.ty0 <= row0 + nrows + 1)
-        zbuf, tid = raster(self.px, self.py, self.zc, tess.tris, big_w, nrows, True, self.facing[near], row0)
-        cols, rows = np.meshgrid(
-            np.arange(big_w, dtype=np.float32) + 0.5, np.arange(row0, row0 + nrows, dtype=np.float32) + 0.5
-        )
-        sa = (cols - ox) / s_
-        sb = -(rows - oy) / s_
-        del cols, rows
+        """(premultiplied colour, alpha, the object's coverage) of the supersampled rows ROW0 .. ROW0 + NROWS,
+        reduced to output pixels."""
+        cam, big, scale = self.cam, self.big, self.scale
+        near = np.nonzero((self.ty1 >= row0 - 1) & (self.ty0 <= row0 + nrows + 1))[0]
+        tid = raster(self.px, self.py, self.zc, self.mesh.T, big, nrows, row0, near)
         hit = tid >= 0
-        rgb = np.zeros((nrows, big_w, 3), np.float32)
-        alpha = np.zeros((nrows, big_w), np.float32)
-
-        # ---- the object
-        t_ = tid[hit]
-        d_ = cam.f[None, :] + sa[hit][:, None] * cam.r[None, :] + sb[hit][:, None] * cam.u[None, :]
-        points = cam.eye + zbuf[hit][:, None] * d_
-        del d_, zbuf
-        n = self.normals[t_]
-        tg = tess.tag[t_]
-        alb = np.zeros((len(t_), 3))
-        for name in ("lid", "band", "trim", "well", "lens"):
-            m = tg == name
-            alb[m] = pal[name]
-        alb *= self.tone[t_][:, None]
-        if look["grain"] > 0:
-            g = value_noise(points, 0.7, 3) * 0.6 + value_noise(points, 2.6, 5) * 0.4
-            alb *= (1 + look["grain"] * 0.16 * (g - 0.5))[:, None]
-        lk = smap.lit(points, n, radius=7.0)
-        ndl = n @ L_KEY
-        wrap = np.clip((ndl + 0.18) / 1.18, 0, 1) * np.where(ndl > 0, lk, lk * 0.5)
-        diff_f = np.clip(n @ L_FILL, 0, 1)
-        sky = 0.55 + 0.45 * n[:, 1]
-        bnc = 0.5 - 0.5 * n[:, 1]
-        ao = np.ones(len(t_))
-        in_well = (tg == "well") | (tg == "lens")
-        ao[in_well] = 0.85 - 0.3 * funnel_t(points[in_well, 0], points[in_well, 2])
-        low = ~in_well & (n[:, 1] < 0.4)
-        ao[low] *= 0.62 + 0.38 * smoothstep(0, 55, points[low, 1])
-        amb = look["amb"]
-        light = (
-            wrap[:, None] * KEY_COL
-            + diff_f[:, None] * FILL_COL
-            + amb * (sky[:, None] * SKY_COL + bnc[:, None] * BOUNCE_COL) * ao[:, None]
-        )
-        col = alb * light
-        trim_px = tg == "trim"
-        col[trim_px] = alb[trim_px] * (0.62 * KEY_COL + 0.6 * SKY_COL)  # a thin line: one even tone, no glints
-        rgb[hit] = col
+        rgb = np.zeros((nrows, big, 3))
+        alpha = np.zeros((nrows, big))
+        rgb[hit] = self.colours[tid[hit]]
         alpha[hit] = 1.0
-        del points, n, tg, alb, col, light
-
-        # ---- the ground: not drawn, only its shadow, black with alpha
-        dirs_y = cam.f[1] + sa * cam.r[1] + sb * cam.u[1]
-        tg_ = np.where(dirs_y < -1e-6, (0.0 - cam.eye[1]) / np.where(dirs_y < -1e-6, dirs_y, -1), np.inf)
-        gx = cam.eye[0] + tg_ * (cam.f[0] + sa * cam.r[0] + sb * cam.u[0])
-        gz = cam.eye[2] + tg_ * (cam.f[2] + sa * cam.r[2] + sb * cam.u[2])
-        gmask = ~hit & np.isfinite(tg_)
-        sdg = sd_rrect(gx, gz, HW, D / 2, 48.0)
-        contact_look = look.get("shadow") == "contact"
-        gmask &= sdg < (CONTACT["fade_mm"][1] if contact_look else 260)
-        ground = np.stack([gx[gmask], np.zeros(gmask.sum()), gz[gmask]], 1)
-        up = np.tile([0.0, 1.0, 0.0], (len(ground), 1))
-        glk = smap.lit(ground, up, radius=40.0, taps=48)
-        dist = np.maximum(sdg[gmask], 0)
-        if contact_look:
-            c = CONTACT
-            occlusion = c["core"] * np.exp(-dist / c["core_mm"]) + c["skirt"] * np.exp(-dist / c["skirt_mm"])
-            cast = c["cast"] * (1 - glk) * np.exp(-dist / c["skirt_mm"])
-            fade = 1 - smoothstep(c["fade_mm"][0], c["fade_mm"][1], dist)
-            alpha[gmask] = np.clip(1 - (1 - occlusion) * (1 - cast), 0, 1) * fade
-        else:
-            contact = np.exp(-dist / 16.0) * 0.55 + np.exp(-dist / 70.0) * 0.25
-            gao = 1 - np.clip(contact, 0, 0.8)
-            g_key = L_KEY[1] * glk
-            key_mean, sky_mean = KEY_COL.mean(), SKY_COL.mean()
-            g_full = L_KEY[1] * key_mean + sky_mean + 0.0
-            g_lit = (g_key * key_mean * 0.8 + 0.2 * L_KEY[1] * key_mean + sky_mean * gao) / g_full
-            alpha[gmask] = np.clip(1 - g_lit, 0, 1) * 0.8
-
-        expo = 0.95
-        rgb = rgb * expo
-        rgb = rgb * (1 + rgb / 9.0) / (1 + rgb)
-        srgb = to_srgb(rgb).astype(np.float32)
-        prem = srgb * alpha[..., None]
-        ss, nw = self.ss, self.size
-        prem = prem.reshape(nrows // ss, ss, nw, ss, 3).mean(axis=(1, 3))
-        al = alpha.reshape(nrows // ss, ss, nw, ss).mean(axis=(1, 3))
-        cov = hit.reshape(nrows // ss, ss, nw, ss).mean(axis=(1, 3))
+        # the ground: not drawn, only its contact shadow, black with alpha
+        cols, rows = np.meshgrid(np.arange(big) + 0.5, np.arange(row0, row0 + nrows) + 0.5)
+        sa, sb = (cols - self.ox) / scale, -(rows - self.oy) / scale
+        dy = cam.f[1] + sa * cam.r[1] + sb * cam.u[1]
+        down = dy < -1e-6
+        t = np.where(down, -cam.eye[1] / np.where(down, dy, -1.0), np.inf)
+        gx = cam.eye[0] + t * (cam.f[0] + sa * cam.r[0] + sb * cam.u[0])
+        gz = cam.eye[2] + t * (cam.f[2] + sa * cam.r[2] + sb * cam.u[2])
+        c = CONTACT
+        dist = np.maximum(sd_rrect(gx - c["offset"][0], gz - c["offset"][1], HW, D / 2, 48.0), 0.0)
+        ground = ~hit & down
+        shadow = c["core"] * np.exp(-dist / c["core_mm"]) + c["skirt"] * np.exp(-dist / c["skirt_mm"])
+        shadow *= 1 - smoothstep(c["fade_mm"][0], c["fade_mm"][1], dist)
+        if self.navigator:
+            # the art reaches close to the canvas's sides, so the shadow beyond its ends is faded out before the
+            # edge: nothing within a pixel of the left or right edge, the whole shadow from NAV_FRAME's edge in
+            edge = np.minimum(cols, big - cols) / self.ss
+            shadow *= smoothstep(1.0, 1.0 + max(1.0, NAV_FRAME["edge"] * self.size), edge)
+        alpha[ground] = np.clip(shadow[ground], 0.0, 1.0)
+        ss, n = self.ss, self.size
+        prem = (rgb * alpha[..., None]).reshape(nrows // ss, ss, n, ss, 3).mean(axis=(1, 3))
+        al = alpha.reshape(nrows // ss, ss, n, ss).mean(axis=(1, 3))
+        cov = hit.reshape(nrows // ss, ss, n, ss).mean(axis=(1, 3))
         return prem, al, cov
 
 
-def render(variant, which, size):
-    """The RGBA pixels (size x size x 4, uint8) of one output: WHICH is a key of SIZES (16, 32, a Navigator size or
-    "master"). The supersampled image is shaded a band of rows at a time and each band reduced at once, so memory
-    stays small at 1024 px; a band holds exactly what the whole image would hold there."""
-    scene = Scene(variant, which, size)
+def shade_of(normal, well):
+    """The place on its ramp (0 to 1, not clipped) of a facet facing NORMAL: SHADE's key, fill and sky; inside the
+    window (WELL) the key's place is taken by WELL_LIGHT, from the front and above: the far wall, facing the viewer,
+    takes the light, the end walls fall into shadow, and the recess reads as one."""
+    key = np.clip(normal @ nrm(L_KEY), 0.0, 1.0)
+    key[well] = np.clip(normal[well] @ nrm(WELL_LIGHT), 0.0, 1.0)
+    fill = np.clip(normal @ nrm(L_FILL), 0.0, 1.0)
+    sky = 0.5 + 0.5 * normal[:, 1]
+    return SHADE["base"] + SHADE["key"] * key + SHADE["fill"] * fill + SHADE["sky"] * sky
+
+
+def facet_colours(mesh, shading, cam):
+    """The flat sRGB colour (0 to 1) of every triangle of MESH: its material's ramp at its shade, from the
+    orientation of the same triangle in SHADING."""
+
+    def raw(m):
+        v = m.V[m.T]
+        n = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+        return n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None], v.mean(axis=1)
+
+    true, centre = raw(mesh)
+    normal, _ = raw(shading)
+    # the strips' winding is not kept: a visible facet faces the eye, so its true normal is turned that way, and the
+    # shading normal (the same triangle, the same winding) with it
+    facing = np.where((true * (cam.eye - centre)).sum(1) < 0, -1.0, 1.0)[:, None]
+    plain = shade_of(true * facing, mesh.well)
+    turned = shade_of(normal * facing, mesh.well)
+    # the facets' modulation, what the deeper pillow adds to the plain mesh's tones, scaled by FACET_GAIN
+    shade = np.clip(plain + FACET_GAIN * (turned - plain), 0.0, 1.0)
+    out = np.zeros((len(mesh.T), 3))
+    for name, (dark, light) in TONES.items():
+        m = mesh.M == name
+        out[m] = colour(dark) + (colour(light) - colour(dark)) * shade[m][:, None]
+    return out
+
+
+def render(size):
+    """The RGBA pixels (size x size x 4, uint8) of one output, drawn a band of rows at a time."""
+    scene = Scene(size)
     ss = scene.ss
-    step = max(1, BAND_SAMPLES // (scene.big_w * ss)) * ss  # whole output rows per band
-    parts = [scene.band(row0, min(step, scene.big_h - row0)) for row0 in range(0, scene.big_h, step)]
+    step = max(1, BAND_SAMPLES // (scene.big * ss)) * ss  # whole output rows per band
+    parts = [scene.band(row0, min(step, scene.big - row0)) for row0 in range(0, scene.big, step)]
     prem, al, cov = (np.concatenate([part[k] for part in parts]) for k in range(3))
-    out_rgb = np.where(al[..., None] > 1e-6, prem / np.maximum(al, 1e-6)[..., None], 0)
+    rgb = np.where(al[..., None] > 1e-6, prem / np.maximum(al, 1e-6)[..., None], 0.0)
     if size <= 32:
-        out_rgb = sharpen(out_rgb, cov, 0.3 if size == 32 else 0.4)
-        hard = np.clip((cov - 0.5) * 1.4 + 0.5, 0, 1)
-        shadow_part = np.clip(al - cov, 0, 1) / np.maximum(1 - cov, 1e-6)
+        # the pair: firm the object's coverage so its edge is crisp at 1x; the shadow keeps its soft alpha
+        hard = np.clip((cov - 0.5) * 1.4 + 0.5, 0.0, 1.0)
+        shadow_part = np.clip(al - cov, 0.0, 1.0) / np.maximum(1 - cov, 1e-6)
+        object_rgb = np.where(cov[..., None] > 1e-6, prem / np.maximum(cov, 1e-6)[..., None], 0.0)
         al = hard + (1 - hard) * shadow_part
-        out_rgb = np.where(cov[..., None] > 0.02, out_rgb, 0.0)
-    out = np.dstack([np.clip(out_rgb, 0, 1) * 255.0, np.clip(al, 0, 1) * 255.0])
+        rgb = np.where(al[..., None] > 1e-6, object_rgb * (hard / np.maximum(al, 1e-6))[..., None], 0.0)
+    out = np.dstack([np.clip(rgb, 0, 1) * 255.0, np.clip(al, 0, 1) * 255.0])
     out = np.round(out).astype(np.uint8)
     out[out[..., 3] == 0] = 0
     return out
 
 
-def sharpen(col, cov, amount):
-    k = np.array([[1, 2, 1], [2, 4, 2], [1, 2, 1]], float) / 16
-    pad = np.pad(col, ((1, 1), (1, 1), (0, 0)), mode="edge")
-    blur = sum(k[i, j] * pad[i : i + col.shape[0], j : j + col.shape[1]] for i in range(3) for j in range(3))
-    return np.where(cov[..., None] > 0.6, col + amount * (col - blur), col)
-
-
-def area_down(img, size):
-    k = img.shape[0] // size
-    a = img[..., 3].astype(float) / 255.0
-    prem = (img[..., :3].astype(float) * a[..., None]).reshape(size, k, size, k, 3).mean(axis=(1, 3))
-    al = a.reshape(size, k, size, k).mean(axis=(1, 3))
-    rgb = np.where(al[..., None] > 1e-6, prem / np.maximum(al, 1e-6)[..., None], 0)
-    out = np.round(np.dstack([np.clip(rgb, 0, 255), np.clip(al * 255, 0, 255)])).astype(np.uint8)
-    out[out[..., 3] == 0] = 0
-    return out
-
-
 # ---------------------------------------------------------------- the files
-def job(task):
-    """One render in a worker: TASK is (variant, which, size), WHICH a key of SIZES. Returns (which, pixels)."""
-    variant, which, size = task
-    return which, render(variant, which, size)
-
-
 def committed_files():
     """{size: path relative to the repository} of every committed file: the Composer pair, then the Navigator set."""
     return {**make_icons.COMPOSER, **make_icons.NAVIGATOR}
@@ -944,16 +557,16 @@ def jobs_from_environment():
     return int(text)
 
 
+def job(size):
+    return size, render(size)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Render the AWOL projector driver's device icon (docs/icons-design.md)."
     )
     parser.add_argument("--out", metavar="DIR", default=REPO, help="root to write under (default: the repository)")
     parser.add_argument("--check", action="store_true", help="write nothing; exit 1 if a committed file differs")
-    parser.add_argument("--masters", metavar="DIR", help="also the 512 px master and its 128 and 64 px reductions")
-    parser.add_argument(
-        "--variant", choices=sorted(VARIANTS), default=CHOSEN, help="the candidate (default: %(default)s)"
-    )
     args = parser.parse_args(argv)
     try:
         workers = jobs_from_environment()
@@ -961,16 +574,13 @@ def main(argv=None):
         print("render_device: %s" % error, file=sys.stderr)
         return 2
     files = committed_files()
-    tasks = [(args.variant, size, size) for size in sorted(files, reverse=True)]  # the longest first
-    if args.masters:
-        tasks.insert(1, (args.variant, "master", MASTER_SIZE))
-    workers = min(workers, len(tasks))
+    sizes = sorted(files, reverse=True)  # the longest first
+    workers = min(workers, len(sizes))
     if workers > 1:
         with ProcessPoolExecutor(max_workers=workers) as pool:
-            images = dict(pool.map(job, tasks))
+            images = dict(pool.map(job, sizes))
     else:
-        images = dict(job(task) for task in tasks)
-
+        images = dict(job(size) for size in sizes)
     rendered = {size: png_rows(images[size]) for size in sorted(files)}
     refused = 0
     for size, rows in rendered.items():
@@ -992,14 +602,6 @@ def main(argv=None):
         else:
             make_icons.write_file(path, make_icons.encode_png(rows))
             print("wrote     " + relative)
-    if args.masters:
-        master = images["master"]
-        reviews = [("master_%d.png" % MASTER_SIZE, master)]
-        reviews += [("icon_%d.png" % size, area_down(master, size)) for size in MASTER_REDUCTIONS]
-        for name, img in reviews:
-            path = os.path.join(args.masters, name)
-            make_icons.write_file(path, make_icons.encode_png(png_rows(img)))
-            print("master    " + path)
     if args.check:
         print("%d of %d icon files differ from the render" % (differing, len(rendered)))
     return 1 if differing else 0
