@@ -199,6 +199,20 @@ the projector, read in its firmware, documented, reported or assumed.
   the second read of the firmware: what the second control port really does
   (it reads nothing back), PJLink reply details, timing. Where it differs
   from `04`, it wins.
+- [`research/09-projector-proxy.md`](research/09-projector-proxy.md)
+  (record, 2026-12-04, #42): the `tv` and `projector` proxies compared, why a
+  projector driver must be a second package with its own file name, what the
+  Lua and the tooling must change, and the K12 probe reads.
+- [`research/10-projector-migration-edge-cases.md`](research/10-projector-migration-edge-cases.md)
+  (record, 2026-12-04, #42): the lifecycle cases of moving the house from the
+  tv device to a projector device, decided automatic, offered or forbidden,
+  with the requirements R1-R9 and the cutover order.
+- [`research/11-composer-ip-tag.md`](research/11-composer-ip-tag.md) (record,
+  2026-12-04, #43): why Composer's driver search shows no IP tag (the
+  upper-case `IP`), and the reads that confirm the fix.
+- [`research/12-navigator-halo-icons.md`](research/12-navigator-halo-icons.md)
+  (record, 2026-12-04, #40): where Navigator, the app and Halo remotes get a
+  device's picture, the `display_icons` route, and the revised K17 probe.
 - [`research/07-devops-port-plan.md`](research/07-devops-port-plan.md)
   (record): the plan the scaffold was built from;
   [`scaffold-design.md`](scaffold-design.md) is the contract that came of it.
