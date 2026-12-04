@@ -134,3 +134,18 @@ This release adds or changes these:
 | B2 | The device's Properties, Connections and Programming events match 1.0's. Composer accepts F3, and the end point can be set. | Windows session, C1 to C5 |
 | B3 | The Navigator, the app and the Halo show the new art, at the quality of the stock art. Whether the projector still appears in Watch (it may not with this proxy; it is not a source). | the owner, C8 |
 | B4 | Whether `STOP_<dir>` arrives on a d-pad hold (the driver logs it). | the owner holds a direction once; the session reads the log |
+
+## 10. Beta 2 (2026-12-04): #47, #48, #50
+
+The house cutover to beta 1 (Discussion #49) passed B1 and B3 and left these
+items. None of them changes the frame of §3, so beta 2 is an update in place
+with no reboot.
+
+| # | Item | Rule |
+| --- | --- | --- |
+| E1 | **#47, the power-state bounce.** An Off that arrives while a wake is still running, or soon after an On has landed, makes Power State alternate between Turning Off and On every 2 s for 8 to 14 s. One off took 52 s, from Off to landed. | From the Off until it lands, Power State reads only Turning Off and then Off. A read that the projector is on, during an off the driver is already running, is evidence for the off sequence (still cooling down, or not yet acted on): it never sets On. An Off that cancels a wake after Wake-on-LAN went out finishes the off as soon as the projector answers, through the normal off path (standby, then OK on the dialog). It does not report "turned on outside Control4". An off from steady On still lands in about 18 s, and one during a wake lands no later than the wake's answer plus that. |
+| E2 | **#48.1** Composer sends `SET_DEFAULT_INPUT` with `BINDING_ID 0` on every page load. | Logged at debug only. Last Action does not change. |
+| E3 | **#48.2** A 1.0 device (`awol_projector.c4z`) is called "device N of this driver". | Texts name a 1.0 device as "the 1.0 device N (awol_projector)", in every Status, Control Ports and Attention text that names a family device. |
+| E4 | **#48.3** A 1.0 device's Network address is not seen by `GetBindingsByDevice`/`GetNetworkBindingsByDevice` as read (HOUSE, the cutover). | Make no text depend on that read. When the other device's address is unknown, the texts say "another device of this driver family holds UDP 4352" and give the same advice as L2. The calls are still tried. Log once, at info, the raw shape they returned, so the house log answers K8/PQ4. |
+| E5 | **#48.4** The Inputs row did not follow a binding change for about an hour. | The row follows binding changes as Director reports them, through the documented binding notifications, or failing that a read at the next page refresh. Cite the API page. |
+| E6 | **#50, the icon.** | Redraw every icon (the 16/32 pair and the five Navigator sizes), following issue #50 and the reference photo in `local/refs/2026-12-03-fox-style-reference.webp`:<br>- a crisp low-poly drawing with symmetric, mirrored, flat-shaded facets and sharp edges, calm, with no grain or noise and no random triangulation;<br>- two tones, from dark grey to iron ore;<br>- very clearly the LTV-3500 Pro (its long, low body, the recessed top window and the trim line);<br>- every size native, in the template box of N1 to N4, and R8 contrast on light and dark backgrounds.<br>The owner sees the sheets before release (N5). |
