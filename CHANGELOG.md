@@ -1,7 +1,8 @@
 # Changelog
 
 Every release of the AWOL Vision LTV-3500 Pro driver for Control4
-(`awol_projector.c4z`), newest first, with what changed since the release
+(`awol_projector.c4z` in 1.0, `awol_ltv3500.c4z` from 2.0 on), newest
+first, with what changed since the release
 before it, written for the people who install and use it. A version X.Y is
 the GitHub release tagged `vX.Y` and has its own name, which every build of
 it keeps; the release notes say what the name means. A version can be
@@ -13,6 +14,53 @@ collects what the next release changes. Prereleases for testers
 listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
+
+### Added
+- Navigators, the Control4 app and Halo remotes show the driver's own picture
+  of the projector instead of a stock symbol, drawn for each size Control4
+  asks for (70 to 1024 pixels); choose File ▸ Refresh Navigators after adding
+  the device (#40).
+- A device counts a 1.0 device in the project as a device of the same
+  driver: while one exists it never picks the projector by itself, and
+  Attention reads "Also controlled by device N" when the 1.0 device has the
+  same address on its Network tab (a 1.0 device is matched by its address
+  only). It only reports this and never changes the other device (#42).
+- A device made by another file, such as a 1.0 device updated with the new
+  file by mistake, sends nothing to the projector, and Attention names the
+  file it was made with and the way back (#42).
+
+### Changed
+- The driver is now a projector in Control4: a new file, `awol_ltv3500.c4z`,
+  listed in Composer as **AWOL Vision LTV-3500 Pro Projector (community)**.
+  It succeeds 1.0's `awol_projector.c4z`, a TV-type driver that gets no
+  further build. Control4 never lets an update change a device's type, so a
+  1.0 device moves to the new file by a new device: the Documentation tab's
+  new chapter "Moving from 1.0" gives the steps, one sitting with the room
+  free, and the way back. Never Update Driver a 1.0 device with the new
+  file, and never delete and re-add a device to fix it. Events, commands,
+  variables, conditionals, properties and connections keep their names, so
+  each programming line is the same item on the new device (#42).
+- A held key on a Navigator or a remote, an arrow included, is one press on
+  the projector device, not a repeat: Control4's projector type documents
+  how a hold starts but not how it ends. Holding to scroll may come back once the beta
+  shows that Control4 sends the end of a hold (#42).
+- UDP 4352, where the projector's status messages arrive: a device with no
+  address leaves the port to a device of this driver that has one, a device
+  takes it as soon as it gets an address, and a device that could not take it
+  tries again after 2, 10 and 60 seconds and then every minute, no longer
+  every hour. After a move from 1.0, the new device listens within about a
+  minute of the 1.0 device's deletion; until then its Attention says the
+  port is held, naming the other device of this driver (#42).
+
+### Fixed
+- Composer's driver search tags the driver **IP**, as it does other network
+  drivers (#43).
+
+### Known limits
+- What Composer, Navigators and Halo remotes show for a projector-type
+  device (the room's end point, Control4's own programming for projectors,
+  whether the Watch list still lists it) is checked in the 2.0 beta; the
+  manual says what to look at (#42, #40).
 
 ## 1.0 "Deckard", build 40 (2026-12-03)
 

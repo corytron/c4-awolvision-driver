@@ -14,7 +14,7 @@ read_globals = {
 	"C4SystemEvents",
 }
 
-files["src/awol_projector/driver.lua"] = {
+files["src/awol_ltv3500/driver.lua"] = {
 	-- DriverWorks entry points are globals the controller calls by name
 	-- (common/dispatch.lua sets ExecuteCommand, ReceivedFromProxy and
 	-- OnPropertyChanged; the driver defines the rest it needs). The skeleton

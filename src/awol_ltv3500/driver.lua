@@ -40,6 +40,15 @@
 -- tcp_tx, transport, queue, identity, wol, inputs, avmt and picture, keys,
 -- volume, listener, finder, follower, hub, address, power, proxy, actions),
 -- the later ones reached by the earlier through late-bound closures.
+--
+-- 2.0 (docs/projector-driver-design.md section 5): the package is the projector-proxy successor of 1.0's
+-- awol_projector.c4z, and projector/family.lua is built first at each late init. It lists the devices of both
+-- packages for every sibling lookup (L1), leaves UDP 4352 to a family device that has an address while this one
+-- has none, binds at once when this one gets an address, and retries a failed bind every minute (L2, with
+-- listener.lua and config.lua), checks this device's proxy before anything starts (L3: under the guard nothing is
+-- started, sent, bound or written, and every command ends refused "wrong_proxy"), and finds the family devices on
+-- the same projector for Attention (L4, read only). A d-pad START_ on the projector proxy is one press (L5,
+-- proxy.lua).
 
 -- OnServerDataIn is a DriverWorks entry point [API 33_server_sockets/_5-OnServerDataIn.md] and
 -- AwolDevAddressFlags the one global a dev build adds (see "Dev loop" below); .luacheckrc lists both.
@@ -99,6 +108,7 @@ local store = require("projector.store")
 local tcp_tx = require("common.tcp_tx")
 local transport = require("projector.transport")
 local hub = require("projector.hub")
+local family = require("projector.family")
 local M = {
 	md5 = require("common.md5"), pjlink = require("projector.pjlink"), queue = require("projector.queue"),
 	identity = require("projector.identity"), wol = require("projector.wol"), picture = require("projector.picture"),
@@ -179,15 +189,37 @@ local function controller_address()
 	return ok and type(controller) == "string" and controller ~= "" and controller or nil
 end
 
--- The devices of this driver in the project: C4:GetDevices filtered by this driver's own file name [API
--- 22_miscellaneous/_9-GetDevices.md, _13.5-GetDriverFileName.md], a table keyed by device id; nil when the lookup
--- failed, which is "unknown", never "no siblings" (address-follow AF3).
+-- The devices of this driver in the project, since 2.0 of its whole family (docs/projector-driver-design.md L1):
+-- C4:GetDevices filtered by the file names of both packages, this device's own as C4:GetDriverFileName() spells it
+-- first [API 22_miscellaneous/_9-GetDevices.md: C4iNames, a comma-delimited list; _13.5-GetDriverFileName.md],
+-- through projector/family.lua; a table keyed by device id; nil when the lookup failed, which is "unknown", never
+-- "no siblings" (address-follow AF3).
 local function project_devices()
-	local ok, file = pcall(C4.GetDriverFileName, C4)
-	if not ok or type(file) ~= "string" or file == "" then return nil end
-	local found, list = pcall(C4.GetDevices, C4, { C4iNames = file })
-	if not found or type(list) ~= "table" then return nil end
-	return list
+	local fm = O.family
+	if fm == nil then return nil end
+	return fm:devices()
+end
+
+-- The proxy guard (L3): a reason while this package must not drive this device, else nil.
+local function blocked()
+	local g = S.guard
+	if type(g) == "table" and g.proxy then return "the device has the " .. tostring(g.proxy) .. " proxy" end
+	return nil
+end
+
+-- The family's lookups (L1 to L4) [API 22_miscellaneous/_9-GetDevices.md, _13.5-GetDriverFileName.md,
+-- _13-GetDriverConfigInfo.md (not during OnDriverInit: built at late init); 32_serial_network_device/
+-- _2.5-GetBindingsByDevice.md and, the second source of another device's address, _10-GetNetworkBindingsByDevice.md,
+-- both from 3.0.0].
+local function build_family()
+	O.family = family.new({ log = log, now = now, config = config,
+		file = function() return C4:GetDriverFileName() end,
+		get_devices = function(filter) return C4:GetDevices(filter) end,
+		bindings = function(id) return C4:GetBindingsByDevice(id) end,
+		network_bindings = function(id) return C4:GetNetworkBindingsByDevice(id) end,
+		config_info = function(tag) return C4:GetDriverConfigInfo(tag) end,
+		my_id = function() return C4:GetDeviceID() end })
+	S.guard = O.family:proxy_check()
 end
 
 -- obj:method(...) of a running object, under pcall (section 4.1).
@@ -326,11 +358,31 @@ local function rows_ctx()
 	return { O = O, S = S, A = A, address = address, now = now, epoch = epoch, config = config }
 end
 
+-- L4: the other devices of the family on this projector, by address (the family looks the others up at most every
+-- SYNC_MS; the only match for a 1.0 device, which answers no hub message) or, only while the hub is on (SHARE_UDP),
+-- a 2.0 device by MAC (the last sibling round of the finder, from the last OFFER_MS); read only. Also the ids of the
+-- other devices of the family, which Attention names while UDP 4352 cannot be bound (L2 (c)).
+local function family_rows()
+	local fm = O.family
+	S.also, S.siblings = nil, nil
+	if fm == nil or blocked() then return end
+	local others = fm:others_cached()
+	if type(others) == "table" and #others > 0 then
+		S.siblings = {}
+		for i, o in ipairs(others) do S.siblings[i] = o.id end
+	end
+	local mac = O.identity and (O.identity:mac()) or nil
+	local claims = O.finder and O.finder:claimed(config.OFFER_MS) or nil
+	S.also = fm:also(address(), mac, claims)
+end
+
 local function refresh()
 	local sf = O.surface
 	if not sf or not O.power or S.refreshing then return end
 	S.refreshing = true
 	local ok, err = pcall(function()
+		local found, why = pcall(family_rows)
+		if not found then log.warn("the family lookup failed: %s", tostring(why)) end
 		local ctx = rows_ctx()
 		sf:status(rows.status(ctx))
 		sf:attention(rows.attention(ctx))
@@ -492,10 +544,26 @@ local function on_identity(verdict, info)
 	refresh()
 end
 
+-- L2 (b): a device binds UDP 4352 at once when it gets an address, typed or written by a click, and starts the retry
+-- schedule over (listener:rebind); the family's cached lookup is dropped, since the addresses changed. Nothing is
+-- bound under the proxy guard, or while the listener is not running.
+local function listen_on_address()
+	local a = address()
+	if a == S.listen_addr then return end   -- the same address told again (the edit's settle, a driver's write)
+	S.listen_addr = a
+	if O.family then O.family:forget() end
+	local l = O.listener
+	if blocked() or not l or not S.listening or not a then return end
+	local ok, st = pcall(l.status, l)
+	if ok and type(st) == "table" and st.bound then return end
+	call("listener", "rebind")
+end
+
 -- The address module's on_change(info, record): a record of its own (adopted, followed, undone, an edit, a change
 -- put back) goes to Last Action and its own ring, never into the command history (section 10.6, V37).
 local function on_address_change(_, record)
 	if type(record) == "table" and O.surface then O.surface:address_outcome(record) end
+	listen_on_address()
 	refresh()
 end
 
@@ -509,6 +577,7 @@ local function on_address_edit(_)
 		call("queue", "clear", "no address")
 		if O.surface then O.surface:binding_status(false) end
 	end
+	listen_on_address()
 	refresh()
 end
 
@@ -580,8 +649,12 @@ local function build_core()
 		delete = function(key) C4:PersistDeleteValue(key) end })
 	O.store:load()
 	O.surface = surface.new({ c4 = C4, log = log, seen = O.store:get("awol.seen"), by_code = inputs.by_code })
-	-- API 14_lua_tcp_client/_1-Overview.md: C4:CreateTCPClient(), never before late init.
-	O.tx = tcp_tx.new(base_ctx({ client = function() return C4:CreateTCPClient() end }))
+	-- API 14_lua_tcp_client/_1-Overview.md: C4:CreateTCPClient(), never before late init; none under the proxy guard
+	-- (L3), so no exchange can reach the projector whatever asks for one.
+	O.tx = tcp_tx.new(base_ctx({ client = function()
+		if blocked() then return nil end
+		return C4:CreateTCPClient()
+	end }))
 	local digests = C4:GetSupportedDigests()
 	S.hash_md5 = type(digests) == "table" and digests.MD5 ~= nil
 	O.transport = transport.new(base_ctx({ tx = O.tx, address = address, md5 = md5_hex,
@@ -624,7 +697,11 @@ end
 -- 32_serial_network_device/_18-SendBroadcast.md]. Volume is built whatever AUDIO_FRAME says; only the proxy sends
 -- it work, and only while the frame is declared.
 local function build_features()
-	O.wol = M.wol.new(base_ctx({ send = function(mac, port) C4:SendWOL(mac, port) end }))
+	-- Under the proxy guard (L3) nothing goes out: no wake, no UDP server, no broadcast.
+	O.wol = M.wol.new(base_ctx({ send = function(mac, port)
+		if blocked() then error("not sent: " .. blocked()) end
+		C4:SendWOL(mac, port)
+	end }))
 	O.inputs = inputs.new(base_ctx({ queue = O.queue, on_input = on_input, on_outcome = on_outcome }))
 	O.avmt = M.avmt.new(base_ctx({}))
 	O.picture = M.picture.new(base_ctx({ queue = O.queue, on_outcome = on_outcome, on_blank = on_blank, avmt = O.avmt }))
@@ -632,9 +709,17 @@ local function build_features()
 	O.volume = M.volume.new(base_ctx({ queue = O.queue, avmt = O.avmt, ready = keys_ready, on_outcome = on_outcome,
 		on_mute = function(muted, output) call("proxy", "mute_changed", muted, output) end }))
 	O.listener = M.listener.new(base_ctx({ address = address, on_hint = on_hint, on_ackn = on_ackn,
-		create = function(port, delim, udp) return C4:CreateServer(port, delim, udp) end,
+		create = function(port, delim, udp)
+			if blocked() then return false, blocked() end
+			return C4:CreateServer(port, delim, udp)
+		end,
 		destroy = function(port) C4:DestroyServer(port) end,
-		broadcast = function(payload, port) C4:SendBroadcast(payload, port) end,
+		broadcast = function(payload, port)
+			if blocked() then error("not sent: " .. blocked()) end
+			C4:SendBroadcast(payload, port)
+		end,
+		-- L2 (a): no address here while a device of the family has one: the port is left to it (projector/family.lua)
+		yield = function() return O.family ~= nil and O.family:yield_to(address()) or nil end,
 		mac = function() return (O.identity:mac()) end,
 		on_status = function() refresh() end,
 		-- the address feature and the hub (V46, V49), all late-bound: the hub and the address module are built later
@@ -659,7 +744,10 @@ local function build_address()
 	O.follower = M.follower.new(base_ctx({
 		-- "" clears the binding, as Control4's own helper modules do (the page does not say) [API
 		-- 32_serial_network_device/_16-SetBindingAddress.md: no NetConnect follows, departure AF-D1]
-		set = function(host) C4:SetBindingAddress(NET_BINDING, host or "") end,
+		set = function(host)
+			if blocked() then error("not written: " .. blocked()) end
+			C4:SetBindingAddress(NET_BINDING, host or "")
+		end,
 		address = late("address"), identity = late("identity"), transport = late("transport"),
 		power = late("power"), queue = late("queue"), finder = late("finder") }))
 	-- C4:SendToDevice(id, command, params, allowEmptyValues, logCommand) [API
@@ -707,14 +795,17 @@ local function build_control()
 			report_ms = function() return M.delays.report_ms((Properties or {})["Power On Delay (s)"], config) end,
 			input_ms = function() return M.delays.input_ms((Properties or {})["Input Switch Delay (s)"], config) end,
 		} }))
+	-- The proxy's kind (L5): this package's, projector, unless the guard found another; the guard itself (L3).
+	local g = type(S.guard) == "table" and S.guard or {}
 	O.proxy = M.proxy.new({ log = log, power = O.power, inputs = O.inputs, keys = O.keys, volume = O.volume,
 		config = config, on_outcome = on_outcome, by_binding = inputs.by_binding, epoch = epoch,
+		kind = g.proxy or family.PROXY, blocked = blocked,
 		send = function(cmd, params) C4:SendToProxy(PROXY_BINDING, cmd, params) end })
 	O.proxy:register(dispatch)
 	O.actions = M.actions.new(base_ctx({ transport = O.transport, queue = O.queue, identity = O.identity,
 		listener = O.listener, power = O.power, picture = O.picture, keys = O.keys, surface = O.surface,
 		texts = texts, on_outcome = on_outcome, address = address, pjlink = M.pjlink, evidence = transport.evidence,
-		finder = late("finder"), address_object = late("address") }))
+		finder = late("finder"), address_object = late("address"), blocked = blocked }))
 	O.actions:register(dispatch)
 end
 
@@ -732,6 +823,7 @@ local function teardown()
 	cancel_timers()
 	O, A = {}, {}
 	S.debug_timer, S.start_info, S.row_timer, S.row_at, S.os_version = nil, nil, nil, nil, nil
+	S.guard, S.also, S.siblings, S.listening, S.listen_addr = nil, nil, nil, nil, nil
 end
 
 -- What late init writes before the first read: the read-only rows, and
@@ -750,7 +842,8 @@ local function first_rows()
 	S.controller = controller_address()
 	local before = O.store:get("awol.controller")
 	if S.controller and before and before ~= S.controller then A.controller_moved = true end
-	if S.controller then O.store:put("awol.controller", S.controller) end
+	-- under the proxy guard (L3) the device's store is another package's: read, never written here
+	if S.controller and not blocked() then O.store:put("awol.controller", S.controller) end
 end
 
 -- awol.unsupported back into the queue, unless the firmware it was learned
@@ -952,6 +1045,8 @@ end
 function OnDriverLateInit(dit)
 	teardown()
 	S.os_old = os_ok() == false
+	-- 2.0 (docs/projector-driver-design.md L1, L3): the family's lookups, and the proxy guard before anything is built
+	build_family()
 	build_core()
 	build_identity()
 	build_features()
@@ -962,11 +1057,18 @@ function OnDriverLateInit(dit)
 	show_driver_version(1)
 	restore_unsupported()
 	-- The listener first, then the hub (it asks the listener for its role), then the address module (it reconciles
-	-- the page with its record before any read goes out), then power, which only reads.
-	O.listener:start()
-	O.hub:start()
-	O.address:start(dit)
-	O.power:start(dit)
+	-- the page with its record before any read goes out), then power, which only reads. Under the proxy guard none
+	-- of them starts: the device sends nothing, binds nothing and writes nothing, and its rows say why.
+	if blocked() then
+		log.warn("late init (%s): %s, and this package drives only projector-proxy devices: nothing is started",
+			tostring(dit), blocked())
+	else
+		O.listener:start()
+		S.listening, S.listen_addr = true, address()
+		O.hub:start()
+		O.address:start(dit)
+		O.power:start(dit)
+	end
 	local intent = O.power:state().intent
 	S.start_info = { dit = dit, resumed = dit == "DIT_UPDATING" and intent ~= nil }
 	inputs_row()
@@ -1008,6 +1110,7 @@ end
 function OnNetworkBindingChanged(binding)
 	if tonumber(binding) ~= NET_BINDING or not O.address then return end
 	call("address", "edited")
+	listen_on_address()   -- L2 (b): at once, not EDIT_SETTLE_MS later
 end
 
 -- Route C never connects 6001 (V4): logged only [API 32_serial_network_device/_27-OnConnectionStatusChanged.md].

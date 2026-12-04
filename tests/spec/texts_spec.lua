@@ -21,7 +21,7 @@ local HDMI1 = { video = 1000, audio = 3000, name = "HDMI 1", pj = "31", var = "H
 -- (power.REASONS), the literals on the lines where power.lua and
 -- power_seq.lua end an intent or write a record; and the reason literals
 -- of inputs.lua, keys.lua, picture.lua, proxy.lua, actions.lua, volume.lua, avmt.lua and actions_address.lua.
-local DIR = "src/awol_projector/projector/"
+local DIR = "src/awol_ltv3500/projector/"
 
 local function source(file)
 	local f = assert(io.open(DIR .. file), "cannot read " .. DIR .. file)
@@ -378,6 +378,19 @@ describe("projector.texts", function()
 				.. "projector, click Use This Address" },
 			{ { key = "controller_moved", controller = "10.0.2.10" }, "This controller is now 10.0.2.10: set the "
 				.. "projector's PJLink remote IP to it" },
+			-- 2.0 (docs/projector-driver-design.md L4, L3)
+			{ { key = "also_controlled", device = 1201, package = "awol_projector.c4z", room = "Example Room" },
+				"Also controlled by device 1201 (awol_projector.c4z, Example Room): two devices drive this projector; "
+				.. "clear the address of the one not in use" },
+			{ { key = "udp_family", device = 1201 }, "Instant updates and automatic address finding are off until UDP "
+				.. "4352 is free: device 1201 of this driver, or another driver, holds it (tried again every minute)" },
+			-- the package by its identity, whatever file it runs as (a stray `file` is not read), and the way back with
+			-- its release, as projector/family.lua's proxy_check gives it
+			{ { key = "wrong_proxy", proxy = "tv", file = "awol_projector.c4z",
+				way_back = "awol_projector.c4z from the v1.0 release" },
+				"This device has the tv proxy and this driver's 2.0 package, awol_ltv3500, drives only projector-proxy "
+				.. "devices: nothing is sent to the projector. Load the project backup from before the change, or update "
+				.. "this device back to awol_projector.c4z from the v1.0 release" },
 		}
 		for _, case in ipairs(items) do
 			it(case[1].key, function()
@@ -400,7 +413,7 @@ describe("projector.texts", function()
 			local n = 0
 			for _ in pairs(texts.ATTENTION_KEYS) do n = n + 1 end
 			assert.equal(#items, n)
-			assert.equal(20, n)
+			assert.equal(23, n)
 		end)
 
 		it("`moved` says why the candidate was held back, with every clause of section 10.6", function()
@@ -1133,6 +1146,82 @@ describe("projector.texts", function()
 			assert.equal(head .. "listening (last 21:02)",
 				ports({ bound = true, receiving = true, role = "none", last = last }))
 			assert.equal(head .. "not listening", ports({ bound = false }))
+			-- 2.0 (docs/projector-driver-design.md L2 (a)): left to a device of the family that has an address, which
+			-- may drive another projector (neutral words)
+			assert.equal(head .. "left to device 1201 of this driver, which has an address",
+				ports({ bound = false, yielded = 1201 }))
+			assert.equal(head .. "left to another device of this driver, which has an address",
+				ports({ bound = false, yielded = "x" }))
+			assert.equal(head .. "via device 1204", ports({ bound = false, receiving = true, role = "subscriber",
+				hub = 1204, yielded = 1201 }), "a device that hears the hub says so first")
+		end)
+	end)
+
+	describe("the 2.0 texts (docs/projector-driver-design.md L2 to L4)", function()
+		it("Status under the proxy guard comes before everything else", function()
+			assert.equal("Stopped: this package does not drive a device with the tv proxy; nothing is sent (see "
+				.. "Attention)", texts.status({ wrong_proxy = "tv", os_old = true, address = "10.0.2.160", power = "ON" }))
+			assert.equal("Stopped: this package does not drive a device with the another proxy; nothing is sent (see "
+				.. "Attention)", texts.status({ wrong_proxy = true }))
+		end)
+
+		-- Neutral: in a project with two projectors, the device UDP 4352 is left to drives the other one, and clearing
+		-- its address would break it.
+		it("a device with no address that left UDP 4352 to a device that has one", function()
+			assert.equal("No address: type this projector's address under Connections ▸ Network (UDP 4352 is left to "
+				.. "device 1201 of this driver, which has an address; if it drives this same projector, clear its "
+				.. "address first)", texts.status({ address = nil, find = { kind = "yielded", device = 1201 } }))
+			assert.equal("No address: type this projector's address under Connections ▸ Network (UDP 4352 is left to "
+				.. "another device of this driver, which has an address; if it drives this same projector, clear its "
+				.. "address first)", texts.status({ find = { kind = "yielded" } }))
+			for _, text in ipairs({ texts.status({ find = { kind = "yielded", device = 1201 } }),
+				texts.udp_text({ yielded = 1201 }) }) do
+				assert.is_nil(text:find("the projector's address", 1, true), "never says it is this projector's: " .. text)
+			end
+		end)
+
+		-- The manual (src/awol_ltv3500/www/documentation.html, section 6 and the tables of section 12) quotes these
+		-- texts as the driver writes them; it is the docs' file, so a difference is read here and fixed there.
+		local function manual()
+			local f = io.open("src/awol_ltv3500/www/documentation.html")
+			local text = f and f:read("*a") or ""
+			if f then f:close() end
+			return text
+		end
+		local QUOTED = {
+			{ "the guard's Status", function() return texts.status({ wrong_proxy = "tv" }) end },
+			{ "the yielded Status", function() return texts.status({ find = { kind = "yielded", device = 1201 } }) end },
+			{ "Control Ports' UDP part", function() return texts.udp_text({ yielded = 1201 }) end },
+			{ "also_controlled", function()
+				return texts.attention_item({ key = "also_controlled", device = 1201, package = "awol_projector.c4z",
+					room = "Example Room" })
+			end },
+			{ "wrong_proxy", function()
+				return texts.attention_item({ key = "wrong_proxy", proxy = "tv",
+					way_back = "awol_projector.c4z from the v1.0 release" })
+			end },
+		}
+		for _, q in ipairs(QUOTED) do
+			it("the manual quotes " .. q[1] .. " word for word", function()
+				local text = q[2]()
+				assert.truthy(manual():find(text, 1, true), text)
+			end)
+		end
+
+		it("the manual quotes udp_family word for word", function()
+			local text = texts.attention_item({ key = "udp_family", device = 1201 })
+			if not manual():find(text, 1, true) then
+				pending("the manual does not list " .. text .. " yet (section 12's Attention table)")
+			end
+		end)
+
+		it("the two Attention items render without their fields", function()
+			assert.equal("Also controlled by device ? (another package of this driver, no room): two devices drive "
+				.. "this projector; clear the address of the one not in use", texts.attention_item("also_controlled"))
+			assert.equal("This device has the another proxy and this driver's 2.0 package, awol_ltv3500, drives only "
+				.. "projector-proxy devices: nothing is sent to the projector. Load the project backup from before the "
+				.. "change, or update this device back to the package it was created with",
+				texts.attention_item("wrong_proxy"))
 		end)
 	end)
 
@@ -1256,7 +1345,7 @@ describe("projector.texts", function()
 				end
 			end
 			for _, kind in ipairs({ "looking", "none_found", "unchecked", "capped", "password", "several", "claimed",
-				"not_picked", "not_eligible", "no_listener", "override_missing", "stopped", "other" }) do
+				"not_picked", "not_eligible", "no_listener", "yielded", "override_missing", "stopped", "other" }) do
 				for _, why in ipairs({ "other_devices", "build_not_measured", "password", "unresolved" }) do
 					out[#out + 1] = texts.status({ address = nil, find = { kind = kind, address = "10.0.2.160", mac = MAC2,
 						n = 2, device = 1204, room = "Example Room", why = why, version = "4.0.1", model = "LTV-3500Pro",
@@ -1295,8 +1384,13 @@ describe("projector.texts", function()
 		end)
 
 		it("never shows an underscore: no reason key, known or not, reaches Composer as a key", function()
+			-- the family's package names (projector/family.lua's FILES; wrong_proxy names this package by its identity,
+			-- docs/projector-driver-design.md L3) are names a dealer reads in Composer's driver list, not keys
+			local packages = require("projector.family").FILES
 			for _, text in ipairs(every_text()) do
-				assert.is_nil(text:find("_", 1, true), text)
+				local shown = text
+				for _, name in ipairs(packages) do shown = shown:gsub(name, "") end
+				assert.is_nil(shown:find("_", 1, true), text)
 			end
 			assert.is_nil(texts.attention_item({ key = "a_key_nobody_builds" }):find("_", 1, true))
 		end)

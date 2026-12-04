@@ -52,7 +52,7 @@
 -- device the same way, so a runtime of a driver with proxies already holds
 -- the first ids (3001, 3002, ... in the order its xml declares them) and the
 -- first proxy AddDevice hands out is the next one. A combo driver (the
--- scaffold's awol_projector) holds none, and AddDevice's first proxy is 3001.
+-- scaffold's awol_ltv3500) holds none, and AddDevice's first proxy is 3001.
 --
 -- C4:Bind and C4:Unbind deliver OnBindingChanged(binding, class, bound,
 -- otherId, otherBinding) to both drivers when both ends of the binding are
@@ -119,6 +119,16 @@
 --   fake.drop_empty_params, c4.lost, c4.next_due_in().
 --   Enumeration (K8): c4.enumeration, c4.enumeration_omit, c4.by_c4i_shape,
 --   fake.add_device, and c4.os_version for GetVersionInfo.
+--
+-- Added for 2.0 (docs/projector-driver-design.md L1 to L5, the cutover of its section 7): GetDevices
+-- already takes several C4iNames; GetDriverConfigInfo answers any root-level tag from the driver's xml
+-- (so "proxies" is the declared proxy; c4.config_info overrides a tag); GetBindingsByDevice answers the
+-- Network page of a device, with the switches c4.bindings_by and c4.bindings_shape [assumed: K8, PQ4], and
+-- GetNetworkBindingsByDevice, the family's second source, with c4.network_bindings (no addr by default);
+-- fake.add_device takes opts.address and opts.udp; fake.V1_FILE, fake.V1_XML and fake.add_v1_device
+-- describe 1.0's tv package, which left src/; fake.device_address, fake.set_device_address,
+-- fake.hold_udp and fake.release_udp model another device's address and its hold on UDP 4352, which
+-- fake.delete_device gives up.
 
 local json = require("dkjson")
 
@@ -641,6 +651,9 @@ local SWITCHES = {
 	arp_mode = { valid = { "tracks", "stale", "device_keyed", "nil" }, table = "lags", shape = "fake.lags(ms)" },
 	enumeration = { valid = { "ok", "nil", "empty", "fail" } },
 	udp_reuse = { valid = { "all", "first", "last" }, boolean = true },
+	bindings_by = { valid = { "either", "proxy", "protocol", "nil", "fail" } },
+	bindings_shape = { valid = { "flat", "list", "keyed" } },
+	network_bindings = { valid = { "listed", "addr", "nil", "fail" } },
 }
 
 -- The value of switch `name` in its one spelling, or an error that points at `level` counted from the
@@ -1082,6 +1095,7 @@ end
 -- or a UDP connection's ReceivedFromNetwork [API 32/_15]. A port nobody holds
 -- drops it.
 local function datagram_to(u, ev)
+	if u.kind == "device" then return end   -- a project device no runtime runs (fake.hold_udp): nothing to call
 	if u.kind == "server" then
 		local s = u.server
 		if s.identifier ~= nil then
@@ -1255,9 +1269,22 @@ local function new_c4(env)
 		env.Properties[name] = value
 	end
 
+	-- [API 22_miscellaneous/_13-GetDriverConfigInfo.md]: the inner XML of a root-level tag of the driver's own
+	-- xml. c4.config_info answers first (version = "1" by default, which tools/build.sh would stamp); any other tag
+	-- comes from src/<driver>/driver.xml (or fake.define_driver's xml) as written, comments included
+	-- [assumed: what Director keeps of comments and spacing], so GetDriverConfigInfo("proxies") is
+	-- '<proxy proxybindingid="5001" ...>projector</proxy>' for this project's driver. A spec models a device whose
+	-- package changed under it by setting c4.config_info.proxies; false there answers nil.
 	function c4:GetDriverConfigInfo(tag)
 		record("GetDriverConfigInfo", tag)
-		return c4.config_info[tag]
+		local set = c4.config_info[tag]
+		if set ~= nil then
+			if set == false then return nil end
+			return set
+		end
+		local xml = driver_xml((tostring(c4.driver_file):gsub("%.c4[iz]$", "")))
+		if not xml or type(tag) ~= "string" or not tag:match("^[%w_]+$") then return nil end
+		return xml:match("<" .. tag .. ">(.-)</" .. tag .. ">") or xml:match("<" .. tag .. "%s[^>]*>(.-)</" .. tag .. ">")
 	end
 
 	-- The fourth argument, COMMAND or NOTIFY [SDK 25_proxy/_6-SendToProxy], is
@@ -1715,7 +1742,7 @@ local function new_c4(env)
 	c4.now_ms = 1000000
 	function c4:GetTime() return c4.now_ms end
 
-	c4.driver_file = "awol_projector.c4z"   -- fake.load_driver sets the real one
+	c4.driver_file = "awol_ltv3500.c4z"   -- fake.load_driver sets the real one
 	function c4:GetSandboxDir() return c4.sandbox_dir end
 	function c4:GetC4zDir() return "/opt/control4/var/drivers/c4z" end
 	function c4:GetDriverFileName() return c4.driver_file end
@@ -1938,6 +1965,68 @@ local function new_c4(env)
 			if wanted(id, ROOM_C4I, id) then out[id] = room_info(id, room) end
 		end
 		return out
+	end
+
+	-- C4:GetBindingsByDevice(id) [API 32_serial_network_device/_2.5-GetBindingsByDevice.md, from 3.0.0]: the
+	-- binding information of a device; "for devices with a protocol and one or more proxy devices, the device id
+	-- should be that of the proxy"; 0 is this device. The page's example is one binding's fields (networkbindingid,
+	-- addr, uuid, status, ssdptype, deviceid, addresstype), deviceid naming the protocol device when a proxy's id was
+	-- asked. Here a device's Network page (6001) answers with networkbindingid, addr ("" when none), status,
+	-- deviceid (the protocol device) and addresstype 1; a device with no network binding answers an empty table, an
+	-- id the project does not hold nil. A loaded runtime's address is its own c4.network's, any other device's the
+	-- one fake.add_device (opts.address) or fake.set_device_address gave. Which ids answer and how is K8's (PQ4):
+	--   c4.bindings_by = "either" (default: the proxy's id or the protocol device's), "proxy" (the page's rule: a
+	--     protocol id with proxies answers an empty table), "protocol" (the other way round), "nil" (always nil),
+	--     "fail" (it raises);
+	--   c4.bindings_shape = "flat" (default: the page's example, the binding's fields at the top), "list"
+	--     ({ [1] = binding }) or "keyed" ({ [6001] = binding }).
+	function c4:GetBindingsByDevice(id)
+		record("GetBindingsByDevice", id)
+		local by = check_switch("bindings_by", c4.bindings_by) or "either"
+		if by == "fail" then error("C4:GetBindingsByDevice failed (c4.bindings_by = \"fail\")", 2) end
+		if by == "nil" then return nil end
+		if id == 0 then id = c4.device_id end
+		local rec = fake.project.devices[id]
+		if not rec then return nil end
+		local protocol_id = rec.protocol_id or id
+		local protocol = fake.project.devices[protocol_id]
+		local is_proxy = rec.protocol_id ~= nil
+		local has_proxies = #proxies_of(protocol) > 0
+		if (by == "proxy" and not is_proxy and has_proxies) or (by == "protocol" and is_proxy) then return {} end
+		local address, bound = fake.device_address(protocol_id)
+		if not bound then return {} end
+		local binding = { networkbindingid = 6001, addr = address or "", status = addressed(address) and "online"
+			or "offline", deviceid = protocol_id, addresstype = 1 }
+		local shape = check_switch("bindings_shape", c4.bindings_shape) or "flat"
+		if shape == "list" then return { binding } end
+		if shape == "keyed" then return { [6001] = binding } end
+		return binding
+	end
+
+	-- C4:GetNetworkBindingsByDevice(id) [API 32_serial_network_device/_10-GetNetworkBindingsByDevice.md, from 3.0.0]:
+	-- "network binding information for a device", with GetBindingsByDevice's usage note (the proxy's id for a
+	-- protocol device with proxies; 0 is this device). The page's example is a list of bindings (deviceid, type,
+	-- class, bindingid, name, provider, isbound, ...) and none of them carries an address; how a Network page (6001)
+	-- shows there is not documented [assumed: K8, PQ4]. Here the proxy's id or the protocol device's answers a list
+	-- with one entry for 6001 (an empty list for a device with no Network page, nil for an id the project does not
+	-- hold), the switch c4.network_bindings saying how:
+	--   "listed" (default: the page's example's fields, no addr), "addr" (the entry carries addr too, "" when the page
+	--   has none, as GetBindingsByDevice's does), "nil" (always nil), "fail" (it raises).
+	function c4:GetNetworkBindingsByDevice(id)
+		record("GetNetworkBindingsByDevice", id)
+		local how = check_switch("network_bindings", c4.network_bindings) or "listed"
+		if how == "fail" then error("C4:GetNetworkBindingsByDevice failed (c4.network_bindings = \"fail\")", 2) end
+		if how == "nil" then return nil end
+		if id == 0 then id = c4.device_id end
+		local rec = fake.project.devices[id]
+		if not rec then return nil end
+		local protocol_id = rec.protocol_id or id
+		local address, bound = fake.device_address(protocol_id)
+		if not bound then return {} end
+		local entry = { deviceid = protocol_id, class = "TCP", bindingid = 6001, name = "Network", provider = false,
+			isbound = addressed(address) }
+		if how == "addr" then entry.addr = address or "" end
+		return { entry }
 	end
 
 	-- Watching another device's variable [verified: API 36_variable/_10, _11]:
@@ -2423,7 +2512,7 @@ local function new_c4(env)
 end
 
 -- The modules a driver loads from its package: common.* (src/common) and a
--- driver's own directory (src/awol_projector/projector/ loads as projector.*,
+-- driver's own directory (src/awol_ltv3500/projector/ loads as projector.*,
 -- the layout of the owner's other drivers). Add a prefix when a driver gets
 -- another one.
 local DRIVER_MODULE_PREFIXES = { "common%.", "projector%." }
@@ -2648,7 +2737,7 @@ function fake.pump()
 end
 
 -- Load a driver.lua into a fresh environment, the way Director would.
--- `driver` is a directory under src/ ("awol_projector"); `properties`
+-- `driver` is a directory under src/ ("awol_ltv3500"); `properties`
 -- overrides the defaults from driver.xml; opts.device_id sets
 -- C4:GetDeviceID(). Returns the environment (driver globals) and the fake C4.
 function fake.load_driver(driver, properties, opts)
@@ -2680,10 +2769,14 @@ end
 
 -- A device of another driver (or of this one) that the project holds and no runtime of this harness
 -- runs: a sibling that is silent (MD5), or one a spec only needs enumerated (K8, docs/address-follow-
--- design.md §8). `driver_file` is its file ("awol_projector.c4z"); opts.name its Composer name (the
+-- design.md §8). `driver_file` is its file ("awol_ltv3500.c4z"); opts.name its Composer name (the
 -- driver's own <name> by default), opts.room_id its room (the default room), opts.id its device id
 -- (1201 and up, the contract's placeholders, else). Its proxies are registered as AddDevice would, so
 -- C4:GetDevices lists it with the `proxies` shape of a protocol driver. Returns its id.
+--
+-- Added for 2.0 (docs/projector-driver-design.md L2, L4; the cutover of its section 7): opts.address puts an
+-- address on that device's Network page ("" a page with none), which C4:GetBindingsByDevice reports; opts.udp
+-- lists the UDP ports it holds (fake.hold_udp), so a bind of them fails until the device is deleted.
 function fake.add_device(driver_file, opts)
 	opts = opts or {}
 	local id = opts.id
@@ -2695,15 +2788,106 @@ function fake.add_device(driver_file, opts)
 	assert(not fake.project.devices[id], "fake.add_device: device " .. tostring(id) .. " exists")
 	local room_id = opts.room_id or DEFAULT_ROOM_ID
 	assert(fake.project.rooms[room_id], "fake.add_device: unknown room " .. tostring(room_id))
-	add_device_entry(id, driver_file, opts.name, room_id)
+	local rec = add_device_entry(id, driver_file, opts.name, room_id)
+	if opts.address ~= nil then rec.network_address = opts.address end
+	for _, port in ipairs(opts.udp or {}) do fake.hold_udp(id, port) end
 	return id
+end
+
+-- 1.0's tv-proxy package as Composer reads it (its <name> and its tv proxy on 5001; release v1.0, build 40). Its
+-- directory left src/ with the rename to awol_ltv3500 (2.0), so a spec describes its devices with this.
+fake.V1_FILE = "awol_projector.c4z"
+fake.V1_XML = [[
+<devicedata>
+	<name>AWOL Vision LTV-3500 Pro (community)</name>
+	<proxies>
+		<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro">tv</proxy>
+	</proxies>
+</devicedata>]]
+
+-- A 1.0 device (build 40) in the project, which no runtime runs: fake.add_device with fake.V1_FILE, its package
+-- described by fake.V1_XML. Build 40 binds UDP 4352 at every late init and never gives it up while it exists
+-- (research 10 PF10), so opts.udp defaults to { 4352 }; opts.udp = {} holds none. Returns its id.
+function fake.add_v1_device(opts)
+	opts = opts or {}
+	fake.define_driver("awol_projector", fake.V1_XML)
+	local copy = {}
+	for k, v in pairs(opts) do copy[k] = v end
+	if copy.udp == nil then copy.udp = { 4352 } end
+	return fake.add_device(fake.V1_FILE, copy)
+end
+
+-- The address on a device's Network page (6001) as Director keeps it: a loaded runtime's own, else the one
+-- fake.add_device or fake.set_device_address gave. -> address | nil, bound (whether the device has that page at
+-- all: every runtime of this project's driver has; another device only once an address, "" included, was given).
+function fake.device_address(id)
+	local env = env_for(id)
+	if env then
+		local b = env.C4.network and env.C4.network[6001]
+		local a = b and b.address
+		return addressed(a) and a or nil, true
+	end
+	local rec = fake.project.devices[id]
+	if not rec or rec.network_address == nil then return nil, false end
+	return addressed(rec.network_address) and rec.network_address or nil, true
+end
+
+-- The dealer types or clears the address of a device no runtime runs (a 1.0 device during the cutover).
+function fake.set_device_address(id, address)
+	local rec = assert(fake.project.devices[id], "fake.set_device_address: unknown device " .. tostring(id))
+	assert(not env_for(id), "fake.set_device_address: device " .. tostring(id) .. " is a loaded runtime; use "
+		.. "fake.identify_network")
+	rec.network_address = address or ""
+end
+
+-- A device no runtime runs holds a UDP port of the controller, as a 1.0 device holds 4352: a CreateServer of it
+-- by any runtime fails ("in use") until fake.delete_device(id) or fake.release_udp(id, port). Nothing listens on
+-- the transport for it: its datagrams go nowhere [assumed: what that device does with them is not this harness's].
+function fake.hold_udp(id, port)
+	assert(fake.project.devices[id], "fake.hold_udp: unknown device " .. tostring(id))
+	assert(not env_for(id), "fake.hold_udp: device " .. tostring(id) .. " is a loaded runtime; it binds by itself")
+	local holder = { kind = "device", id = id }
+	if net.udp[port] == nil then
+		net.udp[port] = holder
+	else
+		net.udp_extra[port] = net.udp_extra[port] or {}
+		table.insert(net.udp_extra[port], holder)
+	end
+end
+
+-- The device gives the port up (or every port it holds, port nil). A runtime that shared the port by reuse now
+-- holds it first, and the transport starts listening for it.
+function fake.release_udp(id, port)
+	local ports = {}
+	if port ~= nil then
+		ports[1] = port
+	else
+		for p in pairs(net.udp) do ports[#ports + 1] = p end
+		for p in pairs(net.udp_extra) do ports[#ports + 1] = p end
+	end
+	for _, p in ipairs(ports) do
+		local extra = net.udp_extra[p] or {}
+		for i = #extra, 1, -1 do
+			if extra[i].kind == "device" and extra[i].id == id then table.remove(extra, i) end
+		end
+		local u = net.udp[p]
+		if u and u.kind == "device" and u.id == id then
+			net.udp[p] = nil
+			if #extra > 0 then
+				net.udp[p] = table.remove(extra, 1)
+				if net.udp[p].kind == "server" then net_send("udp_listen", p) end
+			end
+		end
+	end
 end
 
 -- The switches and counters Director keeps across a restart of one driver, whichever way it ends.
 local CARRIED = { "binding_write", "binding_write_callback", "binding_edit_callback", "binding_write_unaddressed",
 	"binding_clear_empty", "binding_transient_empty", "binding_callback_gap_ms", "composer_revert",
 	"composer_revert_times", "composer_reverts", "arp_mode", "enumeration", "enumeration_omit", "by_c4i_shape",
-	"udp_reuse", "director_version", "controller_address", "broadcast_address", "net_connect_timeout_ms",
+	"udp_reuse", "bindings_by", "bindings_shape", "network_bindings", "director_version", "controller_address",
+	"broadcast_address",
+	"net_connect_timeout_ms",
 	"net_never_report", "digests", "tcp_errors", "json_decode_raises", "room_id", "next_device_id",
 	"sandbox_dir", "device_macs", "dirs" }
 
@@ -2953,6 +3137,8 @@ function fake.delete_device(id)
 		end
 	end
 
+	-- a device no runtime ran gives up the UDP ports it held (fake.hold_udp): a 1.0 device's 4352 at the cutover
+	if not env then fake.release_udp(protocol_id) end
 	remove_device_entry(protocol_id)
 	return rec
 end

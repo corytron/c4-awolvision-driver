@@ -14,8 +14,8 @@ local fake_projector = require("helpers.fake_projector")
 local log = require("common.log")
 local config = require("projector.config")
 
-local DRIVER = "awol_projector"
-local NAME = "AWOL Vision LTV-3500 Pro (community)"
+local DRIVER = "awol_ltv3500"
+local NAME = "AWOL Vision LTV-3500 Pro Projector (community)"
 local PREFIX = "AWOL Projector"
 -- tools/devserver.py on the development VM (placeholder address, the
 -- project's dev-server port), and a second one.
@@ -129,17 +129,33 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 		local xml = read("src/" .. DRIVER .. "/driver.xml")
 		local bare = xml:gsub("<!%-%-.-%-%->", "")
 
-		it("is the release-1 frame: tv proxy on 5001 with the icon pair, no combo, 3.3.0 (v1 section 3.1)", function()
-			assert.equal(NAME, field(bare, "name"))
-			assert.equal("AWOL Vision", field(bare, "manufacturer"))
-			assert.equal("IP", field(bare, "controlmethod"))
-			assert.is_nil(field(bare, "combo"), "the scaffold's combo element is removed")
-			assert.truthy(bare:find('<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro"'
-				.. ' image_source="c4z" small_image="images/devices_sm/awol_projector_16.png"'
-				.. ' large_image="images/devices_lg/awol_projector_32.png">tv</proxy>', 1, true))
-			assert.equal("3.3.0", field(bare, "minimum_os_version"))
-			assert.equal("Audio/Video", field(field(bare, "composer_categories") or "", "category"))
-			assert.truthy(bare:find("<id>6001</id>", 1, true))
+		it("is the 2.0 frame: the projector proxy on 5001 with the icon pair, ip, no combo, 3.3.0 (contract P2, P4, F1)",
+			function()
+				assert.equal(NAME, field(bare, "name"))
+				assert.equal("AWOL Vision", field(bare, "manufacturer"))
+				assert.equal("ip", field(bare, "controlmethod"), "lower case, as Composer knows it (P4, #43)")
+				assert.is_nil(field(bare, "combo"), "the scaffold's combo element is removed")
+				assert.truthy(bare:find('<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro"'
+					.. ' image_source="c4z" small_image="images/devices_sm/awol_ltv3500_16.png"'
+					.. ' large_image="images/devices_lg/awol_ltv3500_32.png">projector</proxy>', 1, true))
+				assert.equal("3.3.0", field(bare, "minimum_os_version"))
+				assert.equal("Audio/Video", field(field(bare, "composer_categories") or "", "category"))
+				assert.truthy(bare:find("<id>6001</id>", 1, true))
+			end)
+
+		it("declares Navigator's five icons at this package's own file name (contract F4)", function()
+			local icons = {}
+			local block = field(field(bare, "capabilities") or "", "navigator_display_option") or ""
+			if block == "" then block = bare:match("<navigator_display_option.-</navigator_display_option>") or "" end
+			for w, h, url in block:gmatch('<Icon width="(%d+)" height="(%d+)">(.-)</Icon>') do
+				assert.equal(w, h)
+				icons[#icons + 1] = url
+			end
+			local want = {}
+			for i, n in ipairs({ 70, 90, 300, 512, 1024 }) do
+				want[i] = "controller://driver/" .. DRIVER .. "/icons/device/experience_" .. n .. ".png"
+			end
+			assert.same(want, icons)
 		end)
 
 		it("marks every row a check must still settle with PENDING and the check's name", function()
@@ -147,8 +163,9 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			-- A check is named as a whole token: "PENDING K1" is not "PENDING K13" or "PENDING K19", so
 			-- deleting the real K1 marker on connection 6001 fails this case. K3 is marked twice, on
 			-- connection 6001 (the driver's own write of the address) and on Find And Follow Address (its
-			-- tooltip describes what the driver does only once the address flags are on, V46).
-			for _, row in ipairs({ { "K12" }, { "K1" }, { "K3", 2 }, { "K13" }, { "K17" }, { "K19" }, { "K20" },
+			-- tooltip describes what the driver does only once the address flags are on, V46). K12 (the proxy)
+			-- and K17 (Navigator's icons) are settled by the 2.0 contract (O1, F4), so their markers may go.
+			for _, row in ipairs({ { "K1" }, { "K3", 2 }, { "K13" }, { "K19" }, { "K20" },
 				{ "G1" }, { "H7" }, { "PTK1" }, { "PTK2" } }) do
 				local check, least = row[1], row[2] or 1
 				local count = 0
@@ -287,7 +304,11 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			c4.fire_timers()
 			assert.same({}, delays(c4))
 			assert.equal("", env.Properties["Driver Version"])
-			assert.equal(3, #c4.calls_to("GetDriverConfigInfo"))
+			local looks = 0
+			for _, args in ipairs(c4.calls_to("GetDriverConfigInfo")) do
+				if args[1] == "version" then looks = looks + 1 end
+			end
+			assert.equal(3, looks, "three looks at the version (the proxy guard reads \"proxies\" once besides)")
 		end)
 
 		it("shows the build's own stamp when Director answers the lookup with nothing", function()

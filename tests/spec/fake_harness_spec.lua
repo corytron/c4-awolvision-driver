@@ -7,8 +7,8 @@
 -- tests/spec/fake_harness_spec.lua at b73ec58), whose driver brought two
 -- proxies of its own.
 --
--- The projector driver declares one proxy, a tv on binding 5001
--- (src/awol_projector/driver.xml), so a runtime of it owns proxy device 3001
+-- The projector driver declares one proxy, a projector on binding 5001 (2.0)
+-- (src/awol_ltv3500/driver.xml), so a runtime of it owns proxy device 3001
 -- (OWN_PROXY) and the first proxy AddDevice hands out is 3002 (NEXT_PROXY).
 -- The specs of the proxy bookkeeping between runtimes give a loaded runtime
 -- the file of a defined driver with two proxies (as_pair_driver below), whose
@@ -17,8 +17,8 @@
 local fake = require("helpers.fake_c4")
 local log = require("common.log")
 
-local DRIVER = "awol_projector"
-local NAME = "AWOL Vision LTV-3500 Pro (community)"
+local DRIVER = "awol_ltv3500"
+local NAME = "AWOL Vision LTV-3500 Pro Projector (community)"
 
 -- A light_v2 device and a TV device this project does not ship, as Composer
 -- would read them from their driver.xml.
@@ -238,7 +238,7 @@ describe("fake C4 harness", function()
 			assert.equal(c4, rawget(_G, "C4"))
 			assert.equal(env.Properties, rawget(_G, "Properties"))
 			assert.equal(2101, c4:GetDeviceID())
-			assert.equal("awol_projector.c4z", c4:GetDriverFileName())
+			assert.equal("awol_ltv3500.c4z", c4:GetDriverFileName())
 			assert.is_function(env.OnDriverLateInit)
 			assert.is_nil(rawget(_G, "OnDriverLateInit"), "the driver's globals stay in its env")
 		end)
@@ -265,19 +265,19 @@ describe("fake C4 harness", function()
 			assert.equal(7, c4:RoomGetId())
 			assert.equal(NAME, c4:GetDeviceDisplayName())
 			local own = fake.project.devices[15]
-			assert.same({ NAME, 7, "awol_projector.c4z", NAME }, { own.name, own.room_id, own.c4i, own.driver_name })
+			assert.same({ NAME, 7, "awol_ltv3500.c4z", NAME }, { own.name, own.room_id, own.c4i, own.driver_name })
 			assert.same({ 15 }, protocols())
-			assert.same({ 15, OWN_PROXY }, keys(fake.project.devices), "the projector driver brings its tv proxy")
+			assert.same({ 15, OWN_PROXY }, keys(fake.project.devices), "the projector driver brings its projector proxy")
 			assert.same({ proxy_id = OWN_PROXY, proxy_binding = 5001 }, { proxy_id = own.proxy_id,
 				proxy_binding = own.proxy_binding })
-			assert.same({ name = NAME, room_id = 7, c4i = "tv.c4i", protocol_id = 15, driver_name = NAME },
+			assert.same({ name = NAME, room_id = 7, c4i = "projector.c4i", protocol_id = 15, driver_name = NAME },
 				fake.project.devices[OWN_PROXY])
 			assert.same({ [OWN_PROXY] = NAME }, c4:GetBoundConsumerDevices(15, 5001))
 			assert.same({ [OWN_PROXY] = NAME }, c4:GetBoundConsumerDevices(0, 5001), "0 is this device [API 32/_3]")
 			assert.equal(15, c4:GetBoundProviderDevice(OWN_PROXY, 5001))
 			c4:Bind(77, 1, 15, 2, "EXAMPLE_LINK")
 			assert.equal(77, c4:GetBoundProviderDevice(0, 2), "0 is this device [API 32/_4]")
-			assert.equal("awol_projector.c4z", c4:GetDriverFileName())
+			assert.equal("awol_ltv3500.c4z", c4:GetDriverFileName())
 		end)
 
 		it("gives a combo driver, whose proxy is the driver itself, no proxy device", function()
@@ -322,7 +322,7 @@ describe("fake C4 harness", function()
 			assert.same({ 15, 2001 }, protocols())
 			assert.same({ 15, 2001, OWN_PROXY, OWN_PROXY + 1 }, keys(fake.project.devices),
 				"the consumer's placeholder at 15 is gone; its proxy id went back to the provider")
-			assert.equal("awol_projector.c4z", fake.project.devices[15].c4i)
+			assert.equal("awol_ltv3500.c4z", fake.project.devices[15].c4i)
 			assert.same({ OWN_PROXY, OWN_PROXY + 1 }, { fake.proxy_id(provider), fake.proxy_id(consumer) })
 			assert.equal(NAME, provider.C4:GetDeviceDisplayName(2001))
 			assert.equal(2001, consumer.C4:GetDeviceID())
@@ -331,7 +331,7 @@ describe("fake C4 harness", function()
 		it("keeps the entry AddDevice made when pair reuses its id", function()
 			local consumer = fake.load_driver(DRIVER, {}, { device_id = 2001 })
 			local provider = fake.load_driver(DRIVER, {})
-			provider.C4:AddDevice("awol_projector.c4z", 7, "Second Projector", function() end)
+			provider.C4:AddDevice("awol_ltv3500.c4z", 7, "Second Projector", function() end)
 			fake.pair(provider, consumer, { consumer_id = 2001 })
 			assert.same({ 15, 2001 }, protocols())
 			assert.equal("Second Projector", consumer.C4:GetDeviceDisplayName())
@@ -419,8 +419,8 @@ describe("fake C4 harness", function()
 			assert.same({ [tv] = { deviceName = "Pair", driverFileName = "tv.c4i" },
 				[light] = { deviceName = "Pair", driverFileName = "light_v2.c4i" } },
 				c4:GetDevices({ DeviceIds = "2001" })[2001].proxies)
-			assert.same({ [OWN_PROXY] = NAME, [tv] = "Pair" }, c4:GetDevicesByC4iName("tv.c4i"),
-				"the projector's own tv proxy, and the pair's")
+			assert.same({ [tv] = "Pair" }, c4:GetDevicesByC4iName("tv.c4i"), "the pair's tv proxy")
+			assert.same({ [OWN_PROXY] = NAME }, c4:GetDevicesByC4iName("projector.c4i"), "the projector's own proxy")
 		end)
 
 		it("answers fake.proxy_id for each binding of a loaded driver, the first declared without one", function()
@@ -513,10 +513,10 @@ describe("fake C4 harness", function()
 
 		it("filters by C4iNames: the protocol devices of that driver, a proxies key only with proxies", function()
 			assert.same({ 2001, 2002 }, keys(c4:GetDevices({ C4iNames = "example_light.c4z" })))
-			local own = c4:GetDevices({ C4iNames = "awol_projector.c4z" })
+			local own = c4:GetDevices({ C4iNames = "awol_ltv3500.c4z" })
 			assert.same({ 15 }, keys(own))
-			assert.same({ [OWN_PROXY] = { deviceName = NAME, driverFileName = "tv.c4i" } }, own[15].proxies,
-				"the projector driver's tv proxy")
+			assert.same({ [OWN_PROXY] = { deviceName = NAME, driverFileName = "projector.c4i" } }, own[15].proxies,
+				"the projector driver's projector proxy")
 			c4:AddDevice("example_pair.c4z", 7, "Pair", function() end)
 			assert.same({ [NEXT_PROXY + 2] = { deviceName = "Pair", driverFileName = "tv.c4i" },
 				[NEXT_PROXY + 3] = { deviceName = "Pair", driverFileName = "light_v2.c4i" } },
@@ -525,7 +525,7 @@ describe("fake C4 harness", function()
 			assert.same({ [2004] = { deviceName = "Combined", roomId = 7, roomName = "Example Room",
 				driverFileName = "example_combo.c4z" } }, c4:GetDevices({ C4iNames = "example_combo.c4z" }),
 				"no proxies key without proxies")
-			assert.same({ 15, 2001, 2002 }, keys(c4:GetDevices({ C4iNames = "awol_projector.c4z,example_light.c4z" })))
+			assert.same({ 15, 2001, 2002 }, keys(c4:GetDevices({ C4iNames = "awol_ltv3500.c4z,example_light.c4z" })))
 			assert.same({ NEXT_PROXY, NEXT_PROXY + 1, NEXT_PROXY + 3 }, keys(c4:GetDevices({ C4iNames = "light_v2.c4i" })))
 		end)
 
@@ -564,8 +564,8 @@ describe("fake C4 harness", function()
 			c4:AddDevice("example_light.c4z", 8, "Ceiling Light", function() end)
 			assert.same({ [2001] = "Ceiling Light" }, c4:GetDevicesByC4iName("example_light.c4z"))
 			assert.same({ [NEXT_PROXY] = "Ceiling Light" }, c4:GetDevicesByC4iName("light_v2.c4i"))
-			assert.same({ [15] = NAME }, c4:GetDevicesByC4iName("awol_projector.c4z"))
-			assert.same({ [OWN_PROXY] = NAME }, c4:GetDevicesByC4iName("tv.c4i"), "the projector's own proxy")
+			assert.same({ [15] = NAME }, c4:GetDevicesByC4iName("awol_ltv3500.c4z"))
+			assert.same({ [OWN_PROXY] = NAME }, c4:GetDevicesByC4iName("projector.c4i"), "the projector's own proxy")
 			assert.same({ [7] = "Example Room", [8] = "Second Room" }, c4:GetDevicesByC4iName("roomdevice.c4i"))
 			assert.same({}, c4:GetDevicesByC4iName("nothing.c4z"))
 			assert.same({ { "example_light.c4z" } }, { c4.calls_to("GetDevicesByC4iName")[1] })
@@ -2275,7 +2275,7 @@ describe("fake C4 harness", function()
 	end)
 
 	describe("enumeration (K8): c4.enumeration, siblings, fake.add_device, the version alias", function()
-		local FILE = "awol_projector.c4z"
+		local FILE = "awol_ltv3500.c4z"
 		local c4, env
 
 		before_each(function()
@@ -2288,17 +2288,17 @@ describe("fake C4 harness", function()
 			assert.equal(1201, sibling)
 			local got = c4:GetDevices({ C4iNames = c4:GetDriverFileName() })
 			assert.same({ 15, 1201 }, keys(got))
-			assert.same({ [OWN_PROXY] = { deviceName = NAME, driverFileName = "tv.c4i" } }, got[15].proxies)
+			assert.same({ [OWN_PROXY] = { deviceName = NAME, driverFileName = "projector.c4i" } }, got[15].proxies)
 			assert.same({ deviceName = "Second Projector", roomId = 7, roomName = "Example Room", driverFileName = FILE,
-				proxies = { [NEXT_PROXY] = { deviceName = "Second Projector", driverFileName = "tv.c4i" } } }, got[1201])
+				proxies = { [NEXT_PROXY] = { deviceName = "Second Projector", driverFileName = "projector.c4i" } } }, got[1201])
 			assert.equal(1202, fake.add_device(FILE, { room_id = 7 }), "ids count up from 1201")
 		end)
 
 		it("either spelling of the file name finds the devices of a driver", function()
 			fake.add_device(FILE)
-			assert.same({ 15, 1201 }, keys(c4:GetDevices({ C4iNames = "awol_projector.c4i" })))
-			assert.same({ 15, 1201 }, keys(c4:GetDevices({ C4iNames = "awol_projector.c4z" })))
-			assert.same({ 15, 1201 }, keys(c4:GetDevicesByC4iName("awol_projector.c4i")))
+			assert.same({ 15, 1201 }, keys(c4:GetDevices({ C4iNames = "awol_ltv3500.c4i" })))
+			assert.same({ 15, 1201 }, keys(c4:GetDevices({ C4iNames = "awol_ltv3500.c4z" })))
+			assert.same({ 15, 1201 }, keys(c4:GetDevicesByC4iName("awol_ltv3500.c4i")))
 		end)
 
 		it("a sibling can sit in another room and appears in the room's own filter", function()

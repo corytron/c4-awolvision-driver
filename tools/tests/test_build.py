@@ -11,8 +11,10 @@ name (devloop*, devkey*, devcmds*), by DEV-ONLY marker or by a call that opens t
 while the call that locks it passes; common/build_kind.lua says the kind of build; no symbolic link
 reaches a package; every module a packaged .lua requires by name is in the package (a module that was
 never added to git is left out of the stage, and the package could not load); the Documentation tab
-carries the changelog and passes the doc-tabs check; a dev build carries the dev key without printing
-it; and a parallel build packs byte for byte what a serial one packs.
+carries the changelog and passes the doc-tabs check; every Navigator icon driver.xml declares names the
+package's own file name and a PNG of the package of the declared size (docs/projector-driver-design.md N4);
+a dev build carries the dev key without printing it; and a parallel build packs byte for byte what a
+serial one packs.
 
 The dev-key rules of .gitleaks.toml are tested against fake keys made at run time, never the real
 key: no test vector here is a literal of the form the rules look for.
@@ -26,11 +28,13 @@ import re
 import secrets
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
 import tomllib
 import unittest
 import zipfile
+import zlib
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(TOOLS)
@@ -222,6 +226,17 @@ class BuildCase(unittest.TestCase):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(text)
+        if track and rel.startswith("src/") and rel not in self.tracked:
+            self.tracked.append(rel)
+        with open(self.tracked_file, "w", encoding="utf-8") as f:
+            f.write("".join(path + "\n" for path in self.tracked))
+
+    def write_bytes(self, rel, data, track=True):
+        """write() for a binary file (a PNG)."""
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
         if track and rel.startswith("src/") and rel not in self.tracked:
             self.tracked.append(rel)
         with open(self.tracked_file, "w", encoding="utf-8") as f:
@@ -523,6 +538,127 @@ class ReleaseBuildTest(BuildCase):
         shutil.rmtree(os.path.join(self.root, "src", DRIVER))
         code, out, err = self.build()
         self.assertEqual((code, err), (1, "build.sh: no src/*/driver.xml\n"))
+
+
+def png(width, height):
+    """A real PNG file of width x height, transparent RGBA: signature, IHDR, IDAT, IEND."""
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    rows = b"".join(b"\x00" + b"\x00" * 4 * width for _ in range(height))
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+# The Navigator icons of docs/projector-driver-design.md F4, in the form the real driver declares them, for two of
+# the sizes (the check is the same for each): N4 is tools/build.sh's guard of the package.
+NAV_ICON = '\t\t\t<Icon width="{w}" height="{h}">controller://driver/{driver}/icons/device/experience_{n}.png</Icon>\n'
+NAV_SIZES = (70, 90)
+
+
+def navigator_xml(icons=None, driver=DRIVER, state=False):
+    """DRIVER_XML with a <capabilities> holding navigator_display_option, one Icon a size (or the given lines)."""
+    if icons is None:
+        icons = "".join(NAV_ICON.format(w=n, h=n, n=n, driver=driver) for n in NAV_SIZES)
+    if state:
+        icons = '\t\t\t<state id="Default">\n' + icons + "\t\t\t</state>\n"
+    capabilities = (
+        "\t<capabilities>\n"
+        '\t\t<navigator_display_option proxybindingid="5001">\n'
+        "\t\t<display_icons>\n" + icons + "\t\t</display_icons>\n"
+        "\t\t</navigator_display_option>\n"
+        "\t</capabilities>\n"
+    )
+    return DRIVER_XML.replace("\t<config>\n", capabilities + "\t<config>\n", 1)
+
+
+class NavigatorIconTest(BuildCase):
+    """N4: a package whose display_icons name a file it lacks, another driver's file name, or a size that is not the
+    PNG's is refused; the right set passes, in a state group as well."""
+
+    def setUp(self):
+        super().setUp()
+        for n in NAV_SIZES:
+            self.write_bytes("src/%s/www/icons/device/experience_%d.png" % (DRIVER, n), png(n, n))
+
+    def refused(self, *reasons):
+        code, out, err = self.build()
+        self.assertEqual(code, 1, out + err)
+        for reason in reasons:
+            self.assertIn(reason, out + err)
+        return out + err
+
+    def test_the_declared_set_passes_and_ships(self):
+        for state in (False, True):
+            with self.subTest(state=state):
+                self.write("src/%s/driver.xml" % DRIVER, navigator_xml(state=state))
+                code, out, err = self.build()
+                self.assertEqual(code, 0, out + err)
+                for n in NAV_SIZES:
+                    self.assertEqual(self.read("www/icons/device/experience_%d.png" % n), png(n, n))
+
+    def test_a_file_the_package_lacks_is_refused(self):
+        os.remove(os.path.join(self.root, "src", DRIVER, "www", "icons", "device", "experience_90.png"))
+        self.tracked.remove("src/%s/www/icons/device/experience_90.png" % DRIVER)
+        self.write("src/%s/driver.xml" % DRIVER, navigator_xml())
+        report = self.refused(
+            "display_icons names controller://driver/%s/icons/device/experience_90.png, which is not "
+            "www/icons/device/experience_90.png in the package" % DRIVER
+        )
+        self.assertNotIn("experience_70", report)
+
+    def test_an_untracked_file_is_not_in_the_package_either(self):
+        self.tracked.remove("src/%s/www/icons/device/experience_70.png" % DRIVER)
+        self.write("src/%s/driver.xml" % DRIVER, navigator_xml())
+        self.refused("which is not www/icons/device/experience_70.png in the package")
+
+    def test_another_drivers_file_name_or_case_is_refused(self):
+        for other in ("awol_projector", DRIVER.upper(), DRIVER + "_old"):
+            with self.subTest(other=other):
+                self.write("src/%s/driver.xml" % DRIVER, navigator_xml(driver=other))
+                self.refused(
+                    "the driver %s, not this package's own file name %s" % (other, DRIVER),
+                )
+
+    def test_an_address_that_is_not_into_the_package_is_refused(self):
+        for address, reason in (
+            ("https://example.com/experience_70.png", "not controller://driver/%s/<a file under www/>" % DRIVER),
+            ("icons/device/experience_70.png", "not controller://driver/%s/<a file under www/>" % DRIVER),
+            ("", "not controller://driver/%s/<a file under www/>" % DRIVER),
+            ("controller://driver/%s/../driver.xml" % DRIVER, "is no path under www/"),
+            ("controller://driver/%s/icons//experience_70.png" % DRIVER, "is no path under www/"),
+        ):
+            with self.subTest(address=address):
+                line = '\t\t\t<Icon width="70" height="70">%s</Icon>\n' % address
+                self.write("src/%s/driver.xml" % DRIVER, navigator_xml(icons=line))
+                self.refused(reason)
+
+    def test_a_width_or_height_that_is_not_the_pngs_is_refused(self):
+        for w, h in ((90, 70), (70, 90), (70, None), ("070", 70)):
+            with self.subTest(width=w, height=h):
+                line = NAV_ICON.format(w=w, h=h, n=70, driver=DRIVER)
+                if h is None:
+                    line = line.replace(' height="None"', "")
+                self.write("src/%s/driver.xml" % DRIVER, navigator_xml(icons=line))
+                self.refused(
+                    "gives www/icons/device/experience_70.png the width %s and height %s, but the PNG is 70x70" % (w, h)
+                )
+
+    def test_a_file_that_is_not_a_png_or_another_size_is_refused(self):
+        self.write("src/%s/driver.xml" % DRIVER, navigator_xml())
+        self.write_bytes("src/%s/www/icons/device/experience_70.png" % DRIVER, b"GIF89a not a png at all, long enough")
+        self.refused("www/icons/device/experience_70.png, which driver.xml's display_icons names, is not a PNG file")
+        self.write_bytes("src/%s/www/icons/device/experience_70.png" % DRIVER, png(64, 64))
+        self.refused("width 70 and height 70, but the PNG is 64x64")
+        self.write_bytes("src/%s/www/icons/device/experience_70.png" % DRIVER, png(70, 70))
+        code, out, err = self.build()
+        self.assertEqual(code, 0, out + err)
+
+    def test_a_driver_without_navigator_icons_is_not_asked_for_them(self):
+        code, out, err = self.build()
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("display_icons", out + err)
 
 
 class ParallelBuildTest(BuildCase):

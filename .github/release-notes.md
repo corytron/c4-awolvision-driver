@@ -4,7 +4,9 @@
 
 Released {date}.
 
-Install every `.c4z` file of the release through Driver ▸ "Add or Update Driver or Agent…" in Composer Pro, updating every projector device in place; never delete and re-add a projector device (that loses its settings and every connection and programming line that names it). When the changes below say the driver's capabilities changed, reboot the controller from System Manager afterwards: on OS 3.x, Composer's "Restart Director?" does not load them.
+Install every `.c4z` file of the release through Driver ▸ "Add or Update Driver or Agent…" in Composer Pro, updating every device of this driver in place (a device of 1.0 is not one of them: see below); never delete and re-add a projector device (that loses its settings and every connection and programming line that names it). When the changes below say the driver's capabilities changed, reboot the controller from System Manager afterwards: on OS 3.x, Composer's "Restart Director?" does not load them.
+
+**A device of 1.0 is not updated by this install.** Version 1.0 was another driver file, listed in Composer as "AWOL Vision LTV-3500 Pro (community)", and its devices are TV-type devices; Control4 never lets an update change a device's type. So never Update Driver a 1.0 device with this release's file, nor a device of this driver with 1.0's. A 1.0 device moves to a new device of this driver by the steps of the Documentation tab's section 6, "Moving from 1.0": one sitting with the room free, the 1.0 device's address cleared before the new device gets it, and the 1.0 device deleted only at the end. The way back: until that deletion, clear the new device's address first, then undo the steps in reverse, the 1.0 device's address last, so that two devices never drive the projector at once; after it, load the project backup made just before it, or add a 1.0 device from the [1.0 release](https://github.com/corytron/c4-awolvision-driver/releases/tag/v1.0) and run the steps the other way round.
 
 ### New in build {build}
 
@@ -12,7 +14,7 @@ Install every `.c4z` file of the release through Driver ▸ "Add or Update Drive
 
 ### What you get
 
-- **AWOL Vision LTV-3500 Pro** driver: the AWOL Vision LTV-3500 Pro ultra-short-throw laser projector as a Control4 device over the local network, every command confirmed by the projector's own answer. What it does in detail, its properties and its actions are in the owner's manual on its Documentation tab, which also says how to replace AWOL's own Control4 driver by hand.
+- **AWOL Vision LTV-3500 Pro Projector (community)** driver: the AWOL Vision LTV-3500 Pro ultra-short-throw laser projector as a Control4 projector device over the local network, every command confirmed by the projector's own answer. What it does in detail, its properties and its actions are in the owner's manual on its Documentation tab, which also says how to replace AWOL's own Control4 driver by hand and how to move a 1.0 device to it.
 
 The driver's Documentation tab ends with the full list of releases.
 

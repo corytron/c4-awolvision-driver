@@ -15,7 +15,7 @@
 	     created; a package of its own is how both frames are tested without the
 	     owner's controller reboot (V64).
 
-	     It is not the real driver (src/awol_projector), lives outside src/ so
+	     It is not the real driver (src/awol_ltv3500), lives outside src/ so
 	     tools/build.sh and the Release workflow never see it, and is packed by
 	     tools/probes/build.sh. Its file, <name>, <model> and proxy name are its
 	     own.

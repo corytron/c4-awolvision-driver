@@ -44,7 +44,7 @@ property can turn the loop on.
 3. Install the dev `.c4z` through the Windows session the way `CLAUDE.md`
    (Deploy) describes an install that bypasses
    [`tools/deploy.py`](../tools/deploy.py): `python3 -I
-   tools/serve_install.py build/awol_projector.c4z` copies only that file
+   tools/serve_install.py build/awol_ltv3500.c4z` copies only that file
    into a temporary folder under a random path, serves it on port 8093 of
    this VM's LAN address, prints the URL, the sha256 and the PowerShell for
    the brief, stops once it has been downloaded (or after 30 minutes) and
@@ -84,7 +84,7 @@ loop is a release install, [Leaving the loop](#leaving-the-loop-production).
   plain HTTP on one address (`--bind`, by default the VM's LAN address;
   every address only with `--bind 0.0.0.0`) and one port (`--port`, default
   8082). It serves one tree per `src/<driver>/driver.xml` it finds at
-  start, named after the directory (today `awol_projector`): that
+  start, named after the directory (today `awol_ltv3500`): that
   directory's `.lua` and `.xml` files under the paths its `.c4z` uses, with
   `src/common/*.lua` mounted as `common/`. A file named `devkey.lua`,
   hidden files and everything else (the manual, icons) are never served; a
@@ -304,7 +304,7 @@ timer guard, `devloop.keep`) are not ported yet.
   project, hardware]*); timers and `OnDone` callbacks are safe, and every
   step of the chain starts from the previous one's `OnDone`.
 - A bundle that does not verify, or is signed for another tree, is refused
-  (`devloop: awol_projector bundle <version> refused: signature mismatch`,
+  (`devloop: awol_ltv3500 bundle <version> refused: signature mismatch`,
   once per version, and a `refused` report); nothing is torn down. That
   version is fetched again at most every 60 s, silently; a `reload` command
   forgets the refusals at once.
@@ -370,9 +370,9 @@ mechanism in full.
 ```
 tools/devserver.py --quiet         # once, in the background on the VM; prints its URL and the key fingerprint
 tools/build.sh --dev               # the dev .c4z for the one-time Composer install (it carries the dev key)
-python3 -I tools/serve_install.py build/awol_projector.c4z   # serve it to the Windows session, once
+python3 -I tools/serve_install.py build/awol_ltv3500.c4z   # serve it to the Windows session, once
 tools/devctl.py status             # is the driver talking to us, which version, does the key match
-# edit src/awol_projector or src/common, then wait ~3 s: the device reloads itself
+# edit src/awol_ltv3500 or src/common, then wait ~3 s: the device reloads itself
 tools/devctl.py run "Some Action" Key=Value   # prints the command id
 tools/devctl.py wait 7 --timeout 120           # until command_done, then the properties it reported
 tools/devctl.py set "Debug Mode" On
@@ -391,11 +391,11 @@ and where it listens, the last part being the `Dev Server` value.
 local, then the key, the device and the properties of the latest report:
 
 ```
-tree awol_projector
+tree awol_ltv3500
   running              1f3a9c0b2d4e  (matches local)
   local                1f3a9c0b2d4e
 dev_key                matches the server's (fingerprint 3f9a0c1d2e4b5a6c)
-device                 15 (awol_projector)
+device                 15 (awol_ltv3500)
 last_seen              2s ago
 last_event             heartbeat
 pending                0 command(s)

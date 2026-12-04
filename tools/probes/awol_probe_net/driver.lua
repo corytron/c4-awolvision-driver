@@ -3,7 +3,7 @@
 -- K15 and K16 of docs/v1-design.md section 11.5 (their steps:
 -- docs/edge-cases-control4.md section 12 and docs/address-follow-design.md
 -- section 13; how the Windows session runs each: tools/probes/README.md). It
--- is never the real driver (src/awol_projector) and never released:
+-- is never the real driver (src/awol_ltv3500) and never released:
 -- tools/probes/build.sh packs it into build/probes/.
 --
 -- What it keeps, whatever is clicked:

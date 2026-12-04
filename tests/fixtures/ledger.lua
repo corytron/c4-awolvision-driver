@@ -20,18 +20,36 @@
 -- Rows marked proposed = true are this ledger's proposal where the contract
 -- names no value (conditional ids, the XML texts of events, conditionals and
 -- commands): driver.xml takes them as written here.
+--
+-- Release 2.0 (docs/projector-driver-design.md, the contract of 2026-12-04,
+-- #42, #43, #40): the frame of the new package awol_ltv3500.c4z, a new driver
+-- on the projector proxy, since a released driver can never change its proxy
+-- (O1 to O3; FUND 14_updating_released_drivers/_2). It is 1.0's frame item
+-- for item (F3, F5), but for the rows that contract amends, which this ledger
+-- lists in ledger.release_2_amends: the file (P1), the <name> (P2), the
+-- control method, lower case (P4), the Composer icon pair, renamed after the
+-- file (P6), the proxy (F1), the class of 5001, now reported (F2), and the
+-- Navigator icons, declared (F4). An amended row holds
+-- 2.0's value where 1.0's stood, and 1.0's value in ledger.release_1: the
+-- spec holds the first to the 2.0 contract and driver.xml, and the second to
+-- docs/v1-design.md section 3, which stays 1.0's contract, as does every row
+-- 2.0 does not amend. From the first device of this package on, the frame is
+-- frozen as 1.0's was (F5).
 
 local ledger = {}
 
--- Section 3.1.
+-- Section 3.1, with 2.0's file (P1), name (P2), control method (P4) and icon
+-- pair (P6).
 ledger.header = {
-	file = "awol_projector.c4z",
-	name = "AWOL Vision LTV-3500 Pro (community)",
+	file = "awol_ltv3500.c4z",
+	name = "AWOL Vision LTV-3500 Pro Projector (community)",
 	model = "LTV-3500 Pro (community driver, local network)",
 	manufacturer = "AWOL Vision",
 	creator = "c4-awolvision-driver",
 	control = "lua_gen",
-	controlmethod = "IP",
+	-- Lower case: Composer shows the Control word only for a value it knows,
+	-- and every value it knows is lower case (P4, #43).
+	controlmethod = "ip",
 	driver = "DriverWorks",
 	composer_categories = "Audio/Video",
 	minimum_os_version = "3.3.0",
@@ -41,19 +59,73 @@ ledger.header = {
 	combo = false, -- removed (section 3.1)
 	-- The icon pair (section 3.1, V55; docs/icons-design.md section 3): the
 	-- header's <small> and <large> and the proxy's three attributes name the
-	-- same two files under www/.
+	-- same two files under www/, renamed after 2.0's file (P6; 1.0's names
+	-- are release_1's).
 	image_source = "c4z",
-	small = "images/devices_sm/awol_projector_16.png",
-	large = "images/devices_lg/awol_projector_32.png",
+	small = "images/devices_sm/awol_ltv3500_16.png",
+	large = "images/devices_lg/awol_ltv3500_32.png",
 }
 -- Elements of <config> that are not declared (pending PTK2: the native
--- power delay), and the two Navigator capabilities that are not declared
--- (pending K17).
+-- power delay).
 ledger.config_absent = { "power_delay", "power_command_delay" }
-ledger.navigator_absent = { "navigator_display_option", "display_icons" }
+-- Header elements 2.0 does not declare (P5): <search_type> does not decide
+-- Composer's tag (research 11), and <replaces> would mark 1.0 obsolete for
+-- every dealer (research 10 section 2).
+ledger.header_absent = { "search_type", "replaces" }
 
-ledger.proxy = { binding = 5001, primary = "True", name = "AWOL LTV-3500 Pro", proxy = "tv", status = "pending K12",
-	image_source = "c4z", small_image = ledger.header.small, large_image = ledger.header.large }
+-- F1: the projector proxy on 5001 (O1). Its binding, name and icon
+-- attributes are 1.0's.
+ledger.proxy = { binding = 5001, primary = "True", name = "AWOL LTV-3500 Pro", proxy = "projector",
+	status = "final (O1, F1)", image_source = "c4z", small_image = ledger.header.small,
+	large_image = ledger.header.large }
+
+-- F4 (N1): the Navigator icons, declared inside <capabilities> in the
+-- package's first build, so they cost no reboot. One <Icon> a size, in this
+-- order, each a controller://driver/<the package's own file name>/ address
+-- of a file under www/ (UI Button proxy capabilities, docs-driverworks-
+-- proxyprotocol 104_ui_button_proxy_capabilities; research 12 section 3.3),
+-- whose width and height are the PNG's.
+ledger.navigator = {
+	binding = 5001,
+	element = "navigator_display_option",
+	group = "display_icons",
+	prefix = "controller://driver/awol_ltv3500/",
+	icons = {
+		{ size = 70, path = "icons/device/experience_70.png" },
+		{ size = 90, path = "icons/device/experience_90.png" },
+		{ size = 300, path = "icons/device/experience_300.png" },
+		{ size = 512, path = "icons/device/experience_512.png" },
+		{ size = 1024, path = "icons/device/experience_1024.png" },
+	},
+	status = "final (F4)",
+}
+
+-- 1.0's values of the rows 2.0 amends (docs/v1-design.md section 3, the 1.0
+-- contract, says these), and the 2.0 contract's row for each amendment.
+ledger.release_1 = {
+	file = "awol_projector.c4z",
+	name = "AWOL Vision LTV-3500 Pro (community)",
+	controlmethod = "IP",
+	proxy = "tv",
+	proxy_status = "pending K12",
+	-- 1.0's Composer icon pair (v1 section 3.1, V35 I3), on the header and the
+	-- proxy as in 2.0; 2.0 renames both files after its own (P6).
+	small = "images/devices_sm/awol_projector_16.png",
+	large = "images/devices_lg/awol_projector_32.png",
+	-- 1.0 declared no Navigator capability (pending K17, v1 V56).
+	navigator_absent = { "navigator_display_option", "display_icons" },
+}
+ledger.release_2_amends = {
+	{ row = "P1", what = "file", from = ledger.release_1.file, to = ledger.header.file },
+	{ row = "P2", what = "<name>", from = ledger.release_1.name, to = ledger.header.name },
+	{ row = "P4", what = "<controlmethod>", from = ledger.release_1.controlmethod, to = ledger.header.controlmethod },
+	{ row = "P6", what = "the Composer icon pair",
+		from = ledger.release_1.small .. " and " .. ledger.release_1.large,
+		to = ledger.header.small .. " and " .. ledger.header.large },
+	{ row = "F1", what = "the proxy on 5001", from = ledger.release_1.proxy, to = ledger.proxy.proxy },
+	{ row = "F2", what = "the status of 5001's class TV", from = "pending K12", to = "reported" },
+	{ row = "F4", what = "navigator_display_option", from = "not declared", to = "declared" },
+}
 
 -- Section 3.2: declared with these values (the fallback audio frame of section
 -- 3.12, which the build carries until the gate passes); `absent` ones never
@@ -108,8 +180,12 @@ ledger.capabilities_absent = { "throttled_vol_ms_rate", "has_feedback", "transpo
 --                 keep_alive False and suppress_connection_events True"), held to
 --                 the contract's cell and to the XML.
 ledger.connections = {
+	-- F2: the class TV, as Control4's certified projector drivers declare it
+	-- (REPORTED; the projector pages document none), read in Composer at B2.
+	-- 1.0's status, pending K12, is release_1's.
 	{ id = 5001, type = 2, name = "AWOL LTV-3500 Pro", classes = { "TV" }, consumer = false,
-		audiosource = false, videosource = false, linelevel = false, status = "pending K12" },
+		audiosource = false, videosource = false, linelevel = false, status = "reported (F2; read at B2)",
+		release_1 = { status = "pending K12" } },
 	{ id = 6001, type = 4, name = "Projector Network", classes = { "TCP" }, consumer = true,
 		audiosource = false, videosource = false, linelevel = true, ports = { 4352, 4660 },
 		port_flags = { auto_connect = false, monitor_connection = false, keep_connection = false,

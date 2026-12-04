@@ -23,10 +23,10 @@ function OnDriverLateInit(reason) table.insert(DEVLOOP_TEST_CALLS, "late:" .. to
 function OnDriverDestroyed() table.insert(DEVLOOP_TEST_CALLS, "destroyed") end
 ]]
 
--- The tree an awol_projector.c4z device polls for, and the two forwarded
+-- The tree an awol_ltv3500.c4z device polls for, and the two forwarded
 -- trees the forwarding specs make up (light.c4z and remote.c4z devices bound
 -- to the polling one), each driver.lua distinguishable from the others.
-local OWN = "awol_projector"
+local OWN = "awol_ltv3500"
 local LIGHT_SRC = "DEVLOOP_TEST_MARK = 'light loaded'"
 local REMOTE_SRC = "DEVLOOP_TEST_MARK = 'remote loaded'"
 
@@ -38,8 +38,8 @@ local TEST_KEY = string.rep("0123456789abcdef", 4)
 local OTHER_KEY = string.rep("fedcba9876543210", 4)
 local DOMAIN = "c4-awol-devloop/1\n"
 local TEST_FINGERPRINT = "a420e000a9367cfe"
-local SHARED_PAYLOAD = '{"files":{"driver.lua":"return 1"},"tree":"awol_projector","version":"v1"}'
-local SHARED_BUNDLE_MAC = "74509d6c67e545277b0511b42a365a1eb7ba325cd7ea2d1e2eb828eba9498575"
+local SHARED_PAYLOAD = '{"files":{"driver.lua":"return 1"},"tree":"awol_ltv3500","version":"v1"}'
+local SHARED_BUNDLE_MAC = "4d93aa00678efcd0b37f7df28a356e84290fb1d7aab032bd31f294f5bfb5f641"
 
 -- Modules a reload can clear (common.* and the bundles' directories); the
 -- other specs' instances are saved around each test.
@@ -478,7 +478,7 @@ describe("common.devloop", function()
 			devloop.start(HOST)
 			serve()
 			tick()
-			assert.equal("http://devvm:8082/manifest?tree=awol_projector", c4.transfers[2].url)
+			assert.equal("http://devvm:8082/manifest?tree=awol_ltv3500", c4.transfers[2].url)
 			assert.same({ "POST /report", MANIFEST, BUNDLE, "POST /report", "GET /commands?after=0", "POST /log" },
 				server.requests)
 			assert.same({ "startup", "reload" }, events(), "the reload report is fresh: no heartbeat is due")
@@ -539,12 +539,12 @@ describe("common.devloop", function()
 				rawset(_G, "ExecuteCommand", function(command) table.insert(seen, command) end)
 				server.commands = { { id = 1, type = "execute", command = "A" } }
 				tick()
-				assert_said("server has no awol_projector tree (HTTP 400); this device is not updated")
+				assert_said("server has no awol_ltv3500 tree (HTTP 400); this device is not updated")
 				assert.same({ "A" }, seen, "the server answers: the commands still run")
 				assert.is_nil(devloop.version())
 				assert.equal(0, printed_count("unreachable"))
 				tick()
-				assert_said("server has no awol_projector tree (HTTP 400); this device is not updated")
+				assert_said("server has no awol_ltv3500 tree (HTTP 400); this device is not updated")
 
 				server.serves[OWN] = true
 				tick()
@@ -563,7 +563,7 @@ describe("common.devloop", function()
 			tick()
 			assert.same({ "POST /report", "GET /manifest", BUNDLE, "POST /report", "GET /commands?after=0",
 				"POST /log" }, server.requests)
-			assert_said("polling for the awol_projector tree, the server's only one")
+			assert_said("polling for the awol_ltv3500 tree, the server's only one")
 			assert.equal("v1", devloop.version())
 			assert.equal(OWN, last_report().tree)
 			server.requests = {}
@@ -730,7 +730,7 @@ describe("common.devloop", function()
 			assert.same({}, calls(), "nothing torn down, nothing compiled")
 			assert.is_nil(rawget(_G, "DEVLOOP_TEST_MARK"))
 			assert.is_nil(devloop.version())
-			assert_said("awol_projector bundle v1 refused: not signed")
+			assert_said("awol_ltv3500 bundle v1 refused: not signed")
 			assert.same({ "startup", "refused" }, events())
 			local r = server.reports[2]
 			assert.equal(OWN, r.refused_tree)
@@ -751,7 +751,7 @@ describe("common.devloop", function()
 			tick()
 			assert.equal("v1", devloop.version())
 			assert.equal("loaded", rawget(_G, "DEVLOOP_TEST_MARK"))
-			assert_said("awol_projector bundle v2 refused: signature mismatch")
+			assert_said("awol_ltv3500 bundle v2 refused: signature mismatch")
 			assert.equal("refused", server.reports[1].event)
 		end)
 
@@ -760,7 +760,7 @@ describe("common.devloop", function()
 			server.version, server.keys[OWN] = "v2", OTHER_KEY
 			tick()
 			assert.equal("v1", devloop.version())
-			assert_said("awol_projector bundle v2 refused: signature mismatch")
+			assert_said("awol_ltv3500 bundle v2 refused: signature mismatch")
 		end)
 
 		it("refuses a correctly signed bundle of another tree", function()
@@ -770,7 +770,7 @@ describe("common.devloop", function()
 			tick()
 			assert.is_nil(devloop.version())
 			assert.is_nil(rawget(_G, "DEVLOOP_TEST_MARK"))
-			assert_said("awol_projector bundle v1 refused: signed for the light tree")
+			assert_said("awol_ltv3500 bundle v1 refused: signed for the light tree")
 		end)
 
 		it("refuses a body that is not an envelope, and a MAC that is not 64 hex characters", function()
@@ -800,7 +800,7 @@ describe("common.devloop", function()
 			devloop.start(HOST)
 			serve()
 			tick()
-			assert_said("awol_projector bundle v1 refused: not signed")
+			assert_said("awol_ltv3500 bundle v1 refused: not signed")
 			server.requests, server.reports = {}, {}
 			tick()
 			assert.same(POLL, server.requests, "no GET /bundle within REFUSED_RETRY_MS, and nothing new to say")
@@ -810,7 +810,7 @@ describe("common.devloop", function()
 			tick()
 			assert.equal(BUNDLE, server.requests[2])
 			assert.same({ "heartbeat" }, events(), "a refusal said before is not reported again")
-			assert_said("awol_projector bundle v1 refused: not signed")
+			assert_said("awol_ltv3500 bundle v1 refused: not signed")
 
 			-- Signed again (the server restarted with its key): the next retry loads it.
 			server.unsigned[OWN] = nil
@@ -825,7 +825,7 @@ describe("common.devloop", function()
 			start_synced()
 			server.version, server.unsigned[OWN] = "v2", true
 			tick()
-			assert_said("awol_projector bundle v2 refused: not signed")
+			assert_said("awol_ltv3500 bundle v2 refused: not signed")
 			server.version, server.unsigned[OWN] = "v3", nil
 			server.requests = {}
 			tick()
@@ -1285,11 +1285,11 @@ describe("common.devloop", function()
 			assert.equal(OWN, devloop.own_tree())
 			c4.driver_file = "light.c4z"
 			assert.equal("light", devloop.own_tree())
-			c4.driver_file = "/control4/drivers/awol_projector.c4z"
+			c4.driver_file = "/control4/drivers/awol_ltv3500.c4z"
 			assert.equal(OWN, devloop.own_tree(), "a path before the name is ignored")
-			c4.driver_file = "awol_projector.C4Z"
+			c4.driver_file = "awol_ltv3500.C4Z"
 			assert.equal(OWN, devloop.own_tree())
-			for _, odd in ipairs({ "other.c4i", "bad name.c4z", ".c4z", "awol_projector", "" }) do
+			for _, odd in ipairs({ "other.c4i", "bad name.c4z", ".c4z", "awol_ltv3500", "" }) do
 				c4.driver_file = odd
 				assert.is_nil(devloop.own_tree(), odd)
 			end
@@ -1447,7 +1447,7 @@ describe("common.devloop", function()
 		end)
 
 		it("refuses the polling driver's own bundle, wherever it comes from", function()
-			assert.same({ false, "refused", "signed for the awol_projector tree" },
+			assert.same({ false, "refused", "signed for the awol_ltv3500 tree" },
 				{ forwarded("v1", { ["driver.lua"] = DRIVER_SRC }, "light", { signed_tree = OWN }) })
 			assert.is_false(forwarded("v1", { ["driver.lua"] = DRIVER_SRC }, nil, { signed_tree = OWN }))
 			assert.is_nil(rawget(_G, "DEVLOOP_TEST_MARK"))
@@ -1458,7 +1458,7 @@ describe("common.devloop", function()
 			devloop.start(HOST)
 			assert.same({ false, "refused", "this device polls the dev server itself" },
 				{ forwarded("v9", { ["driver.lua"] = DRIVER_SRC }, OWN) })
-			assert.equal("devloop: awol_projector reload refused: this device polls the dev server itself",
+			assert.equal("devloop: awol_ltv3500 reload refused: this device polls the dev server itself",
 				printed[#printed])
 			assert.is_nil(rawget(_G, "DEVLOOP_TEST_MARK"))
 			assert.is_nil(devloop.version())
@@ -2231,7 +2231,7 @@ describe("common.devloop", function()
 			tick()
 			assert.is_nil(devloop.version())
 			assert.is_false(seen)
-			assert_said("awol_projector bundle v1 refused: this build has no dev key")
+			assert_said("awol_ltv3500 bundle v1 refused: this build has no dev key")
 			assert.equal(0, count_containing(server.requests, "/commands"), "nothing to verify commands with")
 			devloop.stop()
 			c4.driver_file = "light.c4z"

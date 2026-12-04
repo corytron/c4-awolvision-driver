@@ -89,9 +89,12 @@ M.INPUT_WINDOW_MS = 30000
 M.KEY_REPEAT_MS = 250 -- pending G1
 M.KEY_HOLD_MAX_MS = 10000
 
--- UDP 4352: datagrams taken per minute, bind retry, gap between searches.
+-- UDP 4352: datagrams taken per minute, bind retry, gap between searches. A failed bind is tried again at the
+-- steps of HUB_RETRY_MS (2 s, 10 s, 60 s), then every LISTEN_RETRY_MS, never hourly (2.0,
+-- docs/projector-driver-design.md L2 (c): a 1.0 device never gives the port up by itself, so a 2.0 device takes it
+-- within a minute of the 1.0 device's deletion; 1.0 waited an hour, research 10 PF10).
 M.HINTS_PER_MIN = 10
-M.LISTEN_RETRY_MS = 3600000
+M.LISTEN_RETRY_MS = 60000
 M.SRCH_MIN_GAP_MS = 300000 -- pending K9, C12
 
 -- Identity: how long to wait for the projector's own report of its MAC.

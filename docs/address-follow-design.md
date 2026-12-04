@@ -73,6 +73,34 @@
 > 7. Every id this file adds is prefixed (AFA, AFK, AFH, AFC) and the property
 >    is appended after Inputs, as `power-timing-design.md` does for its own
 >    (section 12.10).
+>
+> **Amended 2026-12-04 by [`projector-driver-design.md`](projector-driver-design.md)
+> L1, L2 and L4 (release 2.0), which win over this file where they differ.**
+> (1) **"This driver" is a family of file names**: `awol_ltv3500` and 1.0's
+> `awol_projector`. The sibling lookup of §8.2 passes both, comma-separated,
+> as `C4iNames` (API `22_miscellaneous/_9-GetDevices.md`), and the device's
+> own `GetDriverFileName()` is kept; a failed lookup is still "unknown", never
+> "alone" (AF3). So AF5 (b)'s "only device of this driver" counts a 1.0
+> device (adoption is then offered, never automatic), and the hub lists it
+> among the siblings it asks. AF3's claims and the finder's `claimed` marks
+> do **not** cover a 1.0 device: they come from the sibling round (`AWOL_WHO`
+> and `AWOL_IAM`, §8.3), which a 1.0 device (build 40) never answers, so its
+> silence leaves every round incomplete (G7 then rests on the ARP check, as
+> AF3 says for an unknown lookup) and `Use This Address` does not refuse its
+> address. The one check that sees a 1.0 device's address is L4's "Also
+> controlled by": the address on its Network page (6001), read with
+> `C4:GetBindingsByDevice` (API `32_serial_network_device/_2.5-GetBindingsByDevice.md`)
+> or, when that carries none, `C4:GetNetworkBindingsByDevice` (API
+> `32_serial_network_device/_10-GetNetworkBindingsByDevice.md`; which of the
+> two carries the address is K8/PQ4), equal to this device's (L2 (a) reads
+> the same address); a device of 2.0 or later is matched by that address
+> and, while the hub is on (`SHARE_UDP`), by the MAC of its `AWOL_IAM`. (2) **UDP
+> 4352**: a device with no address does not bind while a family device that
+> has one exists; a device binds at once when it gets an address; and a failed
+> bind retries at 2 s, 10 s and 60 s, then every 60 s, never hourly (in place
+> of §8.2's `LISTEN_RETRY_MS` after the hub's steps). A 1.0 device (build 40)
+> never releases the port while it exists, so a new device takes it within a
+> minute of the 1.0 device's deletion.
 
 The two rules that this file replaces, in the words of v1 (§1.4): "No
 automatic move of the address in v1 (V17; owner question Q2)" and "No sharing
@@ -194,12 +222,12 @@ harder is wrong" is applied to every automatic act, here, once:
 | F13 | **The strings.** `CLSS ?` answers `CLASS2` (UNIT; the standard answer is `2`, so this alone is a fingerprint), `SVER ?` answers `V1.00.1A.20250506.…` (UNIT, FW), `INF2 ?` answers the product name stored on the unit, `LTV-3500Pro` on the house unit (UNIT), falling back to `LTV` (FW `08` R2.2), `INF1 ?` answers `AWOL VISION` (FW). Another AWOL line answers differently (REPORTED). The firmware's LTV family shares one image (FW `04` §1.1). | UNIT `00`; FW `08` R2.2; `EP` A4; `identity.family()` as built |
 | F14 | A standard PJLink Class 2 projector of another brand also answers `%2SRCH` with its MAC, after a random 0 to 10 s delay; AWOL's Aetherion and Valerion answer with a model and name instead of a MAC; Class 1 devices do not answer. Nothing authenticates a search, an answer or a notification: any host on the segment can forge any of them. | SPEC `03` §7.1, §7.2; REPORTED `03` §7.1 |
 | F15 | The PJLink thread serves one client; an abandoned connection that waited for a greeting costs the projector a socket; the stock driver holds the thread in 30 s slices, so a read at the house projector waits up to 30 s for its greeting while the stock device is armed. | FW `08` R2.1; UNIT `00`; v1 §5.1 |
-| F16 | **As built (v1):** `identity.report(ip, mac)` for the MAC in use from **another** address only sets `info.moved`, and the address never moves; the listener passes an item on only from the bound address or carrying the MAC in use; `actions.find_projector` searches for 5 s and lists; `power_seq` calls `identity:locate()` after a failed wake (one search); the `OnNetworkBindingChanged` handler reads `GetBindingAddress` at callback time and calls `transport:k01_close`, `power:hint("address")` and clears the queue when the address is empty; `SetBindingAddress` is unused. | `src/awol_projector/projector/identity.lua`, `listener.lua`, `actions.lua`, `power_seq.lua`, `driver.lua` |
+| F16 | **As built (v1):** `identity.report(ip, mac)` for the MAC in use from **another** address only sets `info.moved`, and the address never moves; the listener passes an item on only from the bound address or carrying the MAC in use; `actions.find_projector` searches for 5 s and lists; `power_seq` calls `identity:locate()` after a failed wake (one search); the `OnNetworkBindingChanged` handler reads `GetBindingAddress` at callback time and calls `transport:k01_close`, `power:hint("address")` and clears the queue when the address is empty; `SetBindingAddress` is unused. | `src/awol_ltv3500/projector/identity.lua`, `listener.lua`, `actions.lua`, `power_seq.lua`, `driver.lua` |
 | F17 | **Precedent, measured:** MF follows a pinned fan to a new address (switch default On; a typed address is pending until the fan answers there; at most 3 follows an hour; candidates private and within one /24; the first window jittered by device id); its follow was seen on the house through a stand-in address (MF #58). Its address was a property, not a binding, so it says nothing about F1. | HOUSE MF `address-follow-design.md` F1 to F9, `edge-cases-address.md` |
-| F18 | **As built, the power machine.** `power:hint("address")` (`address_changed`) resets identity and the contact record; it keeps the state only in WAKING and SHUTTING_DOWN, and otherwise sets UNKNOWN with `resolve.before` and clears `first_up`, so the boot settle counts again. Silence is confirmed at a second silent contact at least `CONFIRM_SILENCE_MS` after the first; `went_off` then fires Powered Off and Turned Off Outside Control4 when the state was on. `S:note` takes a result with no host check. ON and OFF end `refused identity_held` at **four** sites of `power_seq.lua` (`begin_wake`, `apply_on`, `begin_off` twice) whenever `identity:held()`; `identity:locate()` is called once, at the end of a failed wake window. | `src/awol_projector/projector/power.lua`, `power_seq.lua` |
+| F18 | **As built, the power machine.** `power:hint("address")` (`address_changed`) resets identity and the contact record; it keeps the state only in WAKING and SHUTTING_DOWN, and otherwise sets UNKNOWN with `resolve.before` and clears `first_up`, so the boot settle counts again. Silence is confirmed at a second silent contact at least `CONFIRM_SILENCE_MS` after the first; `went_off` then fires Powered Off and Turned Off Outside Control4 when the state was on. `S:note` takes a result with no host check. ON and OFF end `refused identity_held` at **four** sites of `power_seq.lua` (`begin_wake`, `apply_on`, `begin_off` twice) whenever `identity:held()`; `identity:locate()` is called once, at the end of a failed wake window. | `src/awol_ltv3500/projector/power.lua`, `power_seq.lua` |
 | F19 | **As built, the transport, the queue, the listener and the driver.** `transport` answers a `PJLINK 1` greeting with the stored password's digest at any host it is bound to, and tags a request with its host only for its own health note; `queue` refuses a state-changing job as `identity_held`; `listener:status().bound` means "this device holds the socket" and five consumers read it as "this device can hear UDP 4352" (`actions.find_projector`, the `notifications` and `udp_taken` Attention items, the missed-input count, `identity.listening`) plus Control Ports' text; `listener:bind` retries only every `LISTEN_RETRY_MS`; `OnNetworkBindingChanged` clears the queue and resets power **at callback time** and closes the kept 4660 link there and nowhere else; `config.lua`'s header says the modules never change its table. | `transport.lua`, `queue.lua`, `listener.lua`, `actions.lua`, `texts.lua`, `driver.lua`, `config.lua` |
 | F20 | **As built, identity.** A report from the **bound** address that equals the MAC in use vouches for a different ARP MAC (`vouched[ref>arp]`, in memory, rebuilt at each check at the bound address) and the verdict is `same`; with no MAC in use `check` learns whatever ARP shows; `held()` is a boolean; `info.moved` is set by any `ACKN` of the MAC in use from another address and `driver.lua` raises Attention `moved` from it. | `identity.lua`, `driver.lua` |
-| F21 | The XML reference documents `<tooltip>` for a property and `<sort_order>` for an action; it documents no `<description>` for either (`<description>` exists for commands, conditionals and events), and the shipped `driver.xml` uses none on its actions or properties. | XML `20_properties/` and `30_actions/` file lists; `src/awol_projector/driver.xml` |
+| F21 | The XML reference documents `<tooltip>` for a property and `<sort_order>` for an action; it documents no `<description>` for either (`<description>` exists for commands, conditionals and events), and the shipped `driver.xml` uses none on its actions or properties. | XML `20_properties/` and `30_actions/` file lists; `src/awol_ltv3500/driver.xml` |
 
 ---
 
@@ -820,7 +848,10 @@ returned keys are the protocol-device ids that reach `ExecuteCommand`
 failed answer, or one that lacks this device's own id, is **unknown, never "no
 siblings"** (AF3): it is retried at the next election step and adoption waits.
 `listener` gains a retry schedule the hub supplies and `l:rebind()` (§12.3),
-because v1's `bind` retries only hourly.
+because v1's `bind` retries only hourly. *(2026-12-04: the lookup names both
+file names of the family, and a failed bind no longer waits hourly; see the
+amendment at the top of this file, from `projector-driver-design.md` L1 and
+L2.)*
 
 **Two hubs.** If K9a shows that a second bind on the taken port also succeeds,
 two devices both think they are the hub; the one that receives an `AWOL_HUB`
@@ -1315,7 +1346,7 @@ address move. The steps are in section 13.
 
 | Document | Change |
 | --- | --- |
-| `src/awol_projector/www/documentation.html` | section 2's "A fixed address" becomes "recommended, not required"; section 3's steps 2 to 4 say the driver looks for the projector by itself when it is the project's only device and that typing the address is the other way (and the faster one beside an armed stock device or with several devices); "Finding the projector's address" is rewritten around the search, the classes, `Use This Address` and the stop switch; section 3 and the Properties table gain `Find And Follow Address`; the Actions table gains `Use This Address`; Troubleshooting gains the new Attention items; Limits says one UDP listener per controller is shared between the devices, that discovery works on the controller's own /24 only, that the projector is found only while it is on with PJLink switched on, that a projector that moved in standby and was switched on by its remote is found at the next Control4 power-on or `Find Projector` unless its remote IP is the controller (FW30), and that **automatic finding and following run only on controller software that has been checked** (AF24); a line on a house with more than one projector (power on every one, or type the address, DS20, DS21); the cutover (section 9) keeps "type the address" |
+| `src/awol_ltv3500/www/documentation.html` | section 2's "A fixed address" becomes "recommended, not required"; section 3's steps 2 to 4 say the driver looks for the projector by itself when it is the project's only device and that typing the address is the other way (and the faster one beside an armed stock device or with several devices); "Finding the projector's address" is rewritten around the search, the classes, `Use This Address` and the stop switch; section 3 and the Properties table gain `Find And Follow Address`; the Actions table gains `Use This Address`; Troubleshooting gains the new Attention items; Limits says one UDP listener per controller is shared between the devices, that discovery works on the controller's own /24 only, that the projector is found only while it is on with PJLink switched on, that a projector that moved in standby and was switched on by its remote is found at the next Control4 power-on or `Find Projector` unless its remote IP is the controller (FW30), and that **automatic finding and following run only on controller software that has been checked** (AF24); a line on a house with more than one projector (power on every one, or type the address, DS20, DS21); the cutover (section 9) keeps "type the address" |
 | `CHANGELOG.md`, `## Unreleased` | "The driver finds the projector's address by itself when a device is added with no address and it is the project's only device, and follows the projector when its address changes, as long as it can check that it is the same projector; an address changed under Connections ▸ Network is never overwritten, clearing it stops the search, and **Find And Follow Address** turns it all off (#N)." and "Several devices share the one UDP port the projector's notifications use (#N)." `#N` is this feature's own issue, which the coordinator files first (`CLAUDE.md`), not v1's #10 |
 | `SECURITY.md` | the section of section 11 |
 | `docs/c4-av-guidelines.md` | A59 and A77 rewritten and moved to "Designed, pending K3, K8, AFK1, K16", A77 marked as this project's reading; departure AF-D1 added; the totals follow; A88's note says the search is now automatic |

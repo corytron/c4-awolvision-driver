@@ -437,7 +437,7 @@ optical, eARC or Bluetooth output is unknown and the manual says so.
 - `texts_reasons.lua`, `texts.lua`: the `volume` reason ("the room's receiver
   or soundbar controls volume") goes; the refusal for a level, `blank_unknown`
   and the new Last Action phrases come. `texts_spec.lua` (line 224) and
-  `awol_projector_driver_spec.lua` (line 310) assert the old refusal text and
+  `awol_ltv3500_driver_spec.lua` (line 310) assert the old refusal text and
   change with them.
 - The fake (`tests/helpers/fake_projector.lua`, `tools/fakepj/`) already
   models `vol_up`, `vol_down`, `mute` and `avmt_stored`, but with **answers
@@ -451,7 +451,7 @@ optical, eARC or Bluetooth output is unknown and the manual says so.
 - **Specs that assert the refusals** and flip with the gate:
   `lifecycle_spec.lua` (the AC1 table, lines 1120 to 1124 and 1171),
   `complaint_spec.lua` (line 1528: volume and mute send nothing),
-  `awol_projector_driver_spec.lua` (line 310), `texts_spec.lua` (line 224),
+  `awol_ltv3500_driver_spec.lua` (line 310), `texts_spec.lua` (line 224),
   `pjlink_spec.lua` (24, 89), `k01_spec.lua`; `keys_spec.lua` (141) stays.
 
 ### 5.6 Should the speakers be offered as an end point "behind a property"?
@@ -873,7 +873,7 @@ with a table; one record per command.
 | 9 | The checklist's A28 says discrete mute is not on the TV capability pages, and its section 4.2 item 17 repeats it. PP `30_tv_capabilities/_7-HASDISCRETEMUTECONTROL.md` exists: the missing tv pages are `has_up_down_volume_control` and `has_toggle_mute_control` | `c4-av-guidelines.md` | correct both |
 | 10 | The checklist's statuses are still the design-time words ("Designed") and its totals still read 55, 19, 8 and 8; its section 6 says a row becomes Meets when the code and its spec are merged | `c4-av-guidelines.md` | update the rows in the same pull request that settles the pending ones |
 | 11 | The two probe packages `awol_probe_tv` and `awol_probe_projector` declare v1's capabilities (`has_audio` False, 4001 counted: `audio_provider_count` 2), so K12 and K13 would test only the fallback frame that section 5.6 says may be replaced, and a probe's capabilities cannot change without a reboot | `tools/probes/*/driver.xml` | change the two to the **audio frame** and add `awol_probe_fallback`, a display probe beside them that keeps `has_audio` False with the same connections, so both settings are tested in one session (one reboot for the whole session; batch it with the other contracts' probes; **superseded 2026-12-03 by V64: probes are new drivers, so installing them needs no controller reboot, and one is needed only if an installed package's capabilities change**) |
-| 12 | **Specs assert the refusals audio would remove**, and the shared fixtures and the Python twin carry the same answers | `lifecycle_spec.lua`, `complaint_spec.lua`, `awol_projector_driver_spec.lua`, `texts_spec.lua`, `pjlink_spec.lua`, `k01_spec.lua`, `tests/fixtures/*`, `tools/fakepj/` | listed with their lines in section 5.5; "assertions flip" in the audio pull request |
+| 12 | **Specs assert the refusals audio would remove**, and the shared fixtures and the Python twin carry the same answers | `lifecycle_spec.lua`, `complaint_spec.lua`, `awol_ltv3500_driver_spec.lua`, `texts_spec.lua`, `pjlink_spec.lua`, `k01_spec.lua`, `tests/fixtures/*`, `tools/fakepj/` | listed with their lines in section 5.5; "assertions flip" in the audio pull request |
 | 13 | **A run of volume steps as one record, a mute that ends accepted, and `MUTE_CHANGED` after a discrete command** each depart from v1 text: section 1.2 says a plain press makes one record and folds only `ON`/`SET_INPUT` and held keys, AC1 says exactly one new record per command, and AC7 says v1 sends no `MUTE_CHANGED` | `v1-design.md` | amend section 1.2 ("a run of same-direction volume steps within `VOL_BURST_MS` shares one record, written when it ends, carrying the count"), AC1 ("one record per command, or per such run; sequence numbers without a gap, one per run"), AC7 (section 5.4) and V15, V23, section 1.4 and section 3.2 in the audio pull request |
 | 14 | The 4660 server is marked mute after `K01_MUTE_LIMIT` unanswered frames, which would count the new, never-sent frames | `transport.lua` | counted apart (section 5.5) |
 
@@ -1010,7 +1010,7 @@ the design; this review gives the verdict).
 3. **Changes that need no hardware, built now.** Only the two that stand
    alone: the second `SET_INPUT` key spelling and `CONNECT_OUTPUT` in
    `LOG_ONLY` (findings 5 and 6), and the checklist corrections (findings 9
-   and 10's text). Files: `src/awol_projector/projector/proxy.lua`,
+   and 10's text). Files: `src/awol_ltv3500/projector/proxy.lua`,
    `tests/spec/proxy_spec.lua`; `docs/c4-av-guidelines.md`. Not built now:
    the lone-`SET_INPUT` hold (finding 4, A92: waits on K4 and is probably
    never built), and the start-up guard property (section 6.2: waits on K10).

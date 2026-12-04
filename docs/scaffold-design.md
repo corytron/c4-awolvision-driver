@@ -42,7 +42,7 @@ nothing.
 | `CONTRIBUTING.md` | Hue | what never goes in: Snap One's documents and code, AWOL's materials and driver, the PJLink specification's text, private data (section 2.2); the checks without `e2e` |
 | `SECURITY.md` | Hue | rewritten trust boundaries for a plain-TCP control protocol on the LAN: no TLS, no certificate, a PJLink password if one is set, Wake-on-LAN broadcasts; the dev key |
 | `CODE_OF_CONDUCT.md` | Hue | the topic and the private-data words |
-| `.busted` | Hue | `lpath` for `src/awol_projector/` |
+| `.busted` | Hue | `lpath` for `src/awol_ltv3500/` |
 | `.luacheckrc` | Hue | one driver file and the DriverWorks entry points it defines |
 | `ruff.toml` | Hue | unchanged |
 | `.gitignore` | Hue + MF | Hue's lines, MF's `**/devkey.lua`, and `local/` |
@@ -58,7 +58,7 @@ nothing.
 | `codenames.json`, `codename-notes.json` | Hue | `{}` until 1.0 is named (Hue's file names; MF calls the second one differently) |
 | `release-notes.md` | Hue | slug and device words |
 | `prerelease-notes.md` | MF + Hue | MF's `<!-- if stable -->` and `<!-- if no stable -->` blocks, so a 1.0 beta can ship before 1.0; Hue's `{codename_note}`; before 1.0 the way back is AWOL's own driver |
-| `PULL_REQUEST_TEMPLATE.md` | Hue | the manual is `src/awol_projector/www/documentation.html` |
+| `PULL_REQUEST_TEMPLATE.md` | Hue | the manual is `src/awol_ltv3500/www/documentation.html` |
 | `ISSUE_TEMPLATE/*.yml` | Hue | slug; the projector's model and firmware, how it is wired, the status texts; placeholders |
 | `workflows/ci.yml` | Hue | the test job without `e2e`; artifact `awol-drivers-build-<run>` |
 | `workflows/release.yml` | Hue + MF | Hue's four jobs, the first of which also refuses a version without its codename and blurb (the build job's notes step refuses one with nothing under `## Unreleased`); MF's byte comparison of every packaged file with the commit in the publish job; `C4_AWOL_RELEASE_TAG`; the `awol-drivers-*` names (section 2.1) |
@@ -90,11 +90,11 @@ nothing.
 | `src/common/log.lua`, `src/common/num.lua` | Hue | unchanged |
 | `src/common/dispatch.lua` | MF | actions only as `LUA_ACTION`, one handler table per proxy binding |
 | `src/common/devloop.lua` | MF | the HMAC domain `c4-awol-devloop/1`, nothing else; Hue's later timer guard and `devloop.keep` are not ported yet |
-| `src/awol_projector/` | new | the skeleton driver (section 8), with MF's dev-loop hook and Hue's later hardening |
+| `src/awol_ltv3500/` | new | the skeleton driver (section 8), with MF's dev-loop hook and Hue's later hardening |
 | `tests/helpers/fake_c4.lua` | MF | module prefixes `common.` and `projector.`; a fake is added when the driver first uses an API (`C4:SendWOL`, a static network connection), with the SDK file cited |
 | `tests/spec/drivers_spec.lua`, `fake_harness_spec.lua`, `devloop_spec.lua`, `dispatch_spec.lua`, `log_spec.lua` | MF | follow their modules; the harness spec tests the fake's proxy bookkeeping with a two-proxy driver file of its own, since this driver has no proxy devices |
 | `tests/spec/num_spec.lua` | Hue | unchanged |
-| `tests/spec/awol_projector_driver_spec.lua` | new | the skeleton's load, start, stop and Driver Version |
+| `tests/spec/awol_ltv3500_driver_spec.lua` | new | the skeleton's load, start, stop and Driver Version |
 
 ### 1.5 `docs/`
 
@@ -133,8 +133,8 @@ nothing.
 | Local checkout | `~/projects/c4-awolvision-driver` |
 | Project board | user project 4, "AWOL projector driver", public (`gh project item-add 4 --owner corytron --url <issue>`) |
 | Scaffold issue, branch | #1, `feature/scaffold-1`; the v1 research is #2 |
-| Driver directory, package | `src/awol_projector/` → `build/awol_projector.c4z` |
-| Lua modules of the driver | `src/awol_projector/projector/` (`require "projector.<name>"`) |
+| Driver directory, package | `src/awol_ltv3500/` → `build/awol_projector.c4z` |
+| Lua modules of the driver | `src/awol_ltv3500/projector/` (`require "projector.<name>"`) |
 | Shared Lua modules | `src/common/`, staged into the package as `common/` |
 | Driver name in Composer | "AWOL Vision LTV-3500 Pro (community)", creator `c4-awolvision-driver`, model "LTV-3500 Pro (community driver, local network)": "(community)" and the creator keep it from being mistaken for AWOL's own driver in Composer's driver search |
 | Codenames | one per X.Y, kept by every build and beta of it, in `.github/codenames.json`; its public blurb in `.github/codename-notes.json`; both `{}` until 1.0 is named, and the release tooling refuses a version whose X.Y has neither |
@@ -348,7 +348,7 @@ with its range read from `driver.xml`. Details:
 
 ## 8. The scaffold driver
 
-Until the v1 contract exists, `src/awol_projector/` is a skeleton that
+Until the v1 contract exists, `src/awol_ltv3500/` is a skeleton that
 proves the pipeline:
 
 - a `driver.xml` using only documented elements, with the minimum OS 3.3.0

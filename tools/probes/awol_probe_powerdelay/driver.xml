@@ -15,7 +15,7 @@
 	     installed first and updated in place with them (does Composer ask to
 	     restart Director?).
 
-	     It is not the real driver (src/awol_projector), lives outside src/ so
+	     It is not the real driver (src/awol_ltv3500), lives outside src/ so
 	     tools/build.sh and the Release workflow never see it, and is packed by
 	     tools/probes/build.sh. Its file, <name>, <model> and proxy name are its
 	     own.

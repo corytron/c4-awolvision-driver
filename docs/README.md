@@ -11,9 +11,10 @@ win.
 
 The owner's manual is not here but in the driver, as its Documentation tab
 in Composer:
-[`src/awol_projector/www/documentation.html`](../src/awol_projector/www/documentation.html)
+[`src/awol_ltv3500/www/documentation.html`](../src/awol_ltv3500/www/documentation.html)
 (the v1 manual, rewritten for the 2026-12-03 amendments and set to what the hardware
-session of that day measured, with PENDING markers for the Composer checks that have not run). What each
+session of that day measured, then made the manual of 2.0, the projector driver, with its chapter
+"Moving from 1.0"; PENDING markers name the Composer checks that have not run). What each
 release changed is in [`CHANGELOG.md`](../CHANGELOG.md); the working rules
 of the AI sessions that build the driver are in [`CLAUDE.md`](../CLAUDE.md).
 
@@ -57,8 +58,9 @@ chose the icon (Q15); v1 decision V68 and section 13.1a record all of it, and
 ## Start here
 
 - [`status.md`](status.md) (current): what runs on the author's house
-  (today AWOL's own driver, nothing of this project), what this repository
-  has built, what is open (with the GitHub issues) and what is decided.
+  (release 1.0, build 40, since 2026-12-03), what this repository has built
+  (2.0, the projector driver, in progress), what is open (with the GitHub
+  issues) and what is decided.
 - [`design.md`](design.md) (method current, sections a record): the
   engineering notebook. The method (every claim marked verified, verified
   on hardware or assumed, with its source), the targets (OS versions, Lua
@@ -74,9 +76,10 @@ How the work is done; each is kept in step with the tools.
   with the owner's remote and projector before it is called good, after a
   projector firmware update and after a controller OS upgrade (the
   projector sections were filled in from the v1 contract on 2026-12-02, #10;
-  the 2026-12-03 amendments add steps in agent P17's pass, v1 section 12.2; no
-  step has run, every one is Open); how a release is named, cut (the Release
-  workflow) and brought to the house (`tools/deploy.py`); prereleases.
+  the 2026-12-03 amendments add steps in agent P17's pass, v1 section 12.2;
+  amended 2026-12-04 for 2.0's new package and its cutover; no step has run,
+  every one is Open); how a release is named, cut (the Release workflow) and
+  brought to the house (`tools/deploy.py`); prereleases.
 - [`dev-loop.md`](dev-loop.md) (current): the development loop. A `--dev`
   build of the driver fetches its Lua from `tools/devserver.py`, reloads
   itself, runs actions queued with `tools/devctl.py` and ships its log
@@ -92,8 +95,9 @@ How the work is done; each is kept in step with the tools.
   results): the steps only Composer, a Navigator, a remote or the projector
   can show, with a "Done" line per step; the install steps are written and
   the projector's were written from the v1 contract on 2026-12-02 (#10); the
-  2026-12-03 amendments add steps in agent P17's pass (v1 section 12.2); no
-  step has run, every one is Open.
+  2026-12-03 amendments add steps in agent P17's pass (v1 section 12.2), and
+  section J (2026-12-04) the house cutover from the 1.0 device to 2.0 and the
+  beta's checks B1 to B4; no step has run, every one is Open.
 
 ## Process and tooling
 
@@ -169,6 +173,19 @@ follow them, and each says where its numbers are cited.
   the first build of the real driver that creates any device, the renderer `tools/icons/render_device.py`
   (numpy, by hand), the standard-library checker `tools/make_icons.py` and its tests, the Navigator question
   and its check K17.
+- [`projector-driver-design.md`](projector-driver-design.md) (contract,
+  2026-12-04, #42, #43, #40): release 2.0, the projector driver. The owner's
+  decisions (the `projector` proxy; projector only, with 1.0's
+  `awol_projector.c4z` frozen at build 40; the new package `awol_ltv3500.c4z`,
+  "AWOL Vision LTV-3500 Pro Projector (community)"; the IP tag; the
+  Navigator, app and Halo pictures), the header and the frame, the five
+  Navigator icon sizes, the Lua changes (one family of file names, UDP 4352
+  handed on within a minute, the proxy guard, "Also controlled by", the d-pad
+  hold as one press), the house cutover with its way back, the Control4
+  guidelines (departures D5 and D6) and the beta's checks B1 to B4. It amends
+  [`v1-design.md`](v1-design.md) (V2, V55, V56, V64) and
+  [`icons-design.md`](icons-design.md), and its evidence is the research
+  notes 09 to 12 below.
 
 The Composer probe packages for that session, throwaway drivers that answer
 questions about Director and are never part of the real driver, have their
@@ -199,6 +216,20 @@ the projector, read in its firmware, documented, reported or assumed.
   the second read of the firmware: what the second control port really does
   (it reads nothing back), PJLink reply details, timing. Where it differs
   from `04`, it wins.
+- [`research/09-projector-proxy.md`](research/09-projector-proxy.md)
+  (record, 2026-12-04, #42): the `tv` and `projector` proxies compared, why a
+  projector driver must be a second package with its own file name, what the
+  Lua and the tooling must change, and the K12 probe reads.
+- [`research/10-projector-migration-edge-cases.md`](research/10-projector-migration-edge-cases.md)
+  (record, 2026-12-04, #42): the lifecycle cases of moving the house from the
+  tv device to a projector device, decided automatic, offered or forbidden,
+  with the requirements R1-R9 and the cutover order.
+- [`research/11-composer-ip-tag.md`](research/11-composer-ip-tag.md) (record,
+  2026-12-04, #43): why Composer's driver search shows no IP tag (the
+  upper-case `IP`), and the reads that confirm the fix.
+- [`research/12-navigator-halo-icons.md`](research/12-navigator-halo-icons.md)
+  (record, 2026-12-04, #40): where Navigator, the app and Halo remotes get a
+  device's picture, the `display_icons` route, and the revised K17 probe.
 - [`research/07-devops-port-plan.md`](research/07-devops-port-plan.md)
   (record): the plan the scaffold was built from;
   [`scaffold-design.md`](scaffold-design.md) is the contract that came of it.
@@ -220,9 +251,11 @@ The checklist every feature contract answers:
 - [`c4-av-guidelines.md`](c4-av-guidelines.md) (current): what Control4
   expects of a display driver in function and in UI, item by item (92 rows),
   each with its source, how it applies to this projector and the status
-  decided on 2026-12-03; the departures that remain with their reasons, D2
-  and D4 recorded as the owner's choices, which the contract records as
-  departures from the rule (he was not asked to call them exceptions).
+  decided on 2026-12-03, amended on 2026-12-04 for the projector driver;
+  the departures that remain with their reasons, D2 and D4 recorded as the
+  owner's choices, which the contract records as departures from the rule
+  (he was not asked to call them exceptions), and D5 and D6, which follow
+  from the projector proxy.
 
 ## Reviews
 

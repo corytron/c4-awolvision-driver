@@ -1,7 +1,7 @@
 -- The owner's complaint, end to end (docs/v1-design.md §1.3: AC2, AC3, AC4,
 -- AC5 and AC7; §11.3's complaint_spec.lua). AWOL's own driver lands a command
 -- only on the second press, power included; these specs drive the real
--- driver (src/awol_projector/driver.lua in the fake runtime,
+-- driver (src/awol_ltv3500/driver.lua in the fake runtime,
 -- tests/helpers/fake_c4.lua) against the Lua fake projector
 -- (tests/helpers/fake_projector.lua, profile ltv3500pro, as
 -- docs/research/08-firmware-reread.md corrected it) and assert on what the
@@ -49,7 +49,7 @@ local config = require("projector.config")
 
 local H = {}
 
-H.DRIVER = "awol_projector"
+H.DRIVER = "awol_ltv3500"
 H.HOST = "10.0.2.160"
 H.MOVED = "10.0.2.161"
 H.CONTROLLER = "10.0.2.10"
@@ -146,17 +146,17 @@ end
 -- What the specs need, by file and owner (§4.1, §12).
 H.PIECES = {
 	{ "src/common/tcp_tx.lua", "agent A" }, { "src/common/md5.lua", "agent A" },
-	{ "src/awol_projector/projector/pjlink.lua", "agent B" }, { "src/awol_projector/projector/k01.lua", "agent B" },
-	{ "src/awol_projector/projector/transport.lua", "agent C" },
-	{ "src/awol_projector/projector/queue.lua", "agent C" },
-	{ "src/awol_projector/projector/power.lua", "agent D" }, { "src/awol_projector/projector/wol.lua", "agent D" },
-	{ "src/awol_projector/projector/inputs.lua", "agent E" }, { "src/awol_projector/projector/keys.lua", "agent E" },
-	{ "src/awol_projector/projector/picture.lua", "agent E" },
-	{ "src/awol_projector/projector/identity.lua", "agent F" },
-	{ "src/awol_projector/projector/listener.lua", "agent F" },
-	{ "src/awol_projector/projector/store.lua", "agent F" },
-	{ "src/awol_projector/projector/texts.lua", "agent G" }, { "src/awol_projector/projector/surface.lua", "agent G" },
-	{ "src/awol_projector/projector/proxy.lua", "agent G" }, { "src/awol_projector/projector/actions.lua", "agent G" },
+	{ "src/awol_ltv3500/projector/pjlink.lua", "agent B" }, { "src/awol_ltv3500/projector/k01.lua", "agent B" },
+	{ "src/awol_ltv3500/projector/transport.lua", "agent C" },
+	{ "src/awol_ltv3500/projector/queue.lua", "agent C" },
+	{ "src/awol_ltv3500/projector/power.lua", "agent D" }, { "src/awol_ltv3500/projector/wol.lua", "agent D" },
+	{ "src/awol_ltv3500/projector/inputs.lua", "agent E" }, { "src/awol_ltv3500/projector/keys.lua", "agent E" },
+	{ "src/awol_ltv3500/projector/picture.lua", "agent E" },
+	{ "src/awol_ltv3500/projector/identity.lua", "agent F" },
+	{ "src/awol_ltv3500/projector/listener.lua", "agent F" },
+	{ "src/awol_ltv3500/projector/store.lua", "agent F" },
+	{ "src/awol_ltv3500/projector/texts.lua", "agent G" }, { "src/awol_ltv3500/projector/surface.lua", "agent G" },
+	{ "src/awol_ltv3500/projector/proxy.lua", "agent G" }, { "src/awol_ltv3500/projector/actions.lua", "agent G" },
 }
 
 local function read_file(path)
@@ -207,11 +207,11 @@ function H.missing()
 	for _, piece in ipairs(H.PIECES) do
 		if not read_file(piece[1]) then out[#out + 1] = piece[1] .. " (" .. piece[2] .. ")" end
 	end
-	local lua = read_file("src/awol_projector/driver.lua") or ""
+	local lua = read_file("src/awol_ltv3500/driver.lua") or ""
 	if not lua:find("projector%.%a") then   -- the scaffold requires no module of projector/
 		out[#out + 1] = "driver.lua wired to the modules (§4.18, the coordinator)"
 	end
-	local xml = (read_file("src/awol_projector/driver.xml") or ""):gsub("<!%-%-.-%-%->", "")
+	local xml = (read_file("src/awol_ltv3500/driver.xml") or ""):gsub("<!%-%-.-%-%->", "")
 	if not (xml:find('proxybindingid="5001"', 1, true) and xml:find("<id>6001</id>", 1, true)) then
 		out[#out + 1] = "driver.xml's frame of §3: proxy 5001 and connection 6001 (the coordinator)"
 	end
@@ -1695,7 +1695,9 @@ describe("the owner's complaint (docs/v1-design.md §1.3)", function()
 			assert.equal(1, s:key_presses(m, "up"))
 		end)
 
-		case("a held key repeats one whole frame at a time, each after the reply, and stops at its release", function(s)
+		-- 2.0 (docs/projector-driver-design.md L5, departure D5): the projector proxy documents no STOP_, so a d-pad
+		-- hold is one press; the repeating hold of the tv proxy is keys_spec's and proxy_spec's.
+		case("a d-pad hold on the projector proxy is one whole frame, and its STOP_UP sends nothing more", function(s)
 			resting(s)
 			local m = s:mark("hold")
 			s:proxy("START_UP")
@@ -1703,12 +1705,10 @@ describe("the owner's complaint (docs/v1-design.md §1.3)", function()
 			s:proxy("STOP_UP")
 			local stopped = s:mark("released")
 			s:advance(10000)
-			local frames = s:frames(m, "key_up")
-			assert(frames >= 2, "the held key was pressed " .. frames .. " times in 2 s")
-			assert(frames <= math.floor(2000 / config.KEY_REPEAT_MS) + 2, frames .. " presses in 2 s")
-			assert(s:frames(stopped, "key_up") <= 1, "more than the frame in flight after the release")
+			assert.equal(1, s:frames(m, "key_up"), "one press, not a repeating hold")
+			assert.equal(0, s:frames(stopped, "key_up"), "nothing after the STOP_UP")
 			assert.equal(0, s:count(m, { kind = "rx", server = "k01", verdict = "unmatched" }))
-			assert.equal(frames, s:key_presses(m, "up"), "every frame one injection")
+			assert.equal(1, s:key_presses(m, "up"), "the frame one injection")
 		end)
 
 		-- The 4660 server accepts a connection 100 ms after the last (08 R3.3) and reads what has

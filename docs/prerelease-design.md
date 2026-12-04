@@ -45,7 +45,7 @@ mechanics below do not depend on it.
 ## 2. The packages: one list
 
 The packages are named in one place: the directories `src/<name>/` that
-hold a `driver.xml`, sorted by name. Today there is one, `awol_projector`;
+hold a `driver.xml`, sorted by name. Today there is one, `awol_ltv3500`;
 a second driver would be a second such directory, and nothing below would
 change.
 
@@ -79,10 +79,15 @@ change.
       Update Driver or Agent…", updating in place, never deleting and
       re-adding the projector's device; before the first release also that
       the first install adds the device beside the device of AWOL's own
-      driver (section 7);
+      driver (section 7); after it, also that a device of 1.0
+      (`awol_projector.c4z`, a `tv` device) is not updated by the install
+      and never gets Update Driver with `awol_ltv3500.c4z`, but moves to a
+      new device by the manual's section 6, "Moving from 1.0"
+      ([`projector-driver-design.md`](projector-driver-design.md) §7);
     - how to go back: install the latest stable release's files the same
-      way, or, before the first release, return to AWOL's own driver
-      (section 7);
+      way, or, for a device added in the place of a 1.0 device, the way
+      back of that chapter (the contract's §7); before the first release,
+      return to AWOL's own driver (section 7);
     - how to report: the "Beta feedback" issue form, or the person who sent
       the link;
     - the verify-a-download block;

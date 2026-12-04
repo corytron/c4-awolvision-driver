@@ -6,13 +6,17 @@ handled in good faith, on a best-effort basis.
 
 ## Supported versions
 
-**None yet: there is no release** (2026-12-02). Once there is, only the
-**latest release** on the
+Only the **latest release** on the
 [Releases page](https://github.com/corytron/c4-awolvision-driver/releases)
-is supported: the `awol_projector.c4z` attached to it, identified by the
-build number it shows as **Driver Version** in Composer. Older builds get no
-fixes; update in place through Composer's *Add or Update Driver or Agent...*
-([README, Updating](README.md#updating)). Prereleases for testers
+is supported: the package attached to it, identified by the build number it
+shows as **Driver Version** in Composer. Older builds get no fixes; update
+in place through Composer's *Add or Update Driver or Agent...*
+([README, Updating](README.md#updating)). From release 2.0 on, the package
+is `awol_ltv3500.c4z`. Release 1.0's `awol_projector.c4z` is another driver
+file (the `tv` proxy) and gets no further build, not even for a security
+fix: a 1.0 device takes a fix by moving to `awol_ltv3500.c4z` as the
+manual's chapter "Moving from 1.0" describes, since a device can never be
+updated to a file of another proxy. Prereleases for testers
 (`X.Y-beta.N`) are not supported versions: what you find in one goes to its
 Beta feedback form, or, when it is security-sensitive, privately as below.
 Development builds (`tools/build.sh --dev`) are for the developer's own test
@@ -40,8 +44,11 @@ the digest in it is enough to find the password offline.
 ## The threat model
 
 The v1 contract and its amendments of 2026-12-03 settle what the driver
-sends and accepts, and this section follows them (the first release has not
-been cut and no build has met the real projector yet). What is known from
+sends and accepts, and this section follows them (release 1.0 runs on the
+author's house since 2026-12-03; the 2.0 contract,
+[`docs/projector-driver-design.md`](docs/projector-driver-design.md),
+changes the proxy and adds read-only checks of other devices of this
+driver, and nothing the driver sends to the projector). What is known from
 the research that set the project up and from read-only queries of the
 author's projector is what the projector itself offers.
 
@@ -155,6 +162,12 @@ on a datagram, whose consequences still go through the same checks.
   above. A way to make it move the address without the checks, take an
   address another device of this driver uses, overwrite an address the
   dealer changed or cleared, or search without the limits counts.
+- **Other devices in the project.** The driver reads the project's other
+  devices of this driver, of both files (`awol_ltv3500.c4z` and 1.0's
+  `awol_projector.c4z`), to see a shared address or MAC, and reads its own
+  device's proxy to refuse to run on a device of another type. It never
+  binds, unbinds, renames, adds or changes another device, and never reads
+  another device's settings. A way to make it do any of that counts.
 - **What the driver accepts from the network.** Anything on the local
   network can answer at the projector's address. What the driver takes in
   is to be bounded before it is used (lengths, characters, numbers) and
@@ -256,7 +269,7 @@ says which of it is switched on today.
   as `awol-drivers.intoto.jsonl`. Verify a download with
 
   ```sh
-  gh attestation verify awol_projector.c4z --repo corytron/c4-awolvision-driver \
+  gh attestation verify awol_ltv3500.c4z --repo corytron/c4-awolvision-driver \
     --signer-workflow corytron/c4-awolvision-driver/.github/workflows/release.yml \
     --source-digest <commit> --signer-digest <commit> --deny-self-hosted-runners
   ```

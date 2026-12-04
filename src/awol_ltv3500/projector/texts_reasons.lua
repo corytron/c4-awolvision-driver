@@ -88,6 +88,8 @@ M.REASONS = {
 	-- the click's own cap (actions_address.lua): the address module gave no result in the longest it can take, a
 	-- reason of its own so it is not read as the network layer's `no_result`; the page may show the change
 	use_no_result = "no result in time (the Network page shows whether the address changed)",
+	-- 2.0, the proxy guard (docs/projector-driver-design.md L3): proxy.lua and actions.lua refuse every command
+	wrong_proxy = "this package does not drive this device's proxy (see Attention)",
 }
 
 -- A reason key no module above emits: shown with this phrase, never as the key.
@@ -98,7 +100,7 @@ M.GENERIC = "a reason this driver does not describe (see the Lua log)"
 M.FAULTS = {}
 for key in ([[no_mac no_address address_unset identity_held other_line pjlink_held pjlink_slow pjlink_off
 	pjlink_password_required pjlink_password_rejected not_pjlink k01_mute refused unreachable closed bad_reply
-	no_result never_send no_route bad_job unsupported expired error unverified]]):gmatch("%S+") do
+	no_result never_send no_route bad_job unsupported expired error unverified wrong_proxy]]):gmatch("%S+") do
 	M.FAULTS[key] = true
 end
 

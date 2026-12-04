@@ -57,7 +57,7 @@ commit SHA with its version in a trailing comment, every job with
 sets `permissions: {}` or `contents: read`, jobs add what they need). Dates
 and build numbers in documents are absolute. Nothing names a package by
 hand: the packages are the directories `src/<name>/` that hold a
-`driver.xml` (one today, `awol_projector`), and every tool and workflow
+`driver.xml` (one today, `awol_ltv3500`), and every tool and workflow
 takes the list from there or from the manifest.
 
 ## 3. One script runs the checks: `tools/check.sh`
@@ -364,8 +364,8 @@ the file to these rules:
   `none`, the start state: no release of this driver is meant to be
   installed yet. `build` is the release's build number, a positive integer,
   and `none` exactly when `release` is `none`.
-- `drivers` names driver directories (`awol_projector`, not
-  `awol_projector.c4z`), separated by spaces, each once. Offline only their
+- `drivers` names driver directories (`awol_ltv3500`, not
+  `awol_ltv3500.c4z`), separated by spaces, each once. Offline only their
   form is checked, since the file may name an older release than the tree
   builds; `validate --online`, `drift` and `start` hold them to exactly the
   release manifest's packages.

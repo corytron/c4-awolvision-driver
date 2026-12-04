@@ -2,10 +2,11 @@
 
 Standard library only, so that CI runs them: CI installs no numpy, and tools/icons/render_device.py, which needs
 it, is never imported here. The PNG reader and writer here are the test's own (chunk walk, CRC, zlib, filter 0),
-so the tool's are not trusted to check themselves. What is read: the committed PNGs under src/awol_projector/www/,
+and so is every measure of a picture (a flood fill where the tool joins runs, pixel loops where it scans bytes),
+so the tool's are not trusted to check themselves. What is read: the committed PNGs under src/awol_ltv3500/www/,
 driver.xml, and the files of src/ and tools/; what is written: temporary directories only.
 
-The paths, the sizes, the Navigator plan and the property thresholds are restated here on purpose: a change of one
+The paths, the sizes, the template box and the property thresholds are restated here on purpose: a change of one
 needs a change of this file as well, so that it is seen.
 
 Run: python3 -B -m unittest discover -s tools/tests -p test_make_icons.py -v
@@ -29,22 +30,25 @@ sys.path.insert(0, TOOLS)
 
 import make_icons  # noqa: E402
 
-WWW = os.path.join(REPO, "src", "awol_projector", "www")
-DRIVER_XML = os.path.join(REPO, "src", "awol_projector", "driver.xml")
+PACKAGE = "awol_ltv3500"
+WWW = os.path.join(REPO, "src", PACKAGE, "www")
+DRIVER_XML = os.path.join(REPO, "src", PACKAGE, "driver.xml")
 RENDERER = os.path.join(TOOLS, "icons", "render_device.py")
 
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
-SMALL = "images/devices_sm/awol_projector_16.png"
-LARGE = "images/devices_lg/awol_projector_32.png"
+SMALL = "images/devices_sm/awol_ltv3500_16.png"
+LARGE = "images/devices_lg/awol_ltv3500_32.png"
 COMPOSER = {16: SMALL, 32: LARGE}
 NAVIGATOR = {size: "icons/device/experience_%d.png" % size for size in (70, 90, 300, 512, 1024)}
-# icons-design 7.6: the whole-number step of the 32 px icon and the margin (pixels each side) of each size.
-NAV_PLAN = {70: (2, 3), 90: (2, 13), 300: (7, 38), 512: (12, 64), 1024: (24, 128)}
+ICONS = {**COMPOSER, **NAVIGATOR}
 CHUNKS = [b"IHDR", b"pHYs", b"IDAT", b"IEND"]
 PHYS = (3780, 3780, 1)
-# icons-design section 6, R5 to R8
+# icons-design section 6, R5 to R8 (both groups, but R7 the pair's only)
 MIN_OPAQUE, MIN_CLEAR, MIN_WIDTH, MIN_HEIGHT, MIN_CONTRAST = 0.25, 0.10, 7 / 8, 1 / 2, 3.0
 BACKGROUNDS = {"white": (255, 255, 255), "#f0f0f0": (240, 240, 240), "the dark wallpaper": (24, 30, 44)}
+# icons-design 7.6 and projector-driver-design N3: the Navigator set in Snap One's template box (888 of 1024 wide,
+# 32 from the top), 75 to 90 % of the width, centred, a soft shadow beneath
+NAV_WIDTH, CENTRE_SLACK, TEMPLATE_ROWS, NAV_MIN_SHADOW = (0.75, 0.90), 0.01, (32 / 1024, 920 / 1024), 0.005
 CLEAR = (0, 0, 0, 0)
 
 
@@ -88,8 +92,79 @@ def load(path):
         return Png(f.read())
 
 
+def committed_path(size):
+    return os.path.join(WWW, *ICONS[size].split("/"))
+
+
+CACHE = {}
+
+
 def committed(size):
-    return load(os.path.join(WWW, *COMPOSER[size].split("/")))
+    if size not in CACHE:
+        CACHE[size] = load(committed_path(size))
+    return CACHE[size]
+
+
+class Measure:
+    """The test's own measures of a picture, pixel by pixel (a flood fill for the objects)."""
+
+    def __init__(self, png):
+        self.size = size = png.width
+        alpha = bytearray(size * size)
+        self.dirty = 0
+        sums, opaque = [0, 0, 0], []
+        for y, row in enumerate(png.rows):
+            for x in range(size):
+                r, g, b, a = row[4 * x : 4 * x + 4]
+                alpha[y * size + x] = a
+                if a == 0 and (r or g or b):
+                    self.dirty += 1
+                elif a == 255:
+                    opaque.append(y * size + x)
+                    sums[0] += r
+                    sums[1] += g
+                    sums[2] += b
+        self.alpha = alpha
+        self.opaque = len(opaque)
+        self.clear = alpha.count(0)
+        self.mean = tuple(total / max(len(opaque), 1) for total in sums)
+        xs = [i % size for i in opaque] or [0]
+        ys = [i // size for i in opaque] or [0]
+        self.left, self.right, self.top, self.bottom = min(xs), max(xs), min(ys), max(ys)
+        self.objects = self.flood(set(opaque))
+        self.soft_below = sum(0 < a < 255 for a in alpha[(self.bottom + 1) * size :])
+
+    def flood(self, cells):
+        size, count = self.size, 0
+        seen = bytearray(size * size)
+        for start in cells:
+            if seen[start]:
+                continue
+            count += 1
+            seen[start] = 1
+            stack = [start]
+            while stack:
+                i = stack.pop()
+                x = i % size
+                for near, ok in ((i - 1, x > 0), (i + 1, x < size - 1), (i - size, i >= size), (i + size, True)):
+                    if ok and near < size * size and near in cells and not seen[near]:
+                        seen[near] = 1
+                        stack.append(near)
+        return count
+
+    def border(self):
+        size, a = self.size, self.alpha
+        edge = list(a[:size]) + list(a[-size:]) + [a[y * size] for y in range(size)]
+        return edge + [a[y * size + size - 1] for y in range(size)]
+
+
+MEASURES = {}
+
+
+def measure(size):
+    if size not in MEASURES:
+        MEASURES[size] = Measure(committed(size))
+    return MEASURES[size]
 
 
 def chunk(kind, body):
@@ -128,28 +203,6 @@ def contrast(a, b):
     return (high + 0.05) / (low + 0.05)
 
 
-def regions(cells):
-    """The number of 4-connected regions of CELLS, a set of (x, y)."""
-    seen, count = set(), 0
-    for start in cells:
-        if start in seen:
-            continue
-        count += 1
-        seen.add(start)
-        stack = [start]
-        while stack:
-            x, y = stack.pop()
-            for near in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
-                if near in cells and near not in seen:
-                    seen.add(near)
-                    stack.append(near)
-    return count
-
-
-def opaque_cells(png):
-    return {(x, y) for y in range(png.height) for x in range(png.width) if png.pixel(x, y)[3] == 255}
-
-
 def run(argv):
     """make_icons.main(argv) with its output captured: (exit status, stdout and stderr)."""
     out, err = io.StringIO(), io.StringIO()
@@ -166,23 +219,43 @@ def files_under(root):
     return found
 
 
-def copy_pair(root):
-    """The committed pair under ROOT, at its paths."""
-    for path in COMPOSER.values():
-        target = os.path.join(root, "src", "awol_projector", "www", *path.split("/"))
+def copy_icons(root, sizes=tuple(ICONS)):
+    """The committed icons of SIZES under ROOT, at their paths."""
+    for size in sizes:
+        target = os.path.join(root, "src", PACKAGE, "www", *ICONS[size].split("/"))
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        shutil.copy(os.path.join(WWW, *path.split("/")), target)
+        shutil.copy(committed_path(size), target)
+
+
+def synthetic(size=300, left=None, right=None, top=None, bottom=None, shadow=6, colour=(110, 113, 114)):
+    """A Navigator-like picture that passes every rule unless told otherwise: an opaque block of COLOUR in the
+    template box with SHADOW rows of black, partly transparent shadow beneath it; [(r, g, b, a)] row by row."""
+    width = round(0.86 * size)
+    left = (size - width) // 2 if left is None else left
+    right = left + width - 1 if right is None else right
+    top = round(0.18 * size) if top is None else top
+    bottom = round(0.75 * size) if bottom is None else bottom
+    pixels = []
+    for y in range(size):
+        for x in range(size):
+            if left <= x <= right and top <= y <= bottom:
+                pixels.append(colour + (255,))
+            elif left <= x <= right and bottom < y <= bottom + shadow:
+                pixels.append((0, 0, 0, 120 - 15 * (y - bottom)))
+            else:
+                pixels.append(CLEAR)
+    return pixels
 
 
 class CommittedFiles(unittest.TestCase):
-    """Section 8.4 items 1 to 4 on the files in the repository."""
+    """Section 8.4 items 1 to 4 on the seven files in the repository."""
 
-    def test_paths_steps_and_thresholds_are_the_contracts(self):
-        self.assertEqual(make_icons.COMPOSER, {size: "src/awol_projector/www/" + p for size, p in COMPOSER.items()})
-        self.assertEqual(make_icons.NAVIGATOR, {size: "src/awol_projector/www/" + p for size, p in NAVIGATOR.items()})
-        self.assertEqual(make_icons.NAV_STEPS, {size: step for size, (step, _) in NAV_PLAN.items()})
-        self.assertEqual(make_icons.NAV_MASTER, 32)
-        self.assertEqual(make_icons.SHIPPED, ("composer",), "K17 has not said Navigator ships (icons-design I4)")
+    def test_paths_groups_and_thresholds_are_the_contracts(self):
+        www = "src/%s/www/" % PACKAGE
+        self.assertEqual(make_icons.COMPOSER, {size: www + p for size, p in COMPOSER.items()})
+        self.assertEqual(make_icons.NAVIGATOR, {size: www + p for size, p in NAVIGATOR.items()})
+        self.assertEqual(make_icons.ICONS, {size: www + p for size, p in ICONS.items()})
+        self.assertEqual(make_icons.SHIPPED, ("composer", "navigator"), "projector-driver-design N1: both ship")
         self.assertEqual(make_icons.CHUNKS, CHUNKS)
         self.assertEqual(make_icons.PHYS, PHYS)
         self.assertEqual(
@@ -191,9 +264,13 @@ class CommittedFiles(unittest.TestCase):
         )
         self.assertEqual(make_icons.MIN_CONTRAST, MIN_CONTRAST)
         self.assertEqual(make_icons.BACKGROUNDS, BACKGROUNDS)
+        self.assertEqual(
+            (make_icons.NAV_WIDTH, make_icons.CENTRE_SLACK, make_icons.TEMPLATE_ROWS, make_icons.NAV_MIN_SHADOW),
+            (NAV_WIDTH, CENTRE_SLACK, TEMPLATE_ROWS, NAV_MIN_SHADOW),
+        )
 
     def test_structure(self):
-        for size in COMPOSER:
+        for size in ICONS:
             with self.subTest(size=size):
                 png = committed(size)
                 self.assertEqual((png.width, png.height), (size, size))
@@ -204,51 +281,66 @@ class CommittedFiles(unittest.TestCase):
                 self.assertEqual(png.phys, PHYS, "96 DPI, FUND 19")
 
     def test_transparency_and_coverage(self):
-        for size in COMPOSER:
+        for size in ICONS:
             with self.subTest(size=size):
-                png = committed(size)
-                pixels = png.pixels()
-                for p in pixels:
-                    if p[3] == 0:
-                        self.assertEqual(p, CLEAR, "a transparent pixel is (0, 0, 0, 0)")
-                self.assertGreaterEqual(sum(p[3] == 255 for p in pixels), MIN_OPAQUE * len(pixels), "R5: not empty")
-                self.assertGreaterEqual(sum(p[3] == 0 for p in pixels), MIN_CLEAR * len(pixels), "R5: not a square")
-                self.assertEqual((png.pixel(0, 0)[3], png.pixel(size - 1, 0)[3]), (0, 0), "R5: top corners clear")
+                m = measure(size)
+                self.assertEqual(m.dirty, 0, "R3: a transparent pixel is (0, 0, 0, 0)")
+                self.assertGreaterEqual(m.opaque, MIN_OPAQUE * size * size, "R5: not empty")
+                self.assertGreaterEqual(m.clear, MIN_CLEAR * size * size, "R5: not a square")
 
-    def test_one_object_that_fills_the_canvas(self):
+    def test_the_pair_fills_its_canvas(self):
         for size in COMPOSER:
             with self.subTest(size=size):
-                cells = opaque_cells(committed(size))
-                self.assertEqual(regions(cells), 1, "R6: one object")
-                width = max(x for x, _ in cells) - min(x for x, _ in cells) + 1
-                height = max(y for _, y in cells) - min(y for _, y in cells) + 1
-                self.assertGreaterEqual(width, MIN_WIDTH * size, "R7")
-                self.assertGreaterEqual(height, MIN_HEIGHT * size, "R7")
+                png, m = committed(size), measure(size)
+                self.assertEqual((png.pixel(0, 0)[3], png.pixel(size - 1, 0)[3]), (0, 0), "R5: top corners clear")
+                self.assertGreaterEqual(m.right - m.left + 1, MIN_WIDTH * size, "R7")
+                self.assertGreaterEqual(m.bottom - m.top + 1, MIN_HEIGHT * size, "R7")
+
+    def test_the_navigator_set_sits_in_the_template_box(self):
+        for size in NAVIGATOR:
+            with self.subTest(size=size):
+                m = measure(size)
+                self.assertEqual(set(m.border()), {0}, "N3: nothing reaches the canvas's edge, corners included")
+                width = m.right - m.left + 1
+                self.assertGreaterEqual(width, NAV_WIDTH[0] * size, "N3: the art fills 75 to 90 % across")
+                self.assertLessEqual(width, NAV_WIDTH[1] * size, "N3: the art fills 75 to 90 % across")
+                self.assertLessEqual(abs(m.left - (size - 1 - m.right)), max(1, CENTRE_SLACK * size), "centred")
+                self.assertGreaterEqual(m.top, round(TEMPLATE_ROWS[0] * size) - 1, "inside the template box")
+                self.assertLessEqual(m.bottom, round(TEMPLATE_ROWS[1] * size) + 1, "inside the template box")
+                self.assertGreater(2 * m.bottom, size, "N3: the base below the centre")
+                self.assertGreaterEqual(m.soft_below, NAV_MIN_SHADOW * size * size, "N3: a soft shadow beneath")
+
+    def test_the_navigator_set_is_rendered_at_each_size_not_enlarged(self):
+        """N2: an enlargement by k >= 2 repeats at least half of its rows; a render at its own size repeats none."""
+        for size in NAVIGATOR:
+            with self.subTest(size=size):
+                rows = [row for row in committed(size).rows if row.count(0) != len(row)]
+                repeats = sum(a == b for a, b in zip(rows, rows[1:], strict=False))
+                self.assertLessEqual(repeats, 0.01 * len(rows), "rows repeat: scaled up, not rendered")
+
+    def test_one_object(self):
+        for size in ICONS:
+            with self.subTest(size=size):
+                self.assertEqual(measure(size).objects, 1, "R6: one object")
 
     def test_a_mid_tone_on_every_background(self):
-        for size in COMPOSER:
-            png = committed(size)
-            cells = opaque_cells(png)
-            mean = tuple(sum(png.pixel(x, y)[c] for x, y in cells) / len(cells) for c in range(3))
+        for size in ICONS:
             for name, background in BACKGROUNDS.items():
                 with self.subTest(size=size, background=name):
-                    self.assertGreaterEqual(contrast(mean, background), MIN_CONTRAST, "R8")
+                    self.assertGreaterEqual(contrast(measure(size).mean, background), MIN_CONTRAST, "R8")
 
-    def test_the_tool_accepts_the_committed_pair(self):
+    def test_the_tool_accepts_the_committed_files(self):
         for argv in ([], ["--check"]):
             with self.subTest(argv=argv):
                 status, text = run(argv)
                 self.assertEqual(status, 0, text)
-                self.assertIn("0 of 2 icon files have problems", text)
-                for path in COMPOSER.values():
-                    self.assertIn("ok       src/awol_projector/www/" + path, text)
+                self.assertIn("0 of 7 icon files have problems", text)
+                for path in ICONS.values():
+                    self.assertIn("ok       src/%s/www/%s" % (PACKAGE, path), text)
 
     def test_no_stray_files(self):
-        shipped = set(COMPOSER.values())
-        if "navigator" in make_icons.SHIPPED:
-            shipped |= set(NAVIGATOR.values())
         found = {path for path in files_under(WWW) if path.startswith(("images/", "icons/"))}
-        self.assertEqual(found, shipped)
+        self.assertEqual(found, set(ICONS.values()))
 
 
 class Checker(unittest.TestCase):
@@ -263,6 +355,8 @@ class Checker(unittest.TestCase):
 
     def test_a_file_written_the_contracts_way_passes(self):
         self.assertEqual(self.check(png_from(parts_of(self.large, 32))), "")
+        self.assertEqual(self.check(png_from(parts_of(synthetic(), 300)), 300), "")
+        self.assertEqual(self.check(png_from(parts_of(committed(300).pixels(), 300)), 300), "")
 
     def test_each_defect_of_the_format_is_named(self):
         good = parts_of(self.large, 32)
@@ -271,7 +365,7 @@ class Checker(unittest.TestCase):
         flipped = data[: idat + 10] + bytes([data[idat + 10] ^ 0xFF]) + data[idat + 11 :]
         compressed = dict(good)[b"IDAT"]
         split = [(b"IDAT", compressed[:100]), (b"IDAT", compressed[100:])]  # a valid PNG, its data in two chunks
-        with open(os.path.join(WWW, *SMALL.split("/")), "rb") as f:
+        with open(committed_path(16), "rb") as f:
             small = f.read()
         cases = {
             "not a PNG": (b"GIF89a" + data[6:], "not a PNG"),
@@ -307,8 +401,10 @@ class Checker(unittest.TestCase):
         for name, (bad, expected) in cases.items():
             with self.subTest(name):
                 self.assertIn(expected, self.check(bad))
+        with self.subTest("a Navigator file of the wrong size"):
+            self.assertIn("90x90, not 70x70", self.check(png_from(parts_of(synthetic(90), 90)), 70))
 
-    def test_each_defect_of_the_picture_is_named(self):
+    def test_each_defect_of_the_pairs_picture_is_named(self):
         def changed(change):
             return png_from(parts_of([change(x % 32, x // 32, p) for x, p in enumerate(self.large)], 32))
 
@@ -339,20 +435,62 @@ class Checker(unittest.TestCase):
             with self.subTest(name):
                 self.assertIn(expected, self.check(bad))
 
+    def test_each_defect_of_the_navigator_placement_is_named(self):
+        def nav(**changes):
+            return self.check(png_from(parts_of(synthetic(**changes), 300)), 300)
+
+        speck = synthetic()
+        speck[150 * 300] = (90, 90, 90, 255)  # an opaque pixel on the left edge
+        dirty = synthetic()
+        dirty[5] = (9, 9, 9, 0)
+        rendered = committed(300).pixels()
+        bottom = measure(300).bottom
+        shadowless = [CLEAR if i // 300 > bottom and 0 < p[3] < 255 else p for i, p in enumerate(rendered)]
+        cases = {
+            "art at the canvas's edge": (self.check(png_from(parts_of(speck, 300)), 300), "the border"),
+            "a coloured transparent pixel": (self.check(png_from(parts_of(dirty, 300)), 300), "(0, 0, 0, 0)"),
+            "too narrow": (nav(left=60, right=239), "not 75 to 90 %"),
+            "too wide": (nav(left=10, right=289), "not 75 to 90 %"),
+            "not centred": (nav(left=30, right=287), "not centred across: 30 pixels clear on the left, 12"),
+            "above the template box": (nav(top=5), "leave the template box"),
+            "below the template box": (nav(bottom=280, shadow=8), "leave the template box"),
+            "the base above the centre": (nav(top=40, bottom=140), "above the canvas's centre"),
+            "no shadow": (nav(shadow=0), "no soft shadow"),
+            "the render without its shadow": (
+                self.check(png_from(parts_of(shadowless, 300)), 300),
+                "no soft shadow",
+            ),
+            "too dark for the wallpaper": (nav(colour=(20, 22, 25)), "against the dark wallpaper"),
+            "two objects": (
+                self.check(
+                    png_from(parts_of([CLEAR if x % 300 == 150 else p for x, p in enumerate(synthetic())], 300)),
+                    300,
+                ),
+                "2 objects",
+            ),
+        }
+        for name, (found, expected) in cases.items():
+            with self.subTest(name):
+                self.assertIn(expected, found)
+
     def test_main_names_each_file_with_a_problem_and_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
-            copy_pair(tmp)
-            small = os.path.join(tmp, "src", "awol_projector", "www", *SMALL.split("/"))
-            with open(small, "wb") as f:
+            copy_icons(tmp)
+            www = os.path.join(tmp, "src", PACKAGE, "www")
+            with open(os.path.join(www, *SMALL.split("/")), "wb") as f:
                 f.write(png_from(parts_of([(128, 128, 128, 255)] * 256, 16)))
-            os.remove(os.path.join(tmp, "src", "awol_projector", "www", *LARGE.split("/")))
+            os.remove(os.path.join(www, *LARGE.split("/")))
+            with open(os.path.join(www, *NAVIGATOR[300].split("/")), "wb") as f:
+                f.write(png_from(parts_of(synthetic(left=30, right=287), 300)))
             before = files_under(tmp)
             status, text = run(["--root", tmp])
             self.assertEqual(status, 1, text)
-            self.assertIn("problem  src/awol_projector/www/%s: " % SMALL, text)
+            self.assertIn("problem  src/%s/www/%s: " % (PACKAGE, SMALL), text)
             self.assertIn("a filled square", text)
-            self.assertIn("problem  src/awol_projector/www/%s: is missing" % LARGE, text)
-            self.assertIn("2 of 2 icon files have problems", text)
+            self.assertIn("problem  src/%s/www/%s: is missing" % (PACKAGE, LARGE), text)
+            self.assertIn("problem  src/%s/www/%s: the art is not centred" % (PACKAGE, NAVIGATOR[300]), text)
+            self.assertIn("ok       src/%s/www/%s" % (PACKAGE, NAVIGATOR[1024]), text)
+            self.assertIn("3 of 7 icon files have problems", text)
             self.assertEqual(files_under(tmp), before)
 
     def test_usage_errors_write_nothing(self):
@@ -364,92 +502,90 @@ class Checker(unittest.TestCase):
                     self.assertEqual(files_under(tmp), set())
 
 
-class NavigatorGroup(unittest.TestCase):
-    """Item 5: the K17 probe's Navigator group, enlarged from the committed 32 px icon."""
+class NavigatorCopy(unittest.TestCase):
+    """Item 5: --navigator --out DIR copies the committed, checked Navigator set (the probe builder's source)."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        status, text = run(["--navigator", "--out", cls.tmp.name])
-        assert status == 0, text
-        cls.www = os.path.join(cls.tmp.name, "src", "awol_projector", "www")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
-
-    def test_the_group_is_written_whole(self):
-        self.assertEqual(files_under(self.tmp.name), {"src/awol_projector/www/" + p for p in NAVIGATOR.values()})
-
-    def test_enlargements_of_the_32_px_icon_with_the_planned_margins(self):
-        master = committed(32)
-        for size, path in NAVIGATOR.items():
-            with self.subTest(size=size):
-                png = load(os.path.join(self.www, *path.split("/")))
-                self.assertEqual((png.width, png.height), (size, size))
-                self.assertEqual((png.depth, png.colour, png.interlace, png.filters), (8, 6, 0, {0}))
-                self.assertEqual(png.chunks, CHUNKS)
-                self.assertEqual(png.phys, PHYS)
-                step, margin = NAV_PLAN[size]
-                self.assertEqual(size - 32 * step, 2 * margin, "whole pixels, the same on both sides")
-                clear = bytes(CLEAR)
-                expected = [clear * size] * margin
-                for row in master.rows:
-                    line = clear * margin + b"".join(row[i : i + 4] * step for i in range(0, len(row), 4))
-                    expected += [line + clear * margin] * step
-                expected += [clear * size] * margin
-                # not assertEqual: a failing list of 1024 rows of 4 KB takes unittest many seconds to diff
-                if png.rows != expected:
-                    first = next(i for i, (a, b) in enumerate(zip(png.rows, expected, strict=True)) if a != b)
-                    self.fail(
-                        "the %d px file differs from the 32 px icon's enlargement, first at row %d" % (size, first)
-                    )
-
-    def test_two_runs_write_the_same_bytes_and_a_third_changes_nothing(self):
-        with tempfile.TemporaryDirectory() as other:
-            status, text = run(["--navigator", "--out", other])
+    def test_the_set_is_copied_whole_and_byte_for_byte(self):
+        with tempfile.TemporaryDirectory() as out:
+            status, text = run(["--navigator", "--out", out])
             self.assertEqual(status, 0, text)
-            for path in files_under(other):
-                with open(os.path.join(other, path), "rb") as a, open(os.path.join(self.tmp.name, path), "rb") as b:
-                    self.assertEqual(a.read(), b.read(), path)
-            status, text = run(["--navigator", "--out", other])
+            self.assertEqual(files_under(out), {"src/%s/www/%s" % (PACKAGE, p) for p in NAVIGATOR.values()})
+            for size, path in NAVIGATOR.items():
+                with self.subTest(size=size):
+                    with open(os.path.join(out, "src", PACKAGE, "www", *path.split("/")), "rb") as a:
+                        with open(committed_path(size), "rb") as b:
+                            self.assertEqual(a.read(), b.read())
+            status, text = run(["--navigator", "--out", out])
             self.assertEqual(status, 0, text)
-            self.assertNotIn("wrote", text)
+            self.assertNotIn("copied", text)
+            self.assertEqual(text.count("unchanged"), 5)
 
-    def test_only_the_32_px_icon_is_read_and_without_it_nothing_is_written(self):
+    def test_only_the_five_files_are_read_and_a_bad_one_stops_the_copy(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as out:
-            copy_pair(root)
-            os.remove(os.path.join(root, "src", "awol_projector", "www", *SMALL.split("/")))
+            copy_icons(root, NAVIGATOR)  # no pair: the probe builder reports the pair itself
             status, text = run(["--navigator", "--root", root, "--out", out])
-            self.assertEqual(status, 0, text)  # the probe builder reports a missing 16 px icon itself
+            self.assertEqual(status, 0, text)
             self.assertNotIn(SMALL, text)
+            self.assertNotIn(LARGE, text)
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as out:
-            copy_pair(root)
-            os.remove(os.path.join(root, "src", "awol_projector", "www", *LARGE.split("/")))
+            copy_icons(root)
+            os.remove(os.path.join(root, "src", PACKAGE, "www", *NAVIGATOR[512].split("/")))
             status, text = run(["--navigator", "--root", root, "--out", out])
             self.assertEqual(status, 1, text)
             self.assertIn("is missing", text)  # tools/probes/build.sh's refusal carries this text
             self.assertEqual(files_under(out), set())
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as out:
+            copy_icons(root)
+            with open(os.path.join(root, "src", PACKAGE, "www", *NAVIGATOR[90].split("/")), "wb") as f:
+                f.write(png_from(parts_of(synthetic(90, shadow=0), 90)))
+            status, text = run(["--navigator", "--root", root, "--out", out])
+            self.assertEqual(status, 1, text)
+            self.assertIn("no soft shadow", text)
+            self.assertEqual(files_under(out), set())
+
+
+def over(png, background):
+    """The test's own composite of PNG over BACKGROUND: opaque RGBA rows."""
+    rows = []
+    for row in png.rows:
+        line = bytearray()
+        for x in range(png.width):
+            r, g, b, a = row[4 * x : 4 * x + 4]
+            line += (
+                bytes((fg * a + bg * (255 - a) + 127) // 255 for fg, bg in zip((r, g, b), background, strict=True))
+                + b"\xff"
+            )
+        rows.append(bytes(line))
+    return rows
 
 
 class Inspect(unittest.TestCase):
-    """The review sheet of section 8.3."""
+    """The review sheets of section 8.3."""
 
-    def test_inspect_writes_an_opaque_sheet(self):
+    def test_inspect_writes_the_pair_sheet_and_one_navigator_sheet_a_size(self):
         with tempfile.TemporaryDirectory() as sheets:
             status, text = run(["--inspect", sheets])
             self.assertEqual(status, 0, text)
-            self.assertEqual(files_under(sheets), {"sheet.png"})
+            names = {"sheet.png"} | {"navigator_%d.png" % size for size in NAVIGATOR}
+            self.assertEqual(files_under(sheets), names)
             png = load(os.path.join(sheets, "sheet.png"))
             self.assertGreater(png.width, 400)
             self.assertGreater(png.height, 400)
             self.assertTrue(all(set(row[3::4]) == {255} for row in png.rows), "a sheet is opaque")
+            for size in (70, 300):  # the others are made the same way
+                with self.subTest(size=size):
+                    png = load(os.path.join(sheets, "navigator_%d.png" % size))
+                    self.assertEqual((png.width, png.height), (2 * size, size), "100 %, light beside dark")
+                    light = over(committed(size), BACKGROUNDS["#f0f0f0"])
+                    dark = over(committed(size), BACKGROUNDS["the dark wallpaper"])
+                    self.assertTrue(png.rows == [a + b for a, b in zip(light, dark, strict=True)])
 
-    def test_inspect_works_beside_the_navigator_group(self):
+    def test_inspect_works_beside_the_navigator_copy(self):
         with tempfile.TemporaryDirectory() as out, tempfile.TemporaryDirectory() as sheets:
             status, text = run(["--navigator", "--out", out, "--inspect", sheets])
             self.assertEqual(status, 0, text)
-            self.assertEqual(files_under(sheets), {"sheet.png"})
+            self.assertIn("sheet.png", files_under(sheets))
+            self.assertEqual(len(files_under(sheets)), 6)
 
 
 XML_HEAD = (
@@ -458,15 +594,30 @@ XML_HEAD = (
     '\t<large image_source="c4z">%(large)s</large>\n'
     "\t<proxies>\n"
     '\t\t<proxy proxybindingid="5001" primary="True" name="x" image_source="c4z" '
-    'small_image="%(psmall)s" large_image="%(plarge)s">tv</proxy>\n'
+    'small_image="%(psmall)s" large_image="%(plarge)s">projector</proxy>\n'
     "\t</proxies>\n"
+    "\t<capabilities>\n%(display)s\t</capabilities>\n"
     "\t%(extra)s\n"
     "</devicedata>\n"
 )
+ICON_LINE = '\t\t\t\t<Icon width="%(w)s" height="%(h)s">controller://driver/%(name)s/%(path)s</Icon>\n'
+
+
+def display_text(binding="5001", name=PACKAGE, sizes=tuple(NAVIGATOR), override=None):
+    """navigator_display_option for BINDING naming the Navigator files of SIZES under the package NAME; OVERRIDE
+    maps a size to (width, height, path) for one wrong line."""
+    lines = []
+    for size in sizes:
+        w, h, path = (override or {}).get(size, (size, size, NAVIGATOR[size]))
+        lines.append(ICON_LINE % {"w": w, "h": h, "name": name, "path": path})
+    return (
+        '\t\t<navigator_display_option proxybindingid="%s">\n\t\t\t<display_icons>\n%s\t\t\t</display_icons>\n'
+        "\t\t</navigator_display_option>\n" % (binding, "".join(lines))
+    )
 
 
 def xml_text(**changes):
-    values = {"small": SMALL, "large": LARGE, "psmall": SMALL, "plarge": LARGE, "extra": ""}
+    values = {"small": SMALL, "large": LARGE, "psmall": SMALL, "plarge": LARGE, "display": display_text(), "extra": ""}
     values.update(changes)
     return XML_HEAD % values
 
@@ -492,7 +643,7 @@ def icon_problems(text, www=WWW):
         for attribute, expected in (("image_source", "c4z"), ("small_image", SMALL), ("large_image", LARGE)):
             if proxy.get(attribute) != expected:
                 problems.append("proxy 5001 has %s=%r, not %r" % (attribute, proxy.get(attribute), expected))
-    for path, size in ((SMALL, 16), (LARGE, 32)):
+    for size, path in ICONS.items():
         full = os.path.join(www, *path.split("/"))
         if not os.path.isfile(full):
             problems.append("%s is not under www/" % path)
@@ -500,37 +651,37 @@ def icon_problems(text, www=WWW):
             png = load(full)
             if (png.width, png.height) != (size, size):
                 problems.append("%s is %dx%d, not %dx%d" % (path, png.width, png.height, size, size))
-    shipped_navigator = "navigator" in make_icons.SHIPPED
-    allowed = {SMALL, LARGE}
-    if shipped_navigator:
-        allowed |= {"controller://driver/awol_projector/" + path for path in NAVIGATOR.values()}
+    address = "controller://driver/%s/" % PACKAGE  # UIB 104/_1: the driver's own file name, exactly
+    allowed = {SMALL, LARGE} | {address + path for path in NAVIGATOR.values()}
     for element in root.iter():
         for value in [element.text or ""] + list(element.attrib.values()):
             value = value.strip()
             if re.search(r"\.(png|gif|jpe?g|svg|ico|bmp)$", value, re.IGNORECASE) and value not in allowed:
                 problems.append("<%s> names the picture %r, which is not a shipped icon" % (element.tag, value))
     displays = list(root.iter("navigator_display_option"))
-    if displays and not shipped_navigator:
-        problems.append("navigator_display_option is declared but the Navigator group is not shipped (K17)")
-    if displays and shipped_navigator:
-        found = {}
-        for icon in root.iter("Icon"):
-            found[(icon.get("width"), icon.get("height"))] = (icon.text or "").strip()
-        want = {
-            (str(size), str(size)): "controller://driver/awol_projector/" + path for size, path in NAVIGATOR.items()
-        }
-        if found != want:
-            problems.append("display_icons do not name exactly the Navigator files with their width and height")
+    if len(displays) != 1:
+        problems.append("not exactly one navigator_display_option: the Navigator set ships (F4)")
+        return problems
+    display = displays[0]
+    if display.get("proxybindingid") != "5001":
+        problems.append("navigator_display_option is for binding %r, not 5001" % display.get("proxybindingid"))
+    if display.find("display_icons/state") is not None:
+        problems.append("a state group: the device has one picture (research 12 section 3.3)")
+    found = [(i.get("width"), i.get("height"), (i.text or "").strip()) for i in display.iter("Icon")]
+    want = [(str(size), str(size), address + path) for size, path in NAVIGATOR.items()]
+    if sorted(found) != sorted(want):
+        problems.append("display_icons do not name exactly the Navigator files with their width and height")
     return problems
 
 
 class DriverXml(unittest.TestCase):
-    """Item 6: driver.xml names the committed pair."""
+    """Item 6: driver.xml names the seven committed files."""
 
-    def test_the_checker_accepts_the_declaration_of_icons_design_section_3(self):
+    def test_the_checker_accepts_the_declaration_of_the_contracts(self):
         self.assertEqual(icon_problems(xml_text()), [])
 
     def test_the_checker_finds_each_way_to_get_it_wrong(self):
+        wrong_size = {300: (300, 300, NAVIGATOR[512])}
         cases = {
             "header small gone": xml_text().replace('<small image_source="c4z">' + SMALL + "</small>", ""),
             "header image_source gone": xml_text().replace('<large image_source="c4z">', "<large>"),
@@ -539,7 +690,18 @@ class DriverXml(unittest.TestCase):
             "proxy small_image": xml_text(psmall=LARGE),
             "proxy large_image gone": xml_text().replace(' large_image="%s"' % LARGE, ""),
             "a picture that is not a shipped icon": xml_text(extra="<identify_image>extra.png</identify_image>"),
-            "display icons without the files": xml_text(extra="<navigator_display_option/>"),
+            "no Navigator declaration": xml_text(display=""),
+            "two Navigator declarations": xml_text(display=display_text() * 2),
+            "another binding": xml_text(display=display_text(binding="5002")),
+            "the 1.0 package's file name": xml_text(display=display_text(name="awol_projector")),
+            "the file name in another case": xml_text(display=display_text(name="AWOL_LTV3500")),
+            "a size missing": xml_text(display=display_text(sizes=(70, 90, 300, 512))),
+            "the wrong file at a size": xml_text(display=display_text(override=wrong_size)),
+            "a width that is not the file's": xml_text(display=display_text(override={90: (80, 90, NAVIGATOR[90])})),
+            "an internet address": xml_text(display=display_text().replace("controller://driver", "https://x")),
+            "a state group": xml_text(
+                display=display_text().replace("<display_icons>", '<display_icons><state id="Default"/>')
+            ),
         }
         for name, text in cases.items():
             with self.subTest(name):
@@ -548,15 +710,15 @@ class DriverXml(unittest.TestCase):
     def test_the_real_driver_xml(self):
         with open(DRIVER_XML, encoding="utf-8") as f:
             problems = icon_problems(f.read())
-        self.assertEqual(problems, [], "driver.xml does not declare the icons as icons-design section 3 says")
+        self.assertEqual(problems, [], "driver.xml does not declare the icons as the contracts say")
 
 
 class Provenance(unittest.TestCase):
     """Item 7: what the repository holds and what CI may import."""
 
-    def test_every_image_in_src_and_tools_is_the_shipped_pair(self):
+    def test_every_image_in_src_and_tools_is_a_shipped_icon(self):
         """No master, review sheet, candidate or reference photograph is committed (icons-design 7.3, 7.5)."""
-        shipped = {make_icons.COMPOSER[size] for size in COMPOSER}
+        shipped = set(make_icons.ICONS.values())
         magic = (b"\x89PNG", b"GIF8", b"\xff\xd8\xff", b"\x00\x00\x01\x00", b"RIFF")
         extensions = (".png", ".gif", ".jpg", ".jpeg", ".svg", ".ico", ".bmp", ".webp")
         found = set()
@@ -601,8 +763,9 @@ class Provenance(unittest.TestCase):
         """So it can never write a file the check refuses, nor one in another form (icons-design 8.3)."""
         with open(RENDERER, encoding="utf-8") as f:
             source = f.read()
-        for needle in ("make_icons.encode_png", "make_icons.problems", "make_icons.COMPOSER"):
+        for needle in ("make_icons.encode_png", "make_icons.problems", "make_icons.COMPOSER", "make_icons.NAVIGATOR"):
             self.assertIn(needle, source)
+        self.assertNotRegex(source, r"\b(resize|zoom|repeat|kron)\(", "N2: nothing is scaled up")
 
 
 if __name__ == "__main__":

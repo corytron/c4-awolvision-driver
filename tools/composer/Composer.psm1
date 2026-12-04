@@ -631,7 +631,7 @@ function Get-ComposerBaseline { [pscustomobject]@{ Title = (Get-ComposerWindow).
 function Get-ComposerProjectorStatus {
     # Select the projector device of this project's driver (by -DeviceName, or by -DeviceId when the name is not
     # unique: AWOL's own driver may sit in the same project), show its Properties tab and return the full property
-    # table. The default is the name src/awol_projector/driver.xml gives a new device; pass the one the project uses.
+    # table. The default is the name src/awol_ltv3500/driver.xml gives a new device; pass the one the project uses.
     param([string]$DeviceName = 'AWOL Vision LTV-3500 Pro (community)', [string]$DeviceId)
     if ($DeviceId) { [void](Select-ComposerDevice -DeviceId $DeviceId) } else { [void](Select-ComposerDevice -Name $DeviceName) }
     Start-Sleep -Milliseconds 500

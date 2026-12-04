@@ -73,8 +73,8 @@ ported (a "pattern" note says when its design is worth reusing later).
 | `CONTRIBUTING.md` | adapt | "What never goes into the repository": the Snap One bullet unchanged; the Signify bullet becomes AWOL's materials, the PJLink specification's text and the stock AWOL driver; the private-data bullet gets section 2.3's placeholders (Hue lines 29-50 list Hue's); the checks list without `e2e`; the PR checklist's manual path; labels |
 | `SECURITY.md` | adapt | mostly rewritten: supported versions, private reporting (slug), what counts, trust boundaries for a plain-TCP control protocol on the LAN (no TLS, no certificate bundle, a PJLink password if the projector uses one [DEVICE RESEARCH], Wake-on-LAN broadcasts), what is checked automatically (same tools), the dev key |
 | `CODE_OF_CONDUCT.md` | adapt | line 9 "the Hue drivers" and line 15 "bridge ids" (MAC, serial number, PJLink password instead); the contact line stays |
-| `.busted` | adapt | line 3: `lpath = "src/?.lua;src/awol_projector/?.lua;tests/?.lua"` |
-| `.luacheckrc` | adapt | lines 12-31: one `files["src/awol_projector/driver.lua"]` with the DriverWorks entry points the driver defines (`ReceivedFromNetwork`, `OnConnectionStatusChanged` and the rest) and its own CUSTOM_SELECT list functions; drop the Hue list functions; `files["tests"]` unchanged |
+| `.busted` | adapt | line 3: `lpath = "src/?.lua;src/awol_ltv3500/?.lua;tests/?.lua"` |
+| `.luacheckrc` | adapt | lines 12-31: one `files["src/awol_ltv3500/driver.lua"]` with the DriverWorks entry points the driver defines (`ReceivedFromNetwork`, `OnConnectionStatusChanged` and the rest) and its own CUSTOM_SELECT list functions; drop the Hue list functions; `files["tests"]` unchanged |
 | `ruff.toml` | copy | |
 | `.gitignore` | adapt | Hue's five lines, MF's `**/devkey.lua` (MF `.gitignore` lines 6-8), and `local/` for the owner's private notes (section 6, R1) |
 | `.gitleaks.toml` | MF | title; `lan-address` with a new allowlist (TEST-NET-1 to 3, `0.x` version-like numbers, loopback and the textbook values, the mDNS and SSDP groups, section 2.3's placeholders); `house-subnet` unchanged (it refuses, allows nothing); MF's `mac-address`, `account-email`, `dev-key` and `dev-key-file` rules; drop Hue's application key, bridge id, bridge OUI and sync box allowlist (Hue lines 21-26, 46-92, 150-165) and MF's `modernforms-client-id` and `federated-identity`; add `pjlink-password` (a password beside a word naming it; `TEST-PASSWORD-NOT-REAL` allowed) and, once known, the projector vendor's MAC prefix and serial-number shape [DEVICE RESEARCH]; path allowlist `^build/`, `^\.claude/worktrees/`, `__pycache__`, plus the `local/` decision |
@@ -93,7 +93,7 @@ ported (a "pattern" note says when its design is worth reusing later).
 | `codename-notes.json` | adapt | `{}`; Hue's file name and its `{codename_note}` field (MF calls the same thing `codename-meanings.json` and `{meaning}`) |
 | `release-notes.md` | adapt | slug (lines 31, 40), device words |
 | `prerelease-notes.md` | merge (MF, then Hue's field name) | MF's `<!-- if stable -->` / `<!-- if no stable -->` blocks, so `1.0-beta.N` can ship before 1.0; "Going back" before 1.0 is the stock AWOL driver; slug (Hue lines 7, 19, 23, 29); placeholders; `{codename_note}` |
-| `PULL_REQUEST_TEMPLATE.md` | adapt | lines 36-38: the manual is `src/awol_projector/www/documentation.html` |
+| `PULL_REQUEST_TEMPLATE.md` | adapt | lines 36-38: the manual is `src/awol_ltv3500/www/documentation.html` |
 | `ISSUE_TEMPLATE/config.yml` | adapt | slug, lines 4 and 7 |
 | `ISSUE_TEMPLATE/bug_report.yml` | adapt | asks for Driver Version, Control4 OS and Composer versions, the projector's model and firmware as the driver shows them, how it is wired (receiver), the status property texts, Lua output; placeholders |
 | `ISSUE_TEMPLATE/beta-feedback.yml` | adapt | lines 9-11 (placeholders), 20 (device name), 40-62 (bridge model and software become projector model, firmware, network standby setting [DEVICE RESEARCH]) |
@@ -178,7 +178,7 @@ ported (a "pattern" note says when its design is worth reusing later).
 | `spec/drivers_spec.lua` | MF | generic over every `src/*/driver.xml` |
 | `spec/fake_harness_spec.lua`, `spec/devloop_spec.lua`, `spec/dispatch_spec.lua`, MF's `spec/log_spec.lua` | MF | follow their modules |
 | `spec/num_spec.lua` | copy | |
-| a new `spec/awol_projector_driver_spec.lua` | new | the skeleton's load, start, stop and Driver Version checks |
+| a new `spec/awol_ltv3500_driver_spec.lua` | new | the skeleton's load, start, stop and Driver Version checks |
 | the other ~95 Hue specs | leave | |
 
 ### 1.8 `docs/`
@@ -222,7 +222,7 @@ ported (a "pattern" note says when its design is worth reusing later).
 | --- | --- | --- | --- |
 | Repository | `corytron/c4-hue-driver` | `corytron/c4-modernforms-driver` | `corytron/c4-awolvision-driver` |
 | Local checkout | `~/projects/c4-hue-driver` | `~/projects/c4-modernforms-driver` | `~/projects/c4-awolvision-driver` |
-| Packages | five `hue_*.c4z` | `modernforms_fan.c4z`, `modernforms_breeze_fan.c4z` | `awol_projector.c4z` (`src/awol_projector/`) |
+| Packages | five `hue_*.c4z` | `modernforms_fan.c4z`, `modernforms_breeze_fan.c4z` | `awol_projector.c4z` (`src/awol_ltv3500/`) |
 | Lua module folder | `bridge/`, `light/`, `syncbox/` | `fan/` | `projector/` |
 | Composer driver name | Hue Bridge, Hue Light, ... | Modern Forms Fan | "AWOL LTV-3500 Pro" (ASSUMED; must be told apart from AWOL's own driver in the Items search) |
 | Project board | user project 1 "Hue driver" (public, not linked to the repository) | 2 "Modern Forms driver" (private, linked) | next free number (4 ASSUMED: 1, 2 and 3 exist), "AWOL projector driver" |
@@ -526,7 +526,7 @@ reword it.
     section 1: every **copy**, **adapt**, **MF** and **merge** row,
     `docs/scaffold-design.md` (sections 1 to 3 of this note, with the
     upstream commits), `CLAUDE.md` (section 4 with D1 to D10 filled in),
-    and a skeleton driver: `src/awol_projector/driver.xml` (documented
+    and a skeleton driver: `src/awol_ltv3500/driver.xml` (documented
     elements only, the minimum OS stand-in with a comment saying so,
     `Driver Version` and `Debug Mode` properties, no proxy until the
     research picks one), `driver.lua` wired through `common/dispatch` and

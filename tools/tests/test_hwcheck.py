@@ -2619,10 +2619,20 @@ class C13Test(unittest.TestCase):
             with self.subTest(cycle["cycle"]):
                 self.assertTrue(figs["landed"])
                 self.assertEqual(figs["sets"], 1, "the first set landed: nothing was repeated")
-                self.assertEqual(figs["L_s"], 0.0)
+                # L is counted in the fake's time, at scale 50: a millisecond of a busy VM's scheduling (every
+                # scenario runs at once, beside the other test modules) is 0.05 s of it, so the set written right
+                # after the first contact reads 0.0 on a quiet VM and 0.1 or more on a loaded one. That it is the
+                # earliest set is the order, checked on the transcript below: the wake's very next PJLink line.
+                self.assertLessEqual(figs["L_s"], 1.0)
                 self.assertTrue(2.0 <= figs["W_s"] <= 3.0, figs["W_s"])  # read back at 2.1 to 2.3 s
                 self.assertFalse(figs["R"], "no revert in the 15 s watched")
         self.assertEqual(pj.count(kind="rx", server="pjlink", cmd="INPT 32"), 3)
+        records = _records(result)
+        wakes = [i for i, r in enumerate(records) if r.get("key") == "wake"]
+        self.assertEqual(len(wakes), 4)
+        following = [next(r for r in records[i + 1 :] if r.get("op") == "pjlink") for i in wakes]
+        self.assertEqual([r["name"] for r in following[1:]], ["inpt_32"] * 3)
+        self.assertNotEqual(following[0]["name"], "inpt_32")
 
     def test_a_boot_where_no_set_lands_stops_at_ten_sets_or_the_window(self):
         scale = 50.0
@@ -3554,7 +3564,7 @@ class RobustnessTest(unittest.TestCase):
 
 
 class MirrorTest(unittest.TestCase):
-    CONFIG = os.path.join(ROOT, "src", "awol_projector", "projector", "config.lua")
+    CONFIG = os.path.join(ROOT, "src", "awol_ltv3500", "projector", "config.lua")
     # hwcheck constant -> (config.lua name, divisor): the same value, in seconds where the Lua one is in ms
     MIRRORS = {
         "INPUT_AFTER_READY_S": ("INPUT_AFTER_READY_MS", 1000.0),

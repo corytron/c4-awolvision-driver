@@ -8,7 +8,7 @@
 -- 2. Against the Lua that answers for the frame: surface.lua's variables,
 --    events and conditionals, texts.lua's words, actions.lua's actions and
 --    commands, proxy.lua's binding, inputs.lua's table.
--- 3. Against src/awol_projector/driver.xml: the proxy, connections,
+-- 3. Against src/awol_ltv3500/driver.xml: the proxy, connections,
 --    capabilities, properties, actions, events, conditionals and commands.
 --    Until the coordinator's driver.xml carries a section, its test is
 --    pending with the reason, never skipped in silence.
@@ -17,6 +17,15 @@
 -- release but never changed or removed (FUND
 -- 14_updating_released_drivers/_2-DRIVERUPDATECONSIDERATIONS.md); the
 -- variables keep their order (API 36_variable/_1-AddVariable.md).
+--
+-- Amended 2026-12-04 (release 2.0, docs/projector-driver-design.md): the
+-- package is awol_ltv3500.c4z on the projector proxy. The rows that contract
+-- amends (P1, P2, P4, P6, F1, F2, F4: ledger.release_2_amends) are held to its
+-- tables and to driver.xml with 2.0's values, and docs/v1-design.md section 3
+-- is held to 1.0's values of the same rows (ledger.release_1); every other row
+-- is 1.0's and still held to docs/v1-design.md. The control method must be
+-- lower case (P4), and the Navigator icons of F4 must be declared as the
+-- ledger lists them, each a PNG of its size under the package's www/.
 --
 -- Amended 2026-12-03 (v1 V59, the frame commit): the contract's tables now
 -- carry the icon pair (3.1), the fallback audio frame with the eARC output
@@ -52,14 +61,18 @@ end
 -- The contract's tables -------------------------------------------------------------
 
 local CONTRACT = read("docs/v1-design.md")
+-- Release 2.0's contract: the rows that amend 1.0's frame.
+local CONTRACT_2_PATH = "docs/projector-driver-design.md"
+local CONTRACT_2 = read(CONTRACT_2_PATH)
 
--- The first table after the heading that starts with `heading`: a list of
--- rows, each a list of raw cells (backticks kept).
-local function contract_table(heading)
-	local start = CONTRACT:find("\n" .. heading, 1, true)
-	assert(start, "docs/v1-design.md has no heading " .. heading)
+-- The first table after the heading that starts with `heading` in `text`
+-- (the file `path`): a list of rows, each a list of raw cells (backticks
+-- kept).
+local function table_after(text, path, heading)
+	local start = text:find("\n" .. heading, 1, true)
+	assert(start, path .. " has no heading " .. heading)
 	local rows, in_table = {}, false
-	for line in CONTRACT:sub(start + 1):gmatch("([^\n]*)\n") do
+	for line in text:sub(start + 1):gmatch("([^\n]*)\n") do
 		if line:match("^|") then
 			in_table = true
 			local cells = {}
@@ -75,6 +88,10 @@ local function contract_table(heading)
 	end
 	table.remove(rows, 1) -- the header
 	return rows
+end
+
+local function contract_table(heading)
+	return table_after(CONTRACT, "docs/v1-design.md", heading)
 end
 
 -- "`On`, `Off`, `Toggle`" -> { "On", "Off", "Toggle" }
@@ -126,15 +143,18 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 			end
 			return out
 		end)(), "element")
-		local h = LEDGER.header
-		assert.same({ h.file }, ticked(rows["file"].value))
+		local h, r1 = LEDGER.header, LEDGER.release_1
+		-- The file, the name and the control method are 1.0's here: 2.0 amends them (P1, P2, P4).
+		assert.same({ r1.file }, ticked(rows["file"].value))
 		local quoted = {}
 		for q in rows["`<name>`, `<model>`, `<manufacturer>`, `<creator>`, `<copyright>`"].value:gmatch('"([^"]+)"') do
 			quoted[#quoted + 1] = q
 		end
-		assert.same({ h.name, h.model, h.manufacturer }, { quoted[1], quoted[2], quoted[3] })
+		assert.same({ r1.name, h.model, h.manufacturer }, { quoted[1], quoted[2], quoted[3] })
+		assert.truthy(rows["`<name>`, `<model>`, `<manufacturer>`, `<creator>`, `<copyright>`"].value:find(
+			"`" .. h.creator .. "`", 1, true), "the creator")
 		local methods = rows["`<control>` / `<controlmethod>` / `<driver>`"].value
-		assert.same({ h.control, h.controlmethod, h.driver }, ticked(methods))
+		assert.same({ h.control, r1.controlmethod, h.driver }, ticked(methods))
 		assert.equal(h.composer_categories, ticked(rows["`<composer_categories>`"].value)[1])
 		assert.equal(h.minimum_os_version, ticked(rows["`<minimum_os_version>`"].value)[1])
 		assert.truthy(rows['`<script jit="1" file="driver.lua"/>`'], "the script row")
@@ -142,24 +162,29 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 		assert.truthy(rows["`<combo>`"].value:find("removed", 1, true))
 		local p = rows["`<proxies>`"]
 		local binding, primary, name, kind = p.value:match('proxybindingid="(%d+)" primary="(%a+)" name="([^"]+)">(%a+)<')
-		assert.same({ LEDGER.proxy.binding, LEDGER.proxy.primary, LEDGER.proxy.name, LEDGER.proxy.proxy },
+		assert.same({ LEDGER.proxy.binding, LEDGER.proxy.primary, LEDGER.proxy.name, r1.proxy },
 			{ tonumber(binding), primary, name, kind })
-		assert.truthy(p.status:find("pending K12", 1, true))
+		assert.truthy(p.status:find(r1.proxy_status, 1, true))
 		-- The icon pair (V55): the paths of the header's two elements and the proxy's
 		-- two attributes are the contract's, and the proxy row says it also carries them.
+		-- They are 1.0's names here: 2.0 renames both files after its own (P6).
 		local icons = rows["icons"]
 		assert.truthy(icons, "the icons row")
-		for _, path in ipairs({ h.small, h.large }) do
+		for _, path in ipairs({ r1.small, r1.large }) do
 			assert.truthy(icons.value:find(path, 1, true), path)
 		end
-		for _, attr in ipairs({ 'image_source="' .. h.image_source .. '"', 'small_image="' .. h.small .. '"',
-			'large_image="' .. h.large .. '"' }) do
+		for _, path in ipairs({ h.small, h.large }) do
+			assert.falsy(icons.value:find(path, 1, true), path .. " is 2.0's name (P6), not 1.0's")
+		end
+		for _, attr in ipairs({ 'image_source="' .. h.image_source .. '"', 'small_image="' .. r1.small .. '"',
+			'large_image="' .. r1.large .. '"' }) do
 			assert.truthy(icons.value:find(attr, 1, true), attr)
 		end
 		assert.same({ LEDGER.proxy.image_source, LEDGER.proxy.small_image, LEDGER.proxy.large_image },
 			{ h.image_source, h.small, h.large })
 		assert.truthy(p.status:find("icon attributes", 1, true), "the proxies row points at the icon attributes")
-		-- Not declared, pending PTK2 (the native power delay) and K17 (Navigator's set).
+		-- Not declared, pending PTK2 (the native power delay); and in 1.0 not K17's Navigator set either,
+		-- which 2.0 declares (F4).
 		local config = rows["`<config>`"]
 		assert.truthy(config and config.status:find("pending PTK2", 1, true))
 		for _, element in ipairs(LEDGER.config_absent) do
@@ -167,7 +192,7 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 		end
 		local nav = rows["`navigator_display_option`, `display_icons`"]
 		assert.truthy(nav and nav.value:find("not declared", 1, true) and nav.status:find("pending K17", 1, true))
-		for _, capability in ipairs(LEDGER.navigator_absent) do
+		for _, capability in ipairs(r1.navigator_absent) do
 			assert.truthy(nav.element:find("`" .. capability .. "`", 1, true), capability)
 		end
 	end)
@@ -268,7 +293,9 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 					else
 						assert.is_nil(c.port_flags, "port_flags on " .. id)
 					end
-					assert.equal(cells[7]:match("^final") and "final" or "pending", c.status:match("^(%a+)"), "status of " .. id)
+					-- 1.0's status where 2.0 amends it (F2: 5001's class is reported, release_1 keeps K12).
+					local status = (c.release_1 and c.release_1.status) or c.status
+					assert.equal(cells[7]:match("^final") and "final" or "pending", status:match("^(%a+)"), "status of " .. id)
 				end
 			end
 		end
@@ -410,6 +437,122 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 				status = c.status }
 		end
 		assert.same(want, rows)
+	end)
+end)
+
+-- Release 2.0 (docs/projector-driver-design.md) ---------------------------------------
+
+-- The 2.0 contract's table after `heading`, by its first cell (P1, F4, ...).
+local function contract_2_rows(heading)
+	local out = {}
+	for _, cells in ipairs(table_after(CONTRACT_2, CONTRACT_2_PATH, heading)) do
+		out[cells[1]] = cells
+	end
+	return out
+end
+
+describe("the ledger against the 2.0 contract (docs/projector-driver-design.md sections 2 and 3)", function()
+	local h, r1 = LEDGER.header, LEDGER.release_1
+	local P = contract_2_rows("## 2. ")
+	local F = contract_2_rows("## 3. ")
+
+	it("names a row of the contract for every amendment, and every amendment changes 1.0's value", function()
+		local rows = { P = P, F = F }
+		for _, a in ipairs(LEDGER.release_2_amends) do
+			assert.truthy(rows[a.row:sub(1, 1)][a.row], a.row .. " is a row of " .. CONTRACT_2_PATH)
+			assert.are_not.equal(a.from, a.to, a.row .. ": " .. a.what .. " is not changed")
+		end
+	end)
+
+	it("P1: the file, after its directory", function()
+		local value = P["P1"][3]
+		assert.same(h.file, ticked(value)[1])
+		assert.truthy(value:find("`src/" .. h.file:gsub("%.c4z$", "") .. "/`", 1, true), "the directory")
+		assert.are_not.equal(r1.file, h.file)
+	end)
+
+	it("P2: the Composer name, which differs from 1.0's", function()
+		assert.equal(h.name, ticked(P["P2"][3])[1])
+		assert.are_not.equal(r1.name, h.name)
+		assert.truthy(P["P2"][4]:find('"' .. r1.name .. '"', 1, true), "the row names 1.0's name it must differ from")
+	end)
+
+	it("P3: the manufacturer, creator and model are 1.0's", function()
+		assert.truthy(P["P3"][3]:find("unchanged from 1.0", 1, true))
+		for _, tag in ipairs({ "manufacturer", "creator", "model" }) do
+			assert.truthy(P["P3"][2]:find("`<" .. tag .. ">`", 1, true), tag)
+		end
+	end)
+
+	it("P4: the control method, lower case", function()
+		local value = P["P4"][3]
+		assert.equal(h.controlmethod, ticked(value)[1])
+		assert.equal(h.controlmethod:lower(), h.controlmethod, "the ledger's control method is lower case")
+		assert.truthy(value:find("lower case", 1, true), "the contract says lower case")
+		assert.are_not.equal(r1.controlmethod, h.controlmethod)
+		assert.equal(r1.controlmethod:lower(), h.controlmethod, "the same method, 1.0's in upper case")
+	end)
+
+	it("P5: neither <search_type> nor <replaces>", function()
+		for _, tag in ipairs(LEDGER.header_absent) do
+			assert.truthy(P["P5"][2]:find("`<" .. tag .. ">`", 1, true), tag)
+		end
+	end)
+
+	it("P6: the Composer icon pair, 1.0's files renamed after the package", function()
+		local named = ticked(P["P6"][3])
+		assert.same({ h.small, h.large }, { named[1], named[2] })
+		local base = h.file:gsub("%.c4z$", "")
+		local old = r1.file:gsub("%.c4z$", "")
+		assert.same({ "images/devices_sm/" .. base .. "_16.png", "images/devices_lg/" .. base .. "_32.png" },
+			{ h.small, h.large }, "2.0's pair is named after its own file")
+		assert.same({ "images/devices_sm/" .. old .. "_16.png", "images/devices_lg/" .. old .. "_32.png" },
+			{ r1.small, r1.large }, "1.0's pair was named after 1.0's file")
+		assert.truthy(P["P6"][3]:find("renamed", 1, true), "the contract says the pair is renamed")
+	end)
+
+	it("F1: the projector proxy on 5001, with 1.0's binding, name and icon attributes", function()
+		local value = F["F1"][3]
+		local binding, primary, name, source, kind = value:match(
+			'proxybindingid="(%d+)" primary="(%a+)" name="([^"]+)" image_source="([^"]+)".->(%a+)</proxy>')
+		assert.same({ LEDGER.proxy.binding, LEDGER.proxy.primary, LEDGER.proxy.name, LEDGER.proxy.image_source,
+			LEDGER.proxy.proxy }, { tonumber(binding), primary, name, source, kind })
+		assert.are_not.equal(r1.proxy, LEDGER.proxy.proxy)
+		assert.truthy(F["F1"][4]:find("O1", 1, true) and LEDGER.proxy.status:find("^final"), "decided by O1")
+	end)
+
+	it("F2: 5001's class TV, reported", function()
+		local c = by(LEDGER.connections, "id")[LEDGER.proxy.binding]
+		assert.same(c.classes, { ticked(F["F2"][3])[1] })
+		assert.truthy(F["F2"][4]:find("^REPORTED"), "the contract's status")
+		assert.truthy(c.status:find("^reported"), "the ledger's status")
+		assert.equal(r1.proxy_status, c.release_1.status, "1.0's status of 5001 was its proxy's")
+	end)
+
+	it("F3 and F5: 1.0's capabilities and every id, item for item", function()
+		assert.truthy(F["F3"][3]:find("1.0's fallback frame, item for item", 1, true))
+		assert.truthy(F["F5"][3]:find("as in 1.0, ids unchanged", 1, true))
+	end)
+
+	it("F4: the Navigator icons, one a size, inside <capabilities>", function()
+		local value, nav = F["F4"][3], LEDGER.navigator
+		assert.truthy(value:find("inside `<capabilities>`", 1, true))
+		local opening = "<" .. nav.element .. ' proxybindingid="(%d+)"><' .. nav.group .. ">"
+		assert.equal(tostring(nav.binding), value:match(opening))
+		local template = value:match('<Icon width="N" height="N">([^<]+)</Icon>')
+		assert.truthy(template, "the Icon template")
+		local sizes = {}
+		for n in (value:match("for N = ([%d, ]+)$") or ""):gmatch("%d+") do sizes[#sizes + 1] = tonumber(n) end
+		local want_sizes, want_addresses, addresses = {}, {}, {}
+		for _, icon in ipairs(nav.icons) do
+			want_sizes[#want_sizes + 1] = icon.size
+			want_addresses[#want_addresses + 1] = nav.prefix .. icon.path
+		end
+		for _, n in ipairs(sizes) do addresses[#addresses + 1] = (template:gsub("_N%.png$", "_" .. n .. ".png")) end
+		assert.same(want_sizes, sizes)
+		assert.same(want_addresses, addresses)
+		assert.equal("controller://driver/" .. h.file:gsub("%.c4z$", "") .. "/", nav.prefix,
+			"the address names the package's own file name")
 	end)
 end)
 
@@ -567,8 +710,8 @@ end)
 
 -- driver.xml -------------------------------------------------------------------------
 
-local XML = read("src/awol_projector/driver.xml"):gsub("<!%-%-.-%-%->", "")
-local RELEASE_XML = read("src/awol_projector/driver.xml")
+local XML = read("src/awol_ltv3500/driver.xml"):gsub("<!%-%-.-%-%->", "")
+local RELEASE_XML = read("src/awol_ltv3500/driver.xml")
 	:gsub("<!%-%- DEV%-ONLY BEGIN.-<!%-%- DEV%-ONLY END %-%->", ""):gsub("<!%-%-.-%-%->", "")
 
 local function field(body, tag)
@@ -605,7 +748,24 @@ local function xml_it(what, has, fn)
 end
 
 describe("the ledger against driver.xml", function()
-	xml_it("tv proxy on 5001", function()
+	xml_it("header (2.0: P1 to P5)", function()
+		return field(XML, "name") ~= nil
+	end, function()
+		local h = LEDGER.header
+		for _, tag in ipairs({ "name", "model", "manufacturer", "creator", "control", "driver" }) do
+			assert.equal(h[tag], field(XML, tag), tag)
+		end
+		-- P4: a value Composer knows, so lower case, whatever the ledger says.
+		local method = field(XML, "controlmethod")
+		assert.equal(h.controlmethod, method)
+		assert.equal(method:lower(), method, "<controlmethod> is lower case (P4)")
+		assert.equal(1, #each(XML, "controlmethod"), "one <controlmethod>")
+		for _, tag in ipairs(LEDGER.header_absent) do
+			assert.is_nil(XML:find("<" .. tag .. "[%s>/]"), "<" .. tag .. "> is not declared (P5)")
+		end
+	end)
+
+	xml_it("projector proxy on 5001 (F1)", function()
 		return XML:find('proxybindingid="5001"', 1, true) ~= nil
 	end, function()
 		local attrs, kind = XML:match("<proxy%s([^>]*)>(.-)</proxy>")
@@ -626,8 +786,8 @@ describe("the ledger against driver.xml", function()
 		return XML:find("<small", 1, true) ~= nil
 	end, function()
 		-- The header's two elements and the proxy's two attributes name the same two files,
-		-- written as FUND 19 writes them for a c4z; no Navigator capability is declared (K17);
-		-- and the Q11 marker of the old "no icons" comment is gone.
+		-- written as FUND 19 writes them for a c4z; and the Q11 marker of the old "no icons"
+		-- comment is gone. (The Navigator icons are F4's, below.)
 		local h = LEDGER.header
 		assert.equal(h.small, trim(each(XML, "small")[1]))
 		assert.equal(h.large, trim(each(XML, "large")[1]))
@@ -638,21 +798,72 @@ describe("the ledger against driver.xml", function()
 		local attrs = XML:match("<proxy%s([^>]*)>")
 		assert.equal(h.small, attrs:match('small_image="([^"]*)"'))
 		assert.equal(h.large, attrs:match('large_image="([^"]*)"'))
-		local caps = section(XML, "capabilities") or ""
-		for _, name in ipairs(LEDGER.navigator_absent) do
-			assert.is_nil(caps:find("<" .. name, 1, true), name .. " is not declared (pending K17)")
-		end
-		assert.is_nil(read("src/awol_projector/driver.xml"):find("PENDING Q11", 1, true), "the Q11 marker is removed")
+		assert.is_nil(read("src/awol_ltv3500/driver.xml"):find("PENDING Q11", 1, true), "the Q11 marker is removed")
 		-- Both files exist below the package's www folder (FUND 19_driver_icon_management/
 		-- _1-DRIVERICONMANAGEMENT.md: the path is relative to it) and are PNG files. A driver.xml that
 		-- names an icon the package lacks leaves every device created from it on Composer's default
 		-- icon for good (icons-design I2), so a missing file fails here as well as in tools/build.sh.
 		-- That the files are tracked by git, which build.sh packs, is the coordinator's `git add`.
 		for _, path in ipairs({ h.small, h.large }) do
-			local file = io.open("src/awol_projector/www/" .. path, "rb")
-			assert.truthy(file, "driver.xml names " .. path .. " but src/awol_projector/www/ has no such file")
+			local file = io.open("src/awol_ltv3500/www/" .. path, "rb")
+			assert.truthy(file, "driver.xml names " .. path .. " but src/awol_ltv3500/www/ has no such file")
 			assert.equal("\137PNG\r\n\026\n", file:read(8), path .. " is a PNG file")
 			file:close()
+		end
+	end)
+
+	-- The width and height of a PNG file, from its IHDR chunk (PNG specification, section 11.2.2:
+	-- the first chunk, its width and height big-endian after the signature, the length and the
+	-- type), or nil and the reason.
+	local function png_size(path)
+		local file = io.open(path, "rb")
+		if not file then return nil, "no such file" end
+		local head = file:read(24) or ""
+		file:close()
+		if #head < 24 or head:sub(1, 8) ~= "\137PNG\r\n\026\n" or head:sub(13, 16) ~= "IHDR" then
+			return nil, "not a PNG file"
+		end
+		local function u32(at)
+			local a, b, c, d = head:byte(at, at + 3)
+			return ((a * 256 + b) * 256 + c) * 256 + d
+		end
+		return u32(17), u32(21)
+	end
+
+	xml_it("Navigator icons (F4, N1)", function()
+		return section(XML, "capabilities") ~= nil
+	end, function()
+		-- One navigator_display_option, inside <capabilities>, on the proxy's binding; its
+		-- display_icons hold the ledger's Icons in order, each controller://driver/<the package's
+		-- own file name>/<a file under www/> whose width and height are the PNG's (research 12
+		-- section 3.3; tools/build.sh refuses the same in the package, N4). No state group.
+		local nav = LEDGER.navigator
+		local caps = section(XML, "capabilities")
+		local count = select(2, XML:gsub("<" .. nav.element .. "[%s>]", ""))
+		assert.equal(1, count, "one " .. nav.element)
+		local attrs, body = caps:match("<" .. nav.element .. "(%s[^>]*)>(.-)</" .. nav.element .. ">")
+		assert.truthy(body, nav.element .. " is inside <capabilities>")
+		assert.equal(tostring(nav.binding), attrs:match('proxybindingid="(%d+)"'))
+		assert.equal(tostring(LEDGER.proxy.binding), attrs:match('proxybindingid="(%d+)"'), "the proxy's binding")
+		local group = section(body, nav.group)
+		assert.truthy(group, nav.group)
+		assert.is_nil(group:find("<state", 1, true), "no state group")
+		local got = {}
+		for icon_attrs, address in group:gmatch("<Icon(%s[^>]*)>(.-)</Icon>") do
+			got[#got + 1] = { width = tonumber(icon_attrs:match('width="(%d+)"')),
+				height = tonumber(icon_attrs:match('height="(%d+)"')), address = trim(address) }
+		end
+		local want = {}
+		for _, icon in ipairs(nav.icons) do
+			want[#want + 1] = { width = icon.size, height = icon.size, address = nav.prefix .. icon.path }
+		end
+		assert.same(want, got)
+		assert.equal("controller://driver/" .. LEDGER.header.file:gsub("%.c4z$", "") .. "/", nav.prefix)
+		for _, icon in ipairs(nav.icons) do
+			local path = "src/awol_ltv3500/www/" .. icon.path
+			local width, height = png_size(path)
+			assert.truthy(width, "driver.xml names " .. icon.path .. " but " .. path .. " is " .. tostring(height))
+			assert.same({ icon.size, icon.size }, { width, height }, path .. " is " .. icon.size .. " px square")
 		end
 	end)
 
@@ -807,7 +1018,7 @@ describe("the ledger against driver.xml", function()
 		-- PENDING K3 (V46: its tooltip tells what the driver does once the address flags are on). The
 		-- comment is the one right before the row's <property>, and names the check as a whole token
 		-- ("PENDING K3" is not "PENDING K3a").
-		local raw = read("src/awol_projector/driver.xml")
+		local raw = read("src/awol_ltv3500/driver.xml")
 		for _, p in ipairs(LEDGER.properties) do
 			local check = p.marker or (p.status and p.status:match("^pending (%u+%d)"))
 			if check then

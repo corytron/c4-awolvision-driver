@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build one build/<driver>.c4z per src/<driver>/driver.xml (today awol_projector
+# Build one build/<driver>.c4z per src/<driver>/driver.xml (today awol_ltv3500
 # alone) with Control4's dp3 packager. That directory list is the one list of
 # the packages (docs/prerelease-design.md, section 2): build/manifest.json
 # names them, and the Release workflow and tools/deploy.py read it from there.
@@ -256,13 +256,21 @@ stage_tracked() {
 # on the controller: a new module that was never added to git is left out of
 # the stage (stage_tracked) and would otherwise ship a package that cannot
 # load. A release build is excused only the development-only names it strips
-# itself. It reads the package's contents, not the manifest's dev flag, and
-# prints what is wrong, never a file's contents.
+# itself. Every icon driver.xml names must be in the package: the Composer
+# pair (image_source="c4z") under www/, and every Navigator Icon of a
+# display_icons group (its own or a state's) a controller://driver/<this
+# package's file name>/<path> address whose www/<path> is a PNG file of the
+# package, with the Icon's width and height those of the PNG's IHDR chunk
+# (docs/projector-driver-design.md N4; research 12, section 3.3: a wrong
+# name, a missing file or a wrong size is silent in Navigator). It reads the
+# package's contents, not the manifest's dev flag, and prints what is wrong,
+# never a file's contents.
 check_package() {
 	python3 -I - "$@" <<'PY'
 import os
 import re
 import stat
+import struct
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
@@ -379,6 +387,45 @@ if "driver.xml" in packed:
     for path in sorted(set(icons)):
         if "www/" + path not in packed:
             problems.append("driver.xml names the icon %s, which is not www/%s in the package" % (path, path))
+    # The Navigator icons (N4): each Icon of a display_icons group (UI Button proxy capabilities,
+    # docs-driverworks-proxyprotocol 104_ui_button_proxy_capabilities) names this package's own file name,
+    # exactly (the match is case-sensitive, REPORTED in research 12), and a PNG of the package under www/
+    # whose IHDR (PNG specification 11.2.2: the first chunk, width and height big-endian) is the Icon's size.
+    own = os.path.basename(package)
+    own = own[: -len(".c4z")] if own.endswith(".c4z") else own
+    for group in root.iter("display_icons") if root is not None else ():
+        for icon in group.iter("Icon"):
+            address = (icon.text or "").strip()
+            match = re.fullmatch(r"controller://driver/([^/]+)/(.+)", address)
+            if not match:
+                problems.append(
+                    "driver.xml's display_icons names %r, not controller://driver/%s/<a file under www/>" % (address, own)
+                )
+                continue
+            name, rel = match.groups()
+            if name != own:
+                problems.append(
+                    "driver.xml's display_icons names %s: the driver %s, not this package's own file name %s"
+                    % (address, name, own)
+                )
+            parts = rel.split("/")
+            if "\\" in rel or ".." in parts or "" in parts or "?" in rel or "#" in rel:
+                problems.append("driver.xml's display_icons names %s, whose %r is no path under www/" % (address, rel))
+                continue
+            data = packed.get("www/" + rel)
+            if data is None:
+                problems.append("driver.xml's display_icons names %s, which is not www/%s in the package" % (address, rel))
+                continue
+            if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+                problems.append("www/%s, which driver.xml's display_icons names, is not a PNG file" % rel)
+                continue
+            width, height = struct.unpack(">II", data[16:24])
+            declared = (icon.get("width"), icon.get("height"))
+            if declared != (str(width), str(height)):
+                problems.append(
+                    "driver.xml's display_icons gives www/%s the width %s and height %s, but the PNG is %dx%d"
+                    % (rel, declared[0], declared[1], width, height)
+                )
 if problems:
     sys.exit("%s:\n  %s" % (os.path.basename(package), "\n  ".join(problems)))
 PY
