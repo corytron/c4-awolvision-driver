@@ -1,9 +1,10 @@
 -- The words every text module shares (docs/v1-design.md section 10.2, 10.6, 3.14): one plain phrase per
 -- reason key that ends a Last Action line, the key as the modules emit it, and the small formatting
 -- functions and the separator the other texts_*.lua files and texts.lua build on (hhmm, hhmmss, seconds,
--- elapsed, short_mac, firmware, address, phrase, paren, count; SEP). texts.lua requires this file and
--- exposes the tables unchanged as texts.REASONS, texts.FAULTS and texts.GENERIC, and the functions under
--- their own names.
+-- elapsed, short_mac, firmware, address, phrase, paren, count; SEP) and the width every row text keeps (WIDTH,
+-- FIELD, PHRASE_MAX, len, width, fits, clip, name, fit, join_fit: G3, docs/projector-driver-design.md §11). texts.lua
+-- requires this file and exposes the tables unchanged as texts.REASONS, texts.FAULTS and texts.GENERIC, and the
+-- functions under their own names.
 --
 -- The layers, so that no file requires one above it: texts_reasons (this file) <- texts_timing <-
 -- texts_records; texts_address and texts_audio need only this file; texts.lua requires all of them.
@@ -25,75 +26,94 @@ local M = {}
 
 M.SEP = " · "
 
+-- G3 (docs/projector-driver-design.md §11, #55): Composer's read-only property field cuts its value at a fixed
+-- width in pixels, in a proportional font. Measured on the owner's screenshot of 2026-12-04 (kept privately, Composer's
+-- own font): 75 characters of Last Action and 74 of Attention show before the cut, and 69 of the Inputs row, whose
+-- text is heavier in capitals and digits (input names and a receiver's model name). Two limits hold every row text,
+-- with each variable part at its longest (a device id of 5 digits, an IPv4 address of 15 characters, times in the
+-- hundreds of seconds, the longest input and reason words, names in capitals), and tests/spec/row_width_spec.lua
+-- renders and checks both:
+--   WIDTH  characters (not bytes: "·", "▸", "…" are one each): the narrowest count seen, 69, less a margin of 4. It
+--          bounds a text of narrow letters, which a small screen font draws wider than their metrics say.
+--   FIELD  the width the field shows, in hundredths of an em of an Arial-metric font (M.width; the beta 3 review's
+--          calibration): the five cut-off rows of the screenshot measure 3305 to 3363 in it, so the field is about
+--          3340; FIELD leaves about 4 % (two capitals) for the difference between those metrics and Composer's own
+--          font. It bounds a text heavy in capitals, digits and wide letters, which 65 characters alone do not.
+M.WIDTH = 65
+M.FIELD = 3200
+M.PHRASE_MAX = 26
+
+-- The outcome reasons as the phrase a Last Action line ends with (at most PHRASE_MAX characters each; the manual's
+-- table of reasons says what each means and what to do).
 M.REASONS = {
 	-- projector/queue.lua, projector/transport.lua
-	pjlink_held = "PJLink held by another system", pjlink_off = "PJLink switched off",
-	pjlink_slow = "PJLink held by another system (no greeting yet)",
+	pjlink_held = "PJLink in use elsewhere", pjlink_off = "PJLink switched off",
+	pjlink_slow = "PJLink busy (no greeting)",
 	pjlink_password_required = "PJLink password needed", pjlink_password_rejected = "PJLink password refused",
-	not_pjlink = "the address answers, but not as PJLink", k01_mute = "the projector's second port does not respond",
-	refused = "the projector refused the connection", unreachable = "the projector does not answer on the network",
-	closed = "the projector closed the connection", no_reply = "no answer from the projector",
-	bad_reply = "the projector's answer could not be read", error = "an error in the driver (see the Lua log)",
-	no_result = "no answer from the driver's network layer", address_unset = "no address",
-	in_flight = "another exchange was still under way", never_send = "a command this driver never sends",
+	not_pjlink = "not PJLink at the address", k01_mute = "port 4660 not responding",
+	refused = "connection refused", unreachable = "no answer on the network",
+	closed = "connection closed", no_reply = "projector did not reply",
+	bad_reply = "unreadable reply", error = "driver error (see Lua log)",
+	no_result = "no result (network layer)", address_unset = "no address",
+	in_flight = "another exchange under way", never_send = "never sent by this driver",
 	cancelled = "cancelled", stopped = "the driver was stopping",
-	identity_held = "another device answers at the address", unsupported = "not supported by the projector",
-	superseded = "a later command replaced it", expired = "not sent in time",
-	no_route = "no control port can carry it now", bad_job = "an error in the driver (see the Lua log)",
-	key_in_flight = "another key was still in flight", not_contacted = "not contacted yet",
+	identity_held = "a different device answers", unsupported = "not supported by projector",
+	superseded = "later command replaced it", expired = "not sent in time",
+	no_route = "no port can carry it now", bad_job = "driver error (see Lua log)",
+	key_in_flight = "another key in flight", not_contacted = "not contacted yet",
 	answered = "the projector answered",
-	unverified = "the address is not confirmed as the projector yet",
+	unverified = "address not confirmed yet",
 	-- projector/power.lua and power_seq.lua
-	ready = "the projector woke and is ready", already_on = "the projector was already on",
-	input_not_confirmed = "the input was not confirmed", no_answer = "no answer after Wake-on-LAN",
-	input_failed = "the input failed", turned_off_again = "the projector turned off again before it was ready",
-	not_answering = "the projector is not answering", window = "its time ran out",
-	wake_not_sent = "Wake-on-LAN could not be sent", no_mac = "the projector's MAC is not known yet",
-	no_address = "no address", startup_guard = "a restart must not switch the projector on",
-	unknown_input = "no such input on this projector", projector_off = "the projector is off",
-	dropped_at_start = "interrupted by a Director start", superseded_by_off = "cancelled by Off",
+	ready = "woke and ready", already_on = "already on",
+	input_not_confirmed = "input not confirmed", no_answer = "no answer to Wake-on-LAN",
+	input_failed = "the input failed", turned_off_again = "turned off before ready",
+	not_answering = "projector not answering", window = "its time ran out",
+	wake_not_sent = "Wake-on-LAN not sent", no_mac = "MAC not known yet",
+	no_address = "no address", startup_guard = "no power-on at a restart",
+	unknown_input = "no such input", projector_off = "the projector is off",
+	dropped_at_start = "Director restarted", superseded_by_off = "cancelled by Off",
 	superseded_by_on = "cancelled by On", silence = "the projector went quiet",
-	already_off = "the projector was already off", stayed_off = "the projector stayed off",
-	still_answering = "still answering after the off",
-	refusing = "the projector refuses connections instead of going quiet",
-	path_unusable = "the control port of the off cannot be used now",
-	no_fresh_answer = "no fresh answer from the projector before the off",
-	never_ready = "the projector answered but never became ready", not_sent = "nothing reached the projector",
+	already_off = "already off", stayed_off = "the projector stayed off",
+	still_answering = "still answering after off",
+	refusing = "refusing, not going quiet",
+	path_unusable = "off's port unusable now",
+	no_fresh_answer = "no fresh answer before off",
+	never_ready = "answered, never ready", not_sent = "nothing reached projector",
 	outside = "changed outside Control4", found_on = "found on at the start", found_off = "found off at the start",
 	input_reverted = "the input did not stay",
 	-- projector/inputs.lua, keys.lua, picture.lua, volume.lua, avmt.lua
-	projector_error = "the projector answered with an error", no_input_given = "the command named no input",
-	not_read = "the projector could not be read back", unknown_key = "not a key of this projector",
-	projector_starting = "the projector is starting", stored_other = "the projector stores another value",
+	projector_error = "the projector said error", no_input_given = "the command named no input",
+	not_read = "could not be read back", unknown_key = "not a key of the projector",
+	projector_starting = "the projector is starting", stored_other = "another value is stored",
 	bad_state = "not On, Off or Toggle", stored = "the projector stores it",
-	switch_off = "turned off in this driver's settings", not_blanked = "the picture was not blanked",
-	blank_unknown = "the laser state is not known: choose Blank On or Off",
+	switch_off = "switched off in settings", not_blanked = "picture not blanked",
+	blank_unknown = "state unknown: pick On/Off",
 	-- this driver's proxy.lua, actions.lua and actions_address.lua
-	no_input = "no such input on this projector", volume = "the room's receiver or soundbar controls volume",
-	steps_only = "the projector sets volume in steps only",
+	no_input = "no such input", volume = "volume is the receiver's",
+	steps_only = "volume in steps only",
 	choose_input = "choose an input", testing = "a test is already running",
-	searching = "a search is already running", not_listening = "UDP 4352 is not listening on this controller",
-	search_failed = "the search could not be sent", nothing_answers = "nothing answers at the address",
-	nothing_previous = "no previous projector is stored",
-	other_line = "another AWOL projector line answers at the address",
+	searching = "a search is running", not_listening = "UDP 4352 not listening",
+	search_failed = "the search was not sent", nothing_answers = "nothing answers there",
+	nothing_previous = "no previous projector",
+	other_line = "another AWOL line answers",
 	-- Use This Address and the Attention item `moved` (address-follow section 12.5, v1 section 3.14): the
 	-- clauses of a click that has nothing to take, and of the gates that hold a candidate back
-	nothing_to_use = "nothing to use: run Find Projector",
-	offer_stale = "that answer is older than 10 min: run Find Projector again",
-	other_mac = "the projector found is another unit: type its address and use Use This Projector",
-	claimed = "another device of this driver uses that address",
-	address_switched_off = "Find And Follow Address is Off",
-	build_not_measured = "automatic following is off on this controller software",
-	write_refused = "the address could not be written on this controller",
+	nothing_to_use = "run Find Projector first",
+	offer_stale = "stale: run Find Projector",
+	other_mac = "another unit: type its IP",
+	claimed = "another device uses it",
+	address_switched_off = "Find And Follow is Off",
+	build_not_measured = "auto-follow off on this OS",
+	write_refused = "address could not be set",
 	-- the click's own cap (actions_address.lua): the address module gave no result in the longest it can take, a
 	-- reason of its own so it is not read as the network layer's `no_result`; the page may show the change
-	use_no_result = "no result in time (the Network page shows whether the address changed)",
+	use_no_result = "no result in time",
 	-- 2.0, the proxy guard (docs/projector-driver-design.md L3): proxy.lua and actions.lua refuse every command
-	wrong_proxy = "this package does not drive this device's proxy (see Attention)",
+	wrong_proxy = "wrong proxy: see Attention",
 }
 
 -- A reason key no module above emits: shown with this phrase, never as the key.
-M.GENERIC = "a reason this driver does not describe (see the Lua log)"
+M.GENERIC = "unknown reason (see log)"
 
 -- Refusals for a fault, not a rule (section 1.2): only these make a refused
 -- command fire Power On Failed, Power Off Failed or Command Failed.
@@ -102,6 +122,105 @@ for key in ([[no_mac no_address address_unset identity_held other_line pjlink_he
 	pjlink_password_required pjlink_password_rejected not_pjlink k01_mute refused unreachable closed bad_reply
 	no_result never_send no_route bad_job unsupported expired error unverified wrong_proxy]]):gmatch("%S+") do
 	M.FAULTS[key] = true
+end
+
+-- Widths ------------------------------------------------------------------------------------------
+
+-- One character of UTF-8 text (a lead byte and its continuation bytes).
+local CHAR = "[%z\1-\127\194-\244][\128-\191]*"
+
+-- The advance width of each printable ASCII character, in hundredths of an em of an Arial-metric sans (Liberation
+-- Sans's metrics, rounded), grouped by width; "·", "…" and "▸" as the texts use them. Any other character counts as
+-- WIDE, wider than every letter but `@`, so an accented or foreign name is never measured short.
+local UNITS = {}
+for units, chars in pairs({
+	[19] = "'", [22] = "ijl", [26] = "|", [28] = " !,./:;I[\\]ft", [33] = "()-`r{}", [35] = "\"", [39] = "*",
+	[47] = "^", [50] = "Jcksvxyz", [56] = "#$0123456789?L_abdeghnopqu", [58] = "+<=>~", [61] = "FTZ",
+	[67] = "&ABEKPSVXY", [72] = "CDHNRUw", [78] = "GOQ", [83] = "Mm", [89] = "%", [94] = "W", [102] = "@",
+}) do
+	for ch in chars:gmatch(".") do
+		UNITS[ch] = units
+	end
+end
+UNITS["·"], UNITS["…"], UNITS["▸"] = 33, 100, 100
+M.WIDE = 100
+local ELLIPSIS = UNITS["…"]
+
+local function units_of(ch)
+	return UNITS[ch] or M.WIDE
+end
+
+-- The number of characters of a text (UTF-8: a continuation byte is not a character).
+function M.len(text)
+	local _, n = tostring(text):gsub("[^\128-\191]", "")
+	return n
+end
+
+-- The width of a text as Composer's field draws it, in the units of FIELD.
+function M.width(text)
+	local total = 0
+	for ch in tostring(text):gmatch(CHAR) do
+		total = total + units_of(ch)
+	end
+	return total
+end
+
+-- Whether a text keeps both limits of a row: at most `n` characters (WIDTH by default) and `units` wide (FIELD).
+function M.fits(text, n, units)
+	return M.len(text) <= (n or M.WIDTH) and M.width(text) <= (units or M.FIELD)
+end
+
+-- A text cut to at most n characters and, when `units` is given, at most that wide (M.width), its last one "…" when
+-- it was cut (never inside a UTF-8 sequence). For a variable part a text cannot bound (a room or a device's name, a
+-- model string): the fixed words around it stay.
+function M.clip(text, n, units)
+	text = tostring(text)
+	units = units or math.huge
+	if M.len(text) <= n and M.width(text) <= units then
+		return text
+	elseif n < 1 then
+		return ""
+	end
+	local out, count, used = {}, 0, ELLIPSIS
+	for ch in text:gmatch(CHAR) do
+		used = used + units_of(ch)
+		if count + 1 > n - 1 or used > units then
+			break
+		end
+		count = count + 1
+		out[count] = ch
+	end
+	return (table.concat(out):gsub("[%s,;:]+$", "")) .. "…"
+end
+
+-- A free-form name in a text (a device's or a room's name, a model string, a proxy's or a command's name nobody
+-- foresaw): at most n characters and n lower-case letters wide (NAME_UNITS each, the width of `a`, `e`, `n` or `o`),
+-- so a name in mixed case keeps about all its n characters and one in capitals is cut shorter, and the row around it
+-- keeps its width. Bounded words (an address, an input of the table, a build number) are cut by characters alone
+-- (M.clip): row_width_spec renders their longest form.
+M.NAME_UNITS = 56
+function M.name(text, n)
+	return M.clip(text, n, n * M.NAME_UNITS)
+end
+
+-- The last resort of every row: a text over WIDTH characters or FIELD units is cut there. The texts are written so
+-- that it never cuts (row_width_spec renders them unfitted); it holds the row inside the field for a value nobody
+-- foresaw (a name all in wide capitals, say).
+function M.fit(text)
+	return M.clip(text, M.WIDTH, M.FIELD)
+end
+
+-- As many of `parts` as fit in `room` characters (and `units`, FIELD by default), joined by `sep`, in order; the ones
+-- left out are counted as " +N more" (which fits too). Every part is kept when they all fit.
+function M.join_fit(parts, sep, room, units)
+	local n = #parts
+	for k = n, 1, -1 do
+		local text = table.concat(parts, sep, 1, k) .. (k < n and (" +" .. (n - k) .. " more") or "")
+		if M.fits(text, room, units) then
+			return text
+		end
+	end
+	return n > 0 and M.clip(parts[1], room, units or M.FIELD) or ""
 end
 
 -- Formatting helpers ------------------------------------------------------------------------------

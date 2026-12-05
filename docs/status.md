@@ -1,10 +1,10 @@
-# Status of the AWOL projector driver (2026-12-04)
+# Status of the AWOL projector driver (2026-12-05)
 
 The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this
 page disagree about the present, this page and the code win.
 
-**The house runs prerelease 2.0-beta.1 "Rachael", build 45, since 2026-12-04; beta 2 is in progress.**
+**The house runs prerelease 2.0-beta.2 "Rachael", build 50, since 2026-12-04; beta 3 is in progress.**
 **2.0** makes the driver a projector in Control4: the `projector` proxy (#42), Composer's IP tag (#43) and the
 driver's own picture on Navigators, the app and Halo remotes (#40), all in a new package, `awol_ltv3500.c4z`,
 "AWOL Vision LTV-3500 Pro Projector (community)". The contract is
@@ -30,8 +30,45 @@ to L5: the family of file names, UDP 4352 following the device that needs it, th
 by", the d-pad's single press), the five native Navigator renders (N1 to N4) and the cutover brief of
 `tools/deploy.py` (T2). The sitting left three issues.
 
-**Beta 2, in progress** (contract §10, E1 to E6; branch `fix/beta2-47`, pull request #51, draft). None of it
-changes the frame of contract §3, so beta 2 is an update in place with no reboot.
+**Beta 3, in progress** (contract §11, G1 to G4; branch `fix/beta3-55`, pull request #56). An update in place
+with no reboot, like beta 2.
+
+- **#55 (G1, G2), the leaked PJLink session.** On the house, build 50 held the projector's only PJLink session from
+  a power-on at 17:31 until its Lua restarted (17:46), and blamed "another system". G1 finds and fixes the path
+  that left a PJLink client open, with a spec and an e2e scenario that fail on build 50; G2 is the safety net: one
+  PJLink client per device, each closed on its reply, its error or a hard cap, and a check for a client of the
+  driver's own (closed, logged once at warn, one retry) before any busy, refused or "another system" verdict.
+- **#55 (G3), rows that fit.** The owner's screenshot of 2026-12-04 showed Last Action, Attention, Control Ports,
+  Power-On Timing and Inputs cut off. Measured on it: 75 characters of Last Action and 74 of Attention show
+  before the cut, 69 of the Inputs row (heavy in capitals and digits); every read-only row now keeps to 65
+  characters (`texts_reasons.WIDTH`, the narrowest less 4) and, since the field cuts at a width in a proportional
+  font, to 3200 units of an Arial-metric width table (`texts_reasons.FIELD`: the five cut-off rows measure 3305 to
+  3363 in it, the review's calibration, less about 4 %), with each variable part at its longest (an address of 15
+  characters, a device id of 5 digits, times in the hundreds of seconds, the longest input, reason, room and model
+  words, and every free-form name also in wide capitals: `texts_reasons.name` cuts a name by characters and by
+  width, and Inputs shares the field by both), which `tests/spec/row_width_spec.lua` renders and checks,
+  unfitted. Rows of several items keep as many
+  as fit and count the rest ("+2 more"); Inputs lists the bound inputs and then the free ones; Power-On Timing
+  keeps the first answer, ready, the input and "told" first; Attention with several items shows their titles and
+  logs every line at info when the set changes and again when Debug Mode is switched On; a reason phrase is 26
+  characters at most. The texts that suggest Use This Projector keep the step that makes it safe, since the click
+  takes the MAC at the bound address: "Another LTV at {address}: type it, then Use This Projector", "{address} is
+  another device: replaced? Use This Projector", the reason "another unit: type its IP"; "Several found" asks for
+  the address only, since no row holds a whole MAC when several answer (the manual points at the projector's
+  Settings ▸ About ▸ Information). A last-resort cut
+  (`texts_reasons.fit`) holds any row inside the field for a value nobody foresaw. The manual's tables give the
+  meaning of every short text (every Last Action form, every reason, every Control Ports word, every Status and
+  every Attention line with its title), and `texts_spec` checks that the manual quotes each word for word.
+- **#52 (G4), beta 2's leftovers.** Items 3 to 6: `GET_DEFAULT_INPUT` is described everywhere as the proxy's
+  initialization (PP 18/_7, 28/_7), never a page load (proxy.lua, driver.lua, this page, checklist step 66); the
+  changelog's UDP 4352 entry quotes its texts with the conditions under which each shows; the manual's Inputs
+  row gives the last-resort read's timing for each power state, the projector in standby included (a poll every
+  minute that gets no answer still counts); `family.lua`'s `shape()` prints a key as it is only when it is a
+  whole number or a field name of the two calls' documented answers. Items 1, 2 and 7 are the power and e2e
+  agents'.
+
+**Beta 2 on the house** (2026-12-04, deploy issue #54). Pull request #51 merged beta 2 (contract §10, E1 to E6),
+`v2.0-beta.2` "Rachael" (build 50) was released and installed in place, with no reboot. What it built:
 
 - **#47 (E1), the power-state bounce.** An Off during a wake, or soon after an On landed, made Power State
   alternate between Turning Off and On every 2 s (one off took 52 s). From an Off until it lands Power State is
@@ -42,14 +79,16 @@ changes the frame of contract §3, so beta 2 is an update in place with no reboo
   as E1's last sentence reads; the manual, the changelog and checklist step 65 say so.
 - **#48 (E2 to E5), the small findings.** Built on the branch: Composer's `SET_DEFAULT_INPUT` naming binding 0 at
   every page load is logged at debug only, so Last Action keeps the real last action (E2); Status, Control Ports
-  and Attention name a 1.0 device "the 1.0 device N (awol_projector)" (E3); no text depends on Director reporting
+  and Attention name a 1.0 device "the 1.0 device N (awol_projector)" (E3; beta 3's G3 shortens it to "1.0 device
+  N"); no text depends on Director reporting
   another device's address, which it did not at the cutover: while another device of the family is in the
   project and UDP 4352 cannot be bound, Control Ports, and Status while the device has no address and looks for
   the projector by itself, read that another device of this driver family, or another driver, holds UDP 4352
   (hedged as the Attention item is: two devices of this driver beside another vendor's projector driver both
   fail to bind), with L2's advice, and the raw shape of both lookups is logged once at info for K8/PQ4, every
-  key that is not a number or a short word printed only as its length (E4); the Inputs row follows binding
-  changes through Director's OnPIP event (registered at late init), the proxy's `BINDING_CHANGE_ACTION` should
+  key that is not a whole number or a documented field name printed only as its length (E4; the allow-list is
+  beta 3's, #52 item 6); the Inputs row follows binding changes through Director's OnPIP event (registered at
+  late init), the proxy's `BINDING_CHANGE_ACTION` should
   it arrive, Composer's page load (the `SET_DEFAULT_INPUT` naming no input of E2), and, as a last resort, a
   refresh of the rows once the last read is a minute old, which comes within about two minutes while Power
   State reads On or Off, not while it reads Not Answering (the polls back off to five minutes) and not while the
@@ -59,9 +98,9 @@ changes the frame of contract §3, so beta 2 is an update in place with no reboo
 - **#50 (E6), the icon.** Every size redrawn as a crisp, symmetric low-poly figure in two tones of dark grey; the
   owner sees the sheets at 100 % on light and dark backgrounds before the release (N5).
 
-**Open for beta 2:** the three parts above integrated and checked, N5 for the redrawn icons, then `v2.0-beta.2`
-and its desired-state pull request; the install is an update in place through the Windows session, with a look at
-an Off during a power-on (#47) and at the Inputs row after a connection change (#48).
+The same evening the house showed #55 (above); the owner keeps beta 2 on the house until beta 3 ships, and a
+reinstall of build 50 in place clears a stuck session. The looks at an Off during a power-on (#47, checklist step
+65) and at the Inputs row after a connection change (#48, step 66) are open.
 
 **The record of version 1, 2026-12-03** (the paragraphs below, to "Scaffolded", are kept as that day left
 them, with dated notes where they no longer hold). The driver of [`v1-design.md`](v1-design.md) is written and merged to `main` with the amendments of
@@ -178,14 +217,15 @@ the dev loop and the Windows session's Composer automation. There is no release,
 
 ## What runs on the house
 
-- **Prerelease 2.0-beta.1 "Rachael", build 45**, one device of
-  `awol_ltv3500.c4z` (the `projector` proxy), since 2026-12-04:
-  `deploy/house.yaml` reads `release: v2.0-beta.1`, `build: 45`, `drivers:
+- **Prerelease 2.0-beta.2 "Rachael", build 50**, one device of
+  `awol_ltv3500.c4z` (the `projector` proxy), updated in place on 2026-12-04:
+  `deploy/house.yaml` reads `release: v2.0-beta.2`, `build: 50`, `drivers:
   awol_ltv3500`, and the environment `house` records it as deployed (deploy
-  issue #46, Discussion #49). It replaced the 1.0 device by the cutover of
-  [`projector-driver-design.md`](projector-driver-design.md) §7: the new
-  device is the room's Video End Point, fed by the receiver into its HDMI 2,
-  and the 1.0 device is deleted. Beta 2 will be an update in place.
+  issue #54). Before it, `v2.0-beta.1` (build 45) replaced the 1.0 device by
+  the cutover of [`projector-driver-design.md`](projector-driver-design.md)
+  §7 (deploy issue #46, Discussion #49): the new device is the room's Video
+  End Point, fed by the receiver into its HDMI 2, and the 1.0 device is
+  deleted. Beta 3 will be an update in place.
 - **Until 2026-12-04: release 1.0 "Deckard", build 40**, one device of
   `awol_projector.c4z` (the `tv` proxy), since 2026-12-03 (deploy issue #38).
   It came as `1.0-beta.1`, build
@@ -193,7 +233,7 @@ the dev loop and the Windows session's Composer automation. There is no release,
   Succeeded" dialog, no "Restart Director?" and no reboot. Read back then
   (Discussion #41): Driver Version 40, Debug Mode Off, Status `On, HDMI 2`,
   Attention None, Control Ports `PJLink: answering · 4660: not tried yet ·
-  UDP 4352: listening`, and no Lua error. That this device is the room's
+  UDP 4352: listening` (1.0's words), and no Lua error. That this device is the room's
   Video End Point, fed by the receiver into its HDMI 2, was the owner's word;
   step C0 of the 2.0 cutover read it in Composer and moved both to the new
   device (Discussion #49).
@@ -223,13 +263,14 @@ the dev loop and the Windows session's Composer automation. There is no release,
 ## On GitHub (read 2026-12-04)
 
 - **Releases:** `v1.0-beta.1` (build 36, a prerelease), `v1.0` "Deckard"
-  (build 40, Latest) and `v2.0-beta.1` "Rachael" (build 45, a prerelease).
+  (build 40, Latest), `v2.0-beta.1` "Rachael" (build 45, a prerelease) and
+  `v2.0-beta.2` "Rachael" (build 50, a prerelease).
   The environment `house` records every install.
 - **Discussions** hold every report so far (#6 to #49: the scaffold, the
   research, version 1, the hardware session, the 1.0 release and its install
   round, and the 2.0-beta.1 cutover round).
-- **`main`** holds 2.0-beta.1 (pull request #44) and its desired-state
-  commit (#45); beta 2 is on `fix/beta2-47`, pull request #51 (draft).
+- **`main`** holds 2.0-beta.2 (pull request #51) and its desired-state
+  commit (#53); beta 3 is on `fix/beta3-55`, pull request #56.
 
 The settings below were read on 2026-12-02:
 
@@ -254,15 +295,17 @@ The settings below were read on 2026-12-02:
 Every open item is an issue (`gh issue list --state open`); this list says
 where each stands on 2026-12-04.
 
-- **#47, #48, #50** 2.0 beta 2: the power-state bounce of an Off during or
-  just after a power-on (#47), the small findings of the cutover (#48: the
-  page-load `SET_DEFAULT_INPUT`, the naming of a 1.0 device, the other
-  device's address that Director did not report, the Inputs row) and the
-  redrawn icon (#50). Contract
-  [`projector-driver-design.md`](projector-driver-design.md) §10 (E1 to E6);
-  one branch (`fix/beta2-47`) and one pull request, #51 (draft), which closes
-  all three. Open: the integration, N5 for the icons, `v2.0-beta.2` and its
-  install in place (the first section of this page).
+- **#55, #52** 2.0 beta 3: the PJLink session build 50 left open and the
+  safety net (#55, G1 and G2), the rows that fit Composer's field (#55, G3)
+  and beta 2's review leftovers (#52, G4). Contract
+  [`projector-driver-design.md`](projector-driver-design.md) §11; one branch
+  (`fix/beta3-55`) and one pull request, #56, which closes both. Open: the
+  integration, `v2.0-beta.3` and its install in place (the first section of
+  this page).
+- **#47, #48, #50** 2.0 beta 2: closed, merged in #51 and on the house as
+  `v2.0-beta.2` (build 50, deploy issue #54). Checklist steps 65 and 66 (an
+  Off during a power-on, the Inputs row after a connection change) wait for
+  a sitting.
 - **#42, #43, #40** Version 2.0, the projector driver: the `projector` proxy
   in the new package `awol_ltv3500.c4z`, Composer's IP tag and the
   Navigator, app and Halo pictures (contract
@@ -272,8 +315,9 @@ where each stands on 2026-12-04.
   the house as `v2.0-beta.1` since the cutover of 2026-12-04 (#46, Discussion
   #49). The 2.0 codename and its blurb are in `.github/codenames.json` and
   `.github/codename-notes.json`.
-- **#35, #38, #46** The installs of `1.0-beta.1` (build 36), 1.0 (build 40)
-  and `2.0-beta.1` (build 45, the cutover): closed, recorded as deployed.
+- **#35, #38, #46, #54** The installs of `1.0-beta.1` (build 36), 1.0 (build
+  40), `2.0-beta.1` (build 45, the cutover) and `2.0-beta.2` (build 50, in
+  place): closed, recorded as deployed.
 
 - **#1** The scaffold: closed, merged in #3. Left from it: the first triage
   of the code scanning alerts and the first Discussion.

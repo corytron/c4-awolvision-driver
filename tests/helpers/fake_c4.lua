@@ -524,6 +524,12 @@ local function net_reset(t)
 end
 net_reset(nil)
 
+-- Tracking for the specs (#55; docs/projector-driver-design.md G1, G2). It changes nothing the driver sees: every
+-- C4LuaTCPClient of this harness run, oldest first, with what was done to it and when. fake.load_driver and
+-- fake.install_c4 start a new list (run_reset); fake.restart keeps it, so a client a runtime left open is still
+-- listed after its teardown. Read with fake.tcp_clients (below new_tcp_client).
+local tcp_log = {}
+
 local TRANSPORT_METHODS = { "tcp_connect", "tcp_send", "tcp_close", "udp_send", "udp_listen", "udp_unlisten",
 	"next_due", "take_due" }
 
@@ -627,6 +633,7 @@ local function run_reset()
 	fake.arp_ttl_ms = 60000
 	fake.udp_reuse = nil
 	next_sibling_id = 1201
+	tcp_log = {}
 end
 
 -- A switch value of the form fake.late(ms) or fake.lags(ms): a table with that field.
@@ -876,8 +883,15 @@ end
 local new_tcp_client
 
 local function tcp_fire(client, name, ...)
+	if name == "read" then client.reads = client.reads + 1 end   -- tracking
 	local fn = client.callbacks[name]
-	if type(fn) == "function" then as(client.env, fn, client, ...) end
+	if type(fn) ~= "function" then return end
+	-- tracking: a Close made inside one of this client's own callbacks says which (close_from)
+	local outer = client.in_callback
+	client.in_callback = name
+	local ok, err = pcall(as, client.env, fn, client, ...)
+	client.in_callback = outer
+	if not ok then error(err, 0) end
 end
 
 -- A pending read request, satisfied from the receive buffer: OnRead
@@ -921,7 +935,7 @@ local function tcp_event(client, ev)
 	local errors = client.c4.tcp_errors
 	if ev.kind == "connected" then
 		if client.state ~= "connecting" then return end
-		client.state = "connected"
+		client.state, client.connected_at = "connected", client.c4.now_ms
 		tcp_fire(client, "connect")   -- [API 14/_6-OnConnect.md]
 		tcp_try_read(client)
 	elseif ev.kind == "data" then
@@ -932,7 +946,7 @@ local function tcp_event(client, ev)
 		net.conns[client.id] = nil
 		local was = client.state
 		if was ~= "connecting" and was ~= "connected" then return end
-		client.state = "done"
+		client.state, client.ended_at, client.end_kind = "done", client.c4.now_ms, ev.kind
 		if was == "connecting" then
 			-- [API 14/_8-OnError.md] fn(client, code, msg)
 			local e = (ev.kind == "timeout" and errors.timeout) or errors.refused
@@ -946,7 +960,9 @@ local function tcp_event(client, ev)
 end
 
 new_tcp_client = function(c4, env, record)
-	local client = { c4 = c4, env = env, state = "idle", callbacks = {}, options = {}, buffer = "" }
+	local client = { c4 = c4, env = env, state = "idle", callbacks = {}, options = {}, buffer = "",
+		created_at = c4.now_ms, closes = 0, writes = 0, reads = 0 }   -- the last four: tracking
+	tcp_log[#tcp_log + 1] = client
 
 	local function setter(method, name)
 		return function(self, fn)
@@ -971,6 +987,7 @@ new_tcp_client = function(c4, env, record)
 			return nil
 		end
 		self.state, self.host, self.port, self.buffer = "connecting", host, port, ""
+		self.connect_at = c4.now_ms   -- tracking
 		arp_touch(c4, host)
 		if never_reports(c4, host, port) then return self end
 		net.next_id = net.next_id + 1
@@ -987,6 +1004,7 @@ new_tcp_client = function(c4, env, record)
 	-- can be written [API 14/_2-Close.md].
 	function client:Write(data)
 		record("TCPClient:Write", data)
+		self.writes = self.writes + 1   -- tracking
 		if self.state == "connected" and self.id then net_send("tcp_send", self.id, tostring(data)) end
 		return self
 	end
@@ -1033,6 +1051,11 @@ new_tcp_client = function(c4, env, record)
 	function client:Close(flush)
 		record("TCPClient:Close", flush)
 		local was = self.state
+		self.closes = self.closes + 1   -- tracking: the first Close's time, the state it met, and where it came from
+		if self.closed_at == nil then
+			self.closed_at, self.close_state = c4.now_ms, was
+			self.close_from = self.in_callback or "outside its callbacks"
+		end
 		if was ~= "connecting" and was ~= "connected" then return end
 		self.state = "closed"
 		self.read = nil
@@ -1063,6 +1086,32 @@ new_tcp_client = function(c4, env, record)
 	end
 
 	return client
+end
+
+-- The tracked clients (tcp_log above), oldest first, as copies:
+--   { id, host, port, state, device_id, created_at, connect_at, connected_at, closed_at, close_state, close_from,
+--     closes, writes, reads, ended_at, end_kind, torn_down_at, open }
+-- id is the transport's connection id ("t1"; nil before Connect). state is this file's: idle, connecting,
+-- connected, closed (the driver's Close) or done (Director ended it). closed_at, close_state and close_from describe
+-- the first Close: the time, the state it met, and "connect", "read", "error" or "disconnect" when it came from
+-- inside that callback of the same client, else "outside its callbacks" (a timer, an entry point). ended_at and
+-- end_kind: Director's end (refused, timeout, closed, reset). torn_down_at: fake.restart ended its runtime with the
+-- client still open. open: connecting or connected, and not torn down (Director still holds a socket for it).
+-- filter (optional): { port = n, open = true | false }.
+function fake.tcp_clients(filter)
+	filter = filter or {}
+	local out = {}
+	for _, c in ipairs(tcp_log) do
+		local open = (c.state == "connecting" or c.state == "connected") and c.torn_down_at == nil
+		if (filter.port == nil or tonumber(filter.port) == c.port) and (filter.open == nil or filter.open == open) then
+			out[#out + 1] = { id = c.id, host = c.host, port = c.port, state = c.state, device_id = c.c4.device_id,
+				created_at = c.created_at, connect_at = c.connect_at, connected_at = c.connected_at,
+				closed_at = c.closed_at, close_state = c.close_state, close_from = c.close_from, closes = c.closes,
+				writes = c.writes, reads = c.reads, ended_at = c.ended_at, end_kind = c.end_kind,
+				torn_down_at = c.torn_down_at, open = open }
+		end
+	end
+	return out
 end
 
 -- Director's view of one transport event for a connection of a network binding
@@ -2979,6 +3028,7 @@ function fake.restart(env, opts)
 	for id, conn in pairs(net.conns) do
 		if conn.env == env then
 			net.conns[id] = nil
+			if conn.client then conn.client.torn_down_at = old.now_ms end   -- tracking
 			if not conn.udp then net_send("tcp_close", id) end
 		end
 	end

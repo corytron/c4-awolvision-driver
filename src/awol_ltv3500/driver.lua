@@ -56,6 +56,11 @@
 -- as a last resort, a refresh once a minute (E5, inputs_row). A SET_DEFAULT_INPUT naming no input, Composer's page
 -- load, is logged only (E2, proxy.lua), and the row is read again at it, as at the proxy's GET_DEFAULT_INPUT, which
 -- it sends at its initialization and which is no page load.
+--
+-- Beta 3 (the contract's §11, G3): every read-only row fits Composer's field (projector/texts_reasons.lua WIDTH and
+-- FIELD); the Attention row names several items by their titles, and refresh() logs each item's line at info when
+-- the set changes, and once more when Debug Mode is switched On (debug_mode), so the lines behind the titles already
+-- shown reach the log.
 
 -- OnServerDataIn is a DriverWorks entry point [API 33_server_sockets/_5-OnServerDataIn.md] and
 -- AwolDevAddressFlags the one global a dev build adds (see "Dev loop" below); .luacheckrc lists both.
@@ -443,7 +448,15 @@ local function refresh()
 		if S.inputs_at ~= nil and now() - S.inputs_at >= INPUTS_ROW_MS then inputs_row("a refresh") end
 		local ctx = rows_ctx()
 		sf:status(rows.status(ctx))
-		sf:attention(rows.attention(ctx))
+		local items = rows.attention(ctx)
+		sf:attention(items)
+		-- G3 (docs/projector-driver-design.md §11): the row names several items by their titles; each item's line goes
+		-- to the log when the set changes
+		local said = texts.attention_log(items)
+		if said ~= S.attention_said then
+			S.attention_said = said
+			log.info("Attention: %s", said)
+		end
 		sf:row("Control Ports", rows.ports(ctx))
 		sf:found(rows.found(ctx))
 		local at = rows.next_change(ctx)
@@ -953,6 +966,12 @@ end
 
 local function debug_mode(on)
 	log.set_debug(on)
+	if on then
+		-- G3: the Attention row names several items by their titles and each item's line goes to the log at info,
+		-- which only Debug Mode shows; log the lines of the items already shown now, not only at the next change
+		S.attention_said = nil
+		refresh()
+	end
 	if S.debug_timer then
 		S.debug_timer:cancel()
 		S.debug_timer = nil

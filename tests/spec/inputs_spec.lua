@@ -445,7 +445,7 @@ describe("projector.inputs", function()
 		local rec = h.records[1]
 		assert.same({ "accepted", "pjlink_held", "k01" }, { rec.result, rec.reason, rec.detail.server })
 		assert.is_true(rec.detail.not_confirmed)
-		assert.equal("HDMI 1: accepted by the projector, not confirmed (PJLink held by another system)",
+		assert.equal("HDMI 1: accepted (PJLink in use elsewhere)",
 			texts.last_action({ cmd = "input", what = rec.what, result = rec.result, reason = rec.reason,
 				detail = rec.detail }))
 		assert.is_nil(h.s:current())

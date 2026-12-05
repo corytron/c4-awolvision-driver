@@ -13,7 +13,9 @@
 -- Network page) and a follow after the fake's `address` event (its %2LKUP from the
 -- new address, the reads, the write, the ARP confirmation). The flags that ship
 -- dormant (ADDRESS_ADOPT, ADDRESS_FOLLOW, MEASURED_OS) are switched on only in the
--- worlds that test them. Run by tools/e2e_projector.sh (never by busted or CI):
+-- worlds that test them. Amended 2026-12-05 (#55, G1): a greeting later than
+-- GREETING_MS, with the controller's Close that #55 suspects ([assumed]), must
+-- leave PJLink answering (the last check). Run by tools/e2e_projector.sh (never by busted or CI):
 -- loopback only, fake time at the fake's --time-scale.
 --
 -- Settings, read by tools/e2e_projector.sh (see its header): the fake is one
@@ -337,14 +339,14 @@ check("the laser blank lands, the projector storing what was set, and lights aga
 		w:settle("On")
 		local seq, from = w:mark("blank"), #w.actions
 		w:command("Picture Blank", { State = "On" })
-		local text = w:outcome(from, "Picture blank", INPUT_WINDOW)
-		expect(text:find(HHMM .. "Picture blank On: landed %(the projector stores On%)$"), "Last Action ", text)
+		local text = w:outcome(from, "Blank", INPUT_WINDOW)
+		expect(text:find(HHMM .. "Blank On: landed %(stores On%)$"), "Last Action ", text)
 		expect(w:count({ kind = "rx", server = "pjlink", cmd = "AVMT 11", since = seq }) == 1, "AVMT 11 once")
 		expect(w:state("laser") == false, "the laser is still lit")
 		from = #w.actions
 		w:command("Picture Blank", { State = "Off" })
-		text = w:outcome(from, "Picture blank", INPUT_WINDOW)
-		expect(text:find(HHMM .. "Picture blank Off: landed %(the projector stores Off%)$"), "Last Action ", text)
+		text = w:outcome(from, "Blank", INPUT_WINDOW)
+		expect(text:find(HHMM .. "Blank Off: landed %(stores Off%)$"), "Last Action ", text)
 		expect(w:state("laser") == true, "the laser is still blanked")
 	end)
 	w:close()
@@ -362,7 +364,7 @@ check("one OFF sends the off once and lands on confirmed silence (AC2, AC4, AC7)
 		-- the standby is followed by the OK of the projector's own power-off dialog (the settling contract of
 		-- 2026-12-03, power_confirm.lua): one enter key on 4660, named in the record; the shutdown has no dialog
 		local confirmed = config.OFF_CONFIRM_OK and config.POWER_OFF_PATH ~= "shutdown"
-		local ok_word = confirmed and " %(OK pressed on the projector's power%-off screen%)" or ""
+		local ok_word = confirmed and " %(power%-off screen: OK pressed%)" or ""
 		local want_text = HHMM .. "Off: landed in %d+ s" .. ok_word .. "$"
 		expect(text:find(want_text), "Last Action ", text)
 		local offs = w:count({ kind = "rx", server = "k01", frame = "power_off", since = seq })
@@ -414,7 +416,7 @@ check("with PJLink held, an input goes through 4660 within 5 s, accepted, not co
 		end, 5000)
 		expect(sent, "no 4660 input frame within 5 s")
 		local text = w:outcome(from, "HDMI 2", INPUT_WINDOW)
-		expect(text:find(HHMM .. "HDMI 2: accepted by the projector, not confirmed %(PJLink held by another system%)$"),
+		expect(text:find(HHMM .. "HDMI 2: accepted %(PJLink in use elsewhere%)$"),
 			"Last Action ", text)
 		for _, e in ipairs(w.T:control_get("log", { kind = "rx", server = "k01", since = seq, n = 1000 }).entries) do
 			expect(e.verdict ~= "unmatched", "an unmatched 4660 chunk (AC5): ", tostring(e.bytes))
@@ -474,7 +476,7 @@ local function off_lands_as_e1(w, seq, from, said, power_from, events_from)
 	local text = w:outcome(from, "Off", ON_WINDOW)
 	w:run(function() return false end, SETTLE)
 	local confirmed = config.OFF_CONFIRM_OK and config.POWER_OFF_PATH ~= "shutdown"
-	local ok_word = confirmed and " %(OK pressed on the projector's power%-off screen%)" or ""
+	local ok_word = confirmed and " %(power%-off screen: OK pressed%)" or ""
 	expect(text:find(HHMM .. "Off: landed in %d+ s" .. ok_word .. "$"), "Last Action ", text)
 	local trail = w:power_trail(power_from)
 	expect(trail == "Turning Off,Off", "Power State after the OFF: ", trail)
@@ -563,7 +565,7 @@ check("an adoption: a broadcast search, three reads and one write of the page, n
 			expect(w:run(function() return w.env.Properties["Power State"] == "On" end, 120000), "never On at the new address")
 			w:run(function() return false end, 60000)
 			expect(w.env.Properties["Projector Address"] == HOST, "row ", tostring(w.env.Properties["Projector Address"]))
-			expect(tostring(w.env.Properties["Last Action"]):find("Found the projector at " .. HOST, 1, true), "Last Action ",
+			expect(tostring(w.env.Properties["Last Action"]):find("Projector found at " .. HOST, 1, true), "Last Action ",
 				tostring(w.env.Properties["Last Action"]))
 			expect(w:count({ kind = "datagram_in", bytes = "%2SRCH\\r", since = seq }) == 1, "searches: ",
 				w:count({ kind = "datagram_in", bytes = "%2SRCH\\r", since = seq }))
@@ -595,7 +597,7 @@ check("a follow after the fake's address event: its %2LKUP, three reads, the wri
 			local lkup_at = w.c4.now_ms
 			local done = w:run(function()
 				return #w.writes > 0
-					and tostring(w.env.Properties["Last Action"]):find("Followed the projector from", 1, true) ~= nil
+					and tostring(w.env.Properties["Last Action"]):find("Followed from", 1, true) ~= nil
 			end, 120000)
 			expect(done, "never followed; Status ", tostring(w.env.Properties["Status"]), ", Last Action ",
 				tostring(w.env.Properties["Last Action"]))
@@ -603,7 +605,7 @@ check("a follow after the fake's address event: its %2LKUP, three reads, the wri
 			expect(w.c4.now_ms - lkup_at <= 3000 + config.CONFIRM_MS + config.SETTLE_MAX_MS, "followed ", w.c4.now_ms - lkup_at,
 				" ms after the move")
 			expect(w.env.Properties["Projector Address"] == MOVED, "row ", tostring(w.env.Properties["Projector Address"]))
-			expect(tostring(w.env.Properties["Last Action"]):find("(MAC \226\128\166:53:01)", 1, true), "Last Action ",
+			expect(tostring(w.env.Properties["Last Action"]):find("(\226\128\166:53:01)", 1, true), "Last Action ",
 				tostring(w.env.Properties["Last Action"]))
 			w:run(function() return false end, 30000)
 			-- AFA6: no Attention, no power event, no told ON or OFF
@@ -623,9 +625,21 @@ check("a follow after the fake's address event: its %2LKUP, three reads, the wri
 		if not ok then error(err, 0) end
 	end)
 
+-- #52 item 7 (beta 3): the margin of FW2. The follow comes from the wake's second search, FOLLOW_WAKE_SEARCH_MS[2]
+-- (100 s) on the runtime's clock, and the On fails if the projector has not answered at the new address within
+-- WAKE_WINDOW_MS (120 s). The fake's boot runs on the session's clock (real time times the scale, 20), and under load
+-- the runtime lags it (tests/helpers/real_net.lua, T:wait): measured 2026-12-05, eight of these at once beside
+-- tools/check.sh, the second search reached the fake 139 to 150 s after its Wake-on-LAN, and every run failed "no
+-- answer 120 s after Wake-on-LAN"; alone, 99 s and a pass. The flake predates beta 3 (#52). So this world widens the
+-- wake window, on the runtime's clock only, by FW2_MARGIN_MS: the check is about the follow inside the sequence,
+-- not the window's length, which tests/spec/power_spec.lua holds.
+local FW2_MARGIN_MS = 120000
+
 check("the wake of FW2: moved in standby, a Control4 ON wakes it at its new address and follows inside the sequence",
 	function()
 		local w = world("on", { armed = true })
+		local frame = require("projector.config")   -- the table this world's driver loaded (the next world loads anew)
+		frame.WAKE_WINDOW_MS = config.WAKE_WINDOW_MS + FW2_MARGIN_MS
 		local ok, err = pcall(function()
 			w:settle("On")
 			w.T:control("key", { key = "power" })
@@ -636,7 +650,7 @@ check("the wake of FW2: moved in standby, a Control4 ON wakes it at its new addr
 			local seq, from = w:mark("press"), #w.actions
 			w:send("ON")
 			w:send("SET_INPUT", { INPUT = "1001" })
-			local text = w:outcome(from, "On", ON_WINDOW)
+			local text = w:outcome(from, "On", ON_WINDOW + FW2_MARGIN_MS)
 			w:run(function() return false end, SETTLE)
 			expect(text:find(HHMM .. "On: landed in %d+ s %(HDMI 2 confirmed%)$"), "Last Action ", text)
 			expect(#w.writes == 1 and w.writes[1].address == MOVED, "the write: ", #w.writes, " write(s)")
@@ -662,7 +676,7 @@ check("the cutover: a 1.0 device holds UDP 4352; deleted, the new device binds w
 		local old
 		local w = world("on", { before = function() old = fake.add_v1_device({ address = "" }) end })
 		local ok, err = pcall(function()
-			local function udp() return tostring(w.env.Properties["Control Ports"]):match("UDP 4352: (.*)$") end
+			local function udp() return tostring(w.env.Properties["Control Ports"]):match("UDP: (.*)$") end
 			local function binds()
 				local n = 0
 				for _, args in ipairs(w.c4.calls_to("CreateServer")) do
@@ -673,8 +687,8 @@ check("the cutover: a 1.0 device holds UDP 4352; deleted, the new device binds w
 			w:settle("On")
 			expect(binds() >= 1, "the new device never tried UDP 4352")
 			-- beta 2, E4 (#48.3): a failed bind is the family's while another device of it is in the project, whatever
-			-- Director says of that device's address (texts_address.lua udp_text, which hedges the rest of the line)
-			expect((udp() or ""):find("^held by another device of this driver family") ~= nil, "UDP 4352 ", tostring(udp()))
+			-- Director says of that device's address (texts_address.lua udp_text, hedged: "held (family?)")
+			expect((udp() or ""):find("^held %(family%?%)") ~= nil, "UDP 4352 ", tostring(udp()))
 			w:run(function() return false end, 3 * 60000)
 			local tries = binds()
 			expect(tries >= 5 and tries <= 7, tries, " binds in the first 3 min: 2 s, 10 s, 60 s, then every 60 s")
@@ -692,11 +706,90 @@ check("the cutover: a 1.0 device holds UDP 4352; deleted, the new device binds w
 			end, 10000)
 			expect(heard, "the notification was not heard: Current Input ", tostring(w.env.Properties["Current Input"]))
 			expect(w:count({ kind = "rx", server = "pjlink", cmd = "INPT ?" }) > polls, "no read after the notification")
-			expect(udp():find("^listening %(last %d%d:%d%d%)$"), "UDP 4352 ", tostring(udp()))
+			expect(udp():find("^listening, %d%d:%d%d$"), "UDP 4352 ", tostring(udp()))
 		end)
 		w:close()
 		if not ok then error(err, 0) end
 	end)
+
+-- Beta 3, G1 (#55; docs/projector-driver-design.md §11) -----------------------------------------------------------
+-- The house's held PJLink session, over real sockets. With the controller's Close as fake_c4 has it (the SDK's,
+-- API 14_lua_tcp_client/_2-Close.md) the driver frees the Python fake's one PJLink thread after a late greeting; the
+-- session stays held only when the controller keeps a socket the driver closed from a deadline before it had read
+-- anything (tests/spec/pjlink_leak_spec.lua's header). That Close is [assumed]: no K14 variant has timed it on the
+-- controller, and under the Close the SDK describes, build 50 passes here too. This check runs the driver with the
+-- assumed Close, so it fails on build 50 and passes once the driver no longer depends on such a Close to end a
+-- connection: the connection it gives up at its greeting (GREETING_MS after OnConnect) carries the harmless read
+-- `%1CLSS ?` (projector/transport.lua, G1), which the projector answers and closes once it greets it. It says nothing
+-- of a leak by any other path.
+
+-- The Close #55 suspects (tests/spec/pjlink_leak_spec.lua, hold_closes): the first Close of an established TCP 4352
+-- connection that has read nothing, made outside that client's own callbacks, leaves its socket open (the bridge
+-- keeps it), and Lua hears nothing more of the client.
+local function hold_closes(c4)
+	local create = c4.CreateTCPClient
+	c4.CreateTCPClient = function(me)
+		local client = create(me)
+		local close = client.Close
+		client.Close = function(self, flush)
+			if self.port == 4352 and self.state == "connected" and self.reads == 0 and not self.in_callback then
+				self.closes = self.closes + 1
+				self.callbacks, self.read = {}, nil
+				return
+			end
+			return close(self, flush)
+		end
+		return client
+	end
+end
+
+check("#55: a greeting later than GREETING_MS leaves no connection of the driver's holding PJLink (G1)", function()
+	local w = world("on", { before = function(x) hold_closes(x.c4) end })
+	local ok, err = pcall(function()
+		w:settle("On")
+		w:run(function() return false end, 5000)
+		w.T:control("fault", { kind = "greeting_delay", server = "pjlink", count = 1,
+			params = { ms = config.GREETING_MS + 500 } })
+		local seq = w:mark("late greeting")
+		-- the next poll meets the late greeting and gives up on it
+		local met = w:run(function() return w:count({ kind = "greeting", server = "pjlink", since = seq }) > 0 end,
+			config.POLL_ON_MS + 20000)
+		expect(met, "no poll met the late greeting")
+		local after = w:mark("greeted late")
+		-- the lines the projector's PJLink thread read since `from`, the holder's apart
+		local function lines_since(from)
+			local out = {}
+			for _, e in ipairs(w.T:control_get("log", { since = from, n = 20000 }).entries) do
+				if e.kind == "rx" and e.server == "pjlink" and not e.holder then out[#out + 1] = tostring(e.bytes) end
+			end
+			return out
+		end
+		-- a line of an exchange of the driver's own, not the harmless read of the connection it gave up (G1)
+		local function own_line(from)
+			for _, b in ipairs(lines_since(from)) do
+				if not b:find("CLSS", 1, true) then return true end
+			end
+			return false
+		end
+		-- PJLink serves the driver again: a line of its own is read within two polls
+		local served = w:run(function() return own_line(after) end, 2 * config.POLL_ON_MS + 20000)
+		expect(served, "no line of the driver's reached PJLink after the late greeting: the thread is held; Status ",
+			tostring(w.env.Properties["Status"]))
+		-- the connection given up at its greeting carried the harmless read, and nothing else (G1)
+		local harmless = 0
+		for _, b in ipairs(lines_since(seq)) do
+			if b:find("CLSS", 1, true) then harmless = harmless + 1 end
+		end
+		expect(harmless == 1, "the harmless read reached the projector ", tostring(harmless), " times, not once")
+		-- and the rows follow that answer: Status no longer blames a held thread
+		local clear = w:run(function()
+			return not tostring(w.env.Properties["Status"]):find("PJLink busy", 1, true)
+		end, 10000)
+		expect(clear, "Status ", tostring(w.env.Properties["Status"]))
+	end)
+	w:close()
+	if not ok then error(err, 0) end
+end)
 
 print(string.format("e2e: %d passed, %d failed, %d skipped", counts.pass, counts.fail, counts.skip))
 os.exit(counts.fail == 0 and 0 or 1)

@@ -2190,6 +2190,18 @@ function P:pj_free(conn)
 	end
 end
 
+-- Tracking for the specs (#55; docs/projector-driver-design.md G1, G2). It changes nothing the projector does and
+-- runs nothing that is due: the connection the PJLink thread serves now, or nil while it waits in accept():
+-- { id (the runtime's connection id; nil for a holder's), log_id, state ("greeting", "reading" or "busy"),
+-- since (the runtime's clock, ms, when the thread took it), client_closed, holder (a holder fault's own) }.
+function P:pjlink_thread()
+	local t = self.pjt
+	local conn = t.conn
+	if not conn then return nil end
+	return { id = (not conn.holder) and conn.id or nil, log_id = conn.log_id, state = t.state, since = conn.taken_at,
+		client_closed = conn.client_closed and true or false, holder = conn.holder and true or false }
+end
+
 -- PJ1: the thread takes the next connection when it is free and the port serves.
 function P:pj_kick()
 	local t = self.pjt
@@ -2197,7 +2209,7 @@ function P:pj_kick()
 	local conn = table.remove(self.pj_queue, 1)
 	if not conn then return end
 	t.conn, t.state, t.gen = conn, "greeting", t.gen + 1
-	conn.accepted = true
+	conn.accepted, conn.taken_at = true, self.cur   -- taken_at: tracking (P:pjlink_thread)
 	self:conn_entry(conn, "accept")
 	local delay = self:fault_find("greeting_delay", "pjlink")
 	if delay then self:fault_use(delay) end

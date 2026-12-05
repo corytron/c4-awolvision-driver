@@ -132,16 +132,16 @@ describe("projector.rows", function()
 				x.health.pjlink.state = "ok"
 			end))
 			assert.equal("Turning off; will wake again", say(function(x) x.power.will_wake = true end))
-			assert.equal("Not answering as a projector at 10.0.2.160 since 21:14", say(function(x)
+			assert.equal("Not answering at 10.0.2.160 since 21:14", say(function(x)
 				x.power.observed, x.power.will_wake = "UNREACHABLE", false
 			end))
 		end)
 
 		it("says an identity held, another AWOL line, an old controller and no address as before", function()
-			assert.equal("10.0.2.160 answers as another device: no command is sent (reads continue)", say(function(x)
+			assert.equal("10.0.2.160 is another device: no command sent (reads go on)", say(function(x)
 				x.identity.held, x.identity.verdict = true, "mismatch"
 			end))
-			assert.equal("Another AWOL projector line answers at 10.0.2.160: this driver controls the LTV series",
+			assert.equal("Another AWOL line at 10.0.2.160: this driver is for the LTV",
 				say(function(x) x.identity.held, x.identity.verdict, x.identity.family = false, "same", "other" end))
 			assert.equal("Needs controller OS 3.3.0 or later", say(function(x)
 				x.identity.family, x.S.os_old = "ltv", true
@@ -163,10 +163,10 @@ describe("projector.rows", function()
 		it("passes the epoch the proxy ON will go as report_at, for the suffix texts.status adds", function()
 			w.power.observed, w.power.report_at = "ON", at(21, 2, 18)
 			w.input = "android"
-			assert.equal("On, Android home or app; Control4 told it is on at 21:02:18", (status_text(w)))
+			assert.equal("On, Android home or app; Control4 told 21:02:18", (status_text(w)))
 			w.info = addressed()
 			local text, s = status_text(w)
-			assert.equal("On, Android home or app; Control4 told it is on at 21:02:18", text)
+			assert.equal("On, Android home or app; Control4 told 21:02:18", text)
 			assert.equal(at(21, 2, 18), s.report_at)
 		end)
 	end)
@@ -196,8 +196,7 @@ describe("projector.rows", function()
 		it("armed, the last search found none", function()
 			local text, find = say(armed({ searched_at = at(21, 2), next_search_at = at(21, 17),
 				discovery = { kind = "none", why = "nothing", at = at(21, 2), count = 0 } }))
-			assert.equal("No address yet: no projector answered at 21:02 (it answers only while on, with PJLink switched on); "
-				.. "searching again at 21:17", text)
+			assert.equal("No address yet: none answered at 21:02; searching again 21:17", text)
 			assert.same({ kind = "none_found", at = at(21, 2), next_at = at(21, 17) }, find)
 			assert.same({ kind = "none_found" }, select(2, say(armed({ discovery = { kind = "none", why = "nothing",
 				count = 0 } }))), "no times known: none handed over")
@@ -206,8 +205,7 @@ describe("projector.rows", function()
 		it("armed, a candidate could not be checked", function()
 			local text, find = say(armed({ next_search_at = at(21, 5), searched_at = at(21, 2),
 				discovery = { kind = "none", why = "busy", value = { address = "10.0.2.160", class = "busy" }, count = 1 } }))
-			assert.equal("No address yet: a projector answered at 10.0.2.160 but could not be checked (PJLink busy); "
-				.. "trying again at 21:05", text)
+			assert.equal("No address: 10.0.2.160 unchecked (PJLink busy), retry 21:05", text)
 			assert.same({ kind = "unchecked", address = "10.0.2.160", status = "busy", next_at = at(21, 5) }, find)
 			-- silent on TCP is the same row with its own cause (the words are texts_address's)
 			local _, silent = say(armed({ next_search_at = at(21, 5),
@@ -223,7 +221,7 @@ describe("projector.rows", function()
 			local capped = { address = "10.0.2.160", class = "busy", capped = true, next_at = NOW_MS + 63 * 60 * 1000 }
 			local text, find = say(armed({ next_search_at = at(21, 17), discovery = { kind = "none", why = "capped",
 				value = capped, count = 1 } }))
-			assert.equal("No address yet: a projector at 10.0.2.160 was checked too often this hour; next try at 22:05", text)
+			assert.equal("No address: 10.0.2.160 checked too often; retry 22:05", text)
 			assert.same({ kind = "capped", address = "10.0.2.160", next_at = at(22, 5) }, find)
 			-- the next search after the cap ends: that one is the next try
 			assert.equal(at(22, 20), select(2, say(armed({ next_search_at = at(22, 20), discovery = { kind = "none",
@@ -239,12 +237,10 @@ describe("projector.rows", function()
 			local text, find = say(armed({ next_search_at = at(21, 5),
 				discovery = { kind = "adopt", value = { address = "10.0.2.160" }, count = 1 },
 				candidate = { address = "10.0.2.160", status = "busy" } }))
-			assert.equal("No address yet: a projector answered at 10.0.2.160 but could not be checked (PJLink busy); "
-				.. "trying again at 21:05", text)
+			assert.equal("No address: 10.0.2.160 unchecked (PJLink busy), retry 21:05", text)
 			assert.equal("unchecked", find.kind)
-			assert.equal("No address yet: a projector at 10.0.2.162 asks for a PJLink password and was not checked: type the "
-				.. "address of this device's projector", (say(armed({ candidate = { address = "10.0.2.162",
-				status = "password" } }))))
+			assert.equal("No address: 10.0.2.162 asks for a password; type the address",
+				(say(armed({ candidate = { address = "10.0.2.162", status = "password" } }))))
 			-- the finder's clock again, for a candidate checked too often
 			find = select(2, say(armed({ candidate = { address = "10.0.2.160", status = "capped",
 				next_at = NOW_MS + 63 * 60 * 1000 } })))
@@ -256,15 +252,14 @@ describe("projector.rows", function()
 		it("armed, a candidate asks for a password", function()
 			local text, find = say(armed({ discovery = { kind = "none", why = "password",
 				value = { address = "10.0.2.162" }, count = 1 } }))
-			assert.equal("No address yet: a projector at 10.0.2.162 asks for a PJLink password and was not checked: type "
-				.. "the address of this device's projector", text)
+			assert.equal("No address: 10.0.2.162 asks for a password; type the address", text)
 			assert.same({ kind = "password", address = "10.0.2.162" }, find)
 		end)
 
 		it("armed, several eligible", function()
 			local list = { { address = "10.0.2.160", class = "eligible" }, { address = "10.0.2.162", class = "eligible" } }
 			local text, find = say(armed({ discovery = { kind = "offers", value = list, count = 3 } }))
-			assert.equal("No address: 2 projectors answered; type the address of this one (see Found Projectors)", text)
+			assert.equal("No address: 2 projectors answered; type this one's address", text)
 			assert.same({ kind = "several", n = 2 }, find, "the eligible ones, not all heard")
 			assert.equal(3, select(2, say(armed({ discovery = { kind = "offers", count = 3 } }))).n)
 		end)
@@ -272,9 +267,9 @@ describe("projector.rows", function()
 		it("armed, the only one found is claimed", function()
 			local text, find = say(armed({ discovery = { kind = "none", why = "claimed", count = 1,
 				value = { address = "10.0.2.160", class = "claimed", claimed_by = 1204, claimed_name = "Example Room" } } }))
-			assert.equal("No address: the only projector found is controlled by device 1204 (Example Room)", text)
+			assert.equal("No address: one found, used by device 1204 (Example Room)", text)
 			assert.same({ kind = "claimed", device = 1204, room = "Example Room" }, find)
-			assert.equal("No address: the only projector found is controlled by device 1204", (say(armed({
+			assert.equal("No address: one found, used by device 1204", (say(armed({
 				discovery = { kind = "none", why = "claimed", count = 1,
 					value = { address = "10.0.2.160", class = "claimed", claimed_by = "1204" } } }))))
 		end)
@@ -284,17 +279,14 @@ describe("projector.rows", function()
 				return say(armed({ discovery = { kind = "offer", why = key, count = 1,
 					value = { address = "10.0.2.160", class = "eligible", model = "LTV-3500Pro" } } }))
 			end
-			local head = "No address: a projector answered at 10.0.2.160 (LTV-3500Pro) but this driver does not pick it by "
-				.. "itself ("
-			local tail = "); click Use This Address, or type the address"
-			assert.equal(head .. "other devices of this driver exist" .. tail, (why("other_devices")))
-			assert.equal(head .. "another projector asked for a password" .. tail, (why("password")))
-			assert.equal(head .. "automatic address finding is off on this controller software until it has been checked "
-				.. "here" .. tail, (why("build_not_measured")))
+			local head = "No address: Use This Address for 10.0.2.160 ("
+			assert.equal(head .. "other devices)", (why("other_devices")))
+			assert.equal(head .. "password seen)", (why("password")))
+			assert.equal(head .. "not on this OS)", (why("build_not_measured")))
 			w.S.os_version = "4.0.1"
+			-- the version is handed over (the log and the manual name it); the row keeps to the field (G3)
 			local text, find = why("build_not_measured")
-			assert.equal(head .. "automatic address finding is off on this controller software (4.0.1) until it has been "
-				.. "checked here" .. tail, text)
+			assert.equal(head .. "not on this OS)", text)
 			assert.same({ kind = "not_picked", address = "10.0.2.160", model = "LTV-3500Pro", why = "build_not_measured",
 				version = "4.0.1" }, find)
 			-- the other keys of the finder and the address module are handed over as they are
@@ -308,15 +300,13 @@ describe("projector.rows", function()
 				return say(armed({ discovery = { kind = "none", why = why_, value = entry, count = 1 } }))
 			end
 			local text, find = none("other_model", { address = "10.0.2.162", model = "LTV-2500" })
-			assert.equal("No address: a projector answered at 10.0.2.162 but is not an LTV-3500 Pro (LTV-2500); type its "
-				.. "address to use it", text)
+			assert.equal("No address: 10.0.2.162 is LTV-2500; type its address", text)
 			assert.same({ kind = "not_eligible", address = "10.0.2.162", class = "other_model", model = "LTV-2500" }, find)
 			-- the bare family name is no model name: nothing is handed over for the words "an LTV with no model name"
 			assert.is_nil(select(2, none("other_model", { address = "10.0.2.162" })).model)
 			assert.is_nil(select(2, none("other_model", { address = "10.0.2.162", model = "LTV" })).model)
 			text, find = none("outside", { address = "10.0.2.162" })
-			assert.equal("No address: a projector answered at 10.0.2.162 but is outside this controller's network; type its "
-				.. "address under Connections ▸ Network", text)
+			assert.equal("No address: 10.0.2.162 on another network; type its address", text)
 			assert.same({ kind = "not_eligible", address = "10.0.2.162", class = "outside" }, find)
 			-- a stranger and another unit: the classes of Found Projectors, the words texts_address's
 			assert.same({ kind = "not_eligible", address = "10.0.2.170", class = "not_ltv" },
@@ -332,8 +322,7 @@ describe("projector.rows", function()
 		end)
 
 		it("armed, nothing can be heard", function()
-			local want = "No address: type the projector's address under Connections ▸ Network (searching needs UDP 4352, "
-				.. "which another driver holds)"
+			local want = "No address: type it in Connections ▸ Network (UDP 4352 held)"
 			local text, find = say(armed({ listening = false }))
 			assert.equal(want, text)
 			assert.same({ kind = "no_listener" }, find)
@@ -356,12 +345,12 @@ describe("projector.rows", function()
 			w.info, w.bound = addressed({ address = "10.0.2.161", wrote = { address = "10.0.2.161", from = "10.0.2.160",
 				mac = MAC, at = NOW_EPOCH, how = "follow", confirmed = false }, verified = false, settling = true }), "10.0.2.161"
 			local text, s = status_text(w)
-			assert.equal("Moving to 10.0.2.161: checking that it is the same projector", text)
+			assert.equal("Moving to 10.0.2.161: checking it is the same projector", text)
 			assert.equal("10.0.2.161", s.following)
 			-- a re-apply after a restart is a move too, and it wins over an identity that is held meanwhile
 			w.info.wrote.how = "reapply"
 			w.identity.held, w.identity.verdict = true, "mismatch"
-			assert.equal("Moving to 10.0.2.161: checking that it is the same projector", (status_text(w)))
+			assert.equal("Moving to 10.0.2.161: checking it is the same projector", (status_text(w)))
 			-- once confirmed, an adoption or a click, it is the power state's words again
 			w.identity.held, w.identity.verdict = false, "same"
 			w.info.wrote.confirmed = true
@@ -376,18 +365,17 @@ describe("projector.rows", function()
 			w.info = addressed({ state = "pending", pending = { address = "10.0.2.160", at = at(21, 2) } })
 			w.power.observed, w.power.since_epoch = "UNREACHABLE", at(14, 2)
 			local text, s = status_text(w)
-			assert.equal("Not answering as a projector at 10.0.2.160 since 14:02 (the address was changed at 21:02; not "
-				.. "moved automatically)", text)
+			assert.equal("Not answering at 10.0.2.160 since 14:02 (changed at 21:02)", text)
 			assert.equal(at(21, 2), s.changed_at)
 			-- only while it is not answering, and not over an identity that is held
 			w.power.observed, w.power.since_epoch = "OFF", at(21, 14)
 			assert.equal("Off since 21:14", (status_text(w)))
 			w.power.observed, w.power.since_epoch = "UNREACHABLE", at(14, 2)
 			w.identity.held, w.identity.verdict = true, "mismatch"
-			assert.equal("10.0.2.160 answers as another device: no command is sent (reads continue)", (status_text(w)))
+			assert.equal("10.0.2.160 is another device: no command sent (reads go on)", (status_text(w)))
 			w.identity.held, w.identity.verdict = false, "same"
 			w.info.pending = nil
-			assert.equal("Not answering as a projector at 10.0.2.160 since 14:02", (status_text(w)))
+			assert.equal("Not answering at 10.0.2.160 since 14:02", (status_text(w)))
 			-- a pending record with no time (a row read back by a restore) hands nothing over
 			w.info.pending = { address = "10.0.2.160", at = 0 }
 			assert.is_nil(select(2, status_text(w)).changed_at)
@@ -397,10 +385,10 @@ describe("projector.rows", function()
 			w.info = addressed()
 			w.power.observed, w.power.since, w.power.report_at = "BOOTING", NOW_MS - 12000, at(21, 2, 18)
 			local text, s = status_text(w)
-			assert.equal("Projector starting (12 s); Control4 told it is on at 21:02:18", text)
+			assert.equal("Projector starting (12 s); Control4 told 21:02:18", text)
 			assert.equal(at(21, 2, 18), s.report_at)
 			w.power.observed, w.input = "ON", "android"
-			assert.equal("On, Android home or app; Control4 told it is on at 21:02:18", (status_text(w)))
+			assert.equal("On, Android home or app; Control4 told 21:02:18", (status_text(w)))
 			w.power.report_at = nil
 			assert.equal("On, Android home or app", (status_text(w)))
 		end)
@@ -542,16 +530,12 @@ describe("projector.rows", function()
 				w.info = addressed({ offer = offer })
 				return texts.attention({ item(rows.attention(w.ctx()), "moved") })
 			end
-			local head = "The projector announced itself at 10.0.2.161, not at 10.0.2.160: "
-			local tail = ". Click Use This Address, or type it in Connections ▸ Network (and reserve it in the router)"
-			assert.equal(head .. "Find And Follow Address is Off" .. tail,
-				said({ address = "10.0.2.161", why = "address_switched_off" }))
-			assert.equal(head .. "automatic following is off on this controller software" .. tail,
-				said({ address = "10.0.2.161", why = "build_not_measured" }))
-			assert.equal(head .. "it is outside this network's /24" .. tail, said({ address = "10.0.2.161", why = "outside" }))
-			assert.equal(head .. "it has moved 3 times in an hour" .. tail,
-				said({ address = "10.0.2.161", why = "flapping", n = 3 }))
-			assert.equal(head .. "the address was changed to 10.0.2.162 at 21:02" .. tail,
+			local head = "Moved to 10.0.2.161? Use This Address ("
+			assert.equal(head .. "Follow is Off)", said({ address = "10.0.2.161", why = "address_switched_off" }))
+			assert.equal(head .. "not measured here)", said({ address = "10.0.2.161", why = "build_not_measured" }))
+			assert.equal(head .. "outside the /24)", said({ address = "10.0.2.161", why = "outside" }))
+			assert.equal(head .. "3 moves an hour)", said({ address = "10.0.2.161", why = "flapping", n = 3 }))
+			assert.equal(head .. "changed at 21:02)",
 				said({ address = "10.0.2.161", why = "pending", typed = "10.0.2.162", time = at(21, 2) }))
 		end)
 
@@ -640,10 +624,12 @@ describe("projector.rows", function()
 				assert.same({ "moved", "flapping" }, keys(items))
 				assert.equal(3, item(items, "moved").n)
 				assert.equal(3, item(items, "flapping").n)
-				local said = texts.attention(items)
+				-- two items: the row names them by their titles (G3), the log line says each in full
+				assert.equal("Projector moved · Address flapping", texts.attention(items))
+				local said = texts.attention_log(items)
 				assert.is_nil(said:find("0 times", 1, true), said)
-				assert.is_truthy(said:find("it has moved 3 times in an hour", 1, true))
-				assert.is_truthy(said:find("The projector moved 3 times in an hour: not following until ", 1, true))
+				assert.is_truthy(said:find("(3 moves an hour)", 1, true), said)
+				assert.is_truthy(said:find("Moved 3 times in an hour: reserve its address (paused to ", 1, true), said)
 			end)
 
 			it("treats a count that is not a whole number of at least one as unknown", function()
@@ -734,25 +720,20 @@ describe("projector.rows", function()
 				return texts.attention({ item(rows.attention(w.ctx()), key) })
 			end
 			w.bound = nil
-			assert.equal("2 projectors answered the search: type the address of this device's under Connections ▸ Network, or "
-				.. "its wired MAC in MAC Address Override", said("several_found", armed({ discovery = { kind = "offers",
-				value = { {}, {} }, count = 2 } })))
+			assert.equal("2 projectors found: type this one's address",
+				said("several_found", armed({ discovery = { kind = "offers", value = { {}, {} }, count = 2 } })))
 			w.bound = "10.0.2.160"
-			assert.equal("The projector moved 3 times in an hour: not following until 22:05. Reserve an address for it in the "
-				.. "router, or click Use This Address", said("flapping", addressed({ follows_left = 0,
-				flapping_until = at(22, 5) })))
+			assert.equal("Moved 3 times in an hour: reserve its address (paused to 22:05)",
+				said("flapping", addressed({ follows_left = 0, flapping_until = at(22, 5) })))
 			local failed = { address = "10.0.2.161", seen = MAC2, until_epoch = NOW_EPOCH + 600 }
-			assert.equal("10.0.2.161 answered as a projector but the controller's ARP table does not show it there (MAC "
-				.. "…:53:02): not followed", said("follow_failed", addressed({ follow_failed = failed })))
-			assert.equal("Another LTV answers at 10.0.2.162 (MAC …:53:02, not …:53:01): if it replaces this projector, type "
-				.. "its address and click Use This Projector", said("other_unit", addressed({
+			assert.equal("Not followed to 10.0.2.161: ARP shows no …:53:02 there",
+				said("follow_failed", addressed({ follow_failed = failed })))
+			assert.equal("Another LTV at 10.0.2.162: type it, then Use This Projector", said("other_unit", addressed({
 				other_unit = { address = "10.0.2.162", mac = MAC2 } })))
-			assert.equal("A projector answers at 10.0.2.161 from a different network interface (MAC …:53:02); Wake-on-LAN is "
-				.. "not confirmed there. If it is this projector, click Use This Address", said("wifi_offer", addressed({
+			assert.equal("Other interface at 10.0.2.161 (…:53:02): Use This Address?", said("wifi_offer", addressed({
 				offer = { address = "10.0.2.161", mac = MAC, why = "wifi" }, follow_failed = failed })))
 			w.listener = { bound = false, receiving = false, err = "address in use" }
-			assert.equal("Instant updates and automatic address finding are off: another driver holds UDP 4352 on this "
-				.. "controller", said("udp_taken", addressed()))
+			assert.equal("UDP 4352 held by another driver: no instant updates or finding", said("udp_taken", addressed()))
 		end)
 
 		it("lists the items in the order of the table, udp_taken where v1 had it", function()
@@ -877,8 +858,10 @@ describe("projector.rows", function()
 				{ address = "10.0.2.161", mac = "00:00:5e:00:53:03", class = "claimed", claimed_by = 1204 },
 				{ address = "10.0.2.170", mac = "00:00:5e:00:53:04", class = "not_ltv" },
 			} })
-			assert.equal("10.0.2.160 " .. MAC .. " (this projector) · 10.0.2.162 " .. MAC2 .. " (LTV-3500Pro, not used) · "
-				.. "10.0.2.161 00:00:5e:00:53:03 (used by device 1204) · 10.0.2.170 00:00:5e:00:53:04 (not an AWOL LTV)", found())
+			-- beta 3 (G3): several answers as their addresses and a word each, as many as fit, then "+N more"
+			assert.equal("10.0.2.160 (this) · 10.0.2.162 (free) +2 more", found())
+			w.info.found = { w.info.found[1] }
+			assert.equal("10.0.2.160 " .. MAC .. " (this projector)", found(), "one answer whole, its MAC with it")
 		end)
 
 		it("marks an entry carrying the MAC in use as this projector, as the Find Projector action does", function()
@@ -892,7 +875,8 @@ describe("projector.rows", function()
 			local list = {}
 			for i = 1, 8 do list[i] = { address = "10.0.2." .. (170 + i), mac = "00:00:5e:00:54:0" .. i, class = "not_ltv" } end
 			w.info = addressed({ searched_at = NOW_EPOCH, found = list, more = 3 })
-			assert.is_truthy(found():find("%(not an AWOL LTV%) · and 3 more$"))
+			assert.is_truthy(found():find("%(not LTV%) %+%d+ more$"), found())
+			assert.equal("10.0.2.171 (not LTV) · 10.0.2.172 (not LTV) +9 more", found())
 		end)
 
 		it("does not change the entries the finder listed", function()
@@ -957,69 +941,69 @@ describe("projector.rows", function()
 
 		it("is the v1 text for every state of v1: the two servers and a listener of its own", function()
 			w.health.pjlink = { state = "busy", since = NOW_MS - 28000 }
-			assert.equal("PJLink: busy (another system, 28 s) · 4660: answering · UDP 4352: listening (last 21:02)", ports())
+			assert.equal("PJLink: busy 28 s · 4660: answering · UDP: listening, 21:02", ports())
 			w.health.pjlink = { state = "ok" }
 			w.listener = { bound = false, err = "address in use" }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: held by another driver", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: held elsewhere", ports())
 			w.listener = { bound = false, err = "switched off" }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: switched off (polling only)", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: off, polling", ports())
 			w.listener = { bound = false }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: not listening", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: not listening", ports())
 			w.listener = { bound = true, receiving = true, role = "none" }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: listening", ports(), "nothing heard yet")
+			assert.equal("PJLink: answering · 4660: answering · UDP: listening", ports(), "nothing heard yet")
 		end)
 
 		it("says hub for N devices when this device holds the port and others subscribed to it", function()
 			w.listener = { bound = true, receiving = true, role = "hub", hub = 1203, last = { epoch = NOW_EPOCH } }
 			w.hub = { role = "hub", hub = 1203, devices = 2 }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: listening (hub for 2 devices; last 21:02)", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: hub of 2, 21:02", ports())
 			w.hub.devices = 3
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: listening (hub for 3 devices; last 21:02)", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: hub of 3, 21:02", ports())
 			-- the monotonic time of the last datagram, against the context's clocks
 			w.listener.last = { at = NOW_MS - 60000 }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: listening (hub for 3 devices; last 21:01)", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: hub of 3, 21:01", ports())
 		end)
 
 		it("takes the role from hub:role(), else from the listener's status", function()
 			-- the hub says it is the hub; the listener's status has not caught up
 			w.listener = { bound = true, receiving = true, role = "none", last = { epoch = NOW_EPOCH } }
 			w.hub = { role = "hub", hub = 1203, devices = 2 }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: listening (hub for 2 devices; last 21:02)", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: hub of 2, 21:02", ports())
 			-- a hub that is dormant (SHARE_UDP off) says none: v1's text
 			w.hub = { role = "none", devices = 2 }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: listening (last 21:02)", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: listening, 21:02", ports())
 			-- no hub object at all: the listener's own status
 			w.hub = nil
 			w.listener = { bound = true, receiving = true, role = "hub", hub = 1203, last = { epoch = NOW_EPOCH } }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: listening (last 21:02)", ports(),
+			assert.equal("PJLink: answering · 4660: answering · UDP: listening, 21:02", ports(),
 				"a hub with no count of devices is the plain text")
 		end)
 
 		it("says via device N when another device holds the port and forwards what it hears", function()
 			w.listener = { bound = false, receiving = true, role = "subscriber", hub = 1204, last = { epoch = NOW_EPOCH } }
 			w.hub = { role = "subscriber", hub = 1204 }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: via device 1204 (last 21:02)", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: via 1204, 21:02", ports())
 			w.listener.last = nil
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: via device 1204", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: via 1204", ports())
 			-- the hub of hub:role() wins over the listener's
 			w.listener.last, w.listener.hub = { epoch = NOW_EPOCH }, 1111
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: via device 1204 (last 21:02)", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: via 1204, 21:02", ports())
 			w.hub = nil
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: via device 1111 (last 21:02)", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: via 1111, 21:02", ports())
 		end)
 
 		it("says held by another driver when nothing hears: a subscriber no hub confirmed, a port taken", function()
 			w.listener = { bound = false, receiving = false, role = "subscriber", hub = 1204, err = "address in use" }
 			w.hub = { role = "subscriber", hub = 1204 }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: held by another driver", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: held elsewhere", ports())
 			w.hub, w.listener = nil, { bound = false, receiving = false, role = "none", err = "address in use" }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: held by another driver", ports())
+			assert.equal("PJLink: answering · 4660: answering · UDP: held elsewhere", ports())
 		end)
 
 		it("keeps the two servers' words beside the UDP part", function()
 			w.health.pjlink, w.health.k01 = { state = "auth_required" }, { state = "mute" }
 			w.listener = { bound = false, receiving = true, role = "subscriber", hub = 1204, last = { epoch = NOW_EPOCH } }
-			assert.equal("PJLink: password needed · 4660: not responding · UDP 4352: via device 1204 (last 21:02)", ports())
+			assert.equal("PJLink: password set · 4660: no reply · UDP: via 1204, 21:02", ports())
 		end)
 
 		it("does not change the listener's status or ask the hub more than it needs", function()
@@ -1043,9 +1027,7 @@ describe("projector.rows", function()
 			w.S.siblings, w.S.sibling_files = { 1201 }, { [1201] = V1 }
 			local s = rows.status(w.ctx())
 			assert.same({ kind = "no_listener", family = true }, s.find)
-			assert.equal("No address: type this projector's address under Connections ▸ Network (another device of this "
-				.. "driver family, or another driver, holds UDP 4352; if that device drives this same projector, clear its "
-				.. "address first)", texts.status(s))
+			assert.equal("No address: type it in Connections ▸ Network (see Attention)", texts.status(s))
 			w.info = armed({ discovery = { kind = "none", why = "not_listening", at = NOW_EPOCH } })
 			assert.same({ kind = "no_listener", family = true }, rows.status(w.ctx()).find)
 			-- not while the listener is switched off, nor with no other device of the family
@@ -1063,13 +1045,12 @@ describe("projector.rows", function()
 			w.S.siblings, w.S.sibling_files = { 1201 }, { [1201] = V1 }
 			local s = rows.status(w.ctx())
 			assert.same({ kind = "yielded", device = 1201, package = V1 }, s.find)
-			assert.truthy(texts.status(s):find("UDP 4352 is left to the 1.0 device 1201 (awol_projector), which has an "
-				.. "address", 1, true), texts.status(s))
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: left to the 1.0 device 1201 (awol_projector), "
-				.. "which has an address", rows.ports(w.ctx()))
+			assert.equal("No address: UDP 4352 left to 1.0 device 1201; type the address", texts.status(s))
+			-- Control Ports names the device by its id alone (G3); Status and Attention say it is a 1.0 device
+			assert.equal("PJLink: answering · 4660: answering · UDP: left to 1201", rows.ports(w.ctx()))
 			w.S.sibling_files = { [1201] = V2 }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: left to device 1201 of this driver, which has "
-				.. "an address", rows.ports(w.ctx()))
+			assert.equal("PJLink: answering · 4660: answering · UDP: left to 1201", rows.ports(w.ctx()))
+			assert.equal("No address: UDP 4352 left to device 1201; type the address", texts.status(rows.status(w.ctx())))
 			w.S.sibling_files = nil
 			assert.same({ kind = "yielded", device = 1201 }, rows.status(w.ctx()).find, "no file known: no package")
 		end)
@@ -1077,10 +1058,9 @@ describe("projector.rows", function()
 		it("Control Ports: held by another device of the family while one is in the project", function()
 			w.listener = HELD
 			w.S.siblings, w.S.sibling_files = { 1201 }, { [1201] = V1 }
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: held by another device of this driver family "
-				.. "or another driver", rows.ports(w.ctx()))
+			assert.equal("PJLink: answering · 4660: answering · UDP: held (family?)", rows.ports(w.ctx()))
 			w.S.siblings = {}
-			assert.equal("PJLink: answering · 4660: answering · UDP 4352: held by another driver", rows.ports(w.ctx()))
+			assert.equal("PJLink: answering · 4660: answering · UDP: held elsewhere", rows.ports(w.ctx()))
 			assert.same(HELD, w.listener, "the listener's status is not changed")
 		end)
 
@@ -1091,10 +1071,7 @@ describe("projector.rows", function()
 			local items = rows.attention(w.ctx())
 			assert.same({ key = "also_controlled", device = 1205, package = V2, room = "Example Room" }, items[1])
 			assert.same({ key = "udp_family", device = 1201, package = V1 }, items[2])
-			assert.equal("Also controlled by device 1205 of this driver in Example Room: two devices drive this projector; "
-				.. "clear the address of the one not in use · Instant updates and automatic address finding are off until "
-				.. "UDP 4352 is free: the 1.0 device 1201 (awol_projector), or another driver, holds it (tried again every "
-				.. "minute)", texts.attention(items))
+			assert.equal("Two devices · UDP 4352 held", texts.attention(items))
 			w.S.also = { { id = 1201, package = V1, room = "Example Room" } }
 			assert.same({ key = "also_controlled", device = 1201, package = V1, room = "Example Room" },
 				rows.attention(w.ctx())[1], "the family's own package wins")

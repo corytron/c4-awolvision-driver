@@ -1,0 +1,481 @@
+-- #55 (docs/projector-driver-design.md §11, G1): on the house, build 50 held the projector's only PJLink session from
+-- a power-on until its Lua was torn down, and blamed "another system". The PJLink server is one thread that greets a
+-- connection and then waits for its line with no timeout; an end of file before a line sends it back to accept()
+-- (FW 08 R2.1; the fakes' PJ3 and PJ4). So the session stays held only while a connection the thread has greeted is
+-- still open on the controller's side and sends nothing.
+--
+-- What this spec finds. The whole driver (src/awol_ltv3500/driver.lua and every module, in the fake runtime) against
+-- the Lua fake projector closes every PJLink client it opens, within one exchange, through the house's sequence and
+-- its variants below (and through 1200 random sequences of the same commands, faults, updates in place and address
+-- clears, a scratch run while #55 was investigated, not kept): with the controller's Close as the SDK describes it,
+-- nothing leaks. The house's every symptom comes back only when the controller does not release a socket that the
+-- driver closed from a deadline while it had read nothing: common/tcp_tx.lua's greeting deadline (on_connect arms
+-- it; finish "busy", stop_conn, then close_now's client:Close(false), from a timer, a ReadUntil pending). tcp_tx then
+-- forgets the client, so neither the transport nor the teardown's tcp_tx.invalidate ever closes it again, and only
+-- the destruction of the Lua state frees the socket. Any greeting later than GREETING_MS arms that trap: a boot whose
+-- PJLink port listens before it serves, or a thread kept busy past 3 s by the line before.
+--
+-- That Close is not measured. The SDK has Close end an established connection and cancel a pending connect
+-- [API 14_lua_tcp_client/_2-Close.md], and keeps a client alive from a Read to its OnRead or OnError
+-- [_1-Overview.md]; the cancelled connect is HOUSE (the Hue project's sweep on OS 3.4.2); K14 (a Close made
+-- with a read pending, the FIN timed by the VM) has not run, and as v1-design.md plans it, it times a Close made
+-- inside OnRead, not the one that matters here (from a timer, a ReadUntil pending, on an established connection that
+-- has read nothing). The second part of this spec therefore runs the driver with that Close modelled (hold_closes
+-- below, [assumed]) and asks what G1 and G2 ask: whatever the controller's Close does, no connection of the driver's
+-- holds the projector's thread longer than one exchange. Those cases fail on build 50 by design (G1) and pass once
+-- the driver no longer depends on such a Close to end a connection.
+--
+-- What this spec does not do. The house's sequence and its variants (the first part's first three cases) pass on
+-- build 50 too (run 2026-12-05 against build 50's src): they do not reproduce #55, and no path of build 50 that leaks
+-- under the Close the SDK describes has been found. The first part's last case fails on build 50 only because it asks
+-- for G1's harmless read, not because the thread stays held. Only the second and third parts fail on build 50 for a
+-- held thread, and only under an [assumed] Close; so does the e2e check of
+-- tests/e2e/projector_e2e.lua, which injects the same Close. If Director's Close does release such a socket, build
+-- 50's leak went through a path nobody has named, and these cases stay green while it is still there. Until a K14
+-- variant of the shape above has run on the controller, the cause in #55 is [assumed], and #55 stays open for it.
+--
+-- The fix (projector/transport.lua, amended 2026-12-05): the transport gives up on a greeting itself, GREETING_MS
+-- after OnConnect, and, before anything can close that socket, writes one harmless read on it (`%1CLSS ?`), so the
+-- projector's thread ends it itself whenever it reaches it; the connection drains until its greeting, the next
+-- exchange or G2's hard cap. A greeting that ends the exchange with the caller's line unsent (a password asked for
+-- and none set, an unconfirmed address, a greeting that is not PJLink's) gets the same line. G2's list holds every
+-- connection of the driver's own closed with nothing on it (a harmless write that raised, a greeting at an address
+-- the binding has left, a cancelled connect Director did not confirm, a Close that raised), and the check before a
+-- busy, refused or "another system" verdict lines and closes those, with one warn, before trying once more. The
+-- last cases of the second part are those. The third part widens the assumed fault to every Close of an
+-- established PJLink connection (hold_all_closes) and runs the two paths the review of beta 3 named beyond the give-up:
+-- a projector with a password and the property empty, and an address cleared while a greeting is awaited; both fail
+-- without the harmless read at the greeting and without G2's list. A path that never closes a client at all is beyond
+-- all of this.
+--
+-- The fourth part is the review of beta 3's: Director may serve a timer late [API 34_timer/_1-SetTimer.md]. A
+-- give-up counted from the start of the exchange then fired before tcp_tx had reported a connect that failed, and a
+-- projector in standby (PJLink silent) read as busy: power evidence "up", the proxy told ON and OFF again every two
+-- minutes, and "held by another client". The give-up now counts from OnConnect.
+--
+-- Tracking: fake.tcp_clients (tests/helpers/fake_c4.lua) and the fake projector's pjlink_thread(). Fake time only;
+-- placeholders only (projector 10.0.2.160, controller 10.0.2.10).
+
+local fake = require("helpers.fake_c4")
+local fake_projector = require("helpers.fake_projector")
+local log = require("common.log")
+local config = require("projector.config")
+
+local DRIVER = "awol_ltv3500"
+local HOST, CONTROLLER, MAC = "10.0.2.160", "10.0.2.10", "00:00:5e:00:53:01"
+local PROXY, NET, PJLINK = 5001, 6001, 4352
+local HDMI2 = 1001
+-- The longest one PJLink exchange of the driver's may take: its connect, its greeting and its reply deadlines.
+local EXCHANGE_MS = config.CONNECT_MS + config.GREETING_MS + config.REPLY_MS
+-- G2's hard cap on one PJLink connection of the driver's (projector/transport.lua: PJLINK_CAP_MS, 15 s without it).
+local CAP_MS = math.max(config.PJLINK_CAP_MS or 15000, EXCHANGE_MS + 1000)
+local HARMLESS = "%1CLSS ?\r"
+
+-- The controller's Close as #55 suspects it, [assumed] (see the header): the first Close of an established PJLink
+-- connection that has read nothing, made outside that client's own callbacks (a deadline's timer, its ReadUntil
+-- pending), leaves the socket open, and Lua hears nothing more of the client. Every other Close is fake_c4's.
+local function hold_closes(c4)
+	local create = c4.CreateTCPClient
+	c4.CreateTCPClient = function(me)
+		local client = create(me)
+		local close = client.Close
+		client.Close = function(self, flush)
+			if self.port == PJLINK and self.state == "connected" and self.reads == 0 and not self.in_callback then
+				self.closes = self.closes + 1
+				self.closed_at = self.closed_at or c4.now_ms
+				self.close_state, self.close_from = self.close_state or "connected", "outside its callbacks"
+				self.callbacks, self.read = {}, nil   -- the socket stays: the projector sees no FIN
+				return
+			end
+			return close(self, flush)
+		end
+		return client
+	end
+end
+
+-- A stronger controller fault, [assumed] like hold_closes and wider: every Close of an established PJLink connection,
+-- wherever it is made, leaves the socket open, and Lua hears nothing more of the client. Only the projector's own
+-- close ends such a socket; so no connection of the driver's may end with nothing on it unless G2's list keeps it.
+local function hold_all_closes(c4)
+	local create = c4.CreateTCPClient
+	c4.CreateTCPClient = function(me)
+		local client = create(me)
+		local close = client.Close
+		client.Close = function(self, flush)
+			if self.port == PJLINK and self.state == "connected" then
+				self.closes = self.closes + 1
+				self.closed_at = self.closed_at or c4.now_ms
+				self.close_state, self.close_from = self.close_state or "connected", self.in_callback or "outside"
+				self.callbacks, self.read = {}, nil
+				return
+			end
+			return close(self, flush)
+		end
+		return client
+	end
+end
+
+local World = {}
+World.__index = World
+
+-- Director serving every timer of the driver's `late` ms late, or at the next multiple of `tick` ms, or both
+-- [API 34_timer/_1-SetTimer.md: Director may be busy before it serves a timer]. The fake runtime's own events
+-- (the network's) keep their times.
+local function late_timers(c4, late, tick)
+	local set = c4.SetTimer
+	c4.SetTimer = function(me, ms, cb, repeating)
+		local delay = ms
+		if tick then delay = math.ceil((c4.now_ms + ms) / tick) * tick - c4.now_ms end
+		return set(me, delay + (late or 0), cb, repeating)
+	end
+end
+
+-- A device of this driver at the house's placeholder address, its MAC in the ARP table, the fake projector attached.
+-- opts.start ("on"), opts.profile, opts.set (the fake's settings), opts.close ("documented", the default, "held":
+-- hold_closes, or "all": hold_all_closes), opts.dit, opts.late and opts.tick (late_timers).
+local function world(opts)
+	opts = opts or {}
+	log.sink = function() end
+	local w = setmetatable({ opts = opts, held_ms = 0, open_ms = 0 }, World)
+	local set = { ["settings.notify_ip"] = CONTROLLER }
+	for k, v in pairs(opts.set or {}) do set[k] = v end
+	w.pj = fake_projector.new({ profile = opts.profile, set = set, start = opts.start or "on", host = HOST,
+		controller = CONTROLLER })
+	w.env, w.c4 = fake.load_driver(DRIVER, {})
+	w.c4.network[NET] = { address = HOST, ports = {} }
+	w.c4.device_macs[NET] = MAC
+	w.pj:attach(fake, w.c4)
+	w:begin(opts.dit or "DIT_ADDING")
+	return w
+end
+
+function World:begin(dit)
+	if self.opts.close == "held" then hold_closes(self.c4) end
+	if self.opts.close == "all" then hold_all_closes(self.c4) end
+	if self.opts.late or self.opts.tick then late_timers(self.c4, self.opts.late, self.opts.tick) end
+	fake.as(self.env, self.env.OnDriverInit, dit)
+	fake.as(self.env, self.env.OnDriverLateInit, dit)
+	self.c4.advance(0)
+end
+
+-- An update in place (Composer's Add or Update Driver): the runtime ends, Director closes what it left open, and the
+-- same device starts again with DIT_UPDATING.
+function World:update()
+	self.env, self.c4 = fake.restart(self.env, { how = "update", gap_ms = 5000, init = false })
+	self:begin("DIT_UPDATING")
+end
+
+-- How long the projector's PJLink thread has served one connection of the driver's (a holder fault's is no
+-- driver's), and how long the oldest PJLink client the driver still has open has been open; the worst of each so far.
+function World:note()
+	local now = self.c4.now_ms
+	local th = self.pj:pjlink_thread()
+	if th and th.id and th.since then self.held_ms = math.max(self.held_ms, now - th.since) end
+	for _, c in ipairs(fake.tcp_clients({ port = PJLINK, open = true })) do
+		self.open_ms = math.max(self.open_ms, now - (c.connect_at or c.created_at))
+	end
+end
+
+function World:run(ms)
+	local left = ms
+	while left > 0 do
+		local step = math.min(250, left)
+		self.c4.advance(step)
+		left = left - step
+		self:note()
+	end
+end
+
+function World:proxy(cmd, params)
+	return fake.as(self.env, self.env.ReceivedFromProxy, PROXY, cmd, params or {})
+end
+
+function World:row(name)
+	return tostring(self.env.Properties[name])
+end
+
+-- No connection of the driver's held the projector's PJLink thread longer than one exchange (held_max: another
+-- bound); the driver closed every PJLink client it opened, or the projector ended it, within G2's hard cap (a Close
+-- the controller kept, [assumed], counts as made: the socket's end is then the projector's); none is open now.
+function World:check(what, held_max)
+	held_max = held_max or EXCHANGE_MS
+	local list, late = {}, {}
+	for _, c in ipairs(fake.tcp_clients({ port = PJLINK })) do
+		local from = c.connect_at or c.created_at
+		if c.open then
+			list[#list + 1] = string.format("%s %s since %d ms (closed at %s)", tostring(c.id), c.state,
+				self.c4.now_ms - from, tostring(c.closed_at))
+		end
+		local ended = math.min(c.closed_at or math.huge, c.ended_at or math.huge, c.torn_down_at or math.huge)
+		if from and ended - from > CAP_MS + 1000 then
+			late[#late + 1] = string.format("%s: %s ms", tostring(c.id), tostring(ended - from))
+		end
+	end
+	assert.is_true(self.held_ms <= held_max, string.format("%s: the projector's PJLink thread served one connection of "
+		.. "the driver's for %d ms (%d ms at most)", what, self.held_ms, held_max))
+	assert.same({}, late, what .. ": PJLink clients past the hard cap")
+	assert.same({}, list, what .. ": PJLink clients still open")
+end
+
+-- The house on 2026-12-04 (#55): the projector on, build 50 updated in place, Room Off about two minutes later, Room
+-- On six minutes after that (the proxy's ON, then SET_INPUT HDMI 2: a wake, PJLink at 42 s), then 15 minutes of
+-- polls. opts.fault(w) runs just before the ON, opts.after_on(w) just after it; opts.input_first sends SET_INPUT
+-- before ON; opts.composer sends Composer's GET_DEFAULT_INPUT and SET_DEFAULT_INPUT (binding 0) at the load.
+local function house(w, opts)
+	opts = opts or {}
+	w:run(60000)
+	w:update()
+	if opts.composer then
+		w:proxy("GET_DEFAULT_INPUT")
+		w:proxy("SET_DEFAULT_INPUT", { BINDING_ID = 0 })
+	end
+	w:run(120000)
+	w:proxy("OFF")
+	w:run(360000)
+	if opts.fault then opts.fault(w) end
+	if opts.input_first then w:proxy("SET_INPUT", { INPUT = HDMI2 }) end
+	w:proxy("ON")
+	if not opts.input_first then w:proxy("SET_INPUT", { INPUT = HDMI2 }) end
+	if opts.after_on then opts.after_on(w) end
+	w:run(15 * 60000)
+end
+
+-- Another client holds the PJLink thread for `s` seconds from now, once the device is On (the fake's holder, one
+-- round): the next poll's connection waits behind it in the backlog. Returns the fake projector's last log seq.
+local function held_for(w, s)
+	w:run(20000)
+	assert.equal("On", w:row("Power State"))
+	local seq = w.pj:log({ n = 1 })[1].seq
+	w.pj:fault("holder", { server = "pjlink", count = 1, params = { hold_s = s } })
+	return seq
+end
+
+-- One greeting `ms` late on the next PJLink connection, once the device is On: the poll POLL_ON_MS later meets it.
+-- Returns the fake projector's last log seq before the fault.
+local function late_greeting(w, ms)
+	w:run(20000)
+	assert.equal("On", w:row("Power State"))
+	local seq = w.pj:count({}) > 0 and w.pj:log({ n = 1 })[1].seq or 0
+	w.pj:fault("greeting_delay", { server = "pjlink", count = 1, params = { ms = ms } })
+	w:run(config.POLL_ON_MS + EXCHANGE_MS)
+	return seq
+end
+
+describe("#55: the projector's one PJLink session after the driver's own exchanges (G1)", function()
+	after_each(function()
+		log.set_debug(false)
+		fake.set_net_transport(nil)
+	end)
+
+	describe("the whole driver against the fakes, the controller's Close as the SDK describes it", function()
+		it("the house's sequence leaves no PJLink client open and never holds the thread past one exchange", function()
+			local w = world()
+			house(w)
+			w:check("the house")
+			assert.equal("On, HDMI 2", w:row("Status"))
+		end)
+
+		it("so do its variants: SET_INPUT first, Composer's page at the load, OnPIP and the address cleared", function()
+			local w = world()
+			house(w, { input_first = true, composer = true, after_on = function(x)
+				x:run(45000)
+				fake.as(x.env, x.env.OnSystemEvent, "")
+				x:run(13 * 60000)
+				fake.identify_network(x.env, NET, nil)
+				x:run(60000)
+				fake.identify_network(x.env, NET, HOST)
+			end })
+			w:check("the variants")
+		end)
+
+		it("so do an OFF during the wake and an OFF at the projector's first answers, each followed by an ON", function()
+			for _, at in ipairs({ 20000, 43000, 46000 }) do
+				local w = world()
+				house(w, { after_on = function(x)
+					x:run(at)
+					x:proxy("OFF")
+					x:run(240000)
+					x:proxy("ON")
+					x:proxy("SET_INPUT", { INPUT = HDMI2 })
+				end })
+				w:check("an OFF " .. at .. " ms after the ON")
+			end
+		end)
+
+		it("a greeting later than GREETING_MS ends the exchange busy; its connection carries the harmless read, which "
+			.. "the projector answers and closes, freeing the thread at once (G1; FW 08 R2.1)", function()
+			local w = world()
+			local seq = late_greeting(w, config.GREETING_MS + 500)
+			-- no client was closed un-greeted with nothing written: the one given up wrote the harmless read, once
+			local unlined, lined = 0, 0
+			for _, c in ipairs(fake.tcp_clients({ port = PJLINK })) do
+				if c.closed_at and c.reads == 0 and c.writes == 0 and c.close_state == "connected" then
+					unlined = unlined + 1
+				end
+				if c.writes == 1 and c.closes <= 1 and c.close_from == "read" then lined = lined + 1 end
+			end
+			assert.equal(0, unlined, "a connection closed before its greeting with nothing on it")
+			assert.is_true(lined >= 1, "an exchange gave up on its greeting and lined its connection")
+			local clss = 0
+			for _, e in ipairs(w.pj:log({ kind = "rx", server = "pjlink" })) do
+				if e.seq > seq and tostring(e.bytes):find("%1CLSS ?", 1, true) then clss = clss + 1 end
+			end
+			assert.equal(1, clss, "the projector read the harmless line once")
+			w:check("a late greeting")
+		end)
+	end)
+
+	describe("with the controller's Close #55 suspects (an established, un-greeted connection closed by a deadline "
+		.. "stays open; assumed, K14)", function()
+		it("one greeting later than GREETING_MS leaves no connection of the driver's holding the thread", function()
+			local w = world({ close = "held" })
+			late_greeting(w, config.GREETING_MS + 500)
+			w:run(2 * 60000)
+			w:check("a late greeting")
+		end)
+
+		it("the house: a power-on whose PJLink port listens 8 s before it serves leaves PJLink answering", function()
+			local w = world({ close = "held", profile = "k01_late" })
+			house(w, { fault = function(x)
+				x.pj:fault("boot_silent", { server = "pjlink", params = { s = 8 } })
+			end })
+			assert.is_nil(w:row("Status"):find("PJLink busy", 1, true), w:row("Status"))
+			assert.is_nil(w:row("Attention"):find("held by another system", 1, true), w:row("Attention"))
+			w:check("the house")
+		end)
+
+		it("a connection that waits past the hard cap behind another client carries the harmless read: the thread is "
+			.. "never held by it (G1, G2)", function()
+			local w = world({ close = "held" })
+			-- the next poll comes within POLL_ON_MS and waits from then to the holder's end, longer than the cap
+			local seq = held_for(w, config.POLL_ON_MS / 1000 + CAP_MS / 1000 + 5)
+			w:run(4 * 60000)
+			local clss = 0
+			for _, e in ipairs(w.pj:log({ kind = "rx", server = "pjlink" })) do
+				if e.seq > seq and e.bytes == HARMLESS:gsub("\r", "\\r") then clss = clss + 1 end
+			end
+			assert.is_true(clss >= 1, "the connections given up behind the holder carried their line")
+			assert.is_nil(w:row("Status"):find("PJLink busy", 1, true), w:row("Status"))
+			w:check("a greeting after the cap")
+		end)
+
+		it("G2: a connection left with nothing on it (the harmless write raised) is lined and closed at the next "
+			.. "verdict, with one warn, and PJLink answers again", function()
+			local w = world({ close = "held" })
+			-- the first harmless write of each client raises; a second one works
+			local create = w.c4.CreateTCPClient
+			w.c4.CreateTCPClient = function(me)
+				local client = create(me)
+				local write, failed = client.Write, false
+				client.Write = function(self, data)
+					if data == HARMLESS and not failed then
+						failed = true
+						error("Write failed (spec)")
+					end
+					return write(self, data)
+				end
+				return client
+			end
+			local warned = 0
+			log.sink = function(line)
+				if line:find("of the driver's own may still", 1, true) then warned = warned + 1 end
+			end
+			held_for(w, config.POLL_ON_MS / 1000 + CAP_MS / 1000 + 5)
+			w:run(4 * 60000)
+			assert.equal(1, warned, "one warn")
+			assert.is_nil(w:row("Status"):find("PJLink busy", 1, true), w:row("Status"))
+			-- held from its late greeting until the next exchange's check, within a poll: G2's net, not G1's
+			w:check("an unlined connection", config.POLL_ON_MS + EXCHANGE_MS)
+		end)
+	end)
+
+	describe("with a controller that keeps every PJLink socket the driver closes (wider still; assumed)", function()
+		it("a projector with a password and an empty PJLink Password: auth_required, and the connection carries the "
+			.. "harmless read, so the projector refuses and closes it (G2)", function()
+			local w = world({ close = "all", set = { ["settings.password"] = "TEST-PASSWORD-NOT-REAL" } })
+			w:run(3 * 60000)
+			local status = w:row("Status") .. " " .. w:row("Attention")
+			assert.truthy(status:lower():find("password", 1, true), status)
+			w:check("a password asked for")
+		end)
+
+		it("an address cleared while an exchange waits for its greeting: nothing goes to the address it left (AF8), the "
+			.. "connection stays on G2's list, and once the address is back the next verdict lines and closes it, with "
+			.. "one warn, and PJLink answers again", function()
+			local w = world({ close = "all" })
+			w:run(20000)
+			assert.equal("On", w:row("Power State"))
+			local warned = 0
+			log.sink = function(line)
+				if line:find("of the driver's own may still", 1, true) then warned = warned + 1 end
+			end
+			w.pj:fault("greeting_delay", { server = "pjlink", count = 1, params = { ms = config.GREETING_MS - 1000 } })
+			local waiting = false
+			for _ = 1, (config.POLL_ON_MS + 5000) / 50 do
+				w.c4.advance(50)
+				local th = w.pj:pjlink_thread()
+				if th and th.id and th.state == "greeting" then
+					waiting = true
+					break
+				end
+			end
+			assert.is_true(waiting, "an exchange of the driver's waits for its delayed greeting")
+			fake.identify_network(w.env, NET, nil)
+			w:run(config.GREETING_MS)
+			local th = w.pj:pjlink_thread()
+			assert.truthy(th and th.id and th.state == "reading", "the connection greeted at the old address is kept")
+			assert.equal(1, #fake.tcp_clients({ port = PJLINK, open = true }))
+			fake.identify_network(w.env, NET, HOST)
+			w:run(2 * config.POLL_ON_MS + EXCHANGE_MS)
+			assert.equal(1, warned, "one warn")
+			assert.is_nil(w:row("Status"):find("PJLink busy", 1, true), w:row("Status"))
+			assert.same({}, fake.tcp_clients({ port = PJLINK, open = true }), "nothing of the driver's open")
+			assert.is_nil(w.pj:pjlink_thread(), "the projector's PJLink thread is free")
+		end)
+	end)
+
+	describe("with Director serving timers late (the review of beta 3; API 34_timer/_1-SetTimer.md)", function()
+		for _, t in ipairs({ { late = 2 }, { tick = 10 }, { late = 10 } }) do
+			local label = t.tick and ("on a " .. t.tick .. " ms tick") or (t.late .. " ms late")
+			it("a projector in standby stays Off, timers " .. label .. ": its silent PJLink is never taken for a busy one, "
+				.. "the proxy never hears ON, nothing blames another client", function()
+				local w = world({ late = t.late, tick = t.tick })
+				w:run(60000)
+				w:proxy("OFF")
+				w:run(30000)
+				assert.equal("Off", w:row("Power State"))
+				local from, seen = #w.c4.calls, { Off = true }
+				for _ = 1, 330000 / 250 do
+					w:run(250)
+					seen[w:row("Power State")] = true
+				end
+				assert.same({ Off = true }, seen, "Power State while the projector sat in standby")
+				for i = from + 1, #w.c4.calls do
+					local c = w.c4.calls[i]
+					if c.name == "SendToProxy" then
+						assert.is_true(c.args[2] ~= "ON", "the proxy was told ON")
+					end
+					if c.name == "SetVariable" and c.args[1] == "IS_ON" then
+						assert.is_true(tostring(c.args[2]) ~= "1" and c.args[2] ~= true, "IS_ON went on")
+					end
+				end
+				assert.is_nil(w:row("Attention"):find("another", 1, true), w:row("Attention"))
+				assert.is_nil(w:row("Status"):find("busy", 1, true), w:row("Status"))
+				w:check("standby")
+			end)
+		end
+
+		it("the house's ON and HDMI 2 from standby still land, timers 2 ms late", function()
+			local w = world({ late = 2 })
+			w:run(60000)
+			w:proxy("OFF")
+			w:run(6 * 60000)
+			w:proxy("ON")
+			w:proxy("SET_INPUT", { INPUT = HDMI2 })
+			w:run(3 * 60000)
+			assert.equal("On", w:row("Power State"))
+			assert.equal("On, HDMI 2", w:row("Status"))
+			w:check("an ON from standby")
+		end)
+	end)
+end)

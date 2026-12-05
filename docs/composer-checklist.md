@@ -831,16 +831,20 @@ standing approval covers every step and goes in the brief. Each step ends with t
     move the receiver's HDMI output from `HDMI 2` to `HDMI 3`, and back at
     the end), then go back to the projector device's page and read the
     `Inputs` row at once and every 15 s: it names that device at once (the
-    page load reads it again) or within about two minutes (`Power State`
-    `On` or `Off`); if it does not at once, open another device's page and
+    page load reads it again), for example `HDMI 2: <the receiver> · HDMI
+    3: <that device> · free: HDMI 1, AV In` (beta 3's form; a long name is
+    cut with `…`), or within about a minute and a half (`Power State` `On`)
+    or two minutes (`Off`, the projector in standby: the driver still looks
+    every minute); if it does not at once, open another device's page and
     the projector's again and read it. Report when it changed and the Lua
     line `the Inputs row changed (read at <why>)`: `SET_DEFAULT_INPUT` means
     the page load caught it, `OnPIP` that Director's Refresh Navigator event
     reached the driver first, `BINDING_CHANGE_ACTION` that the proxy sent
     that notice, `a refresh` that only the once-a-minute read caught it.
-    `GET_DEFAULT_INPUT` is no page load: the proxy sends it at its
-    initialization (PP 18/_7, 28/_7), so it names a proxy that started again
-    (after a Director restart, say); report it if it shows.
+    `GET_DEFAULT_INPUT` is no page load and no sign of one: the proxy sends
+    it at its initialization (PP 18/_7, 28/_7), so it names a proxy that
+    started again (after a Director restart, say), and the driver reads the
+    row then only because it costs nothing; report it if it shows.
     Disconnect it again (or move the receiver back to `HDMI 2`): the row
     follows the same way. `Debug Mode` Off.
     - **Open.**
