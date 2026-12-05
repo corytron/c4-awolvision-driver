@@ -230,12 +230,27 @@ local SHOWN = { class = true, type = true, status = true, ssdptype = true, addre
 	isbound = true }
 local SHAPE_MAX = 900
 
--- A key of the shape below as it is only when it is a number or a word of letters and underscores of at most 24
--- characters; any other key as <key:len N>, so no address, MAC or typed name can reach the log through a key either.
+-- The keys the shape below prints as they are (#52 item 6): the field names of the two calls' documented answers
+-- (API 32_serial_network_device/_2.5-GetBindingsByDevice.md: networkbindingid, addr, uuid, status, ssdptype,
+-- deviceid, addresstype; _10-GetNetworkBindingsByDevice.md: deviceid, type, autobind, class, rank, bindingid,
+-- binding_info, flags, isbound, name, provider), whatever their case. A word that is not one of them may be a room's,
+-- a device's or a project's name, so it is never printed.
+local KEYS = {}
+for key in ([[networkbindingid addr uuid status ssdptype deviceid addresstype type autobind class rank bindingid
+	binding_info flags isbound name provider]]):gmatch("%S+") do
+	KEYS[key] = true
+end
+
+-- A key of the shape below as it is only when it is a whole number of at most 9 digits (a list's index, a binding's
+-- or a device's id) or one of KEYS; any other number as <key:number>, any other key as <key:len N>, so no address,
+-- MAC or typed name can reach the log through a key either.
 local function key_text(k)
-	if type(k) == "number" then return tostring(k) end
+	if type(k) == "number" then
+		if k == math.floor(k) and k >= 0 and k <= 999999999 then return string.format("%d", k) end
+		return "<key:number>"
+	end
 	local s = tostring(k)
-	if type(k) == "string" and #s <= 24 and s:find("^[%a_]+$") then return s end
+	if type(k) == "string" and KEYS[s:lower()] then return s end
 	return "<key:len " .. #s .. ">"
 end
 

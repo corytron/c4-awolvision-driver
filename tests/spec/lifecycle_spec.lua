@@ -52,10 +52,10 @@ H.NET = 6001
 -- The controller's local time when a session starts (os.time and os.date follow the fake clock).
 H.EPOCH0 = os.time({ year = 2026, month = 12, day = 3, hour = 20, min = 0, sec = 0 })
 H.HHMM = "^%d%d:%d%d "
--- A landed Off's Last Action: "hh:mm Off: landed in 20 s", with " (OK pressed on the projector's power-off screen)"
--- after it when the standby was acknowledged and the dialog confirmed (the settling contract of 2026-12-03).
+-- A landed Off's Last Action: "hh:mm Off: landed in 20 s", with " (power-off screen: OK pressed)" after it when the
+-- standby was acknowledged and the dialog confirmed (the settling contract of 2026-12-03).
 H.OFF_LANDED = H.HHMM .. "Off: landed in %d+ s"
-H.OFF_LANDED_OK = H.OFF_LANDED .. " %(OK pressed on the projector's power%-off screen%)$"
+H.OFF_LANDED_OK = H.OFF_LANDED .. " %(power%-off screen: OK pressed%)$"
 function H.off_landed(text)
 	return type(text) == "string" and (text:match(H.OFF_LANDED .. "$") ~= nil or text:match(H.OFF_LANDED_OK) ~= nil)
 end
@@ -930,7 +930,7 @@ function Session:expect_power_on(m, id, text, opts)
 	local row = H.INPUT[id]
 	local delay = opts and opts.delay or 0
 	-- PTA1: with a delay the record says when Control4 was told (texts_timing.told_after)
-	local told = delay > 0 and ("; Control4 told after the " .. delay .. " s Power On Delay") or ""
+	local told = delay > 0 and ("; told after " .. delay .. " s") or ""
 	assert.matches(H.HHMM .. "On: landed in %d+ s %(" .. plain(row.name) .. " confirmed" .. plain(told) .. "%)$", text)
 	for _, t in ipairs(self:last_actions(m)) do
 		assert(not (t:find(": failed", 1, true) or t:find("not sent", 1, true) or t:find("Not switched", 1, true)
@@ -968,7 +968,7 @@ end
 -- contract presses OK only after an acknowledged Power_Off) and the countdown turns the unit off by itself.
 function Session:expect_power_off(m, text, opts)
 	local confirmed = confirms_off() and not (opts and opts.no_ok)
-	local ok = confirmed and " %(OK pressed on the projector's power%-off screen%)" or ""
+	local ok = confirmed and " %(power%-off screen: OK pressed%)" or ""
 	assert.matches(H.HHMM .. "Off: landed in %d+ s" .. ok .. "$", text)
 	assert.equal(1, #self:last_actions(m), "one outcome: " .. table.concat(self:last_actions(m), " | "))
 	assert.equal(1, self:off_lines(m), "the off was sent once")
@@ -1279,12 +1279,26 @@ local function blank_once(code, laser)
 	end
 end
 
--- §4.16 and §10.2's refusals (the two say the volume text two ways: "Not supported: the room's
--- receiver …" and "Not supported by the projector: …: the room's receiver …"; both fit).
-local VOLUME = H.HHMM .. "Not supported.*: the room's receiver or soundbar controls volume$"
+-- §4.16 and §10.2's refusals, as G3 shortened them (docs/projector-driver-design.md §11): the volume refusal names
+-- the receiver in one short phrase (texts.REASONS.volume); the manual's table says the rest.
+local VOLUME = H.HHMM .. "Not supported: volume is the receiver's$"
 local CHOOSE = H.HHMM .. "Not supported.*: choose an input$"
-local function unsupported(name)
-	return H.HHMM .. "Not supported by the projector: " .. plain(name) .. "$"
+-- G3: a command's name is shown as a name (texts_reasons.name, 26 lower-case letters wide), so a long one in capitals
+-- is cut ("A_COMMAND_NO_PROXY_…"); `shown` is the name as the line shows it when it is cut, and the record keeps it
+-- whole (unsupported_record).
+local function unsupported(name, shown)
+	return H.HHMM .. "Not supported by the projector: " .. plain(shown or name) .. "$"
+end
+
+-- The record behind the line names the command whole, whatever the line shows (§4.15), and nothing was sent.
+local function unsupported_record(name)
+	return function(s, m)
+		nothing_sent(s, m)
+		local records = s:records(m)
+		assert.equal(1, #records, "one record")
+		assert.equal("unsupported", records[1].cmd)
+		assert.equal(name, records[1].what, "the record names the command whole")
+	end
 end
 
 local function key_text(name, outcome)
@@ -1364,24 +1378,33 @@ end
 AC1[#AC1 + 1] = { "proxy SET_DEFAULT_INPUT of HDMI 2 (AV A15)", "on",
 	proxy("SET_DEFAULT_INPUT", { BINDING_ID = "1001" }), "Not supported", CHOOSE, "now", nothing_sent }
 
-for _, cmd in ipairs({ "PULSE_CHANNEL_UP", "NUMBER_1", "PLAY", "INFO", "GUIDE", "RECALL", "PAGE_UP", "PIP",
-	"CLOSED_CAPTION", "PULSE_ASPECT_RATIO", "EMIT_CODE", "A_COMMAND_NO_PROXY_SENDS" }) do
-	AC1[#AC1 + 1] = { "proxy " .. cmd .. " (AV A9, A10, A17)", "on", proxy(cmd), "Not supported", unsupported(cmd),
-		"now", nothing_sent }
+-- { command, its name as the line shows it when that is cut }
+for _, row in ipairs({ { "PULSE_CHANNEL_UP" }, { "NUMBER_1" }, { "PLAY" }, { "INFO" }, { "GUIDE" }, { "RECALL" },
+	{ "PAGE_UP" }, { "PIP" }, { "CLOSED_CAPTION" }, { "PULSE_ASPECT_RATIO" }, { "EMIT_CODE" },
+	{ "A_COMMAND_NO_PROXY_SENDS", "A_COMMAND_NO_PROXY_…" } }) do
+	local cmd = row[1]
+	AC1[#AC1 + 1] = { "proxy " .. cmd .. " (AV A9, A10, A17)", "on", proxy(cmd), "Not supported",
+		unsupported(cmd, row[2]), "now", unsupported_record(cmd) }
 end
 
+-- G3: "Blank On: landed (stores On)"; a Toggle is named as asked, and the state it set is the one the projector stores.
 AC1[#AC1 + 1] = { "programming Picture Blank On (§3.10, V13)", "on", command("Picture Blank", { State = "On" }),
-	"Picture blank", H.HHMM .. "Picture blank On: landed %(the projector stores On%)$", "blank", blank_once("11", false) }
+	"Blank", H.HHMM .. "Blank On: landed %(stores On%)$", "blank", blank_once("11", false) }
 AC1[#AC1 + 1] = { "programming Picture Blank Off", "on", command("Picture Blank", { State = "Off" }),
-	"Picture blank", H.HHMM .. "Picture blank Off: landed %(the projector stores Off%)$", "blank",
+	"Blank", H.HHMM .. "Blank Off: landed %(stores Off%)$", "blank",
 	blank_once("10", true) }
 AC1[#AC1 + 1] = { "programming Picture Blank Toggle (reads the stored value first)", "on",
-	command("Picture Blank", { State = "Toggle" }), "Picture blank",
-	H.HHMM .. "Picture blank %a+: landed %(the projector stores %a+%)$", "blank",
-	function(s, m)
+	command("Picture Blank", { State = "Toggle" }), "Blank",
+	H.HHMM .. "Blank Toggle: landed %(stores %a+%)$", "blank",
+	function(s, m, text)
 		local sets = s:count(m, { kind = "rx", server = "pjlink", cmd = "AVMT 11" })
 			+ s:count(m, { kind = "rx", server = "pjlink", cmd = "AVMT 10" })
 		assert.equal(1, sets, "one AVMT set")
+		-- the state the Toggle set: the line's stored value, the record's what (§4.12) and the laser agree
+		local stored = text:match("stores (%a+)%)$")
+		assert.truthy(stored == "On" or stored == "Off", text)
+		assert.equal(stored, s:records(m)[1].what, "the record names the state the Toggle set")
+		assert.equal(stored == "Off", s.pj:get("laser"), "the laser follows the stored value " .. tostring(stored))
 	end }
 
 for _, key in ipairs({ "up", "down", "left", "right", "ok", "back", "menu", "settings", "home" }) do
@@ -1396,7 +1419,7 @@ AC1[#AC1 + 1] = { "proxy UP while off (EP P5, §10.2)", "off", proxy("UP"), "Key
 AC1[#AC1 + 1] = { "programming Send Key OK while off", "off", command("Send Key", { Key = "OK" }), "Key OK",
 	key_text("ok", "not sent %(the projector is off%)"), "now", nothing_sent }
 AC1[#AC1 + 1] = { "programming Picture Blank On while off: one outcome, not landed", "off",
-	command("Picture Blank", { State = "On" }), "Picture blank", H.HHMM .. "Picture blank On: ", "blank",
+	command("Picture Blank", { State = "On" }), "Blank", H.HHMM .. "Blank On: ", "blank",
 	function(s, m, text)
 		assert.is_nil(text:find("landed", 1, true), text)
 		nothing_sent(s, m)
@@ -1408,7 +1431,7 @@ AC1[#AC1 + 1] = { "proxy PULSE_VOL_UP while off", "off", proxy("PULSE_VOL_UP"), 
 AC1[#AC1 + 1] = { "proxy SET_INPUT 1005 while off", "off", proxy("SET_INPUT", { INPUT = "1005" }), "Not switched",
 	H.HHMM .. "Not switched: no input 1005 on this projector$", "now", nothing_sent }
 AC1[#AC1 + 1] = { "proxy ON with no MAC learned yet (EP P13)", "no_mac", proxy("ON"), "On",
-	H.HHMM .. "On: not sent: the projector's MAC is not known yet$", "now", nothing_sent }
+	H.HHMM .. "On: not sent: MAC not known yet$", "now", nothing_sent }
 AC1[#AC1 + 1] = { "proxy ON with no address (EC N5)", "no_address", proxy("ON"), "On",
 	H.HHMM .. "On: not sent: no address$", "now",
 	function(s, m)
@@ -1505,9 +1528,12 @@ describe("the driver over its life (docs/v1-design.md §1.3)", function()
 					assert.truthy(standard_read(r.args[2]), "only the standard reads go out by TCP: " .. tostring(r.args[2]))
 				end
 			end
-			-- the one projector that answered is offered, not picked: ADDRESS_ADOPT is off until K3 has run
-			assert.truthy(tostring(s:row("Status")):find("No address: a projector answered at " .. H.HOST
-				.. " (LTV-3500Pro) but this driver does not pick it by itself", 1, true), s:row("Status"))
+			-- the one projector that answered is offered, not picked: ADDRESS_ADOPT is off until K3 has run. G3: Status
+			-- offers the click and says why in a word; the model it answered as is on Found Projectors
+			assert.truthy(tostring(s:row("Status")):find("No address: Use This Address for " .. H.HOST
+				.. " (not on this OS)", 1, true), s:row("Status"))
+			assert.truthy(tostring(s:row("Found Projectors")):find(H.HOST .. " " .. H.MAC .. " (LTV-3500Pro, not used)", 1,
+				true), s:row("Found Projectors"))
 			assert.same({}, s:changes(nil))
 		end)
 
@@ -1611,7 +1637,7 @@ describe("the driver over its life (docs/v1-design.md §1.3)", function()
 			assert.same({}, s:changes(m))
 			local said = false
 			for _, text in ipairs(s:last_actions(m)) do
-				said = said or text:find(H.HHMM .. "Updated to build %d+; projector on, HDMI 1$") ~= nil
+				said = said or text:find(H.HHMM .. "Updated to build %d+; on, HDMI 1$") ~= nil
 			end
 			assert(said, "no start text of §10.2: " .. table.concat(s:last_actions(m), " | "))
 		end)
@@ -1683,12 +1709,16 @@ describe("the driver over its life (docs/v1-design.md §1.3)", function()
 			s.pj:event("mains_on")
 			s.pj:key("power")
 			local m = s:mark("another unit")
-			local ok = s:wait(function() return tostring(s:row("Attention")):find("53:02", 1, true) ~= nil end,
-				300000, 250)
+			-- G3: Attention names the address and the way back; the two MACs are on the MAC Address row
+			local ok = s:wait(function()
+				return tostring(s:row("Attention")):find("10.0.2.160 is another device", 1, true) ~= nil
+			end, 300000, 250)
 			assert(ok, "the other unit was never reported; Attention reads " .. tostring(s:row("Attention")))
 			assert.truthy(tostring(s:row("Attention")):find(
-				"Another device answers at 10.0.2.160 (MAC …:53:02, not …:53:01)", 1, true), s:row("Attention"))
-			assert.equal("10.0.2.160 answers as another device: no command is sent (reads continue)", s:row("Status"))
+				"10.0.2.160 is another device: replaced? Use This Projector", 1, true), s:row("Attention"))
+			assert.truthy(tostring(s:row("MAC Address")):find("stored …:53:01", 1, true), s:row("MAC Address"))
+			assert.truthy(tostring(s:row("MAC Address")):find("…:53:02", 1, true), s:row("MAC Address"))
+			assert.equal("10.0.2.160 is another device: no command sent (reads go on)", s:row("Status"))
 			for _, send in ipairs({ proxy("OFF"), proxy("SET_INPUT", { INPUT = "1001" }), proxy("UP"),
 				command("Picture Blank", { State = "On" }), proxy("ON") }) do
 				send(s)
@@ -1758,7 +1788,8 @@ describe("the driver over its life (docs/v1-design.md §1.3)", function()
 			assert.same({}, s:changes(m))
 			local tested, found = false, false
 			for _, text in ipairs(s:last_actions(m)) do
-				tested = tested or text:find("Test Connection: PJLink answers", 1, true) ~= nil
+				-- G3: "Test: PJLink ok 0.2 s, 4660 answering, MAC same" (Control Ports' words)
+				tested = tested or text:find(H.HHMM .. "Test: PJLink ok [%d%.]+ s, 4660 answering, MAC same$") ~= nil
 				found = found or text:find("Find Projector: 1 answer", 1, true) ~= nil
 			end
 			assert(tested and found, "the actions' texts of §10.2: " .. table.concat(s:last_actions(m), " | "))
@@ -1860,7 +1891,7 @@ describe("the driver over its life (docs/v1-design.md §1.3)", function()
 				assert.equal("HDMI 2", s:var("CURRENT_INPUT"))
 				local said = false
 				for _, text in ipairs(s:last_actions(restarted)) do
-					said = said or text:find(H.HHMM .. "Updated to build %d+; projector on, HDMI 2$") ~= nil
+					said = said or text:find(H.HHMM .. "Updated to build %d+; on, HDMI 2$") ~= nil
 				end
 				assert(said, "the start record of §10.2: " .. table.concat(s:last_actions(restarted), " | "))
 			end)
@@ -1924,8 +1955,13 @@ describe("the driver over its life (docs/v1-design.md §1.3)", function()
 			s:proxy("ON")
 			local text = s:wait_outcome(m, "On", H.WINDOW.input)
 			s:advance(config.STARTUP_REPLAY_MS + H.SETTLE)
-			assert.matches(H.HHMM .. "On at Director start: not acted on %(a restart must not switch the projector on%)$",
-				text)
+			-- G3: the why is the manual's; the record keeps it (the startup guard)
+			assert.matches(H.HHMM .. "On at Director start: not acted on$", text)
+			local reason
+			for _, r in ipairs(s:records(m)) do
+				if r.text == text then reason = r.reason end
+			end
+			assert.equal("startup_guard", reason, "the record of the ON names the startup guard")
 			assert.same({}, s:changes(m))
 			assert.equal("standby", s.pj:get("power"))
 		end, guard)
@@ -1978,8 +2014,9 @@ describe("P18: AC1 with the audio frame declared (V52): one record per command, 
 		mute = H.WINDOW.blank,
 		now = 2000,
 	}
-	local STEPS_ONLY = H.HHMM .. "Not supported: the projector sets volume in steps only$"
-	local STORED = " %(the projector stored it; the sound is not read%)$"
+	-- G3's short texts (texts_audio.lua): "Volume up: 7 steps accepted", "Mute on: accepted (stored; sound not read)"
+	local STEPS_ONLY = H.HHMM .. "Not supported: volume in steps only$"
+	local STORED = " %(stored; sound not read%)$"
 	local NOT_SENT = " not sent %(the projector is off%)$"
 
 	local function volume_frames(n, id)
@@ -1991,15 +2028,15 @@ describe("P18: AC1 with the audio frame declared (V52): one record per command, 
 	local OUT = { OUTPUT = 4000 }
 	-- { name, setup, command, parameters, what, pattern, window, check }
 	local ROWS = {
-		{ "PULSE_VOL_UP", "on", "PULSE_VOL_UP", OUT, "Volume", H.HHMM .. "Volume: 1 step up accepted$", "volume",
+		{ "PULSE_VOL_UP", "on", "PULSE_VOL_UP", OUT, "Volume", H.HHMM .. "Volume up: 1 step accepted$", "volume",
 			volume_frames(1, "vol_up") },
-		{ "PULSE_VOL_DOWN", "on", "PULSE_VOL_DOWN", OUT, "Volume", H.HHMM .. "Volume: 1 step down accepted$", "volume",
+		{ "PULSE_VOL_DOWN", "on", "PULSE_VOL_DOWN", OUT, "Volume", H.HHMM .. "Volume down: 1 step accepted$", "volume",
 			volume_frames(1, "vol_down") },
 		{ "START_VOL_UP (a ramp nobody ends: its bounds)", "on", "START_VOL_UP", OUT, "Volume",
-			H.HHMM .. "Volume: %d+ steps up accepted$", "ramp", nil },
-		{ "START_VOL_DOWN", "on", "START_VOL_DOWN", OUT, "Volume", H.HHMM .. "Volume: %d+ steps down accepted$", "ramp",
+			H.HHMM .. "Volume up: %d+ steps accepted$", "ramp", nil },
+		{ "START_VOL_DOWN", "on", "START_VOL_DOWN", OUT, "Volume", H.HHMM .. "Volume down: %d+ steps accepted$", "ramp",
 			nil },
-		{ "SET_VOL_UP", "on", "SET_VOL_UP", OUT, "Volume", H.HHMM .. "Volume: %d+ steps up accepted$", "ramp", nil },
+		{ "SET_VOL_UP", "on", "SET_VOL_UP", OUT, "Volume", H.HHMM .. "Volume up: %d+ steps accepted$", "ramp", nil },
 		{ "MUTE_ON", "on", "MUTE_ON", OUT, "Mute", H.HHMM .. "Mute on: accepted" .. STORED, "mute",
 			function(s, m) assert.equal(1, s:count(m, { kind = "rx", server = "pjlink", cmd = "AVMT 21" })) end },
 		{ "MUTE_OFF", "on", "MUTE_OFF", OUT, "Mute", H.HHMM .. "Mute off: accepted" .. STORED, "mute",
@@ -2113,7 +2150,8 @@ describe("P18: CT1 to CT17, Control4's side of the address (address-follow-desig
 				s:advance(300000)
 				assert.same({}, s:changes(m), "an add sends nothing that changes the projector")
 				assert.is_nil(next(s:writes(m)), "an address was written with the flags off")
-				assert.truthy(tostring(s:row("Status")):find("a projector answered at " .. H.HOST, 1, true), s:row("Status"))
+				assert.truthy(tostring(s:row("Status")):find("No address: Use This Address for " .. H.HOST .. " (", 1, true),
+					s:row("Status"))
 				assert.equal("none", s:row("Projector Address"))
 			end)
 
@@ -2131,8 +2169,8 @@ describe("P18: CT1 to CT17, Control4's side of the address (address-follow-desig
 				assert.equal(H.HOST, s:row("Projector Address"))
 				assert.equal("On, HDMI 1", s:row("Status"))
 				assert.truthy(tostring(s:row("MAC Address")):find("^" .. plain(H.MAC) .. " %(learned"), s:row("MAC Address"))
-				assert.truthy(tostring(s:row("Last Action")):find("Found the projector at " .. H.HOST
-					.. " (MAC …:53:01; it was the only one that answered) and set the address", 1, true), s:row("Last Action"))
+				assert.truthy(tostring(s:row("Last Action")):find("Projector found at " .. H.HOST
+					.. " (…:53:01): address set", 1, true), s:row("Last Action"))
 				assert.same({}, s.c4.calls_to("NetConnect"), "AF-D1: no NetConnect after the write")
 				assert.same({}, s:changes(m), "an adoption sends the projector nothing that changes it")
 				assert.same({}, s:stamped("SendWOL", m), "no Wake-on-LAN")
@@ -2161,7 +2199,8 @@ describe("P18: CT1 to CT17, Control4's side of the address (address-follow-desig
 			local m = s:mark("added")
 			s:advance(300000)
 			assert.equal(0, #s:writes(m), "adopted with two devices in the project")
-			assert.truthy(tostring(s:row("Status")):find("does not pick it by itself", 1, true), s:row("Status"))
+			assert.truthy(tostring(s:row("Status")):find("No address: Use This Address for " .. H.HOST .. " (other devices)",
+				1, true), s:row("Status"))
 			assert.truthy(tostring(s:row("Found Projectors")):find(H.HOST .. " " .. H.MAC, 1, true), s:row("Found Projectors"))
 			s:action("UseThisAddress")   -- the click is the way: it needs no second device to be absent
 			s:advance(60000)
@@ -2433,7 +2472,7 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 	end
 
 	local function followed(s, m, max_ms)
-		local ok = s:wait(function() return s:wrote_last_action("Followed the projector from", m) ~= nil end,
+		local ok = s:wait(function() return s:wrote_last_action("Followed from", m) ~= nil end,
 			max_ms or 120000, 50)
 		assert(ok, "never followed; Status reads " .. tostring(s:row("Status")))
 	end
@@ -2445,7 +2484,8 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 			s:configure({ c4 = { controller_address = "10.0.2.11" } })
 			s:restart("director", "DIT_STARTUP")
 			s:advance(30000)
-			assert.truthy(tostring(s:row("Attention")):find("This controller is now 10.0.2.11", 1, true), s:row("Attention"))
+			assert.truthy(tostring(s:row("Attention")):find("Controller is now 10.0.2.11: set PJLink remote IP to it", 1, true),
+				s:row("Attention"))
 			-- searching still works (FW23): a device added now adopts at the new controller's /24
 			s:stop("delete")
 			s:start({ dit = "DIT_ADDING" })
@@ -2462,7 +2502,8 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 			local m = s:mark("added")
 			s:advance(300000)
 			assert.equal(0, #s:writes(m), "adopted a projector outside the controller's network")
-			assert.truthy(tostring(s:row("Status")):find("is outside this controller's network", 1, true), s:row("Status"))
+			assert.truthy(tostring(s:row("Status")):find("No address: " .. H.HOST .. " on another network", 1, true),
+				s:row("Status"))
 			assert.truthy(tostring(s:row("Found Projectors")):find("(outside this network)", 1, true), s:row("Found Projectors"))
 			assert.same({}, s:changes(m))
 		end)
@@ -2539,7 +2580,8 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 			s:advance(300000)
 			assert.equal(0, #s:writes(m), "followed with the switch Off")
 			assert.equal(H.HOST, s.c4.network[H.NET].address)
-			assert.truthy(tostring(s:row("Attention")):find("Click Use This Address", 1, true), s:row("Attention"))
+			assert.truthy(tostring(s:row("Attention")):find("Moved to " .. H.MOVED .. "? Use This Address (Follow is Off)", 1,
+				true), s:row("Attention"))
 		end)
 
 		case("Off during a follow's confirmation: the write that was made stays confirmed or undone, never half", function(s)
@@ -2615,7 +2657,8 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 				assert.same({}, s:notified(m, "OFF"))
 				for _, text in ipairs(s:last_actions(m)) do assert.is_nil(text:find("outside Control4", 1, true), text) end
 				assert.equal("None", s:row("Attention"))
-				assert.truthy(tostring(s:row("Last Action")):find("Followed the projector", 1, true), s:row("Last Action"))
+				assert.truthy(tostring(s:row("Last Action")):find("Followed from " .. H.HOST .. " to " .. H.MOVED, 1, true),
+					s:row("Last Action"))
 			end
 		end
 
@@ -2658,7 +2701,7 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 			assert.equal(H.MOVED, s.c4.network[H.NET].address)
 			assert.equal(2, #s:writes(m), "one write and one re-apply")
 			assert.equal(H.MOVED, s:row("Projector Address"))
-			assert(s:wrote_last_action("The address was set back to", m),
+			assert(s:wrote_last_action("Set back to " .. H.HOST .. "; wrote " .. H.MOVED .. " again", m),
 				"no Last Action for the re-apply: " .. tostring(s:row("Last Action")))
 		end)
 	end)
@@ -2687,10 +2730,9 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 	describe("CT15: OS 4.x, or any build K3 did not measure (AF24)", function()
 		for _, shape in ipairs({
 			{ "a build the checks did not measure (MEASURED_OS empty)",
-				{ config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true }, c4 = { arp_mode = "tracks" }, os = "3.4.3" },
-				"3.4.3" },
+				{ config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true }, c4 = { arp_mode = "tracks" }, os = "3.4.3" } },
 			{ "OS 4.0.0, with only 3.4.3 measured", { config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true,
-				MEASURED_OS = { "3.4.3" } }, c4 = { arp_mode = "tracks" }, os = "4.0.0" }, "4.0.0" },
+				MEASURED_OS = { "3.4.3" } }, c4 = { arp_mode = "tracks" }, os = "4.0.0" } },
 		}) do
 			case(shape[1] .. ": it searches, reads and offers, and writes nothing by itself; the click works", function(s)
 				s:projector()
@@ -2699,8 +2741,10 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 				local m = s:mark("added")
 				s:advance(300000)
 				assert.equal(0, #s:writes(m), "an automatic write on a controller that was not measured")
-				assert.truthy(tostring(s:row("Status")):find("automatic address finding is off on this controller software ("
-					.. shape[3] .. ") until it has been checked here", 1, true), s:row("Status"))
+				-- G3: Status names the gate in a word, no longer the controller's version (the manual's Status table);
+				-- no write with both flags on is what proves the measured-build gate held
+				assert.truthy(tostring(s:row("Status")):find("No address: Use This Address for " .. H.HOST
+					.. " (not on this OS)", 1, true), s:row("Status"))
 				assert.same({}, s:changes(m))
 				s:action("UseThisAddress")
 				s:advance(60000)
@@ -2722,8 +2766,8 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 			s:advance(120000)
 			assert.equal(0, #s:writes(m), "followed on a build that was not measured")
 			assert.equal(H.HOST, s.c4.network[H.NET].address)
-			assert.truthy(tostring(s:row("Attention")):find("automatic following is off on this controller software", 1, true),
-				s:row("Attention"))
+			assert.truthy(tostring(s:row("Attention")):find("Moved to " .. H.MOVED .. "? Use This Address (not measured here)",
+				1, true), s:row("Attention"))
 			s:action("UseThisAddress")
 			s:advance(60000)
 			assert.equal(H.MOVED, s.c4.network[H.NET].address)
@@ -2815,7 +2859,8 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 			s:advance(300000)
 			assert.equal(H.MOVED, s.c4.network[H.NET].address, "the dealer's address was overwritten")
 			assert.equal(0, #s:writes(m))
-			assert.truthy(tostring(s:row("Attention")):find("Click Use This Address", 1, true), s:row("Attention"))
+			assert.truthy(tostring(s:row("Attention")):find("^Moved to 10%.0%.2%.162%? Use This Address %(changed at "
+				.. "%d%d:%d%d%)$"), s:row("Attention"))
 		end)
 
 		case("FW5: a typo (nothing answers there) is never replaced by a guess", function(s)

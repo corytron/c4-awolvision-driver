@@ -213,8 +213,9 @@ python3 -I tools/probes/listener.py send-k9 --to 10.0.2.10        # K9, step 2 (
 with the VM's own LAN address for `--bind` and the controller's for
 `--controller` and `--to` (the placeholders stand for them here). Every port
 has an option (`--pjlink-port`, `--k01-port`, `--refused-port`,
-`--silent-port`, `--search-port`, `--wol-port`) for the tests, which use
-127.0.0.1 and ports the system picks; a real run keeps the defaults below.
+`--silent-port`, `--late-port`, `--search-port`, `--wol-port`) for the tests,
+which use 127.0.0.1 and ports the system picks; a real run keeps the defaults
+below (and `--late-greeting 6`, but for K14's step 9).
 
 **Ports**:
 
@@ -223,6 +224,7 @@ has an option (`--pjlink-port`, `--k01-port`, `--refused-port`,
 | 4352 | TCP | On accept, sends `AWOL-PROBE-LISTENER` + CR at once. For every line received (ended by CR or LF; empty lines skipped), replies `AWOL-PROBE-REPLY <n>` + CR, `n` counting that connection's lines. Never closes first: closes after the peer's FIN or reset, or after 120 s idle (`--idle`, logged as such). Serves many connections at once. | K1, K2, K14 |
 | 4660 | TCP | Accepts, reads and logs; sends nothing; never closes first (120 s idle). | K1, K3g |
 | 4361 | TCP | Nothing listens there, so a SYN gets a reset (a refused port). Checked once at start: a connect from the VM must be refused, or the listener does not start. | K14 refused, and the ARP warm-up of K3 |
+| 4363 | TCP | Accepts and stays silent, so the client's read waits with nothing read. A FIN or reset from the client is logged with its delays (`fin ... kept for the late greeting`); the socket is kept. `--late-greeting` seconds (6) after the accept it sends `AWOL-PROBE-LISTENER` + CR once and records how the client's stack answers, read each round of the loop (50 ms): `late greeting acked` (nothing of it left unacknowledged, SIOCOUTQ: the client's socket is still open), `late greeting reset` (TCP_INFO's state TCP_CLOSE, or a recv's ECONNRESET: the socket is gone) or `late greeting no answer` within 2 s; then it closes its side. | K14 late close (#55) |
 | 4362 | TCP | Listening with backlog 0 and its queue kept full by one connection the listener makes to itself and never accepts, so the kernel drops new SYNs and a connect gets no answer, the technique of [`fake-projector-design.md` §0](../../docs/fake-projector-design.md#0-the-main-choices), item 3. Nothing waits for that filler's handshake: the loop follows it, drops it when another connection took the queue's one place first, and starts another when its SYN was lost. Checked once at start: a connect from the VM must time out within 0.3 s. | K14 silent |
 | 4352 | UDP | Logs each datagram with its source and destination; answers nothing. | K9, K16 search |
 | 8096 | UDP | The same, and recognises a magic packet (six `FF` bytes, then one MAC sixteen times: 102 bytes), whose MAC it prints with only its last two octets. | K16 Wake-on-LAN |
@@ -268,8 +270,8 @@ and any port but 4352 (another only for a loopback target: the tests).
 **Guards**: it refuses to start when anything holds one of its ports, and
 names the port; the live fake (`tools/fakepj.py serve --live`) holds TCP 4352
 and 4660 and UDP 4352 and 8096, so the two never run at once. It only
-listens: it answers on its own TCP 4352 and sends nothing else but
-`send-k9`'s two datagrams. It runs for part A2 only. Exit codes: 0 done or
+listens: it answers on its own TCP 4352, greets each connection to its own
+TCP 4363 once, and sends nothing else but `send-k9`'s two datagrams. It runs for part A2 only. Exit codes: 0 done or
 stopped, 1 refused, 2 usage.
 
 ## The log
@@ -449,7 +451,18 @@ the listener's reply. The Network Tools row after each `SetBindingStatus`.
    closed (cancelled) after 3000 ms, the `CONNECT_MS` of §6.4.
 6. **K14 Silent Port (4362), wait 45 s**: the same, cancelled only after
    45 s, to see whether the stack gives up first.
-7. **Print Log (in 5 s)**; copy.
+7. **K14 Late Port (4363), Close(false) at 3 s** (#55, the leading
+   hypothesis of the held PJLink session): a connection the VM listener
+   accepts and leaves silent; `ReadUntil` with a function pending and nothing
+   read, the client is closed with `Close(false)` from a timer 3000 ms after
+   `OnConnect`, as build 50's greeting deadline closed it. Nothing is written.
+   The listener greets the connection 6 s after its accept and records how
+   the controller answers. Wait for the `RESULT` line (about 10 s).
+8. **K14 Late Port (4363), Close(true) at 3 s**: the same with `Close(true)`.
+9. Only if step 7 shows no FIN: the coordinator restarts the listener with
+   `--late-greeting 3` and the session clicks step 7 again, so the Close and the
+   greeting land at the same moment.
+10. **Print Log (in 5 s)**; copy.
 
 **Read**: what `Option("nodelay", true)` returned before `Connect` and after
 `OnConnect`; what `Write` returned; each `ReadUntil function, call <n>: <m>
@@ -458,7 +471,11 @@ byte(s) buffered` line; the `Close` line and every callback after it;
 message and milliseconds; for 4362, anything before the cancel and the
 `OnError` after it. On the VM: the FIN delay after the reply for step 2
 (compare K2 route C, closed from a timer), and for step 3 two `recv` lines
-about 1000 ms apart, never one holding both lines.
+about 1000 ms apart, never one holding both lines. For steps 7 to 9: what
+`Close` returned and every callback after it (the `RESULT` line lists them),
+and on the VM, for each 4363 connection, the `fin` line (with its delay after
+the accept, about 3000 ms if the Close took effect) or none, then
+`late greeting acked`, `late greeting reset` or `late greeting no answer`.
 
 **Means** (V4, [§6.4](../../docs/v1-design.md#64-constants-and-switches-configlua)):
 - `Write`, `ReadUntil` with a function and `Close` work: route C is settled
@@ -477,6 +494,18 @@ about 1000 ms apart, never one holding both lines.
 - Two `recv` lines: one frame per `Write` holds (V6, AC5).
 - `GetDeviceMAC(6001)` answers right after an exchange: V16's learning by
   ARP works as designed (the VM's MAC here, cut to two octets).
+- Steps 7 and 8, the late port (#55, [`projector-driver-design.md` §11](../../docs/projector-driver-design.md#11-beta-3-2026-12-05-55-then-52)
+  G1): a `fin` about 3000 ms after the accept, then `late greeting reset`:
+  that `Close` releases the socket, the assumed cause of #55 is ruled out and
+  the path that held the session is still unknown (#55 stays open for it). No
+  `fin`, then `late greeting acked`: the controller kept the socket, the
+  hypothesis holds for that `Close`, and the beta 3 transport (which never
+  closes a PJLink connection with nothing on it, and closes a lined one with
+  flush) is the fix. A `fin` but `late greeting acked`: the controller only
+  half-closed; a projector reads the FIN as the end, so the thread is freed.
+  Step 8 against step 7 says whether flush changes any of it. A callback after
+  the `Close` (an `OnRead` of the greeting, an `OnDisconnect` at the listener's
+  close) means Director still serves a client Lua closed.
 
 A silent *address* (no host at all, as an unplugged projector may look) is
 not served: the probe aims only at the binding's address, which is the VM.
@@ -1152,7 +1181,7 @@ it, under `~/c4-tools/reference/docs-driverworks-api/source/includes/`:
 
 | Calls | SDK page |
 | --- | --- |
-| `C4:CreateTCPClient()`, `Connect`, `OnConnect`, `OnRead`, `OnError`, `OnDisconnect`, `ReadUntil` (string and function), `Option("nodelay")`, `Close(false)`, `GetRemoteAddress`, `GetLocalAddress`; `Write` | `14_lua_tcp_client/` (`_1-Overview.md` to `_13-ReadUntil.md`); `Write` has no page: it is the call of `_1-Overview.md`'s example |
+| `C4:CreateTCPClient()`, `Connect`, `OnConnect`, `OnRead`, `OnError`, `OnDisconnect`, `ReadUntil` (string and function), `Option("nodelay")`, `Close(false)` and `Close(true)`, `GetRemoteAddress`, `GetLocalAddress`; `Write` | `14_lua_tcp_client/` (`_1-Overview.md` to `_13-ReadUntil.md`); `Write` has no page: it is the call of `_1-Overview.md`'s example |
 | `NetConnect`, `NetDisconnect`, `SendToNetwork`, `ReceivedFromNetwork`, `OnConnectionStatusChanged`, `OnNetworkBindingChanged`, `GetBindingAddress`, `SetBindingAddress`, `SetBindingStatus`, `CreateNetworkConnection`, `GetNetworkConnections`, `GetBindingsByDevice`, `GetNetworkBindingsByDevice`, `GetDeviceMAC`, `GetControllerNetworkAddress`, `SendWOL`, `SendBroadcast`, `SendToDevice`, `GetBoundProviderDevice`, `GetBoundConsumerDevices` | `32_serial_network_device/` (`_23`, `_24`, `_20`, `_15`, `_27`, `_28`, `_2`, `_16`, `_17`, `_1`, `_11`, `_2.5`, `_10`, `_7`, `_5`, `_22`, `_18`, `_19`, `_4`, `_3`) |
 | `CreateServer`, `DestroyServer`, `OnServerDataIn`, `OnServerStatusChanged`, `OnServerConnectionStatusChanged` | `33_server_sockets/` (`_2`, `_3`, `_5`) |
 | `PortInUse` (3.3.1), `GetBootID` (3.3.0), `print` | `9_helper/_13.5-Portinuse.md`, `_5.7-GETBOOTID.md`, `_14-print.md` |

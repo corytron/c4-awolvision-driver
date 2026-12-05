@@ -200,7 +200,7 @@ local function expected(name)
 	if stop and HELD[stop] then return { { "keys:release", HELD[stop] } }, {} end
 	if LOGGED[name] then return {}, {} end
 	if VOLUME[name] then
-		return {}, { "21:09 Not supported by the projector: the room's receiver or soundbar controls volume" }
+		return {}, { "21:09 Not supported: volume is the receiver's" }
 	end
 	if CHOOSE[name] then return {}, { "21:09 Not supported: choose an input" } end
 	return {}, { "21:09 Not supported by the projector: " .. name }
@@ -406,7 +406,7 @@ describe("projector.proxy", function()
 			it("says why in Last Action, and the refusal is a fault (Power On Failed and the like fire)", function()
 				local px = guarded()
 				px:command("ON", {})
-				assert.same({ "21:09 On: not sent: this package does not drive this device's proxy (see Attention)" },
+				assert.same({ "21:09 On: not sent: wrong proxy: see Attention" },
 					texts_of(records))
 				assert.is_true(texts.FAULTS.wrong_proxy)
 			end)

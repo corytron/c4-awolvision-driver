@@ -163,6 +163,75 @@ local function counting_clients(c4, stats)
 	end
 end
 
+-- Controller clients the spec drives by hand (API 14_lua_tcp_client), for the timing of G1 over the real
+-- common.tcp_tx: each records the callbacks tcp_tx sets, the reader it reads with and what is written; its connect
+-- stays pending until the spec calls connect(). A Close of a pending connect is confirmed by OnError opts.cancel_ms
+-- (1) later (_2-Close.md; HOUSE, the Hue project's sweep on OS 3.4.2), or never when opts.confirm_cancel is false;
+-- opts.close_raises: Close raises after it has taken effect. A Write on a client that is not connected raises (after
+-- Close no data can be written, _2-Close.md); tries counts every Write call. opts.harmless_raises: a Write of the
+-- harmless read raises that many times on each client (true: always). A Write is still queued in the millisecond it
+-- was made (a Write completes later, with OnWrite: _1-Overview.md): a Close(false) in that millisecond drops it
+-- (_2-Close.md: flush), and the client records dropped.
+local function hand_clients(c4, list, opts)
+	opts = opts or {}
+	return function()
+		local c = { cb = {}, writes = {}, closes = 0, state = "idle", tries = 0, harmless_failures = 0 }
+		for _, name in ipairs({ "OnConnect", "OnError", "OnDisconnect", "OnRead" }) do
+			c[name] = function(self, fn)
+				self.cb[name] = fn
+				return self
+			end
+		end
+		function c.Option(self) return self end
+		function c.Connect(self, host, port)
+			self.state, self.host, self.port = "connecting", host, port
+			return self
+		end
+		function c.ReadUntil(self, fn)
+			self.reader = fn
+			return self
+		end
+		function c.Write(self, data)
+			self.tries = self.tries + 1
+			if self.state ~= "connected" then error("Write on a client that is not connected") end
+			local limit = opts.harmless_raises == true and math.huge or tonumber(opts.harmless_raises) or 0
+			if data == transport.HARMLESS and self.harmless_failures < limit then
+				self.harmless_failures = self.harmless_failures + 1
+				error("Write failed (spec)")
+			end
+			self.writes[#self.writes + 1] = data
+			self.written_at = c4.now_ms
+			return self
+		end
+		function c.Close(self, flush)
+			self.closes, self.flush = self.closes + 1, flush
+			if self.state == "connected" and self.written_at == c4.now_ms and flush ~= true then self.dropped = true end
+			local was = self.state
+			self.state = "closed"
+			if was == "connecting" and opts.confirm_cancel ~= false then
+				c4:SetTimer(opts.cancel_ms or 1, function() self.cb.OnError(self, 7, "canceled") end)
+			end
+			if opts.close_raises then error("Close failed (spec)") end
+		end
+		-- Director's events, by the spec's hand
+		function c.connect()
+			c.state = "connected"
+			c.cb.OnConnect(c)
+		end
+		function c.line(text)
+			local done, _, v = c.reader(text)
+			assert(done, "a whole line")
+			c.cb.OnRead(c, v)
+		end
+		function c.drop()
+			c.state = "done"
+			c.cb.OnDisconnect(c, 0, "")
+		end
+		list[#list + 1] = c
+		return c
+	end
+end
+
 local function harness(opts)
 	opts = opts or {}
 	local c4 = fake.install_c4()
@@ -171,14 +240,21 @@ local function harness(opts)
 	if opts.no_address then h.addr = nil end
 	h.cfg = opts.config and setmetatable(opts.config, { __index = config }) or config
 	h.now = function() return c4.now_ms end
+	-- opts.late: every timer of the transport and its tcp_tx is served that many ms late; opts.tick: at the next
+	-- multiple of that many ms (34_timer/_1-SetTimer.md: Director may be busy before it serves a timer)
 	h.timer = function(ms, fn)
-		local t = c4:SetTimer(ms, function() fn() end)
+		local delay = ms
+		if opts.tick then delay = math.ceil((c4.now_ms + ms) / opts.tick) * opts.tick - c4.now_ms end
+		local t = c4:SetTimer(delay + (opts.late or 0), function() fn() end)
 		return { cancel = function() t:Cancel() end }
 	end
 	if opts.real then
 		h.pj = FP.new(opts.fake or {}):attach(fake)
 		h.tx = tcp_tx.new({ client = counting_clients(c4, h.stats), timer = h.timer, now = h.now, log = log,
 			config = h.cfg })
+	elseif opts.client then
+		-- the real common.tcp_tx over clients the spec drives (hand_clients)
+		h.tx = tcp_tx.new({ client = opts.client(c4), timer = h.timer, now = h.now, log = log, config = h.cfg })
 	else
 		h.tx = tx_double(c4)
 	end
@@ -224,6 +300,20 @@ local function harness(opts)
 		return list[1]
 	end
 	return h
+end
+
+-- G2's hard cap of one PJLink connection whose reply deadline is reply_ms (transport.lua).
+local function cap_of(reply_ms)
+	return math.max(config.PJLINK_CAP_MS or 15000, config.CONNECT_MS + config.GREETING_MS + reply_ms + 1000)
+end
+
+-- Every Write the driver made on a TCP client of the fake runtime, in order (c4.calls).
+local function writes_of(c4)
+	local out = {}
+	for _, call in ipairs(c4.calls) do
+		if call.name == "TCPClient:Write" then out[#out + 1] = call.args[1] end
+	end
+	return out
 end
 
 local function states(h, server)
@@ -295,7 +385,9 @@ describe("projector.transport", function()
 			assert.equal(4352, run.spec.port)
 			assert.is_true(run.spec.nodelay)
 			assert.is_nil(run.spec.write, "nothing is written before the greeting")
-			assert.equal(config.GREETING_MS, run.spec.greeting.ms)
+			-- tcp_tx's greeting deadline (from OnConnect) is set past G2's hard cap (from the start), a backstop that never
+			-- comes first: the transport gives up on the greeting itself (G1), and its cap lines a drain before closing it
+			assert.equal(cap_of(config.REPLY_MS) + 1000, run.spec.greeting.ms)
 			assert.equal(config.REPLY_MS, run.spec.reply.ms)
 			assert.equal(INPT_Q, run.greet("PJLINK 0 \r"), "the line, from inside the greeting's callback")
 			assert.is_nil(run.greet("PJLINK 0 \r"), "a second greeting gets nothing")
@@ -326,15 +418,18 @@ describe("projector.transport", function()
 			end
 		end)
 
-		it("ends auth_required without writing when the projector asks and no password is set, until it changes", function()
+		it("ends auth_required when the projector asks and no password is set, until it changes: the connection gets "
+			.. "the harmless read and no digest, and drains (G2)", function()
 			local h = harness()
 			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("read"))
-			assert.is_nil(h.tx.runs[1].greet("PJLINK 1 " .. SEED .. "\r"))
+			assert.equal(transport.HARMLESS, h.tx.runs[1].greet("PJLINK 1 " .. SEED .. "\r"), "no digest, no caller's line")
 			h.c4.advance(1)
 			local r = h.one("read")
 			assert.equal("auth_required", r.outcome)
-			assert.is_false(r.written)
+			assert.is_false(r.written, "the caller's line was not written")
 			assert.equal("up", transport.evidence(r))
+			assert.same({ transport.HARMLESS }, h.tx.runs[1].writes)
+			assert.is_nil(h.tx.runs[1].cancelled, "it drains: the projector answers and closes it")
 			local ok, why = h.tr:usable("pjlink", "input_read")
 			assert.is_false(ok)
 			assert.truthy(why:find("asks for a PJLink password", 1, true))
@@ -371,9 +466,11 @@ describe("projector.transport", function()
 		it("ends not_pjlink on a greeting that is not PJLink's, and keeps off it until the address changes", function()
 			local h = harness()
 			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("read"))
-			assert.is_nil(h.tx.runs[1].greet("SSH-2.0-OpenSSH_9.6\r"))
+			-- G2: one line on every greeted connection the exchange gives up, the harmless read
+			assert.equal(transport.HARMLESS, h.tx.runs[1].greet("SSH-2.0-OpenSSH_9.6\r"))
 			h.c4.advance(1)
 			assert.equal("not_pjlink", h.one("read").outcome)
+			assert.is_false(h.one("read").written)
 			assert.is_false((h.tr:usable("pjlink")))
 			h.addr = HOST2
 			assert.is_true((h.tr:usable("pjlink")))
@@ -552,6 +649,457 @@ describe("projector.transport", function()
 			assert.equal("silent", h.tr:health("pjlink").state)
 			assert.is_true((h.tr:usable("pjlink")))
 			assert.equal("silent", transport.evidence(h.one("a")))
+		end)
+	end)
+
+	-- #55 (docs/projector-driver-design.md §11): the transport gives up on a greeting itself, and no connection of its
+	-- own is ever left with nothing on it (G1); one client per host, the hard cap, and the check of its own
+	-- connections before a busy, refused or "another system" verdict (G2). The double has no client to write on, so
+	-- here the harmless read goes at the late greeting; the last part of this file writes it at the give-up.
+	describe("#55: a connection given up before its greeting, and the safety net (G1, G2)", function()
+		-- the double has no connect step: its give-up counts from the start (over common.tcp_tx, from OnConnect)
+		local GIVE_UP = config.GREETING_MS
+
+		local function warns(text)
+			local n = 0
+			for _, line in ipairs(lines) do
+				if line:find(text, 1, true) then n = n + 1 end
+			end
+			return n
+		end
+
+		it("gives up on the greeting itself: busy then, the connection drains, and its late greeting gets the harmless "
+			.. "read and never the caller's line (G1)", function()
+			local h = harness({ password = PASSWORD })
+			h.tr:pjlink(INPT_31, { op = "input_set" }, h.cb("set"))
+			local run = h.tx.runs[1]
+			h.c4.advance(GIVE_UP - 1)
+			assert.equal(0, h.total(), "not before the give-up")
+			h.c4.advance(1)
+			local r = h.one("set")
+			assert.equal("busy", r.outcome)
+			assert.is_false(r.written)
+			assert.equal("pjlink_held", r.reason)
+			assert.equal("up", transport.evidence(r))
+			assert.equal("busy", h.tr:health("pjlink").state)
+			assert.is_nil(run.cancelled, "the connection is not closed with nothing on it: it drains")
+			assert.is_true((h.tr:usable("pjlink")), "the slot is free: the drain blocks nothing")
+			local calls = h.password_calls
+			assert.equal(transport.HARMLESS, run.greet("PJLINK 1 " .. SEED .. "\r"), "no digest, no caller's line")
+			assert.equal(calls, h.password_calls, "the password is never read for it")
+			assert.same({ transport.HARMLESS }, run.writes)
+			run.reply("PJLINK ERRA\r")
+			h.c4.advance(1)
+			assert.equal(1, #h.got.set, "the caller heard once")
+			assert.equal("busy", h.tr:health("pjlink").state, "a drain's end is no outcome")
+			assert.equal("%1CLSS ?\r", transport.HARMLESS)
+		end)
+
+		it("closes the draining connection before the next exchange to that host, so one client per host (G2)", function()
+			local h = harness()
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("first"))
+			h.c4.advance(GIVE_UP)
+			assert.equal("busy", h.one("first").outcome)
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("second"))
+			assert.equal("a new exchange", h.tx.runs[1].cancelled, "closed before the second one opens")
+			assert.equal(2, #h.tx.runs)
+			assert.equal(INPT_Q, h.tx.runs[2].greet("PJLINK 0 \r"))
+			h.tx.runs[2].reply("%1INPT=31\r")
+			h.c4.advance(1)
+			assert.equal("replied", h.one("second").outcome)
+			assert.equal(1, #h.got.first)
+			-- a pjlink_at read to the host of a drain closes it the same way
+			h.addr = HOST3
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("third"))
+			h.c4.advance(GIVE_UP)
+			h.addr = HOST
+			h.tr:pjlink_at(HOST3, AT_Q, {}, h.cb("at"))
+			assert.equal("a new exchange", h.tx.runs[3].cancelled)
+		end)
+
+		it("ends a draining connection at the hard cap, a little longer than the longest exchange (G2)", function()
+			local h = harness()
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("poll"))
+			local cap = cap_of(config.REPLY_MS)
+			assert.is_true(cap > config.CONNECT_MS + config.GREETING_MS + config.REPLY_MS)
+			assert.is_true(cap < 30000, "well under PJLink's 30 s (which this firmware never enforces, FW 08 R2.1)")
+			h.c4.advance(cap - 1)
+			assert.is_nil(h.tx.runs[1].cancelled)
+			h.c4.advance(1)
+			assert.equal("the hard cap", h.tx.runs[1].cancelled)
+			assert.equal(1, #h.got.poll)
+		end)
+
+		it("answers a late greeting from an address the binding has left with the harmless read alone: nothing of the "
+			.. "caller's goes there (AF8), the read AF21 allows to any host does (G2)", function()
+			local h = harness({ password = PASSWORD })
+			h.tr:pjlink(INPT_31, { op = "input_set" }, h.cb("poll"))
+			h.c4.advance(GIVE_UP)
+			assert.equal("busy", h.one("poll").outcome)
+			h.addr = HOST2
+			local calls = h.password_calls
+			assert.equal(transport.HARMLESS, h.tx.runs[1].greet("PJLINK 1 " .. SEED .. "\r"), "no digest, no caller's line")
+			assert.same({ transport.HARMLESS }, h.tx.runs[1].writes)
+			assert.equal(calls, h.password_calls, "the password is never read for it")
+		end)
+
+		it("before a busy verdict, finds a connection of its own left with nothing on it, warns once and tries once "
+			.. "more on a new connection (G2)", function()
+			local h = harness()
+			-- the double has no client to write on: a drain that meets the cap un-greeted is left with nothing on it
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("first"))
+			h.c4.advance(cap_of(config.REPLY_MS) + 1)
+			assert.equal(0, warns("of the driver's own may still"))
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("second"))
+			h.c4.advance(GIVE_UP)
+			assert.equal(3, #h.tx.runs, "the second request tries once more, on a new connection")
+			assert.equal("G2: retried on a new connection", h.tx.runs[2].cancelled)
+			assert.equal(0, #h.got.second, "no verdict yet")
+			assert.equal(1, warns("of the driver's own may still"))
+			assert.equal(INPT_Q, h.tx.runs[3].greet("PJLINK 0 \r"))
+			h.tx.runs[3].reply("%1INPT=31\r")
+			h.c4.advance(1)
+			assert.equal("replied", h.one("second").outcome)
+			-- once a request: the connection the retry replaced was closed with nothing on it too (the double cannot
+			-- write the harmless read), so the next request tries once more as well, and its retry, given up, is busy
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("third"))
+			h.c4.advance(GIVE_UP)
+			assert.equal(0, #h.got.third)
+			h.c4.advance(GIVE_UP)
+			assert.equal("busy", h.one("third").outcome)
+			assert.equal(5, #h.tx.runs, "one retry a request")
+			assert.equal(2, warns("of the driver's own may still"))
+		end)
+
+		it("tries once more before a refused verdict too, and only once (G2)", function()
+			local h = harness()
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("first"))
+			h.c4.advance(cap_of(config.REPLY_MS) + 1)
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("second"))
+			h.tx.runs[2].finish({ outcome = "refused", written = false })
+			h.c4.advance(1)
+			assert.equal(3, #h.tx.runs)
+			h.tx.runs[3].finish({ outcome = "refused", written = false })
+			h.c4.advance(1)
+			assert.equal("refused", h.one("second").outcome)
+			assert.equal(3, #h.tx.runs)
+		end)
+
+		it("does not blame another system while a connection of its own may hold the thread: in_flight, once (G2)",
+			function()
+			local h = harness()
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("first"))
+			h.c4.advance(cap_of(config.REPLY_MS) + 1)
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("second"))
+			h.c4.advance(config.GREETING_SLOW_MS + 1)
+			local ok, why, reason = h.tr:usable("pjlink", "input_set")
+			assert.is_false(ok)
+			assert.equal("in_flight", reason, why)
+			assert.equal(1, warns("of the driver's own may still"))
+			assert.equal("pjlink_slow", select(3, h.tr:usable("pjlink", "input_set")), "then: another system")
+			h.c4.advance(GIVE_UP)
+			assert.equal("busy", h.one("second").outcome, "nothing left to retry for")
+			assert.equal(2, #h.tx.runs)
+		end)
+
+		it("closes a draining connection at stop", function()
+			local h = harness()
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("poll"))
+			h.c4.advance(GIVE_UP)
+			h.tr:stop()
+			assert.equal("stopped", h.tx.runs[1].cancelled)
+		end)
+	end)
+
+	-- #55, the review of beta 3: the give-up counts from OnConnect, never from the start of the exchange, so a connect
+	-- that fails is reported as what it is however late Director serves the deadline that ends it (34_timer/
+	-- _1-SetTimer.md); and G2's list holds every connection of the driver's own closed with nothing on it. Over the
+	-- real common.tcp_tx, with clients the spec drives (hand_clients).
+	describe("#55: the give-up from OnConnect, and G2's list, over common.tcp_tx", function()
+		local function warns(text)
+			local n = 0
+			for _, line in ipairs(lines) do
+				if line:find(text, 1, true) then n = n + 1 end
+			end
+			return n
+		end
+
+		local function hand(opts)
+			opts = opts or {}
+			local list = {}
+			local h = harness({ late = opts.late, tick = opts.tick, password = opts.password,
+				client = function(c4) return hand_clients(c4, list, opts) end })
+			h.clients = list
+			return h
+		end
+
+		it("gives up GREETING_MS after OnConnect: a connect at 2.5 s that greets at 4 s gets the caller's line, and "
+			.. "one that does not greet is busy at 5.5 s, lined, and drains", function()
+			local h = hand()
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("read"))
+			local c = h.clients[1]
+			h.c4.advance(2500)
+			c.connect()
+			h.c4.advance(1500)
+			assert.equal(0, h.total(), "no verdict 4 s from the start, 1.5 s from the connect")
+			c.line("PJLINK 0 \r")
+			assert.same({ INPT_Q }, c.writes)
+			c.line("%1INPT=31\r")
+			h.c4.advance(2)
+			assert.equal("replied", h.one("read").outcome)
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("slow"))
+			local d = h.clients[2]
+			h.c4.advance(2500)
+			d.connect()
+			h.c4.advance(config.GREETING_MS - 1)
+			assert.equal(0, #(h.got.slow or {}), "not before GREETING_MS from the connect")
+			h.c4.advance(1)
+			local r = h.one("slow")
+			assert.equal("busy", r.outcome)
+			assert.is_false(r.written)
+			assert.same({ transport.HARMLESS }, d.writes)
+			assert.equal(0, d.closes, "it drains")
+		end)
+
+		for _, t in ipairs({ { late = 0 }, { late = 1 }, { late = 2 }, { late = 3 }, { late = 10 }, { tick = 10 },
+			{ tick = 10, late = 2 } }) do
+			local label = (t.tick and ("on a " .. t.tick .. " ms tick, ") or "") .. (t.late or 0) .. " ms late"
+			it("a connect that never completes ends connect_timeout, silent, never busy, timers served " .. label, function()
+				-- Director confirms the cancel some time after the Close, by when every timer of the exchange is due
+				local h = hand({ late = t.late, tick = t.tick, cancel_ms = 50 })
+				h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("read"))
+				h.c4.advance(config.CONNECT_MS + config.GREETING_MS + 200)
+				local r = h.one("read")
+				assert.equal("connect_timeout", r.outcome)
+				assert.equal("silent", transport.evidence(r))
+				assert.equal("unreachable", r.reason)
+				local c = h.clients[1]
+				assert.same({}, c.writes, "nothing written on a connect that never completed")
+				assert.equal(1, c.closes, "the pending connect cancelled, once")
+				assert.equal("silent", h.tr:health("pjlink").state)
+				-- its cancel was confirmed (OnError): nothing of its own for the next verdict to blame
+				h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("next"))
+				h.clients[2].connect()
+				h.c4.advance(config.GREETING_MS + 20)
+				assert.equal("busy", h.one("next").outcome)
+				assert.equal(2, #h.clients, "no retry")
+				assert.equal(0, warns("of the driver's own may still"))
+			end)
+		end
+
+		it("the socket's end before the give-up is tcp_tx's to report, however late it is served: greeting_closed", function()
+			local h = hand({ late = 10 })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("read"))
+			local c = h.clients[1]
+			c.connect()
+			h.c4.advance(config.GREETING_MS - 5)
+			c.drop()
+			h.c4.advance(100)
+			assert.equal("greeting_closed", h.one("read").outcome)
+			assert.same({}, c.writes, "nothing written on a socket Director ended")
+			assert.same({}, h.tr.unlined, "nor listed")
+		end)
+
+		it("keeps a cancelled connect Director never confirms on G2's list: the next busy verdict closes it again, writes "
+			.. "nothing on it, warns once and tries once more; the connection it gives up carries its harmless read through "
+			.. "its Close (flush)", function()
+			local h = hand({ confirm_cancel = false })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("silent"))
+			h.c4.advance(config.CONNECT_MS + 10)
+			assert.equal("connect_timeout", h.one("silent").outcome)
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("held"))
+			h.clients[2].connect()
+			h.c4.advance(config.GREETING_MS)
+			assert.equal(0, #(h.got.held or {}), "no verdict yet: tried once more")
+			assert.equal(3, #h.clients)
+			assert.equal(1, warns("of the driver's own may still"))
+			local c = h.clients[1]
+			assert.equal(2, c.closes, "closed again")
+			assert.equal(0, c.tries, "no Write on a closed client (_2-Close.md)")
+			-- the retried connection: lined at the give-up, then closed in the same turn, with flush (finding of the
+			-- second review: a Close(false) there drops the line, and a kept socket would hold the thread)
+			local d = h.clients[2]
+			assert.same({ transport.HARMLESS }, d.writes)
+			assert.equal(1, d.closes)
+			assert.is_true(d.flush, "closed with flush")
+			assert.is_nil(d.dropped, "its line was not dropped by its Close")
+			assert.same({}, h.tr.unlined)
+			h.clients[3].connect()
+			h.clients[3].line("PJLINK 0 \r")
+			h.clients[3].line("%1INPT=31\r")
+			h.c4.advance(2)
+			assert.equal("replied", h.one("held").outcome)
+		end)
+
+		it("ends a drain at the transport's hard cap, never at tcp_tx's own greeting deadline: one whose harmless write "
+			.. "raised is lined there before it is closed, with flush, and goes on no list", function()
+			local h = hand({ harmless_raises = 1 })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("poll"))
+			local c = h.clients[1]
+			c.connect()
+			h.c4.advance(config.GREETING_MS)
+			assert.equal("busy", h.one("poll").outcome)
+			assert.same({}, c.writes, "the harmless write raised")
+			assert.equal(1, warns("the harmless read could not be written"))
+			local cap = cap_of(config.REPLY_MS)
+			h.c4.advance(cap - config.GREETING_MS - 1)
+			assert.equal(0, c.closes, "open until the cap, which counts from the start")
+			h.c4.advance(1)
+			assert.same({ transport.HARMLESS }, c.writes, "lined at the cap")
+			assert.equal(1, c.closes)
+			assert.is_true(c.flush)
+			assert.is_nil(c.dropped)
+			assert.same({}, h.tr.unlined)
+			assert.equal(1, warns("the harmless read could not be written"), "one warn a connection")
+		end)
+
+		it("lines a drain whose harmless write raised when the next exchange to that host closes it, with flush", function()
+			local h = hand({ harmless_raises = 1 })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("first"))
+			h.clients[1].connect()
+			h.c4.advance(config.GREETING_MS)
+			assert.equal("busy", h.one("first").outcome)
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("second"))
+			local c = h.clients[1]
+			assert.same({ transport.HARMLESS }, c.writes, "lined before the second connection opens")
+			assert.equal(1, c.closes)
+			assert.is_true(c.flush)
+			assert.is_nil(c.dropped)
+			assert.same({}, h.tr.unlined)
+		end)
+
+		it("puts a connection whose harmless write raises at every try on G2's list when it is closed with nothing on "
+			.. "it; the next verdict closes it again, writes nothing on it, warns once and tries once more", function()
+			local h = hand({ harmless_raises = true })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("first"))
+			local c = h.clients[1]
+			c.connect()
+			h.c4.advance(cap_of(config.REPLY_MS) + 1)
+			assert.equal("busy", h.one("first").outcome)
+			assert.same({}, c.writes)
+			assert.equal(1, c.closes)
+			assert.equal(1, #h.tr.unlined, "closed with nothing on it: listed")
+			local tries = c.tries
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("second"))
+			h.clients[2].connect()
+			h.c4.advance(config.GREETING_MS)
+			assert.equal(1, warns("of the driver's own may still"))
+			assert.equal(2, c.closes, "closed again")
+			assert.equal(tries, c.tries, "nothing written on it after its Close")
+			assert.equal(3, #h.clients, "one retry")
+			-- the connection the retry replaced could not be lined either: listed in its turn, and the retry tries no more
+			assert.equal(1, #h.tr.unlined)
+			assert.equal(h.clients[2], h.tr.unlined[1].client)
+			h.clients[3].connect()
+			h.c4.advance(config.GREETING_MS)
+			assert.equal("busy", h.one("second").outcome)
+			assert.equal(3, #h.clients)
+			assert.equal(1, warns("of the driver's own may still"))
+		end)
+
+		it("lines a greeting tcp_tx ends by itself (one that overflows) before its Close: no connection the projector "
+			.. "may have greeted is closed with nothing on it", function()
+			local h = hand()
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("read"))
+			local c = h.clients[1]
+			c.connect()
+			c.line(string.rep("x", 80) .. "\r")
+			h.c4.advance(2)
+			assert.equal("overflow", h.one("read").outcome)
+			assert.is_false(h.one("read").written)
+			assert.same({ transport.HARMLESS }, c.writes)
+			assert.equal(1, c.closes)
+			assert.is_true(c.flush)
+			assert.same({}, h.tr.unlined)
+		end)
+
+		it("closes every connection that carries a line with flush: after a reply, after a declined greeting, at stop",
+			function()
+			local h = hand()
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("read"))
+			h.clients[1].connect()
+			h.clients[1].line("PJLINK 0 \r")
+			h.clients[1].line("%1INPT=31\r")
+			h.c4.advance(2)
+			assert.equal("replied", h.one("read").outcome)
+			h.tr:pjlink(RCNC_UP, { op = "key" }, h.cb("key"))
+			h.clients[2].connect()
+			h.clients[2].line("PJLINK 1 " .. SEED .. "\r")
+			h.c4.advance(2)
+			h.tr:stop()
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("after"))
+			for i, c in ipairs(h.clients) do
+				assert.equal(1, c.closes, "client " .. i)
+				assert.is_true(c.flush, "client " .. i)
+				assert.is_nil(c.dropped, "client " .. i)
+			end
+			assert.same({ INPT_Q }, h.clients[1].writes)
+			assert.same({ transport.HARMLESS }, h.clients[2].writes)
+		end)
+
+		it("puts a client whose Close raised on G2's list", function()
+			local h = hand({ confirm_cancel = false, close_raises = true })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("silent"))
+			h.c4.advance(config.CONNECT_MS + 10)
+			assert.equal("connect_timeout", h.one("silent").outcome)
+			assert.equal(1, warns("Close failed"), "tcp_tx logs it")
+			assert.equal(1, #h.tr.unlined)
+		end)
+
+		it("lines a greeted connection at an address the binding has left: nothing of the caller's goes there (AF8), the "
+			.. "harmless read does (AF21's), so none goes on G2's list; nor does a lined one",
+			function()
+			local h = hand()
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("moved"))
+			local c = h.clients[1]
+			c.connect()
+			h.addr = HOST2
+			c.line("PJLINK 0 \r")
+			h.c4.advance(2)
+			local r = h.one("moved")
+			assert.equal("cancelled", r.outcome)
+			assert.is_false(r.written, "the caller's line was not written")
+			assert.same({ transport.HARMLESS }, c.writes, "the harmless read alone went to the address the driver left")
+			assert.equal(0, c.closes, "it drains until the server there answers and closes")
+			c.line("%1CLSS=1\r")
+			h.c4.advance(2)
+			assert.equal(1, c.closes)
+			assert.is_true(c.flush)
+			assert.same({}, h.tr.unlined)
+			-- at the new address: a reply, a refusal of the seed (lined) and a greeting_closed list nothing
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("ok"))
+			h.clients[2].connect()
+			h.clients[2].line("PJLINK 0 \r")
+			h.clients[2].line("%1INPT=31\r")
+			h.c4.advance(2)
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("seed"))
+			h.clients[3].connect()
+			h.clients[3].line("PJLINK 1 " .. SEED .. "\r")
+			h.c4.advance(2)
+			assert.equal("auth_required", h.one("seed").outcome)
+			assert.same({ transport.HARMLESS }, h.clients[3].writes)
+			h.clients[3].line("PJLINK ERRA\r")
+			h.c4.advance(2)
+			assert.same({}, h.tr.unlined, "nothing listed")
+		end)
+
+		it("answers a PJLINK 1 greeting with no password set by the harmless read at once, not by the caller's line, and "
+			.. "frees the slot while the connection drains", function()
+			local h = hand()
+			h.tr:pjlink(RCNC_UP, { op = "key" }, h.cb("key"))
+			local c = h.clients[1]
+			c.connect()
+			c.line("PJLINK 1 " .. SEED .. "\r")
+			assert.same({ transport.HARMLESS }, c.writes)
+			h.c4.advance(1)
+			local r = h.one("key")
+			assert.equal("auth_required", r.outcome)
+			assert.is_false(r.written, "the key was never pressed")
+			assert.equal(0, c.closes, "the connection drains until the projector answers")
+			c.line("PJLINK ERRA\r")
+			h.c4.advance(2)
+			assert.equal(1, c.closes)
+			assert.same({}, h.tr.unlined)
 		end)
 	end)
 
@@ -792,9 +1340,10 @@ describe("projector.transport", function()
 			assert.equal("not_pjlink", hn.one("not").reason)
 			assert.equal("not_pjlink", select(3, hn.tr:usable("pjlink")))
 			assert.equal("bad_reply", hn.one("garbled").reason)
-			-- the watchdog, a cancelled connect, stop
+			-- the watchdog (a greeted exchange tcp_tx never ends), a cancelled connect, stop
 			local hw = harness()
 			hw.tr:pjlink(INPT_Q, {}, hw.cb("silent"))
+			hw.tx.runs[1].greet("PJLINK 0 \r")
 			hw.tr:k01("key_up", {}, hw.cb("closed"))
 			hw.tr:k01_close("gone")
 			hw.c4.advance(20000)
@@ -919,18 +1468,19 @@ describe("projector.transport", function()
 	end)
 
 	describe("the digest gate: ctx.verified (AF21)", function()
-		it("answers no seed while the bound address is unverified: unverified, nothing written, no health note", function()
+		it("answers no seed while the bound address is unverified: unverified, the caller's line unsent, no health note; "
+			.. "the connection gets the harmless read, with no digest (G2)", function()
 			local h = harness({ password = PASSWORD })
 			h.verified = false
 			h.tr:pjlink(INPT_31, { op = "input_set" }, h.cb("set"))
-			assert.is_nil(h.tx.runs[1].greet("PJLINK 1 " .. SEED .. "\r"), "no digest, no line")
+			assert.equal(transport.HARMLESS, h.tx.runs[1].greet("PJLINK 1 " .. SEED .. "\r"), "no digest, no caller's line")
 			h.c4.advance(1)
 			local r = h.one("set")
 			assert.equal("unverified", r.outcome)
 			assert.is_false(r.written)
 			assert.equal("unverified", r.reason)
 			assert.equal("none", transport.evidence(r))
-			assert.same({}, h.tx.runs[1].writes)
+			assert.same({ transport.HARMLESS }, h.tx.runs[1].writes)
 			assert.equal(0, h.password_calls, "the stored password was not even read")
 			assert.same({}, h.health, "no health note, no change of state")
 			assert.equal("unknown", h.tr:health("pjlink").state)
@@ -969,13 +1519,13 @@ describe("projector.transport", function()
 			local h = harness()
 			h.verified = false
 			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("read"))
-			assert.is_nil(h.tx.runs[1].greet("PJLINK 1 " .. SEED .. "\r"))
+			assert.equal(transport.HARMLESS, h.tx.runs[1].greet("PJLINK 1 " .. SEED .. "\r"))
 			h.c4.advance(1)
 			assert.equal("unverified", h.one("read").outcome)
 			assert.equal("unknown", h.tr:health("pjlink").state, "no password-required state for an unconfirmed host")
 			h.verified = true
 			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("again"))
-			assert.is_nil(h.tx.runs[2].greet("PJLINK 1 " .. SEED .. "\r"))
+			assert.equal(transport.HARMLESS, h.tx.runs[2].greet("PJLINK 1 " .. SEED .. "\r"))
 			h.c4.advance(1)
 			assert.equal("auth_required", h.one("again").outcome, "once verified, the old rule")
 		end)
@@ -1001,7 +1551,7 @@ describe("projector.transport", function()
 			local h = harness({ password = PASSWORD })
 			h.verified = function() error("boom") end
 			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("read"))
-			assert.is_nil(h.tx.runs[1].greet("PJLINK 1 " .. SEED .. "\r"))
+			assert.equal(transport.HARMLESS, h.tx.runs[1].greet("PJLINK 1 " .. SEED .. "\r"))
 			h.c4.advance(1)
 			assert.equal("unverified", h.one("read").outcome)
 			local logged = false
@@ -1039,13 +1589,15 @@ describe("projector.transport", function()
 			assert.is_nil(none.one("unset").host)
 		end)
 
-		it("writes nothing to an address the driver has left: the greeting of an exchange the binding moved from", function()
+		it("writes nothing of the caller's to an address the driver has left: the greeting of an exchange the binding "
+			.. "moved from gets the harmless read alone (AF8; AF21's read, G2)", function()
 			for _, greeting in ipairs({ "PJLINK 1 " .. SEED .. "\r", "PJLINK 0 \r" }) do
 				local h = harness({ password = PASSWORD })
 				h.tr:pjlink(INPT_31, { op = "input_set" }, h.cb("set"))
 				h.addr = HOST2   -- a dealer edit, a click or an undo moved the binding while the call waited
 				h.verified = true   -- and the new address is already vouched for: the gate does not stop it
-				assert.is_nil(h.tx.runs[1].greet(greeting), "no digest and no line go to the old address")
+				assert.equal(transport.HARMLESS, h.tx.runs[1].greet(greeting),
+					"no digest and not the caller's line go to the old address: the harmless read")
 				h.c4.advance(1)
 				local r = h.one("set")
 				assert.equal("cancelled", r.outcome)
@@ -1054,7 +1606,7 @@ describe("projector.transport", function()
 				assert.equal(HOST, r.host, "the result keeps the address it went to")
 				assert.truthy(r.msg:find("address moved", 1, true))
 				assert.equal("none", transport.evidence(r))
-				assert.same({}, h.tx.runs[1].writes)
+				assert.same({ transport.HARMLESS }, h.tx.runs[1].writes)
 				assert.equal(0, h.password_calls, "the stored password was not even read")
 				assert.equal(0, h.verified_calls)
 				assert.same({}, h.health, "and the new address's table took no note")
@@ -1073,10 +1625,10 @@ describe("projector.transport", function()
 			local h = harness()
 			h.tr:pjlink(INPT_31, { op = "input_set" }, h.cb("set"))
 			h.addr = nil
-			assert.is_nil(h.tx.runs[1].greet("PJLINK 0 \r"))
+			assert.equal(transport.HARMLESS, h.tx.runs[1].greet("PJLINK 0 \r"))
 			h.c4.advance(1)
 			assert.equal("cancelled", h.one("set").outcome)
-			assert.same({}, h.tx.runs[1].writes)
+			assert.same({ transport.HARMLESS }, h.tx.runs[1].writes)
 		end)
 
 		it("notices the move before it notes a late result: nothing lands in the new address's table", function()
@@ -1114,7 +1666,7 @@ describe("projector.transport", function()
 			assert.equal(4352, run.spec.port)
 			assert.is_true(run.spec.nodelay)
 			assert.equal(config.CONNECT_MS, run.spec.connect_ms)
-			assert.equal(config.GREETING_MS, run.spec.greeting.ms)
+			assert.equal(cap_of(4321) + 1000, run.spec.greeting.ms)
 			assert.equal(4321, run.spec.reply.ms)
 			assert.is_nil(run.spec.write, "nothing before the greeting")
 			assert.equal(pjlink.line("CLSS_Q"), run.greet("PJLINK 0 \r"))
@@ -1166,29 +1718,32 @@ describe("projector.transport", function()
 			assert.equal(2, #h.tx.runs)
 		end)
 
-		it("never answers a seed, whatever the password and the gate: auth_required, nothing written", function()
+		it("never answers a seed, whatever the password and the gate: auth_required, no digest, only the harmless read "
+			.. "(G2)", function()
 			local h = harness({ password = PASSWORD })
 			h.tr:pjlink_at(HOST2, AT_Q, {}, h.cb("at"))
-			assert.is_nil(h.tx.runs[1].greet("PJLINK 1 " .. SEED .. "\r"))
+			assert.equal(transport.HARMLESS, h.tx.runs[1].greet("PJLINK 1 " .. SEED .. "\r"))
 			h.c4.advance(1)
 			local r = h.one("at")
 			assert.equal("auth_required", r.outcome)
 			assert.is_false(r.written)
 			assert.equal("pjlink_password_required", r.reason)
 			assert.equal("up", transport.evidence(r))
-			assert.same({}, h.tx.runs[1].writes)
+			assert.same({ transport.HARMLESS }, h.tx.runs[1].writes, "not the caller's read: the harmless one, no digest")
 			assert.equal(0, h.password_calls, "the password is never read")
 			assert.equal(0, h.verified_calls, "and the gate is not asked: the bound address's rule")
 			assert.equal("unknown", h.tr:health("pjlink").state, "no password-required state for the bound address")
-			-- ERRA and other greetings are what they are, still without a write
+			-- ERRA (the server refused the session itself) gets nothing; a greeting that is not PJLink's, the harmless read
 			h.tr:pjlink_at(HOST2, AT_Q, {}, h.cb("erra"))
+			assert.equal("a new exchange", h.tx.runs[1].cancelled, "the drain to that host closed first (one per host)")
 			assert.is_nil(h.tx.runs[2].greet("PJLINK ERRA\r"))
 			h.tr:pjlink_at(HOST3, AT_Q, {}, h.cb("ssh"))
-			assert.is_nil(h.tx.runs[3].greet("SSH-2.0-OpenSSH_9.6\r"))
+			assert.equal(transport.HARMLESS, h.tx.runs[3].greet("SSH-2.0-OpenSSH_9.6\r"))
 			h.c4.advance(1)
 			assert.equal("auth_rejected", h.one("erra").outcome)
 			assert.equal("not_pjlink", h.one("ssh").outcome)
-			for i = 1, 3 do assert.same({}, h.tx.runs[i].writes) end
+			assert.same({}, h.tx.runs[2].writes)
+			assert.same({ transport.HARMLESS }, h.tx.runs[3].writes)
 		end)
 
 		it("sends one of the three standard reads and nothing else: no set, no key, no power line, no other read", function()
@@ -1705,7 +2260,37 @@ describe("projector.transport", function()
 			end
 			assert.equal(asked, connects, "one connection per try, none without a line in hand")
 			assert.equal(1, h.stats.max[4352], "never two of its own at once")
-			assert.equal(0, h.pj:count({ server = "pjlink", kind = "rx" }), "nothing reached the held thread")
+			-- G1: what reaches the thread once the holder lets go is only the harmless read of a connection given up
+			-- before its greeting, at most one a try: never a caller's line, never a connection with nothing on it
+			local rx = h.pj:log({ server = "pjlink", kind = "rx" })
+			for _, e in ipairs(rx) do assert.equal("%1CLSS ?\\r", e.bytes) end
+			assert.is_true(#rx <= asked, "one harmless read a try at most")
+		end)
+
+		it("#55 G1: a connection given up at its greeting carries the harmless read before anything closes it; the "
+			.. "projector answers it and the caller's line never goes", function()
+			local h = harness({ real = true })
+			local seq = h.pj:count({})
+			h.pj:fault("greeting_delay", { server = "pjlink", count = 1, params = { ms = config.GREETING_MS + 500 } })
+			h.tr:pjlink(pjlink.line("INPT_SET", "33"), { op = "input_set" }, h.cb("set"))
+			-- GREETING_MS after OnConnect, which the fake runtime reports within a millisecond or two of the Connect
+			h.c4.advance(config.GREETING_MS + 2)
+			local r = h.one("set")
+			assert.equal("busy", r.outcome)
+			assert.is_false(r.written)
+			h.c4.advance(2000)
+			local rx = {}
+			for _, e in ipairs(h.pj:log({ server = "pjlink", kind = "rx" })) do
+				if e.seq > seq then rx[#rx + 1] = e.bytes end
+			end
+			assert.same({ "%1CLSS ?\\r" }, rx, "the harmless read alone reached the projector")
+			assert.equal("hdmi1", h.pj:get("source"), "the given-up input set never went")
+			assert.equal(0, h.stats.live[4352], "the connection ended once the projector served it")
+			-- the next exchange is served at once
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("next"))
+			h.c4.advance(100)
+			assert.equal("replied", h.one("next").outcome)
+			assert.equal(1, h.stats.max[4352], "never two of its own at once")
 		end)
 
 		it("a late 4660 reply after the deadline is never taken for the next frame's", function()
@@ -1786,7 +2371,8 @@ describe("projector.transport", function()
 			assert.same({}, h.health)
 		end)
 
-		it("pjlink_at never answers a seed: a candidate with a password gets no digest and no line", function()
+		it("pjlink_at never answers a seed: a candidate with a password gets no digest and not the read, only the "
+			.. "harmless one, which it refuses and closes, freeing its thread (G2; FW 08 R2.1)", function()
 			local h = harness({ real = true, password = PASSWORD, fake = { set = { ["settings.password"] = PASSWORD } } })
 			h.addr = HOST2
 			h.tr:pjlink_at(HOST, pjlink.line("INF2_Q"), { op = "verify" }, h.cb("candidate"))
@@ -1794,11 +2380,16 @@ describe("projector.transport", function()
 			local r = h.one("candidate")
 			assert.equal("auth_required", r.outcome)
 			assert.is_false(r.written)
-			assert.equal(0, h.pj:count({ server = "pjlink", kind = "rx" }), "nothing reached the projector's reader")
+			local rx = h.pj:log({ server = "pjlink", kind = "rx" })
+			assert.equal(1, #rx, "one line reached the projector's reader")
+			assert.same({ transport.HARMLESS }, writes_of(h.c4), "the harmless read, with no digest in front")
 			assert.equal(0, h.password_calls)
+			assert.is_nil(h.pj:pjlink_thread(), "the projector's PJLink thread is free")
+			assert.equal(0, h.stats.live[4352], "and the connection is gone")
 		end)
 
-		it("the digest gate over the wire: unverified writes nothing, verified authenticates", function()
+		it("the digest gate over the wire: unverified sends no digest and not the line, only the harmless read; verified "
+			.. "authenticates", function()
 			local h = harness({ real = true, password = PASSWORD, fake = { set = { ["settings.password"] = PASSWORD } } })
 			h.verified = false
 			h.tr:pjlink(pjlink.line("INPT_SET", "33"), { op = "input_set" }, h.cb("held"))
@@ -1806,15 +2397,18 @@ describe("projector.transport", function()
 			local r = h.one("held")
 			assert.equal("unverified", r.outcome)
 			assert.is_false(r.written)
-			assert.equal(0, h.pj:count({ server = "pjlink", kind = "rx" }), "no digest and no line reached it")
+			local rx = h.pj:log({ server = "pjlink", kind = "rx" })
+			assert.equal(1, #rx)
+			assert.same({ transport.HARMLESS }, writes_of(h.c4), "no digest and not the input set: the harmless read alone")
 			assert.equal("hdmi1", h.pj:get("source"), "the input did not change")
 			assert.equal("unknown", h.tr:health("pjlink").state)
+			assert.is_nil(h.pj:pjlink_thread(), "the projector refused it and freed its thread")
 			h.verified = true
 			h.tr:pjlink(pjlink.line("INPT_SET", "33"), { op = "input_set" }, h.cb("go"))
 			h.c4.advance(200)
 			assert.equal("replied", h.one("go").outcome)
 			assert.equal("hdmi3", h.pj:get("source"))
-			assert.equal(1, h.pj:count({ server = "pjlink", kind = "rx" }))
+			assert.equal(2, h.pj:count({ server = "pjlink", kind = "rx" }))
 			assert.equal("ok", h.tr:health("pjlink").state)
 		end)
 

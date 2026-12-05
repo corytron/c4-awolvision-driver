@@ -5,7 +5,7 @@ through their network binding 6001.
 
   listener.py serve --bind ADDRESS --log-dir DIR [--controller ADDRESS] [--idle SECONDS]
                     [--pjlink-port 4352] [--k01-port 4660] [--refused-port 4361] [--silent-port 4362]
-                    [--search-port 4352] [--wol-port 8096]
+                    [--late-port 4363] [--late-greeting SECONDS] [--search-port 4352] [--wol-port 8096]
   listener.py send-k9 --to ADDRESS [--port 4352] [--gap SECONDS]
 
 serve listens until Ctrl-C (or SIGTERM), then closes every socket and logs a count per port:
@@ -21,6 +21,13 @@ serve listens until Ctrl-C (or SIGTERM), then closes every socket and logs a cou
                      handshake: it is followed on every round of the loop, dropped when another connection took the
                      queue's one place first (the queue is full, which is all that is needed) and started again when
                      its SYN was lost. At start one check: a connect from this VM must time out.
+  TCP 4363 (late)    K14's Close from a timer (#55): accepts and stays silent, so the client's read waits with
+                     nothing read; a FIN or reset from the client is logged with its delays and the socket kept (not
+                     read from after a FIN); --late-greeting seconds (6) after the accept it sends the greeting line
+                     once and records how the client's stack answers it, read each round of the loop (50 ms):
+                     "acked" (SIOCOUTQ: nothing of it left unacknowledged, so the client's socket is still open),
+                     "reset" (TCP_INFO's state is TCP_CLOSE, or a recv raised ECONNRESET: the socket is gone) or
+                     "no answer" within 2 s; then it closes its side
   UDP 4352 (search)  logs each datagram, its source and, where the kernel says it (IP_PKTINFO), its destination;
                      answers nothing
   UDP 8096 (wol)     the same, and recognises a Wake-on-LAN magic packet (six FF bytes, then one MAC sixteen times),
@@ -41,8 +48,9 @@ in tests); '' and 0.0.0.0 are refused. Only the two UDP listeners bind the wildc
 loopback, because they must hear broadcasts (search_listen_address, wol_listen_address); with a loopback --bind they
 bind 127.0.0.1.
 
-Safety: it only listens, and answers on its own TCP 4352. It refuses to start when anything holds one of its ports
-(tools/fakepj.py serve --live holds TCP 4352 and 4660 and UDP 4352 and 8096: never run both) and says which.
+Safety: it only listens, answers on its own TCP 4352 and greets once on its own TCP 4363 (only connections made to
+it). It refuses to start when anything holds one of its ports (tools/fakepj.py serve --live holds TCP 4352 and 4660
+and UDP 4352 and 8096: never run both) and says which.
 send-k9 is the only thing that sends unprompted: two datagrams, two seconds apart, %2LKUP=00:00:5E:00:53:01 + CR and
 then %2ACKN=00:00:5E:00:53:01 with no terminator (the documentation MAC, upper case as the projector writes it,
 docs/research/08-firmware-reread.md R2.4), from an ephemeral port, to the address --to names, which must be a private
@@ -55,6 +63,7 @@ taken, an address refused, the silent check failed), 2 usage.
 import argparse
 import datetime
 import errno
+import fcntl
 import ipaddress
 import os
 import re
@@ -64,6 +73,7 @@ import signal
 import socket
 import struct
 import sys
+import termios
 import threading
 import time
 
@@ -71,10 +81,21 @@ GREETING = b"AWOL-PROBE-LISTENER\r"
 REPLY = b"AWOL-PROBE-REPLY %d\r"
 K9_DATAGRAMS = (b"%2LKUP=00:00:5E:00:53:01\r", b"%2ACKN=00:00:5E:00:53:01")
 K9_PORT = 4352
-DEFAULT_PORTS = {"pjlink": 4352, "k01": 4660, "refused": 4361, "silent": 4362, "search": 4352, "wol": 8096}
-TCP_KINDS = ("pjlink", "k01", "refused", "silent")
+DEFAULT_PORTS = {
+    "pjlink": 4352,
+    "k01": 4660,
+    "refused": 4361,
+    "silent": 4362,
+    "late": 4363,
+    "search": 4352,
+    "wol": 8096,
+}
+TCP_KINDS = ("pjlink", "k01", "refused", "silent", "late")
 UDP_KINDS = ("search", "wol")
 IDLE_S = 120.0
+LATE_GREETING_S = 6.0  # the late port's greeting, after the accept: past K14's Close at 3 s and its FIN
+LATE_ANSWER_S = 2.0  # how long the late port waits for the client's stack to answer its greeting
+TCP_CLOSE = 7  # Linux's TCP_CLOSE in TCP_INFO's tcpi_state: the socket was reset
 TICK_S = 0.05
 REFUSED_CHECK_S = 1.0
 FILLER_FIRST_WAIT_S = 0.002  # a look, not a wait: on the VM's own address the handshake is all but immediate
@@ -354,6 +375,24 @@ def queue_waiting(listener):
         return None
 
 
+def tcp_state(sock):
+    """A connected socket's TCP state from Linux's TCP_INFO (struct tcp_info's first byte, tcpi_state: TCP_CLOSE once a
+    reset came); None when unknown."""
+    try:
+        return struct.unpack_from("B", sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 104), 0)[0]
+    except (OSError, struct.error, AttributeError):
+        return None
+
+
+def unacknowledged(sock):
+    """How many bytes written on a connected socket the peer has not acknowledged yet, sent or not (Linux's SIOCOUTQ,
+    the value of TIOCOUTQ: write_seq - snd_una for TCP); None when unknown."""
+    try:
+        return struct.unpack("i", fcntl.ioctl(sock.fileno(), termios.TIOCOUTQ, b"\0\0\0\0"))[0]
+    except (OSError, struct.error, AttributeError, ValueError):
+        return None
+
+
 def destination(ancillary):
     """The destination address of a datagram from its IP_PKTINFO (struct in_pktinfo: ifindex, spec_dst, addr)."""
     for level, kind, data in ancillary:
@@ -370,17 +409,21 @@ class Connection:
         self.buf = b""
         self.lines = 0
         self.closed = False
+        # the late port: when its greeting goes, when it went, the client's FIN, and the answer once recorded
+        self.greet_at = self.t_greet = self.t_fin = None
+        self.answer = None
 
 
 class ProbeListener:
     """The listener: open() binds everything (or raises ListenerError and holds nothing), run() serves until stop()
     or Ctrl-C and then closes every socket. ports overrides DEFAULT_PORTS (0: any free port, for the tests)."""
 
-    def __init__(self, bind, log, ports=None, idle_s=IDLE_S, check_silent=True):
+    def __init__(self, bind, log, ports=None, idle_s=IDLE_S, check_silent=True, late_greeting_s=LATE_GREETING_S):
         self.bind = tcp_bind_address(bind)
         self.log = log
         self.ports = dict(DEFAULT_PORTS, **(ports or {}))
         self.idle_s = float(idle_s)
+        self.late_greeting_s = float(late_greeting_s)
         self.check_silent = check_silent
         for kinds, proto in ((TCP_KINDS, "tcp"), (UDP_KINDS, "udp")):
             numbers = [self.ports[k] for k in kinds if self.ports[k]]
@@ -411,6 +454,7 @@ class ProbeListener:
             self._check_refused()
             self._listen("pjlink")
             self._listen("k01")
+            self._listen("late")
             self._open_silent()
             self._open_udp("search", search_listen_address(self.bind))
             self._open_udp("wol", wol_listen_address(self.bind))
@@ -548,6 +592,7 @@ class ProbeListener:
                     else:
                         self._drain_wake()
                 self._maintain_filler()
+                self._late_round()
                 self._close_idle()
         finally:
             self.close()
@@ -580,15 +625,18 @@ class ProbeListener:
         self.log.write("tcp", conn.port, conn.cid, "accept", "from %s:%d" % conn.peer)
         if kind == "pjlink":
             self._send(conn, GREETING)
+        elif kind == "late":
+            conn.greet_at = conn.t_accept + self.late_greeting_s
 
     def _send(self, conn, data):
         try:
             conn.sock.sendall(data)
         except OSError as e:
             self.log.write("tcp", conn.port, conn.cid, "send failed", str(e))
-            return
+            return False
         conn.t_send = conn.t_active = time.monotonic()
         self.log.write("tcp", conn.port, conn.cid, "sent", '%d bytes "%s"' % (len(data), escape(data)))
+        return True
 
     def _read(self, conn):
         if conn.closed:
@@ -601,6 +649,8 @@ class ProbeListener:
             return self._end(conn, "reset")
         except OSError as e:
             return self._end(conn, "error %s" % e)
+        if not data and conn.kind == "late" and conn.answer is None:
+            return self._late_fin(conn)
         if not data:
             return self._end(conn, "fin")
         conn.t_recv = conn.t_active = time.monotonic()
@@ -622,17 +672,72 @@ class ProbeListener:
     def _since(self, then, now):
         return "none" if then is None else "+%d ms" % round((now - then) * 1000)
 
+    def _delays(self, conn, now):
+        return "%s after the accept, %s after the last send, %s after the last byte received" % (
+            self._since(conn.t_accept, now),
+            self._since(conn.t_send, now),
+            self._since(conn.t_recv, now),
+        )
+
     def _end(self, conn, how):
         now = time.monotonic()
+        if conn.kind == "late" and conn.t_greet is not None and conn.answer is None and how == "reset":
+            self._late_answer(conn, "reset", now)
+        self.log.write("tcp", conn.port, conn.cid, how, self._delays(conn, now))
+        self._close_conn(conn, "closed")
+
+    # The late port (K14's Close from a timer) ------------------------------------------------------------------------
+
+    def _late_fin(self, conn):
+        """The client's FIN before the late greeting was answered: logged, and the socket kept for the greeting (no
+        longer read: an end of file stays readable)."""
+        now = time.monotonic()
+        conn.t_fin = now
+        self.log.write("tcp", conn.port, conn.cid, "fin", self._delays(conn, now) + "; kept for the late greeting")
+        try:
+            self._sel.unregister(conn.sock)
+        except (KeyError, ValueError):
+            pass
+
+    def _late_answer(self, conn, answer, now):
+        conn.answer = answer
         self.log.write(
             "tcp",
             conn.port,
             conn.cid,
-            how,
-            "%s after the accept, %s after the last send, %s after the last byte received"
-            % (self._since(conn.t_accept, now), self._since(conn.t_send, now), self._since(conn.t_recv, now)),
+            "late greeting " + answer,
+            "%s after the greeting, %s after the accept; %s"
+            % (
+                self._since(conn.t_greet, now),
+                self._since(conn.t_accept, now),
+                "a FIN came %s after the accept" % self._since(conn.t_accept, conn.t_fin)
+                if conn.t_fin is not None
+                else "no FIN before it",
+            ),
         )
-        self._close_conn(conn, "closed")
+
+    def _late_round(self):
+        """Each round: send the late greeting when it is due, then read the client's answer from TCP_INFO."""
+        now = time.monotonic()
+        for conn in [c for c in self._conns if c.kind == "late" and not c.closed]:
+            if conn.t_greet is None:
+                if now >= conn.greet_at:
+                    conn.t_greet = now
+                    if not self._send(conn, GREETING):
+                        # a socket the client reset already (TCP_CLOSE), or a send that failed for itself
+                        self._late_answer(conn, "reset" if tcp_state(conn.sock) == TCP_CLOSE else "not sent", now)
+                continue
+            if conn.answer is None:
+                state, waiting = tcp_state(conn.sock), unacknowledged(conn.sock)
+                if state == TCP_CLOSE:
+                    self._late_answer(conn, "reset", now)
+                elif waiting == 0:
+                    self._late_answer(conn, "acked", now)
+                elif now - conn.t_greet > LATE_ANSWER_S:
+                    known = state is not None and waiting is not None
+                    self._late_answer(conn, "no answer" if known else "unknown (no TCP_INFO or SIOCOUTQ)", now)
+            if conn.answer is not None and now - conn.t_greet > LATE_ANSWER_S:
+                self._close_conn(conn, "closed by the listener", "%.0f s after the late greeting" % LATE_ANSWER_S)
 
     def _close_conn(self, conn, event, details=""):
         if conn.closed:
@@ -707,7 +812,7 @@ class ProbeListener:
                 "stop",
                 "; ".join(
                     "%s: %d connections, %d lines" % (k, self.counts[k]["connections"], self.counts[k]["lines"])
-                    for k in ("pjlink", "k01")
+                    for k in ("pjlink", "k01", "late")
                 )
                 + "; "
                 + "; ".join(
@@ -746,6 +851,12 @@ def build_parser():
     serve.add_argument("--log-dir", required=True, help="where the two log files go (the owner's private local/)")
     serve.add_argument("--controller", help="the controller's address, shown as 10.0.2.10 in the redacted copy")
     serve.add_argument("--idle", type=seconds, default=IDLE_S, help="close a connection idle this long (120 s)")
+    serve.add_argument(
+        "--late-greeting",
+        type=seconds,
+        default=LATE_GREETING_S,
+        help="seconds from an accept on the late port to its greeting (6)",
+    )
     for kind in TCP_KINDS + UDP_KINDS:
         serve.add_argument(
             "--%s-port" % kind, dest=kind, type=port_number, default=DEFAULT_PORTS[kind], help="default %(default)s"
@@ -763,7 +874,7 @@ def serve(args, out=None):
     ports = {kind: getattr(args, kind) for kind in TCP_KINDS + UDP_KINDS}
     log = Log(args.log_dir, Redactor(bind, controller), out)
     try:
-        listener = ProbeListener(bind, log, ports, idle_s=args.idle)
+        listener = ProbeListener(bind, log, ports, idle_s=args.idle, late_greeting_s=args.late_greeting)
         listener.open()
     except ListenerError as e:
         log.write("listener", "-", "-", "refused", str(e))

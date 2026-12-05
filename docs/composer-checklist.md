@@ -48,6 +48,14 @@ the texts beta 2 writes, which name a 1.0 device by its package and no longer de
 address. Step 15 says what an Off during a power-on shows (#47), step 17 that the `Inputs` row follows a change of
 connections (#48), and the new **section K** (steps 64 to 68) is beta 2's update in place and its checks.
 
+**Amended 2026-12-05 for 2.0 beta 3** ([`projector-driver-design.md`](projector-driver-design.md) §11, #55, #52).
+Beta 3 shortens every read-only row to fit Composer's field (G3). Steps 4, 5, 23, 47, 51, 54, 56 and 59 now quote
+beta 3's texts word for word (`Control Ports` ends `UDP: listening`, `UDP: left to <id>` or `UDP: held (family?)`;
+a 1.0 device is `1.0 device <id>`), with the earlier wording beside them where a sitting may meet it; the other
+steps still quote the texts of the day they were written, and where they differ the driver's texts
+(`src/awol_ltv3500/projector/texts*.lua`) and the manual's tables are right. The new **section L** (step 69) runs
+K14's variant on the controller, which #55 waits on (G1).
+
 ## Before you start
 
 - **Release builds.** A release reaches the house from GitHub
@@ -138,24 +146,26 @@ one: while AWOL's device holds the PJLink port, expect `PJLink: busy …` in
    Network" row. Record Composer's exact wording for entering an address
    (the Documentation tab's section 3 is corrected to it). Enter
    `10.0.2.160` (or, for a device that looked by itself, read what it set:
-   `Last Action` `<hh:mm> Found the projector at 10.0.2.160 (MAC …:53:01; it
-   was the only one that answered) and set the address`, step 43). Expect
+   `Last Action` `<hh:mm> Projector found at 10.0.2.160 (…:53:01): address
+   set`, step 43; beta 2 read `Found the projector at …`). Expect
    within seconds `Status` `Reading the projector at
    10.0.2.160…`, then the state (`On, HDMI <n>` or `Off since <hh:mm>`);
    `Projector Address` `10.0.2.160`; `Projector` `LTV-3500Pro, firmware
    V1.00.1A.20250506, name <the projector's name>`; `Control Ports`
-   `PJLink: answering · 4660: answering · UDP 4352: listening (last
-   <hh:mm>)` (**pending K9** for the last part); the row's network status
-   online in Network Tools. The projector does not change.
+   `PJLink: answering · 4660: answering · UDP: listening, <hh:mm>` (beta
+   3's words; `UDP: listening` until the first message; **pending K9** for
+   the last part); the row's network status online in Network Tools. The
+   projector does not change.
    - **Open.**
 5. **The MAC is learned.** With the projector on: `MAC Address`
-   `00:00:5e:00:53:01 (learned <date> from the controller's ARP table)`.
-   If it was off at step 4: `Attention` `Switch the projector on once with
-   its remote so the driver learns its MAC, or type its wired MAC in MAC
-   Address Override` until the owner switches it on with its remote (room
-   free), then the learned text. Then Actions ▸ **Test Connection**:
-   `Last Action` `Test Connection: PJLink answers (<n> s), 4660 answers,
-   MAC …:53:01 (same), firmware V1.00.1A.20250506`; the projector does not
+   `00:00:5e:00:53:01 (learned <date> from the controller's ARP)`.
+   If it was off at step 4: `Attention` `MAC unknown: switch it on by
+   remote, or fill MAC Address Override` until the owner switches it on
+   with its remote (room free), then the learned text. Then Actions ▸
+   **Test Connection**: `Last Action` `<hh:mm> Test: PJLink ok <n> s, 4660
+   answering, MAC same` (beta 3's words; the firmware is on the `Projector`
+   row; a port that reads `resting` or `unusable` is explained in the
+   manual's section 3, step 7: run the test again); the projector does not
    change.
    - **Open.**
 6. **Find Projector.** Actions ▸ **Find Projector**: within 5 s `Found
@@ -339,8 +349,8 @@ device is disarmed (step 33) or the cutover is done.
 23. **An input change with the projector's remote** (its Home key, or
     another input): the event Input Changed; `Current Input` follows, within
     seconds when the projector's PJLink remote IP is the controller
-    (`Control Ports` shows `UDP 4352: listening (last <hh:mm>)` with the
-    time of the change; **pending K9**), otherwise within 30 s. Pick the
+    (`Control Ports` ends `UDP: listening, <hh:mm>` with the time of the
+    change; **pending K9**), otherwise within 30 s. Pick the
     source again to end on it.
     - **Open.**
 
@@ -604,16 +614,16 @@ candidate: it answers a search too.
     - **Open.**
 47. **Two devices of this driver** (the fake and a second fake at another
     address, in a scratch room). With a second device in the project the
-    first no longer adopts: `Status` `No address: a projector answered at
-    <address> (LTV-3500Pro) but this driver does not pick it by itself (other
-    devices of this driver exist); click Use This Address, or type the
-    address`; an address device 1 uses is never taken by device 2 (`No address:
-    the only projector found is controlled by device <id> (<room>)`). UDP
-    4352: with the hub off, the second device reads `Attention` `Instant
-    updates and automatic address finding are off: another driver holds UDP
-    4352 on this controller` and polls; with the hub on (**pending K8, K9a,
-    AFK1**) `Control Ports` `UDP 4352: listening (hub for 2 devices; last
-    <hh:mm>)` on one and `UDP 4352: via device <id> (last <hh:mm>)` on the
+    first no longer adopts: `Status` `No address: Use This Address for
+    <address> (other devices)` (beta 3's words, as in the rest of this step);
+    an address device 1 uses is never taken by device 2 (`No address: one
+    found, used by device <id> (<room>)`). UDP 4352, once both devices have
+    an address (a device with none leaves the port to the other, `UDP: left
+    to <id>`, when Control4 reports that device's address): with the hub off,
+    the second device reads `Control Ports` `… · UDP: held (family?)` and
+    `Attention` `UDP 4352 held by device <id> or another driver; retrying`,
+    and polls; with the hub on (**pending K8, K9a, AFK1**) `Control Ports`
+    ends `UDP: hub of 2, <hh:mm>` on one and `UDP: via <id>, <hh:mm>` on the
     other, a datagram heard by one reaches both, and deleting the device that
     listens hands the port to the other within about a minute.
     - **Open.**
@@ -689,16 +699,21 @@ names its way back.
     `Find And Follow Address` from step 50 with Set; never type the 1.0
     device's learned MAC into the override. Expect `Status` to say it has no
     address and does not pick the projector by itself (the 1.0 device counts
-    as a device of the same driver, L1, and holds UDP 4352, L2): from beta
-    2, `No address: type this projector's address under Connections ▸
-    Network (another device of this driver family, or another driver, holds
-    UDP 4352; if that device drives this same projector, clear its address
-    first)` (beta 1 read `… (searching needs UDP 4352, which another driver
-    holds)`, #48; where Director reports the 1.0 device's address, `… (UDP
-    4352 is left to the 1.0 device <id> (awol_projector), which has an
-    address; …)` instead: report which), nothing
-    bound to its inputs, and no `[ERROR]` in its Lua tab. Way back: delete
-    the new device.
+    as a device of the same driver, L1, and holds UDP 4352, L2). From beta
+    3, with `Find And Follow Address` On: `Status` `No address: type it in
+    Connections ▸ Network (see Attention)`, `Control Ports` ending `UDP:
+    held (family?)` and `Attention` `UDP 4352 held by 1.0 device <id> or
+    another driver; retrying`; where Director reports the 1.0 device's
+    address, `Status` `No address: UDP 4352 left to 1.0 device <id>; type
+    the address` and `Control Ports` ending `UDP: left to <id>` instead, and
+    `Attention` says nothing of the port: report which. (Beta 2 read `No
+    address: type this projector's address under Connections ▸ Network
+    (another device of this driver family, or another driver, holds UDP
+    4352; …)` or `… (UDP 4352 is left to the 1.0 device <id>
+    (awol_projector), which has an address; …)`; beta 1 `… (searching needs
+    UDP 4352, which another driver holds)`, #48.) Nothing is bound to its
+    inputs, and no `[ERROR]` shows in its Lua tab. Way back: delete the new
+    device.
     - **Open.**
 52. **C2, the projector on.** With the 1.0 device, pick a source in the
     room: the 1.0 device reads `Power State` `On` and `Current Input` `HDMI
@@ -715,16 +730,17 @@ names its way back.
     if step 50 found one typed) on the new device. Expect within seconds
     `Status` `On, HDMI 2`, `Control Ports` `PJLink: answering · 4660: …`,
     and `MAC Address` equal to the 1.0 device's (report "match" only);
-    `Control Ports` may read `UDP 4352: held by another device of this
-    driver family or another driver` and `Attention` `Instant updates and automatic address
-    finding are off until UDP 4352 is free: the 1.0 device <id>
-    (awol_projector), or another driver, holds it (tried again every
-    minute)` until step 59 (the 1.0 device keeps the port, L2; from beta 2:
-    beta 1 read `held by another driver` and `device <id> of this driver`). Run Test Connection. `Attention` must not read
-    `Also controlled by the 1.0 device …` (L4): if it does, the 1.0 device still
-    has the address (a 1.0 device is matched by its Network tab address
-    only; it answers no message of this driver, so no MAC is compared); go
-    back to step 53. On a MAC mismatch or
+    `Control Ports` may end `UDP: held (family?)` and `Attention` read `UDP
+    4352 held by 1.0 device <id> or another driver; retrying` until step 59
+    (the 1.0 device keeps the port, L2; beta 2 read `UDP 4352: held by
+    another device of this driver family or another driver` and `Instant
+    updates and automatic address finding are off until UDP 4352 is free: …`,
+    beta 1 `held by another driver`). Run Test Connection. `Attention` must
+    not read `Also run by 1.0 device <id> …` (L4; beta 2 read `Also
+    controlled by the 1.0 device …`): if it does, the 1.0 device still has
+    the address (a 1.0 device is matched by its Network tab address only; it
+    answers no message of this driver, so no MAC is compared); go back to
+    step 53. On a MAC mismatch or
     `PJLink: switched off`, stop and undo steps 54 and 53. Way back: clear
     the address (the new device stops).
     - **Open.**
@@ -739,7 +755,9 @@ names its way back.
 56. **C6, the test.** The owner picks a source, Room Off, picks another,
     Room Off. After each the session reads `Power-On Timing`, `Last Action`
     and `Power State`: every command lands on the first press (`<hh:mm> On:
-    landed in <n> s (HDMI 2 confirmed)`, `<hh:mm> Off: landed in <n> s (OK
+    landed in <n> s (HDMI 2 confirmed)`, with `; told after <n> s` inside
+    the parenthesis when `Power On Delay (s)` is set, and `<hh:mm> Off:
+    landed in <n> s (power-off screen: OK pressed)`; beta 2 read `(OK
     pressed on the projector's power-off screen)`). The gap ends. Way back:
     steps 55 to 53 in reverse.
     - **Open.**
@@ -759,8 +777,9 @@ names its way back.
 59. **C9, the 1.0 device deleted.** Delete the 1.0 device (the prompt names
     it) and its disabled lines, script by script, then File » Refresh
     Navigators and back up again. Within about a minute the new device's
-    `Control Ports` reads `UDP 4352: listening` (L2: retries at 2, 10 and 60
-    s, then every 60 s). AWOL's device is not touched. `python3
+    `Control Ports` ends `UDP: listening` (or `UDP: listening, <hh:mm>`
+    once a message has come; beta 2 read `UDP 4352: listening`; L2: retries
+    at 2, 10 and 60 s, then every 60 s). AWOL's device is not touched. `python3
     tools/deploy.py done --devices 1` records the install. Way back: load
     step 50's backup, or add a 1.0 device from the v1.0 release and run
     this section in reverse.
@@ -831,16 +850,20 @@ standing approval covers every step and goes in the brief. Each step ends with t
     move the receiver's HDMI output from `HDMI 2` to `HDMI 3`, and back at
     the end), then go back to the projector device's page and read the
     `Inputs` row at once and every 15 s: it names that device at once (the
-    page load reads it again) or within about two minutes (`Power State`
-    `On` or `Off`); if it does not at once, open another device's page and
+    page load reads it again), for example `HDMI 2: <the receiver> · HDMI
+    3: <that device> · free: HDMI 1, AV In` (beta 3's form; a long name is
+    cut with `…`), or within about a minute and a half (`Power State` `On`)
+    or two minutes (`Off`, the projector in standby: the driver still looks
+    every minute); if it does not at once, open another device's page and
     the projector's again and read it. Report when it changed and the Lua
     line `the Inputs row changed (read at <why>)`: `SET_DEFAULT_INPUT` means
     the page load caught it, `OnPIP` that Director's Refresh Navigator event
     reached the driver first, `BINDING_CHANGE_ACTION` that the proxy sent
     that notice, `a refresh` that only the once-a-minute read caught it.
-    `GET_DEFAULT_INPUT` is no page load: the proxy sends it at its
-    initialization (PP 18/_7, 28/_7), so it names a proxy that started again
-    (after a Director restart, say); report it if it shows.
+    `GET_DEFAULT_INPUT` is no page load and no sign of one: the proxy sends
+    it at its initialization (PP 18/_7, 28/_7), so it names a proxy that
+    started again (after a Director restart, say), and the driver reads the
+    row then only because it costs nothing; report it if it shows.
     Disconnect it again (or move the receiver back to `HDMI 2`): the row
     follows the same way. `Debug Mode` Off.
     - **Open.**
@@ -855,6 +878,40 @@ standing approval covers every step and goes in the brief. Each step ends with t
     device's tree icon in Composer may keep the old picture (a device's tree
     icon is fixed when it is created, edge-cases-control4 F28); report what
     it shows. Screenshots kept in `local/` only.
+    - **Open.**
+
+## L. 2.0 beta 3: what #55 waits on (added 2026-12-05)
+
+Beta 3 ([`projector-driver-design.md`](projector-driver-design.md) §11, G1 to G4) changes no part of the frame, so
+its install is an update in place like step 64, with no "Restart Director?" and no reboot. The cause of #55 (build
+50 held the projector's only PJLink session) is [assumed]: a controller `Close(false)`, made from a timer on a
+connection that has read nothing, may keep the socket. Beta 3 no longer depends on that Close (it writes a harmless
+`%1CLSS ?` on a connection it gives up on), but G1's "find the path" and #55 stay open until the step below has
+run. Standing approval covers it and goes in the brief.
+
+69. **K14's variant: a Close from a timer on a connection that has read
+    nothing (G1, #55).** Not the projector: the probe talks only to the VM's
+    listener, so the room need not be free. The runbook is
+    [`tools/probes/README.md`](../tools/probes/README.md), part A2, K14,
+    steps 7 to 9: a `Close` made from a timer, with a `ReadUntil` pending, on
+    an established connection that has read nothing, the Close build 50's
+    greeting deadline made. The two actions are **K14 Late Port (4363),
+    Close(false) at 3 s** (step 7) and **K14 Late Port (4363), Close(true)
+    at 3 s** (step 8); step 9 repeats step 7 with the listener restarted at
+    `--late-greeting 3`, only if step 7 shows no FIN. Run them as the
+    runbook says (the coordinator starts the VM listener and serves the
+    probe package; the session installs it, clicks each action, waits for
+    its `RESULT` line, about 10 s, and copies the probe's log) and report
+    the probe's log lines with their times. The coordinator reads the VM
+    listener's log for port 4363: the `fin` line (whether the controller
+    sent the FIN after that `Close`, and how long after) and the `late
+    greeting acked`, `late greeting reset` or `late greeting no answer`
+    line (whether the controller's socket was still open when the greeting
+    came); no wait for an idle close. **Means:** a socket kept open measures #55's assumed cause, and
+    beta 3's harmless read is the fix at that cause; a prompt FIN means
+    build 50's leak went through another path, and #55 stays open to find
+    it. Either way the harmless read and G2's net stay. Delete the probe
+    device afterwards, as the runbook's "Deleting everything" says.
     - **Open.**
 
 ## What to paste back

@@ -325,7 +325,7 @@ describe("projector.family", function()
 			assert.equal("string(10)", family.shape(HOST))
 			assert.equal('{class="TCP", status="online", type=string(31)}',
 				family.shape({ class = "TCP", status = "online", type = "a type that is longer than that" }))
-			assert.equal("{a={b={c={...}}}}", family.shape({ a = { b = { c = { d = 1 } } } }))
+			assert.equal("{class={type={status={...}}}}", family.shape({ class = { type = { status = { d = 1 } } } }))
 			local many = {}
 			for i = 1, 20 do many[i] = i end
 			assert.truthy(family.shape(many):find(", ...}$"))
@@ -333,12 +333,25 @@ describe("projector.family", function()
 				"an address in a shown key is not shown either")
 		end)
 
-		it("prints a key as it is only when it is a number or a short word, so no address leaks through a key", function()
+		-- #52 item 6: a key is printed as it is only when it is a whole number (an index or an id) or a field name of the
+		-- two calls' documented answers; any other word may be a room's or a device's name
+		it("prints a key as it is only when it is a whole number or a documented field name", function()
 			assert.equal("{6001={bindingid=6001}}", family.shape({ [6001] = { bindingid = 6001 } }))
-			assert.equal("{1=true, 2.5=1}", family.shape({ true, [2.5] = 1 }))
-			assert.equal("{addr_type=1, " .. string.rep("k", 24) .. "=1}",
-				family.shape({ addr_type = 1, [string.rep("k", 24)] = 1 }))
-			assert.equal("{<key:len 25>=1}", family.shape({ [string.rep("k", 25)] = 1 }), "a word over 24 characters")
+			assert.equal("{1=true, <key:number>=1}", family.shape({ true, [2.5] = 1 }), "a number that is no index")
+			assert.equal("{<key:number>=1}", family.shape({ [1e12] = 1 }), "a number over 9 digits")
+			assert.equal("{<key:number>=1}", family.shape({ [-1] = 1 }), "a negative number")
+			assert.equal("{<key:len 9>=1, <key:len 24>=1}",
+				family.shape({ addr_type = 1, [string.rep("k", 24)] = 1 }), "a word that is not a documented field")
+			assert.equal("{<key:len 7>=1}", family.shape({ Theater = 1 }), "a room's name as a key")
+			assert.equal("{<key:len 15>=1}", family.shape({ ["Example Den Hub"] = 1 }), "a device's name as a key")
+			assert.equal("{ADDR=string(10), DeviceID=1, networkBindingId=6001}",
+				family.shape({ ADDR = HOST, DeviceID = 1, networkBindingId = 6001 }), "a field name in any case")
+			assert.equal("{addr=string(10), addresstype=1, autobind=false, binding_info=\"\", bindingid=15, class=\"TCP\", "
+				.. "deviceid=20, flags=0, isbound=true, name=string(7), networkbindingid=6001, provider=true, rank=0, "
+				.. "ssdptype=string(11), status=\"online\", type=1}",
+				family.shape({ networkbindingid = 6001, addr = HOST, status = "online", ssdptype = "c4:control4", deviceid = 20,
+					addresstype = 1, type = 1, autobind = false, class = "TCP", rank = 0, bindingid = 15, binding_info = "",
+					flags = 0, isbound = true, name = "Network", provider = true }), "every documented field")
 			assert.equal("{<key:len " .. #HOST .. ">=1}", family.shape({ [HOST] = 1 }), "an address as a key")
 			assert.equal("{<key:len " .. #MAC .. ">=string(5)}", family.shape({ [MAC] = "x6001" }), "a MAC as a key")
 			assert.equal("{<key:len 4>=1, <key:len 8>=2}", family.shape({ ["6001"] = 1, ["Media 2!"] = 2 }),
@@ -478,10 +491,9 @@ describe("projector.family", function()
 			assert.equal(1, logged(fm, "this driver's 2.0 package (awol_ltv3500, running as awol_projector.c4z)"))
 			local texts = require("projector.texts")
 			local text = texts.attention_item({ key = "wrong_proxy", proxy = g.proxy, way_back = g.way_back })
-			assert.equal("This device has the tv proxy and this driver's 2.0 package, awol_ltv3500, drives only "
-				.. "projector-proxy devices: nothing is sent to the projector. Load the project backup from before the "
-				.. "change, or update this device back to awol_projector.c4z from the v1.0 release", text)
-			assert.truthy(text:find(family.IDENTITY, 1, true), "the template names family.IDENTITY")
+			-- beta 3 (G3): the line fits Composer's field; it names the way back by its file, and the manual names the
+			-- release that carries it and this package by its identity
+			assert.equal("Wrong proxy (tv): update back to awol_projector.c4z", text)
 		end)
 
 		it("stops a device whose declared proxy is not the projector", function()

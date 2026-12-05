@@ -357,8 +357,10 @@ describe("projector.actions", function()
 			local w = world()
 			w.ac:test_connection()
 			w.clock.advance(1000)
-			assert.same({ "Test Connection: PJLink answers (0.1 s), 4660 answers, MAC …:53:01 (same), "
-				.. "firmware V1.00.1A.20250506" }, w.texts())
+			-- G3: the MAC and the firmware are left to their own rows; the record still carries both
+			assert.same({ "Test: PJLink ok 0.1 s, 4660 answering, MAC same" }, w.texts())
+			assert.same({ MAC1, "same", "V1.00.1A.20250506.0101.0202" },
+				{ w.records[1].detail.mac, w.records[1].detail.verdict, w.records[1].detail.sver })
 			assert.same({ "identity_read", "probe" }, { w.jobs[1].op, w.jobs[2].op })
 			assert.equal("%2SVER ?\r", w.jobs[1].pjlink)
 			assert.equal("query", w.jobs[1].kind)
@@ -376,8 +378,9 @@ describe("projector.actions", function()
 			} })
 			w.ac:test_connection()
 			w.clock.advance(1000)
-			assert.same({ "Test Connection: PJLink busy (another system), 4660 not answering, MAC …:53:01 (not checked)" },
-				w.texts())
+			assert.same({ "Test: PJLink busy, 4660 silent, MAC not checked" }, w.texts())
+			assert.same({ MAC1, "unknown" }, { w.records[1].detail.mac, w.records[1].detail.verdict })
+			assert.is_nil(w.records[1].detail.sver)
 			assert.same({}, w.calls)
 			assert.equal("failed", w.records[1].result)
 		end)
@@ -389,7 +392,8 @@ describe("projector.actions", function()
 			} })
 			w.ac:test_connection()
 			w.clock.advance(1000)
-			assert.same({ "Test Connection: PJLink switched off, 4660 answers, MAC …:53:01 (same)" }, w.texts())
+			assert.same({ "Test: PJLink switched off, 4660 answering, MAC same" }, w.texts())
+			assert.equal(MAC1, w.records[1].detail.mac)
 		end)
 
 		it("words what PJLink showed from the result's reason key", function()
@@ -401,8 +405,8 @@ describe("projector.actions", function()
 			} })
 			w.ac:test_connection()
 			w.clock.advance(1000)
-			assert.same({ "Test Connection: PJLink asks for a password, 4660 not responding, MAC …:53:01 (same)" },
-				w.texts())
+			assert.same({ "Test: PJLink password set, 4660 no reply, MAC same" }, w.texts())
+			assert.equal(MAC1, w.records[1].detail.mac)
 		end)
 
 		it("ends in one outcome when the queue refuses at once", function()
@@ -410,8 +414,8 @@ describe("projector.actions", function()
 			w.ac:test_connection()
 			w.clock.advance(1000)
 			assert.equal(1, #w.records)
-			assert.same({ "Test Connection: PJLink not usable now, 4660 not usable now, MAC …:53:01 (not checked)" },
-				w.texts())
+			assert.same({ "Test: PJLink unusable, 4660 unusable, MAC not checked" }, w.texts())
+			assert.equal(MAC1, w.records[1].detail.mac)
 		end)
 
 		it("ends in one outcome by its cap when nothing ever answers", function()
@@ -429,21 +433,23 @@ describe("projector.actions", function()
 			local w = world({ check_never = true })
 			w.ac:test_connection()
 			w.clock.advance(actions.CHECK_MAX_MS + 1000)
-			assert.same({ "Test Connection: PJLink answers (0.1 s), 4660 answers, MAC …:53:01 (not checked), "
-				.. "firmware V1.00.1A.20250506" }, w.texts())
+			assert.same({ "Test: PJLink ok 0.1 s, 4660 answering, MAC not checked" }, w.texts())
+			assert.same({ MAC1, "unknown", "V1.00.1A.20250506.0101.0202" },
+				{ w.records[1].detail.mac, w.records[1].detail.verdict, w.records[1].detail.sver })
 		end)
 
 		it("is refused without an address, and while a test runs", function()
 			local w = world({ address = false })
 			w.ac:test_connection()
-			assert.same({ "Test Connection: not done (no address)" }, w.texts())
+			assert.same({ "Test Connection: no address" }, w.texts())
 			assert.same({}, w.jobs)
 			w = world()
 			w.ac:test_connection()
 			w.ac:test_connection()
 			w.clock.advance(1000)
-			assert.same({ "Test Connection: not done (a test is already running)", "Test Connection: PJLink answers "
-				.. "(0.1 s), 4660 answers, MAC …:53:01 (same), firmware V1.00.1A.20250506" }, w.texts())
+			assert.same({ "Test Connection: a test is already running", "Test: PJLink ok 0.1 s, 4660 answering, MAC same" },
+				w.texts())
+			assert.same({ MAC1, "V1.00.1A.20250506.0101.0202" }, { w.records[2].detail.mac, w.records[2].detail.sver })
 		end)
 	end)
 
@@ -474,8 +480,8 @@ describe("projector.actions", function()
 					{ this.address, this.ip, this.mac, this.class, this.this })
 				assert.same({ "10.0.2.162", "10.0.2.162", MAC2, "eligible", false },
 					{ other.address, other.ip, other.mac, other.class, other.this })
-				assert.equal("10.0.2.160 00:00:5e:00:53:01 (this projector) · 10.0.2.162 00:00:5e:00:53:02 "
-					.. "(LTV-3500Pro, not used)", w.rows["Found Projectors"])
+				-- several answers: an address and a word each (G3); the MACs are in the items above
+				assert.equal("10.0.2.160 (this) · 10.0.2.162 (free)", w.rows["Found Projectors"])
 				assert.same({ "Find Projector: 2 answers" }, w.texts())
 				assert.same({ cmd = "action", what = "Find Projector", result = "landed",
 					detail = { count = 2, window_ms = 5000, more = 0, pending = 0 } }, core(w.records[1]))
@@ -613,14 +619,13 @@ describe("projector.actions", function()
 			local w = world({ bound = false })
 			w.ac:find_projector()
 			assert.same({}, w.calls)
-			assert.same({ "Find Projector: not done (UDP 4352 is not listening on this controller)" }, w.texts())
+			assert.same({ "Find Projector: UDP 4352 not listening" }, w.texts())
 			assert.equal("refused", w.records[1].result)
 			w = world()
 			w.ac:find_projector()
 			w.ac:find_projector()
 			w.clock.advance(actions.FIND_MS)
-			assert.same({ "Find Projector: not done (a search is already running)", "Find Projector: no answers in 5 s" },
-				w.texts())
+			assert.same({ "Find Projector: a search is running", "Find Projector: no answers in 5 s" }, w.texts())
 			assert.same({ "finder:window click classify" }, w.calls)
 		end)
 
@@ -635,19 +640,19 @@ describe("projector.actions", function()
 			assert.is_true(w.listener.status().bound)
 			w.ac:find_projector()
 			assert.same({}, w.calls)
-			assert.same({ "Find Projector: not done (UDP 4352 is not listening on this controller)" }, w.texts())
+			assert.same({ "Find Projector: UDP 4352 not listening" }, w.texts())
 		end)
 
 		it("a finder that sends nothing ends the action once, whatever it reports later", function()
 			local w = world({ finder_refuses = "gap" })
 			w.ac:find_projector()
 			w.clock.advance(1000)
-			assert.same({ "Find Projector: not done (the search could not be sent)" }, w.texts())
+			assert.same({ "Find Projector: the search was not sent" }, w.texts())
 			assert.equal("failed", w.records[1].result)
 			w = world({ finder_refuses = "not listening" })
 			w.ac:find_projector()
 			w.clock.advance(1000)
-			assert.same({ "Find Projector: not done (UDP 4352 is not listening on this controller)" }, w.texts())
+			assert.same({ "Find Projector: UDP 4352 not listening" }, w.texts())
 			assert.equal("refused", w.records[1].result)
 			assert.equal(1, #w.records)
 		end)
@@ -656,15 +661,15 @@ describe("projector.actions", function()
 			local w = world({ no_finder = true })
 			w.ac:find_projector()
 			w.clock.advance(actions.FIND_MAX_MS)
-			assert.same({ "Find Projector: not done (an error in the driver (see the Lua log))" }, w.texts())
+			assert.same({ "Find Projector: driver error (see Lua log)" }, w.texts())
 			assert.same({}, w.calls)
 			assert.equal(1, #w.errors)
 			w = world({ finder_raises = true })
 			w.ac:find_projector()
 			w.ac:find_projector() -- the failed search left nothing running
 			w.clock.advance(actions.FIND_MAX_MS)
-			assert.same({ "Find Projector: not done (an error in the driver (see the Lua log))",
-				"Find Projector: not done (an error in the driver (see the Lua log))" }, w.texts())
+			assert.same({ "Find Projector: driver error (see Lua log)", "Find Projector: driver error (see Lua log)" },
+				w.texts())
 		end)
 
 		it("takes the finder as an object as well as a late-bound function", function()
@@ -751,8 +756,10 @@ describe("projector.actions", function()
 				w.clock.advance(200)
 				assert.same({ cmd = "action", what = "Find Projector", result = "landed",
 					detail = { count = 2, window_ms = 5000, more = 0, pending = 0 } }, core(w.records[1]))
-				assert.equal("10.0.2.160 00:00:5e:00:53:01 (this projector) · 10.0.2.162 00:00:5e:00:53:02 "
-					.. "(LTV-3500Pro, not used)", w.rows["Found Projectors"])
+				assert.equal("10.0.2.160 (this) · 10.0.2.162 (free)", w.rows["Found Projectors"])
+				local items = w.found_calls[#w.found_calls].items
+				assert.same({ { "10.0.2.160", MAC1, "this" }, { "10.0.2.162", MAC2, "eligible" } },
+					{ { items[1].address, items[1].mac, items[1].class }, { items[2].address, items[2].mac, items[2].class } })
 				assert.same({ "Find Projector: 2 answers" }, w.texts())
 				assert.equal("10.0.2.162", w.finder:offer().address, "the offer Use This Address takes")
 				-- ... which the next click takes
@@ -854,7 +861,6 @@ describe("projector.actions", function()
 			})
 			return w
 		end
-		local THIS = "10.0.2.160 00:00:5e:00:53:01 (this projector)"
 		local ELIGIBLE = "10.0.2.162 00:00:5e:00:53:02 (LTV-3500Pro, not used)"
 
 		it("a click's own search: answers fed by ackn, classified, listed, the offer set, never written", function()
@@ -866,7 +872,10 @@ describe("projector.actions", function()
 			assert.same({ "click" }, w.searches)
 			assert.same({ cmd = "action", what = "Find Projector", result = "landed",
 				detail = { count = 2, window_ms = 5000, more = 0, pending = 0 } }, core(w.records[1]))
-			assert.equal(THIS .. " · 10.0.2.162 00:00:5e:00:53:02 (another unit)", w.rows["Found Projectors"])
+			assert.equal("10.0.2.160 (this) · 10.0.2.162 (other unit)", w.rows["Found Projectors"])
+			local items = w.found_calls[#w.found_calls].items
+			assert.same({ { "10.0.2.160", MAC1, "this" }, { "10.0.2.162", MAC2, "other_unit" } },
+				{ { items[1].address, items[1].mac, items[1].class }, { items[2].address, items[2].mac, items[2].class } })
 			assert.same({ "10.0.2.162", "other_unit" }, { w.finder:offer().address, w.finder:offer().class })
 			assert.equal("10.0.2.160", w.host)
 			assert.equal(0, w.clock.pending())
@@ -1037,7 +1046,7 @@ describe("projector.actions", function()
 			local w = world({ use = { never = true } })
 			w.ac:use_this_address()
 			w.clock.advance(actions.USE_MAX_MS)
-			assert.same({ "Use This Address: not done (" .. texts.REASONS.use_no_result .. ")" }, w.texts())
+			assert.same({ "Use This Address: " .. texts.REASONS.use_no_result }, w.texts())
 		end)
 
 		it("a module that calls done twice, or after an immediate answer, still ends the click once", function()
@@ -1083,7 +1092,7 @@ describe("projector.actions", function()
 				w.ac:use_this_address()
 				assert.same({ cmd = "action", what = "Use This Address", result = "refused", reason = "claimed",
 					detail = { device = 1204 } }, one(w))
-				assert.same({ "Use This Address: not done (device 1204 uses that address)" }, w.texts())
+				assert.same({ "Use This Address: device 1204 uses it" }, w.texts())
 				assert.equal(0, w.clock.pending())
 			end)
 
@@ -1171,15 +1180,11 @@ describe("projector.actions", function()
 			end
 			local cases = {
 				{ { ok = true, address = "10.0.2.161" }, "Use This Address: now 10.0.2.161 (was 10.0.2.160)" },
-				{ { refuse = "nothing_to_use" }, "Use This Address: not done (nothing to use: run Find Projector)" },
-				{ { refuse = "other_mac" }, "Use This Address: not done (the projector found is another unit: type its "
-					.. "address and use Use This Projector)" },
-				{ { reason = "claimed", detail = { device = 1204 } }, "Use This Address: not done (device 1204 uses that "
-					.. "address)" },
-				{ { refuse = "offer_stale" }, "Use This Address: not done (that answer is older than 10 min: run Find "
-					.. "Projector again)" },
-				{ { refuse = "write_refused" }, "Use This Address: not done (the address could not be written on this "
-					.. "controller)" },
+				{ { refuse = "nothing_to_use" }, "Use This Address: run Find Projector first" },
+				{ { refuse = "other_mac" }, "Use This Address: another unit: type its IP" },
+				{ { reason = "claimed", detail = { device = 1204 } }, "Use This Address: device 1204 uses it" },
+				{ { refuse = "offer_stale" }, "Use This Address: stale: run Find Projector" },
+				{ { refuse = "write_refused" }, "Use This Address: address could not be set" },
 			}
 			for _, case in ipairs(cases) do
 				local w = world({ use = case[1] })
@@ -1191,10 +1196,11 @@ describe("projector.actions", function()
 	end)
 
 	describe("Use This Projector and Use Previous Projector", function()
-		it("Use This Projector learns the projector at the address and says how to undo it", function()
+		-- G3: the way back (Use Previous Projector) is the manual's; the line names the MAC it replaced
+		it("Use This Projector learns the projector at the address and names the one it replaced", function()
 			local w = world()
 			w.ac:use_this()
-			assert.same({ "Use This Projector: now …:53:02 (was …:53:01; Use Previous Projector undoes it)" }, w.texts())
+			assert.same({ "Use This Projector: now …:53:02 (was …:53:01)" }, w.texts())
 			assert.same({ "identity:accept_current", "address:proven", "power:hint identity" }, w.calls)
 			assert.same({}, w.jobs)
 		end)
@@ -1208,7 +1214,7 @@ describe("projector.actions", function()
 			-- the same projector answering is the dealer's acceptance too
 			w = world({ candidate = MAC1 })
 			w.ac:use_this()
-			assert.same({ "Use This Projector: still …:53:01 (the same projector answers)" }, w.texts())
+			assert.same({ "Use This Projector: still …:53:01 (the same one answers)" }, w.texts())
 			assert.same({ "identity:accept_current", "address:proven", "power:hint identity" }, w.calls)
 		end)
 
@@ -1222,7 +1228,7 @@ describe("projector.actions", function()
 		it("Use This Projector lands without an address module, or when it raises", function()
 			local w = world({ no_address_object = true })
 			w.ac:use_this()
-			assert.same({ "Use This Projector: now …:53:02 (was …:53:01; Use Previous Projector undoes it)" }, w.texts())
+			assert.same({ "Use This Projector: now …:53:02 (was …:53:01)" }, w.texts())
 			assert.same({ "identity:accept_current", "power:hint identity" }, w.calls)
 			assert.same({}, w.errors, "a module that is not built is no error")
 			w = world()
@@ -1236,7 +1242,7 @@ describe("projector.actions", function()
 		it("Use This Projector refused with identity's reason, and no hint", function()
 			local w = world({ accept_fails = true })
 			w.ac:use_this()
-			assert.same({ "Use This Projector: not done (nothing answers at the address)" }, w.texts())
+			assert.same({ "Use This Projector: nothing answers there" }, w.texts())
 			assert.same({ "identity:accept_current" }, w.calls)
 		end)
 
@@ -1246,14 +1252,14 @@ describe("projector.actions", function()
 			assert.same({ "Use Previous Projector: now …:53:01 (was …:53:02)" }, w.texts())
 			w = world({ no_previous = true })
 			w.ac:use_previous()
-			assert.same({ "Use Previous Projector: not done (no previous projector is stored)" }, w.texts())
+			assert.same({ "Use Previous Projector: no previous projector" }, w.texts())
 		end)
 
 		it("a refusal's text comes from a reason key, never from identity's wording", function()
 			local w = world({ accept_fails = true })
 			w.identity.info = function() return { family = "other" } end
 			w.ac:use_this()
-			assert.same({ "Use This Projector: not done (another AWOL projector line answers at the address)" }, w.texts())
+			assert.same({ "Use This Projector: another AWOL line answers" }, w.texts())
 		end)
 	end)
 
@@ -1273,8 +1279,8 @@ describe("projector.actions", function()
 			w.ac:picture_blank({ State = "Maybe" })
 			w.ac:picture_blank({})
 			assert.same({}, w.calls)
-			assert.same({ "Picture blank Maybe: not sent (not On, Off or Toggle)", "Picture blank ?: not sent (not On, Off or "
-				.. "Toggle)" }, w.texts())
+			assert.same({ "Blank Maybe: not sent (not On, Off or Toggle)", "Blank ?: not sent (not On, Off or Toggle)" },
+				w.texts())
 		end)
 
 		it("Send Key: every item of its LIST reaches keys:press, which reports once", function()
@@ -1292,7 +1298,7 @@ describe("projector.actions", function()
 			local w = world()
 			w.ac:send_key({ Key = "Mute" })
 			assert.same({}, w.calls)
-			assert.same({ "Key Mute: not sent (not a key of this projector)" }, w.texts())
+			assert.same({ "Key Mute: not sent (not a key of the projector)" }, w.texts())
 			assert.equal("programming", w.records[1].from)
 		end)
 
@@ -1300,7 +1306,7 @@ describe("projector.actions", function()
 			local w = world()
 			w.keys.press = function() error("boom") end
 			w.ac:send_key({ Key = "OK" })
-			assert.same({ "Key OK: failed (an error in the driver (see the Lua log))" }, w.texts())
+			assert.same({ "Key OK: failed (driver error (see Lua log))" }, w.texts())
 		end)
 	end)
 

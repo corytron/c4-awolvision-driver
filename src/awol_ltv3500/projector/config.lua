@@ -22,6 +22,9 @@ M.GREETING_SLOW_MS = 500 -- measured 2026-12-03 (as GREETING_MS)
 M.REPLY_MS = 5000 -- pending C14
 M.KEY_REPLY_MS = 5000 -- pending G1
 M.K01_REPLY_MS = 3000 -- kept; G6 ran 2026-12-03 (every 4660 acknowledgement came in 25 to 35 ms)
+-- G2's hard cap on one PJLink connection of the driver's, from its start (projector/transport.lua; never less than
+-- CONNECT_MS + GREETING_MS + the reply deadline + 1 s); the projector never drops an idle one itself (FW 08 R2.1).
+M.PJLINK_CAP_MS = 15000 -- docs/projector-driver-design.md §11, G2
 
 -- PJLink (TCP 4352) health: how often "busy" before resting, and the rests.
 M.PJLINK_BUSY_LIMIT = 2

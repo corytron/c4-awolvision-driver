@@ -23,11 +23,12 @@ listed; what a prerelease brought is in the release that follows it.
   after adding the device (#40, #50).
 - A device counts a 1.0 device in the project as a device of the same
   driver: while one exists it never picks the projector by itself, and
-  Attention reads "Also controlled by the 1.0 device N (awol_projector)" when
-  the 1.0 device has the same address on its Network tab and Control4 reports
-  that address (a 1.0 device is matched by its address only). Status, Control
-  Ports and Attention name a 1.0 device that way wherever they name one. The
-  driver only reports this and never changes the other device (#42, #48).
+  Attention reads "Also run by 1.0 device N in Example Room: clear one
+  address" (with that device's number and room) when the 1.0 device has the
+  same address on its Network tab and Control4 reports that address (a 1.0
+  device is matched by its address only). Status and Attention call a 1.0
+  device "1.0 device N" wherever they name one. The driver only reports this
+  and never changes the other device (#42, #48).
 - A device made by another file, such as a 1.0 device updated with the new
   file by mistake, sends nothing to the projector, and Attention names the
   file it was made with and the way back (#42).
@@ -54,19 +55,68 @@ listed; what a prerelease brought is in the release that follows it.
   10 and 60 seconds and then every minute, no longer every hour. After a move
   from 1.0, the new device listens within about a minute of the 1.0 device's
   deletion. Until then, while the new device cannot take the port and
-  another device of this driver is in the project, Control Ports says that
-  another device of this driver family, or another driver, holds the port,
-  and Attention says the same, naming one of those devices (the 1.0 device
-  when it is the only one); Status says it too while the new device has no
-  address and looks for the projector by itself. Where Control4 reports the
-  1.0 device's address (it did not on the first controller moved), a new
-  device with no address leaves the port to it instead: Control Ports says
-  so, and Status too while the device looks for the projector, and Attention
-  says nothing of the port (#42, #48).
+  another device of this driver is in the project, Control Ports ends
+  "UDP: held (family?)" and Attention "UDP 4352 held by 1.0 device N or
+  another driver; retrying" (naming the first of those devices); while the
+  new device also has no address and Find And Follow Address is On, Status
+  reads "No address: type it in Connections ▸ Network (see Attention)".
+  Where Control4 reports the 1.0 device's address (it did not on the first
+  controller moved), a new device with no address leaves the port to it
+  instead: Control Ports ends "UDP: left to N", Status, while Find And
+  Follow Address is On, "No address: UDP 4352 left to 1.0 device N; type the
+  address", and Attention says nothing of the port. Once the new device has
+  an address and the 1.0 device still holds the port, Control Ports and
+  Attention read as in the first case (#42, #48, #52).
 - The device's icon in Composer is redrawn in the style of its Navigator
   picture: a crisp, symmetric low-poly figure in two tones of dark grey (#50).
+- Every read-only property fits Composer's field, which shows about 65
+  characters, fewer in capitals: Status, Last Action, Attention, Control
+  Ports, Power-On Timing, Inputs, Found Projectors and the other rows the
+  driver writes are shorter and are no longer cut off. A name the driver
+  shows (a connected device's, a room's, a model) is cut to fit with "…",
+  shorter when it is in capitals. Found Projectors and Attention keep as
+  many items as fit and count the rest ("+2 more"), and Attention with
+  several items names them by short titles ("PJLink held · Wake-on-LAN
+  failed"). Inputs lists the inputs with a device first, then the free ones
+  ("free: HDMI 1, HDMI 3, AV In"), and cuts long device names with "…";
+  Power-On Timing keeps the first answer, ready, the input and when
+  Control4 was told, and leaves out the stages that do not fit. Where a
+  short text suggests Use
+  This Projector, it still says the step that makes the click safe (type the
+  other projector's address first; click it only if the projector was
+  replaced). The Documentation tab's tables say what each short text means
+  and what to do, and the Lua log, with Debug Mode On, has each Attention
+  item in full, also right after Debug Mode is switched On (#55).
 
 ### Fixed
+- After a power-on the projector's only PJLink session could stay busy
+  until the driver restarted; the driver then reported that another system
+  held the port, and inputs failed with "connection refused". The cause is
+  assumed, not yet measured: a connection the driver gave up on while it
+  waited for the projector's greeting was closed with nothing written on
+  it, and the controller may keep such a connection open, so the projector
+  greets it later and waits for its line for ever. A check on the
+  controller will tell, and the issue stays open until it has run. The
+  driver no longer depends on how the controller closes such a connection:
+  before it gives up on one it writes a harmless status query on it
+  (`%1CLSS ?`), so the projector, as its firmware reads, answers and closes
+  it itself. Every PJLink connection the driver closes, once it is open,
+  carries a line first, the command or that query (except one the
+  projector refuses at once with PJLINK ERRA, where it waits for no line), and is closed so that
+  the line goes out before the close; a connection whose greeting the driver
+  does not answer with its command gets the query too: one that asks for a
+  password the driver does not send there (a projector with a password set
+  refuses the query and closes), and one greeted at an address the driver
+  has since moved away from, where nothing else is sent. As a safety net
+  the driver keeps at most one PJLink connection per host (per projector
+  address) at a time, ends each one on its answer, on an error or at a hard
+  time limit, and before it reports the port busy or held by another system
+  it looks for connections of its own that it closed with nothing on them,
+  closes them again and tries once more (#55).
+- The log line that records what Control4 reports of another device's
+  Network page prints only the field names Control4 documents; any other
+  name, which could be a room's or a device's, is printed as its length
+  only (#52).
 - Composer's driver search tags the driver **IP**, as it does other network
   drivers (#43).
 - From a Room Off until the off lands, Power State reads only Turning Off and
@@ -87,8 +137,10 @@ listed; what a prerelease brought is in the release that follows it.
 - The Inputs row follows a change of connections in Composer: it is read
   again when Control4 announces the change and each time Composer opens the
   device's page, and otherwise at the driver's next look at the projector
-  once the last read is a minute old (within about two minutes while Power
-  State reads On or Off), instead of at the next power-on (#48).
+  once the last read is a minute old, instead of at the next power-on: within
+  about a minute and a half while the projector is on, about two minutes
+  while it is off (in standby too: the driver still looks every minute), and
+  up to about five minutes while it is not answering (#48, #52).
 
 ### Known limits
 - What Composer, Navigators and Halo remotes show for a projector-type

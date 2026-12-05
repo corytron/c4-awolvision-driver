@@ -1520,7 +1520,8 @@ describe("projector.queue", function()
 			assert.equal(HOST, h.proven[1].r.host)
 		end)
 
-		it("an address that is not verified: no digest and no 4660 frame, then the command goes through", function()
+		it("an address that is not verified: no digest, not the line, no 4660 frame, then the command goes through",
+			function()
 			local h = harness({ real = true, password = "TEST-PASSWORD-NOT-REAL",
 				fake = { set = { ["settings.password"] = "TEST-PASSWORD-NOT-REAL" } } })
 			h.verified = false
@@ -1529,7 +1530,15 @@ describe("projector.queue", function()
 			local r, info = h.one("input")
 			assert.equal("unverified", r.outcome)
 			assert.equal("unverified", info.reason)
-			assert.equal(0, h.pj:count({ server = "pjlink", kind = "rx" }), "no digest and no line reached the reader")
+			-- only the harmless read reached the reader, with no digest (transport.lua, G2), and the projector refused it
+			local rx = h.pj:log({ server = "pjlink", kind = "rx" })
+			assert.equal(1, #rx, "one line: the harmless read")
+			assert.truthy(tostring(rx[1].bytes):find("%1CLSS ?", 1, true), tostring(rx[1].bytes))
+			for _, call in ipairs(h.c4.calls) do
+				if call.name == "TCPClient:Write" then
+					assert.equal(transport.HARMLESS, call.args[1], "no digest and not the input set")
+				end
+			end
 			assert.equal(0, h.pj:count({ server = "k01", kind = "accept" }), "and no connection to 4660")
 			assert.equal("hdmi1", h.pj:get("source"))
 			assert.same({}, h.proven)

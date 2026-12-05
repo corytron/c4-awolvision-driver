@@ -5,10 +5,10 @@
 -- is the review's: a step is a key, acknowledged and never repeated; a discrete mute is stored by the
 -- projector and the sound is not read, so it ends accepted and never landed.
 --
---   audio.volume_text(r, d) -> "Volume: 7 steps up accepted" | ...     r.cmd == "volume", what "up" | "down"
---   audio.mute_text(r, d)   -> "Mute on: accepted (the projector stored it; the sound is not read)" | ...
+--   audio.volume_text(r, d) -> "Volume up: 7 steps accepted" | ...     r.cmd == "volume", what "up" | "down"
+--   audio.mute_text(r, d)   -> "Mute on: accepted (stored; sound not read)" | ...
 --                                                                      r.cmd == "mute", what "On" | "Off" | "Toggle"
---   audio.level_text(r)     -> "Not supported: the projector sets volume in steps only"
+--   audio.level_text(r)     -> "Not supported: volume in steps only"
 --                                                                      r.cmd == "unsupported", reason "steps_only"
 --
 -- r is a record of section 4.15 and d its detail table ({} when it has none); the line's time is texts_records'.
@@ -20,7 +20,7 @@ local words = require("projector.texts_reasons")
 
 local M = {}
 
-local phrase, paren, count = words.phrase, words.paren, words.count
+local phrase, paren, count, clip = words.phrase, words.paren, words.count, words.clip
 
 local function plural(n, one, many)
 	return n .. " " .. (n == 1 and one or many)
@@ -31,7 +31,7 @@ end
 local function trouble(r, key)
 	local result, reason = r.result, r.reason
 	if reason == "no_reply" and key then
-		return "no answer: it may have been pressed; not repeated"
+		return "no answer, not repeated"
 	elseif result == "refused" then
 		return (reason == "key_in_flight" and "dropped" or "not sent") .. paren(phrase(reason) or "refused")
 	elseif result == "superseded" then
@@ -40,15 +40,27 @@ local function trouble(r, key)
 	return "failed" .. paren(phrase(reason) or "no detail")
 end
 
+-- The words of a run that stopped part way: what stopped it, without its reason (the log line has the key).
+local function stopped(r)
+	if r.reason == "no_reply" then
+		return "no answer"
+	elseif r.result == "refused" then
+		return r.reason == "key_in_flight" and "dropped" or "not sent"
+	elseif r.result == "superseded" then
+		return "cancelled"
+	end
+	return "failed"
+end
+
 -- One record for a run of steps (one direction, one request or one bounded ramp, ARA1).
 function M.volume_text(r, d)
-	local dir = tostring(r.what or "?")
+	local dir = clip(r.what or "?", 4)
 	local steps = count(d.steps, 0, 9999) or 0   -- a count that is not a number or is absurd reads as none
 	if r.result == "accepted" or r.result == "landed" then
-		return "Volume: " .. plural(steps, "step", "steps") .. " " .. dir .. " accepted"
+		return "Volume " .. dir .. ": " .. plural(steps, "step", "steps") .. " accepted"
 	elseif steps > 0 then
 		-- some steps went before the one that did not
-		return "Volume: " .. plural(steps, "step", "steps") .. " " .. dir .. " accepted; then " .. trouble(r, true)
+		return "Volume " .. dir .. ": " .. plural(steps, "step", "steps") .. " accepted, then " .. stopped(r)
 	end
 	return "Volume " .. dir .. ": " .. trouble(r, true)
 end
@@ -56,18 +68,18 @@ end
 -- The mute: discrete On and Off are stored by the projector and read back (accepted, `stored`), the toggle
 -- key is sent once and not confirmed.
 function M.mute_text(r, d)
-	local what = tostring(r.what or "?")
+	local what = clip(r.what or "?", 6)
 	local head = "Mute " .. what:lower() .. ": "
 	local result, reason = r.result, r.reason
 	if result == "accepted" or result == "landed" then
 		if what == "Toggle" then
 			return head .. "accepted, not confirmed"
 		elseif d.stored ~= nil then
-			return head .. "accepted (the projector stored it; the sound is not read)"
+			return head .. "accepted (stored; sound not read)"
 		end
-		return head .. "accepted, not confirmed" .. paren(phrase(reason) or "no read-back")
+		return head .. "accepted" .. paren(phrase(reason) or "no read-back")
 	elseif reason == "stored_other" then
-		return head .. "failed (the projector stores another value after one re-send)"
+		return head .. "failed (another value is stored)"
 	end
 	return head .. trouble(r, what == "Toggle")
 end

@@ -8,7 +8,7 @@
 --
 --   address.find_status(f) -> text       Status of a device with no address that is armed: f.kind (below)
 --   address.following(address) -> text   Status while a follow is under way
---   address.pending_suffix(epoch) -> " (the address was changed at 21:02; not moved automatically)"
+--   address.pending_suffix(epoch) -> " (changed at 21:02)"
 --   address.record_text(r, d) -> text    Last Action of an address record: r.cmd "address", r.what "adopted" |
 --                                        "followed" | "undone" | "edit" | "forgotten" | "reapplied", r.address,
 --                                        r.was, r.mac (every `what` the address module records has a text: the
@@ -20,6 +20,11 @@
 --   address.udp_text(udp, devices, at) -> text      the UDP part of Control Ports
 --   address.family_device(id, file) -> text         a device of this driver's family, by its id and file (E3)
 --   address.ATTENTION, address.WHY       the templates (data)
+--
+-- Beta 3 (G3, docs/projector-driver-design.md §11): every text here fits Composer's field (texts_reasons.WIDTH and
+-- FIELD) with an address of 15 characters, a device id of 5 digits and its other fields at their longest (a room or
+-- a model as a name, texts_reasons.name); what a short text means, and the advice it once carried, is in the
+-- manual's tables.
 --
 -- find_status kinds and their fields (the epochs are seconds; a missing field leaves its clause out):
 --   looking                                      no search has answered yet
@@ -57,62 +62,58 @@ local words = require("projector.texts_reasons")
 
 local M = {}
 
-local hhmm, short_mac, phrase, paren = words.hhmm, words.short_mac, words.phrase, words.paren
+local hhmm, short_mac, phrase, paren, clip = words.hhmm, words.short_mac, words.phrase, words.paren, words.clip
+local name_of = words.name
 local ip = words.address
 local SEP = words.SEP
 
+-- An address in a text: an IPv4 address is 15 characters at most; anything longer is cut there.
+local function addr15(value, fallback)
+	local text = ip(value, fallback)
+	return text and clip(text, 15) or text
+end
+
 -- Attention items that are templates (section 10.6). `moved` is rewritten (it now means: announced, not
--- verified, held back) and `udp_taken` changed; the other five are new.
+-- verified, held back) and `udp_taken` changed; the other five are new. Beta 3 (G3): each fits Composer's field
+-- with its fields at their longest; the manual's Attention table gives the rest of the advice.
 M.ATTENTION = {
-	moved = "The projector announced itself at {address}, not at {was}: {why}. Click Use This Address, or type it "
-		.. "in Connections ▸ Network (and reserve it in the router)",
-	several_found = "{n} projectors answered the search: type the address of this device's under Connections ▸ "
-		.. "Network, or its wired MAC in MAC Address Override",
-	flapping = "The projector moved {n} times in an hour: not following until {time}. Reserve an address for it in "
-		.. "the router, or click Use This Address",
-	follow_failed = "{address} answered as a projector but the controller's ARP table does not show it there "
-		.. "(MAC {seen}): not followed",
-	other_unit = "Another LTV answers at {address} (MAC {seen}, not {stored}): if it replaces this projector, type "
-		.. "its address and click Use This Projector",
-	wifi_offer = "A projector answers at {address} from a different network interface (MAC {seen}); Wake-on-LAN is "
-		.. "not confirmed there. If it is this projector, click Use This Address",
-	udp_taken = "Instant updates and automatic address finding are off: another driver holds UDP 4352 on this "
-		.. "controller",
+	moved = "Moved to {address}? Use This Address ({why})",
+	-- with several answers no surface holds a whole MAC (Found Projectors lists their addresses): the address it is
+	several_found = "{n} projectors found: type this one's address",
+	flapping = "Moved {n} times in an hour: reserve its address (paused to {time})",
+	follow_failed = "Not followed to {address}: ARP shows no {seen} there",
+	-- Use This Projector takes the MAC at the bound address, not at {address}: the address is typed first (the beta 3
+	-- review); the condition, that it replaced this projector, is the manual's
+	other_unit = "Another LTV at {address}: type it, then Use This Projector",
+	wifi_offer = "Other interface at {address} ({seen}): Use This Address?",
+	udp_taken = "UDP 4352 held by another driver: no instant updates or finding",
 	-- 2.0 (docs/projector-driver-design.md L4, L3): another device of the family on this projector (read only: the
 	-- driver never changes that device): one on this device's address, the only match for a 1.0 device, or, only
 	-- while the hub is on (SHARE_UDP), a 2.0 device on its MAC; and a device whose proxy is not the one this package
-	-- drives, which names the package by its identity (projector/family.lua's IDENTITY), never by the file it runs
-	-- as, and {way_back} as the package and the release that carry it. {device} is the device in M.family_device's
-	-- words, from the item's device (its id) and package (its file): beta 2's E3 names a 1.0 device by its package
-	-- and release, "the 1.0 device 1201 (awol_projector)"; {in_room} is " in <room>", or nothing for no room
-	also_controlled = "Also controlled by {device}{in_room}: two devices drive this projector; clear the address of "
-		.. "the one not in use",
+	-- drives, with {way_back}, the package that carries it. {device} is the device in M.family_device's words, from
+	-- the item's device (its id) and package (its file): beta 2's E3 names a 1.0 device by its release, "1.0 device
+	-- 1201"; {in_room} is " in <room>", or nothing for no room
+	also_controlled = "Also run by {device}{in_room}: clear one address",
 	-- `udp_taken` while another device of the family exists (the cutover: a 1.0 device holds the port until it is
 	-- deleted, L2 (c)); the device named is the family's first, which may be the one that holds it
-	udp_family = "Instant updates and automatic address finding are off until UDP 4352 is free: {device}, or "
-		.. "another driver, holds it (tried again every minute)",
-	wrong_proxy = "This device has the {proxy} proxy and this driver's 2.0 package, awol_ltv3500, drives only "
-		.. "projector-proxy devices: nothing is sent to the projector. Load the project backup from before the "
-		.. "change, or update this device back to {way_back}",
+	udp_family = "UDP 4352 held by {device} or another driver; retrying",
+	wrong_proxy = "Wrong proxy ({proxy}): update back to {way_back}",
 }
 
--- The clauses of `moved`'s {why}: templates of their own, or (WHY_REASON) the phrase of the reason key that
--- names the gate (address_switched_off, build_not_measured and write_refused are keys of texts.REASONS).
+-- The clauses of `moved`'s {why}: templates of their own, short enough for it (18 characters at most).
 M.WHY = {
-	pending = "the address was changed to {typed} at {time}",
-	outside = "it is outside this network's /24",
-	flapping = "it has moved {n} times in an hour",
+	pending = "changed at {time}",
+	outside = "outside the /24",
+	flapping = "{n} moves an hour",
+	address_switched_off = "Follow is Off",
+	build_not_measured = "not measured here",
+	write_refused = "write refused",
 }
-local WHY_REASON = { address_switched_off = true, build_not_measured = true, write_refused = true }
+M.WHY_UNKNOWN = "unknown reason"
 
--- The template of one clause; a key nobody describes gets the generic phrase, never the key.
+-- The template of one clause; a key nobody describes gets a plain clause, never the key.
 function M.why_template(key)
-	if M.WHY[key] then
-		return M.WHY[key]
-	elseif WHY_REASON[key] then
-		return words.REASONS[key]
-	end
-	return words.GENERIC
+	return M.WHY[key] or M.WHY_UNKNOWN
 end
 
 -- Status -----------------------------------------------------------------------------------------------
@@ -122,38 +123,35 @@ local function at_or(epoch, before, none)
 end
 
 -- What a read that could not decide says, from the finder's read status.
-local UNCHECKED = { busy = "PJLink busy", unreachable = "not answering on TCP", not_pjlink = "not answering as PJLink" }
+local UNCHECKED = { busy = "PJLink busy", unreachable = "silent", not_pjlink = "not PJLink" }
 
--- Why one eligible projector is not taken by itself. Section 10.6 words other_devices, password and the
--- automatic-finding-off clause (adopt_off and build_not_measured); devices_unknown and unresolved are this
--- file's wording, write_refused is the phrase of its reason key; the spec pins every one.
+-- Why one eligible projector is not taken by itself (14 characters at most): section 10.6's other_devices, password
+-- and automatic finding off on this controller software (adopt_off and build_not_measured), and this file's
+-- devices_unknown, unresolved and write_refused; the manual's Status table says what each means.
 local NOT_PICKED = {
-	other_devices = "other devices of this driver exist",
-	devices_unknown = "the other devices of this driver could not be listed",
-	password = "another projector asked for a password",
-	unresolved = "another answer could not be checked",
-	write_refused = words.REASONS.write_refused,
+	other_devices = "other devices",
+	devices_unknown = "devices unread",
+	password = "password seen",
+	unresolved = "unchecked",
+	write_refused = "write refused",
 }
 
 local function not_picked_why(f)
-	if NOT_PICKED[f.why] then
-		return NOT_PICKED[f.why]
-	end
 	-- adopt_off, build_not_measured and any other gate: automatic finding is off on this software until measured
-	return "automatic address finding is off on this controller software"
-		.. (f.version and (" (" .. tostring(f.version) .. ")") or "") .. " until it has been checked here"
+	return NOT_PICKED[f.why] or "not on this OS"
 end
 
 -- A model name that is one: the bare family name `LTV` is not (the finder's "an LTV with no model name").
 local function named(model)
-	return (type(model) == "string" and model ~= "" and model ~= "LTV") and model or nil
+	return (type(model) == "string" and model ~= "" and model ~= "LTV") and name_of(model, 16) or nil
 end
 
 -- "device 1204": the Control4 device that holds an address (an id is a whole number, or the text of one). Anything
--- else names no device, and the caller says "another device" instead.
+-- else names no device, and the caller says "another device" instead. A device id has 5 digits at most in a project;
+-- a longer one is cut.
 local function device_name(id)
 	local n = words.count(id, 1, 999999999)
-	return n and ("device " .. n) or nil
+	return n and ("device " .. clip(n, 5)) or nil
 end
 
 -- The package of 1.0 (projector/family.lua's V1, which this pure file does not load; texts_spec holds the two equal).
@@ -167,85 +165,70 @@ local function is_v1(file)
 	return (file:match("^%s*(.-)%s*$"):lower():gsub("%.c4[iz]$", "")) == M.V1_PACKAGE
 end
 
--- A device of this driver's family (beta 2's E3, docs/projector-driver-design.md §10): a device of 1.0's package is
--- "the 1.0 device 1201 (awol_projector)" ("a 1.0 device (awol_projector)" without a usable id); any other is
--- "device 1201 of this driver", or "another device of this driver" when the id names no device.
+-- A device of this driver's family (beta 2's E3, docs/projector-driver-design.md §10, shortened by G3, §11): a device
+-- of 1.0's package is "1.0 device 1201" ("a 1.0 device" without a usable id; the manual says it is a device of
+-- awol_projector.c4z); any other is "device 1201", or "another device" when the id names no device.
 function M.family_device(id, file)
 	local name = device_name(id)
 	if is_v1(file) then
-		return name and ("the 1.0 " .. name .. " (" .. M.V1_PACKAGE .. ")") or ("a 1.0 device (" .. M.V1_PACKAGE .. ")")
+		return name and ("1.0 " .. name) or "a 1.0 device"
 	end
-	return (name or "another device") .. " of this driver"
+	return name or "another device"
 end
 local family_device = M.family_device
 
--- What the one found projector is when it is not an LTV-3500 Pro.
+-- What the one found projector is when it is not an LTV-3500 Pro (16 characters at most).
 local function not_eligible_what(f)
 	if f.class == "not_ltv" then
 		return "not an AWOL LTV"
 	elseif f.class == "other_model" or f.model ~= nil then
-		return named(f.model) or "an LTV with no model name"
+		return named(f.model) or "an unnamed LTV"
 	end
 	return "not eligible"
 end
 
 local STOPPED = "No address: identify the projector under Connections ▸ Network"
+local TYPE_IT = "No address: type it in Connections ▸ Network"
 
 function M.find_status(f)
 	f = type(f) == "table" and f or {}
-	local kind, address = f.kind, ip(f.address, "an address")
+	local kind, address = f.kind, addr15(f.address, "an address")
 	if kind == "looking" then
 		return "No address yet: looking for the projector on the network"
 	elseif kind == "none_found" then
-		return "No address yet: no projector answered" .. at_or(f.at, " at ", "")
-			.. " (it answers only while on, with PJLink switched on); "
-			.. at_or(f.next_at, "searching again at ", "searching again later")
+		return "No address yet: none answered" .. at_or(f.at, " at ", "") .. "; "
+			.. at_or(f.next_at, "searching again ", "searching again later")
 	elseif kind == "unchecked" then
-		return "No address yet: a projector answered at " .. address .. " but could not be checked"
-			.. paren(UNCHECKED[f.status] or UNCHECKED.busy) .. "; " .. at_or(f.next_at, "trying again at ", "trying again later")
+		return "No address: " .. address .. " unchecked (" .. (UNCHECKED[f.status] or UNCHECKED.busy) .. "), "
+			.. at_or(f.next_at, "retry ", "retry later")
 	elseif kind == "capped" then
-		return "No address yet: a projector at " .. address .. " was checked too often this hour; "
-			.. at_or(f.next_at, "next try at ", "next try later")
+		return "No address: " .. address .. " checked too often; " .. at_or(f.next_at, "retry ", "retry later")
 	elseif kind == "password" then
-		return "No address yet: a projector at " .. address .. " asks for a PJLink password and was not checked: "
-			.. "type the address of this device's projector"
+		return "No address: " .. address .. " asks for a password; type the address"
 	elseif kind == "several" then
 		return "No address: " .. (words.count(f.n, 2, 9999) or "several")
-			.. " projectors answered; type the address of this one (see Found Projectors)"
+			.. " projectors answered; type this one's address"
 	elseif kind == "claimed" then
-		return "No address: the only projector found is controlled by "
-			.. (device_name(f.device) or "another device of this driver")
-			.. ((type(f.room) == "string" and f.room ~= "") and (" (" .. f.room .. ")") or "")
+		return "No address: one found, used by " .. (device_name(f.device) or "another device")
+			.. ((type(f.room) == "string" and f.room ~= "") and (" (" .. name_of(f.room, 14) .. ")") or "")
 	elseif kind == "not_picked" then
-		return "No address: a projector answered at " .. address
-			.. ((type(f.model) == "string" and f.model ~= "") and (" (" .. f.model .. ")") or "")
-			.. " but this driver does not pick it by itself (" .. not_picked_why(f)
-			.. "); click Use This Address, or type the address"
+		return "No address: Use This Address for " .. address .. " (" .. not_picked_why(f) .. ")"
 	elseif kind == "not_eligible" and f.class == "outside" then
-		return "No address: a projector answered at " .. address .. " but is outside this controller's network; "
-			.. "type its address under Connections ▸ Network"
+		return "No address: " .. address .. " on another network; type its address"
 	elseif kind == "not_eligible" and f.class == "other_unit" then
-		return "No address: a projector answered at " .. address .. " but is another unit, not this device's; type "
-			.. "its address to use it"
+		return "No address: " .. address .. " is another unit; type its address"
 	elseif kind == "not_eligible" then
-		return "No address: a projector answered at " .. address .. " but is not an LTV-3500 Pro ("
-			.. not_eligible_what(f) .. "); type its address to use it"
+		return "No address: " .. address .. " is " .. not_eligible_what(f) .. "; type its address"
 	elseif kind == "no_listener" and f.family then
 		-- E4: Director may not say what address the other device has (a 1.0 device's, at the house's cutover), so
-		-- nothing here depends on it; the advice is the yielded text's, neutral for the same reason. Hedged as
-		-- udp_family is: a failed bind beside a device of the family may be another driver's doing (two devices of
-		-- this driver and another vendor's projector driver on UDP 4352), so it never says flatly who holds the port
-		return "No address: type this projector's address under Connections ▸ Network (another device of this "
-			.. "driver family, or another driver, holds UDP 4352; if that device drives this same projector, clear its "
-			.. "address first)"
+		-- nothing here depends on it; Attention names the device of the family that may hold UDP 4352 (udp_family),
+		-- hedged: two devices of this driver and another vendor's projector driver may all want the port
+		return TYPE_IT .. " (see Attention)"
 	elseif kind == "no_listener" then
-		return "No address: type the projector's address under Connections ▸ Network (searching needs UDP 4352, "
-			.. "which another driver holds)"
+		return TYPE_IT .. " (UDP 4352 held)"
 	elseif kind == "yielded" then
 		-- neutral: in a project with two projectors the other device works and keeps its address
-		return "No address: type this projector's address under Connections ▸ Network (UDP 4352 is left to "
-			.. family_device(f.device, f.package) .. ", which has an address; if it drives this same projector, "
-			.. "clear its address first)"
+		return "No address: UDP 4352 left to " .. family_device(f.device, f.package) .. "; type the address"
 	elseif kind == "override_missing" then
 		return "No projector with MAC " .. short_mac(f.mac) .. " answered"
 	end
@@ -254,53 +237,50 @@ end
 
 -- A follow under way: the candidate is read before the address moves (section 10.6).
 function M.following(address)
-	return "Moving to " .. ip(address, "the new address") .. ": checking that it is the same projector"
+	return "Moving to " .. addr15(address, "the new address") .. ": checking it is the same projector"
 end
 
--- The suffix of "Not answering as a projector at … since 14:02" while the address was changed by hand.
+-- The suffix of "Not answering at … since 14:02" while the address was changed on the Network page and is not moved
+-- automatically. "Changed", never "typed": the driver cannot tell a typed address from an older saved copy.
 function M.pending_suffix(epoch)
-	return " (the address was changed" .. at_or(epoch, " at ", "") .. "; not moved automatically)"
+	return " (changed" .. at_or(epoch, " at ", "") .. ")"
 end
 
 -- Last Action: the five address records and Use This Address -------------------------------------------
 
 -- r = { cmd = "address", from = "driver", what, address, was, mac, at }: written by surface:address_outcome, not
 -- command outcomes (outside AC1 and AC10, no event). `reapplied` (address-follow AF10(e), K3e): Composer's own copy
--- put `was` back right after the driver wrote `address`, and the driver wrote it once more.
+-- put `was` back right after the driver wrote `address`, and the driver wrote it once more. The manual's Last Action
+-- table says what each means; the log line of each record says it in full.
 function M.record_text(r, d)
 	local what = r.what
-	local address, was, mac = ip(r.address or d.address, "?"), ip(r.was or d.was, "?"), r.mac or d.mac
+	local address, was, mac = addr15(r.address or d.address, "?"), addr15(r.was or d.was, "?"), r.mac or d.mac
 	if what == "adopted" then
-		return "Found the projector at " .. address .. " (MAC " .. short_mac(mac)
-			.. "; it was the only one that answered) and set the address"
+		return "Projector found at " .. address .. " (" .. short_mac(mac) .. "): address set"
 	elseif what == "followed" then
-		return "Followed the projector from " .. was .. " to " .. address
-			.. " (MAC " .. short_mac(mac) .. ")"
+		return "Followed from " .. was .. " to " .. address .. " (" .. short_mac(mac) .. ")"
 	elseif what == "undone" then
-		return "Not followed to " .. address .. ": the controller's ARP table does not show the projector "
-			.. "there; the address is " .. was .. " again"
+		return "Kept " .. was .. ", not " .. address .. " (no ARP match)"
 	elseif what == "edit" then
-		return "Address changed to " .. address .. " (not moved automatically until the projector answers "
-			.. "there)"
+		return "Address changed to " .. address
 	elseif what == "forgotten" then
-		return "Address changed to " .. address .. ": the projector found earlier (MAC " .. short_mac(mac)
-			.. ") had not been used yet, so it was forgotten"
+		return "Address changed to " .. address .. "; " .. short_mac(mac) .. " forgotten"
 	elseif what == "reapplied" then
-		return "The address was set back to " .. was .. " (by you, or by a saved copy of the project); the driver "
-			.. "wrote " .. address .. " again"
+		return "Set back to " .. was .. "; wrote " .. address .. " again"
 	end
-	return "Address: " .. tostring(what or r.result or "changed")
+	return "Address: " .. clip(what or r.result or "changed", 20)
 end
 
--- The action's own counted record (cmd "action"): "now 10.0.2.161 (was 10.0.2.160)", or "not done (<phrase>)".
+-- The action's own counted record (cmd "action"): "now 10.0.2.161 (was 10.0.2.160)", or the reason it was not done.
 -- Another device's claim names the device when the address module says which.
 function M.use_text(r, d)
 	if r.result == "landed" then
-		return "Use This Address: now " .. ip(d.address, "the new address") .. paren(d.was and ("was " .. ip(d.was)))
+		return "Use This Address: now " .. addr15(d.address, "the new address")
+			.. paren(d.was and ("was " .. addr15(d.was)))
 	elseif r.reason == "claimed" and device_name(d.device) then
-		return "Use This Address: not done (" .. device_name(d.device) .. " uses that address)"
+		return "Use This Address: " .. device_name(d.device) .. " uses it"
 	elseif r.result == "refused" or r.result == "failed" then
-		return "Use This Address: not done" .. paren(phrase(r.reason) or "refused")
+		return "Use This Address: " .. (phrase(r.reason) or "not done")
 	end
 	return nil
 end
@@ -308,57 +288,79 @@ end
 -- Found Projectors -------------------------------------------------------------------------------------
 
 -- What follows the address and the MAC of one entry (address-follow section 6.2): its class (the finder's),
--- or, for an entry that is only marked, `this`. An entry not classified yet has no suffix.
-local function found_suffix(item)
+-- or, for an entry that is only marked, `this`. An entry not classified yet has no suffix. `short` is the word of an
+-- entry in a list of several, where the MAC is left out.
+local function found_word(item, short)
 	local class = item.class
 	if class == "this" or item.this then
-		return " (this projector)"
+		return short and "this" or "this projector"
 	elseif class == "claimed" then
-		return " (used by " .. (device_name(item.claimed_by) or "another device") .. ")"
+		local name = device_name(item.claimed_by)
+		return short and (name or "claimed") or ("used by " .. (name or "another device"))
 	elseif class == "eligible" then
-		return " (" .. ((type(item.model) == "string" and item.model ~= "") and item.model or "LTV-3500Pro")
-			.. ", not used)"
+		return short and "free" or (((type(item.model) == "string" and item.model ~= "") and name_of(item.model, 16)
+			or "LTV-3500Pro") .. ", not used")
 	elseif class == "other_unit" then
-		return " (another unit)"
+		return short and "other unit" or "another unit"
 	elseif class == "other_model" then
-		return named(item.model) and (" (another LTV model: " .. item.model .. ")") or " (an LTV with no model name)"
+		return short and "other model" or (named(item.model) and ("model " .. named(item.model)) or "LTV, no model name")
 	elseif class == "not_ltv" then
-		return " (not an AWOL LTV)"
+		return short and "not LTV" or "not an AWOL LTV"
 	elseif class == "outside" then
-		return " (outside this network)"
+		return short and "outside" or "outside this network"
 	elseif class == "busy" then
-		return " (PJLink busy: not checked)"
+		return short and "busy" or "PJLink busy: not checked"
 	elseif class == "password" then
-		return " (password set: not checked)"
+		return short and "password" or "password set: not checked"
 	elseif class == "unreachable" then
-		return " (not answering on TCP)"
+		return short and "silent" or "not answering on TCP"
 	end
-	return ""
+	return nil
+end
+
+local function found_suffix(item)
+	return paren(found_word(item, false))
 end
 M.found_suffix = found_suffix
 
 -- list = { { address | ip, mac, class, model, claimed_by, this }, ... } (the finder's list, this device's own
--- first), more = how many further answers the list dropped. The MAC is shown whole here: the dealer copies it.
+-- first), more = how many further answers the list dropped. One answer is shown whole, its MAC with it (the dealer
+-- copies it); several as their addresses and a word each, as many as fit, then "+N more" (the Lua log and the Find
+-- Projector line of a search list them all).
 function M.found(list, window_ms, more)
-	local parts = {}
+	local items = {}
 	for _, item in ipairs(type(list) == "table" and list or {}) do
 		if type(item) == "table" then
-			parts[#parts + 1] = tostring(item.address or item.ip) .. " " .. tostring(item.mac or "?") .. found_suffix(item)
+			items[#items + 1] = item
 		end
 	end
-	local n = words.count(more, 1, 99999)
-	if #parts == 0 then
+	local dropped = words.count(more, 1, 99999) or 0
+	if #items == 0 then
 		return "No answers in " .. (words.seconds(window_ms or 5000) or "5 s")
-	elseif n then
-		parts[#parts + 1] = "and " .. n .. " more"
+	elseif #items == 1 and dropped == 0 then
+		local item = items[1]
+		return addr15(item.address or item.ip, "?") .. " " .. clip(item.mac or "?", 17) .. found_suffix(item)
 	end
-	return table.concat(parts, SEP)
+	local parts = {}
+	for i, item in ipairs(items) do
+		parts[i] = addr15(item.address or item.ip, "?") .. paren(found_word(item, true))
+	end
+	local n = #parts
+	for k = n, 1, -1 do
+		local left = n - k + dropped
+		local text = table.concat(parts, SEP, 1, k) .. (left > 0 and (" +" .. left .. " more") or "")
+		if words.fits(text) then
+			return text
+		end
+	end
+	return parts[1]
 end
 
 -- The other rows ---------------------------------------------------------------------------------------
 
 -- Projector Address (AF28): the address, "(not moved automatically)" while a typed one waits for the stored
--- projector to answer there, `none` while armed and `none (stopped)` once the dealer cleared it.
+-- projector to answer there, `none` while armed and `none (stopped)` once the dealer cleared it. The same words as
+-- projector/address.lua writes to the row itself.
 function M.address_row(a)
 	a = type(a) == "table" and a or {}
 	if a.address == nil or a.address == "" then
@@ -367,39 +369,35 @@ function M.address_row(a)
 	return tostring(a.address) .. (a.pending and " (not moved automatically)" or "")
 end
 
--- Control Ports, the UDP part: `listening (last 21:02)`, `listening (hub for 2 devices; last 21:02)` (a hub for
--- two devices or more), `via device 1204 (last 21:02)`, `left to device 1201 of this driver, which has an address`
--- or `left to the 1.0 device 1201 (awol_projector), which has an address` (2.0, L2 (a), E3; neutral, since that
--- device may drive another projector), `held by another device of this driver family or another driver` (E4: the
--- bind failed while another device of the family is in the project; hedged as udp_family is, since another driver
--- may hold it all the same), `held by another driver`, `switched off (polling only)`, `not listening`, `off`.
--- udp = listener:status() (bound, receiving, role, hub, err, yielded) plus what rows.lua adds: yielded_package (the
--- file of the device the port is left to) and family (another device of the family is in the project);
--- devices = hub:info().devices, at = the epoch of the last datagram (nil: none yet).
+-- Control Ports, the UDP part (16 characters at most, G3): `listening`, `listening, 21:02` (the last datagram),
+-- `hub of 2, 21:02` (a hub for two devices or more), `via 1204, 21:02` (a device behind the hub 1204), `left to 1201`
+-- (2.0, L2 (a): the port is left to device 1201 of the family, which has an address; neutral, since that device may
+-- drive another projector), `held (family?)` (E4: the bind failed while another device of the family is in the
+-- project; that device or another driver holds it), `held elsewhere` (another driver), `off, polling` (switched off),
+-- `not listening`, `off`. udp = listener:status() (bound, receiving, role, hub, err, yielded) plus what rows.lua adds:
+-- yielded_package and family; devices = hub:info().devices, at = the epoch of the last datagram (nil: none yet).
 function M.udp_text(udp, devices, at)
 	if type(udp) ~= "table" then
 		return "off"
 	end
-	local last = num.timestamp(at) and ("last " .. hhmm(at)) or nil
+	local last = num.timestamp(at) and hhmm(at) or nil
 	if udp.bound then
-		local parts = {}
 		local n = words.count(devices, 2, 99999)
 		-- a hub nobody subscribed to is the plain text of one device with its own port
-		if udp.role == "hub" and n then
-			parts[1] = "hub for " .. n .. " devices"
-		end
-		parts[#parts + 1] = last
-		return "listening" .. paren(#parts > 0 and table.concat(parts, "; ") or nil)
+		local head = (udp.role == "hub" and n) and ("hub of " .. (n > 9 and "9+" or n)) or "listening"
+		return head .. (last and (", " .. last) or "")
 	elseif udp.role == "subscriber" and udp.receiving then
-		return "via " .. (udp.hub ~= nil and ("device " .. tostring(udp.hub)) or "another device") .. paren(last)
+		local hub = udp.hub ~= nil and words.count(udp.hub, 1, 999999999)
+		return "via " .. (hub and clip(hub, 5) or "hub") .. (last and (", " .. last) or "")
 	elseif udp.yielded ~= nil then
-		return "left to " .. family_device(udp.yielded, udp.yielded_package) .. ", which has an address"
+		local id = words.count(udp.yielded, 1, 999999999)
+		return "left to " .. (id and clip(id, 5) or "a device")
 	elseif udp.err == "switched off" then
-		return "switched off (polling only)"
+		return "off, polling"
 	elseif udp.err and udp.family then
-		return "held by another device of this driver family or another driver"
+		return "held (family?)"
 	end
-	return udp.err and "held by another driver" or "not listening"
+	return udp.err and "held elsewhere" or "not listening"
 end
 
 return M

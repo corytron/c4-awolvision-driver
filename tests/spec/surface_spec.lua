@@ -380,9 +380,8 @@ describe("projector.surface", function()
 			end
 			assert.same({
 				"info Outcome #1 on landed -: 21:02 On: landed in 1 s",
-				"warn Outcome #2 off failed still_answering: 21:02 Off: failed: still answering 60 s after the standby; "
-					.. "not repeated (a second press could turn it back on)",
-				"info Outcome #3 key refused key_in_flight: 21:02 Key Up: dropped (another key was still in flight)",
+				"warn Outcome #2 off failed still_answering: 21:02 Off: failed: answers 60 s after standby; not repeated",
+				"info Outcome #3 key refused key_in_flight: 21:02 Key Up: dropped (another key in flight)",
 			}, outcomes)
 		end)
 
@@ -424,12 +423,11 @@ describe("projector.surface", function()
 			assert.equal(text, Properties["Status"])
 			assert.is_false(sf:status({ address = nil, find = { kind = "looking" } }))
 			assert.is_true(sf:status({ address = "10.0.2.161", following = "10.0.2.161" }))
-			assert.equal("Moving to 10.0.2.161: checking that it is the same projector", Properties["Status"])
+			assert.equal("Moving to 10.0.2.161: checking it is the same projector", Properties["Status"])
 			assert.is_true(sf:status({ address = "10.0.2.160", power = "UNREACHABLE", since = os.time({ year = 2026,
 				month = 12, day = 3, hour = 14, min = 2 }), changed_at = os.time({ year = 2026, month = 12, day = 3,
 				hour = 21, min = 2 }) }))
-			assert.equal("Not answering as a projector at 10.0.2.160 since 14:02 (the address was changed at 21:02; not "
-				.. "moved automatically)", Properties["Status"])
+			assert.equal("Not answering at 10.0.2.160 since 14:02 (changed at 21:02)", Properties["Status"])
 			assert.is_true(sf:status({ address = "10.0.2.160", power = "OFF", since = os.time({ year = 2026, month = 12,
 				day = 3, hour = 21, min = 14 }) }))
 			assert.equal("Off since 21:14", Properties["Status"])

@@ -218,8 +218,7 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			assert.equal("none", env.Properties["Projector Address"], "the address module's row (AF28)")
 			assert.equal(require("projector.texts").TIMING_NONE, env.Properties["Power-On Timing"],
 				"every late init writes the none text (PTA6)")
-			assert.equal("HDMI 1: nothing bound · HDMI 2: nothing bound · HDMI 3: nothing bound · AV In: nothing bound",
-				env.Properties["Inputs"])
+			assert.equal("free: HDMI 1, HDMI 2, HDMI 3, AV In", env.Properties["Inputs"])
 			assert.is_false(log.enabled("debug"))
 			-- Armed with the switch On (V46): the address module's compare, the ladder's first search and the refresh
 			-- of the rows at it are the only timers, and nothing has been sent.
@@ -483,11 +482,11 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			assert.is_false(env.TestCondition("NO_SUCH", {}))
 			env.ReceivedFromProxy(5001, "PULSE_VOL_UP", {})
 			c4.advance(10)
-			assert.truthy(env.Properties["Last Action"]:find("Not supported by the projector: the room's receiver", 1, true))
+			assert.truthy(env.Properties["Last Action"]:find("Not supported: volume is the receiver's", 1, true))
 			env.ExecuteCommand("Send Key", { Key = "Nope" })
 			assert.truthy(env.Properties["Last Action"]:find("Key Nope: not sent", 1, true))
 			env.ExecuteCommand("LUA_ACTION", { ACTION = "TestConnection" })
-			assert.truthy(env.Properties["Last Action"]:find("Test Connection: not done (no address)", 1, true))
+			assert.truthy(env.Properties["Last Action"]:find("Test Connection: no address", 1, true))
 			assert.has_no.errors(function() env.OnServerDataIn(101, "%2INPT=31\r", "10.0.2.160", 40321) end)
 		end)
 
@@ -551,12 +550,12 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			end
 			assert.truthy(told, "the proxy was told")
 			local timing = env.Properties["Power-On Timing"]
-			local answers = tonumber(timing:match("port answers (%d+) s"))
-			local told_at = tonumber(timing:match("Control4 told (%d+) s"))
+			-- G3: "hh:mm wake: answer 8 s, ready 13 s, HDMI 2 16 s, told 18 s"
+			local answers = tonumber(timing:match("wake: answer (%d+) s"))
+			local told_at = tonumber(timing:match(", told (%d+) s"))
 			assert.truthy(answers and told_at, timing)
 			assert.equal(20, told_at - answers, "the report waited the delay from the first contact: " .. timing)
-			assert.truthy(env.Properties["Last Action"]:find("Control4 told after the 20 s Power On Delay", 1, true),
-				env.Properties["Last Action"])
+			assert.truthy(env.Properties["Last Action"]:find("told after 20 s", 1, true), env.Properties["Last Action"])
 		end)
 
 		it("reads Input Switch Delay (s) when an On arrives: the input waits that long more (V39, PTA4)", function()
@@ -656,8 +655,8 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 				assert.same({}, c4.calls_to("NetConnect"))
 				assert.equal("10.0.2.160", env.Properties["Projector Address"])
 				assert.equal("On, HDMI 1", env.Properties["Status"])
-				assert.truthy(env.Properties["Last Action"]:find("Found the projector at 10.0.2.160", 1, true),
-					env.Properties["Last Action"])
+				assert.truthy(env.Properties["Last Action"]:find("Projector found at 10.0.2.160 (…:53:01): address set", 1,
+					true), env.Properties["Last Action"])
 				assert.same({}, pj:actions(), "nothing was done to the projector: reads and the Network page only")
 				assert.same({}, c4.calls_to("SendWOL"))
 				assert.equal("None", env.Properties["Attention"])

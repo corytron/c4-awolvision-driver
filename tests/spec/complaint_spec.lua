@@ -60,10 +60,10 @@ H.NET = 6001
 -- The controller's local time when a session starts (os.time and os.date follow the fake clock).
 H.EPOCH0 = os.time({ year = 2026, month = 12, day = 3, hour = 20, min = 0, sec = 0 })
 H.HHMM = "^%d%d:%d%d "
--- A landed Off's Last Action: "hh:mm Off: landed in 20 s", with " (OK pressed on the projector's power-off screen)"
--- after it when the standby was acknowledged and the dialog confirmed (the settling contract of 2026-12-03).
+-- A landed Off's Last Action: "hh:mm Off: landed in 20 s", with " (power-off screen: OK pressed)" after it when the
+-- standby was acknowledged and the dialog confirmed (the settling contract of 2026-12-03).
 H.OFF_LANDED = H.HHMM .. "Off: landed in %d+ s"
-H.OFF_LANDED_OK = H.OFF_LANDED .. " %(OK pressed on the projector's power%-off screen%)$"
+H.OFF_LANDED_OK = H.OFF_LANDED .. " %(power%-off screen: OK pressed%)$"
 function H.off_landed(text)
 	return type(text) == "string" and (text:match(H.OFF_LANDED .. "$") ~= nil or text:match(H.OFF_LANDED_OK) ~= nil)
 end
@@ -947,7 +947,7 @@ function Session:expect_power_on(m, id, text, opts)
 	local row = H.INPUT[id]
 	local delay = opts and opts.delay or 0
 	-- PTA1: with a delay the record says when Control4 was told (texts_timing.told_after)
-	local told = delay > 0 and ("; Control4 told after the " .. delay .. " s Power On Delay") or ""
+	local told = delay > 0 and ("; told after " .. delay .. " s") or ""
 	assert.matches(H.HHMM .. "On: landed in %d+ s %(" .. plain(row.name) .. " confirmed" .. plain(told) .. "%)$", text)
 	for _, t in ipairs(self:last_actions(m)) do
 		assert(not (t:find(": failed", 1, true) or t:find("not sent", 1, true) or t:find("Not switched", 1, true)
@@ -985,7 +985,7 @@ end
 -- contract presses OK only after an acknowledged Power_Off) and the countdown turns the unit off by itself.
 function Session:expect_power_off(m, text, opts)
 	local confirmed = confirms_off() and not (opts and opts.no_ok)
-	local ok = confirmed and " %(OK pressed on the projector's power%-off screen%)" or ""
+	local ok = confirmed and " %(power%-off screen: OK pressed%)" or ""
 	assert.matches(H.HHMM .. "Off: landed in %d+ s" .. ok .. "$", text)
 	assert.equal(1, #self:last_actions(m), "one outcome: " .. table.concat(self:last_actions(m), " | "))
 	assert.equal(1, self:off_lines(m), "the off was sent once")
@@ -1390,9 +1390,12 @@ describe("the owner's complaint (docs/v1-design.md §1.3)", function()
 			assert(ok, "no 4660 input frame within 5 s")
 			local text = s:wait_outcome(m, "HDMI 2", H.WINDOW.input)
 			s:advance(H.SETTLE)
-			assert.matches(H.HHMM .. "HDMI 2: accepted by the projector, not confirmed %(PJLink held by another system%)$",
-				text)
+			assert.matches(H.HHMM .. "HDMI 2: accepted %(PJLink in use elsewhere%)$", text)
 			assert.equal(1, #s:last_actions(m), "one outcome")
+			-- accepted, not confirmed: the record says so (the text leaves "not confirmed" to the word "accepted")
+			local rec = s:records(m)[1]
+			assert.same({ "input", "accepted", "pjlink_held", true },
+				{ rec.cmd, rec.result, rec.reason, rec.detail and rec.detail.not_confirmed })
 			assert.equal("hdmi2", s.pj:get("source"))
 			assert.equal(1, s:input_lines(m, 1001), "one input line, on 4660")
 			assert.equal(0, s:count(m, { kind = "rx", server = "pjlink", cmd = "INPT 32" }), "nothing written on PJLink")
@@ -1414,27 +1417,27 @@ describe("the owner's complaint (docs/v1-design.md §1.3)", function()
 			assert.equal(0, s:count(m, { kind = "rx", server = "pjlink", cmd = "RCNC 0" }), "nothing written on PJLink")
 		end)
 
-		case("the laser blank, PJLink only, fails with \"PJLink held by another system\"", function(s)
+		case("the laser blank, PJLink only, fails with \"PJLink in use elsewhere\"", function(s)
 			held(s)
 			local m = s:mark("press")
 			s:command("Picture Blank", { State = "On" })
-			local text = s:wait_outcome(m, "Picture blank", H.WINDOW.blank)
+			local text = s:wait_outcome(m, "Blank", H.WINDOW.blank)
 			s:advance(H.SETTLE)
-			assert.matches(H.HHMM .. "Picture blank On: failed", text)
-			assert.truthy(text:find("PJLink held by another system", 1, true), text)
+			assert.matches(H.HHMM .. "Blank On: failed", text)
+			assert.truthy(text:find("PJLink in use elsewhere", 1, true), text)
 			assert.equal(1, #s:last_actions(m), "one outcome")
 			assert.equal(0, s:count(m, { kind = "rx", server = "pjlink", cmd = "AVMT 11" }), "no blank written")
 			assert.equal(true, s.pj:get("laser"))
 			assert.equal(1, s:fired(m, H.EVENT.command_failed), "Command Failed")
 		end)
 
-		case("Home, PJLink only, fails with \"PJLink held by another system\" and never goes to 4660", function(s)
+		case("Home, PJLink only, fails with \"PJLink in use elsewhere\" and never goes to 4660", function(s)
 			held(s)
 			local m = s:mark("press")
 			s:proxy("HOME")
 			local text = s:wait_outcome(m, "Key Home", H.WINDOW.key)
 			s:advance(H.SETTLE)
-			assert.truthy(text:find("PJLink held by another system", 1, true), text)
+			assert.truthy(text:find("PJLink in use elsewhere", 1, true), text)
 			assert.equal(1, #s:last_actions(m), "one outcome")
 			assert.equal(0, s:key_lines(m, "home"), "no Home written")
 			assert.equal(0, s:count(m, { kind = "rx", server = "k01" }), "nothing on 4660")
@@ -1501,7 +1504,7 @@ describe("the owner's complaint (docs/v1-design.md §1.3)", function()
 			s:proxy("UP")
 			local text = s:wait_outcome(m, "Key Up", H.WINDOW.key)
 			s:advance(60000)
-			assert.matches(H.HHMM .. "Key Up: no answer in %d+ s: it may have been pressed; not repeated$", text)
+			assert.matches(H.HHMM .. "Key Up: no answer in %d+ s, not repeated$", text)
 			assert.equal(1, s:key_lines(m, "up"), "one key line")
 			assert.equal(0, s:count(m, { kind = "rx", server = "k01" }), "no fallback to 4660 after the write")
 			assert.equal(1, s:key_presses(m, "up"), "one injection")
@@ -1643,7 +1646,7 @@ describe("the owner's complaint (docs/v1-design.md §1.3)", function()
 			local m = s:mark("press")
 			s:proxy("OFF")
 			local text = s:wait_outcome(m, "Off", H.WINDOW.off)
-			assert.matches(H.HHMM .. "Off: failed: still answering %d+ s after the .-; not repeated", text)
+			assert.matches(H.HHMM .. "Off: failed: answers %d+ s after .-; not repeated$", text)
 			assert.equal(1, s:fired(m, H.EVENT.off_failed), "Power Off Failed")
 			s:advance(config.OFF_WINDOW_MS + 60000)
 			assert.equal(1, s:off_lines(m), "the off was sent once")
@@ -1662,7 +1665,7 @@ describe("the owner's complaint (docs/v1-design.md §1.3)", function()
 			s:advance(H.SETTLE)
 			local dropped = 0
 			for _, text in ipairs(s:outcomes(m, "Key Up")) do
-				if text:find("^%d%d:%d%d Key Up: dropped %(another key was still in flight%)$") then dropped = dropped + 1 end
+				if text:find("^%d%d:%d%d Key Up: dropped %(another key in flight%)$") then dropped = dropped + 1 end
 			end
 			assert.equal(1, dropped, "the second press dropped: " .. table.concat(s:last_actions(m), " | "))
 			assert.equal(1, s:key_lines(m, "up"), "one key line")
@@ -1904,6 +1907,25 @@ local function boot_series(s, delay, span)
 	return series, m
 end
 
+-- The last On's outcome record since m (section 4.15), or nil: what a Last Action text no longer spells out since G3
+-- (an accepted On's "not confirmed" and its time) is read here.
+local function on_record(s, m)
+	local rec
+	for _, r in ipairs(s:records(m)) do
+		if r.cmd == "on" then rec = r end
+	end
+	return rec
+end
+
+-- An accepted On: the projector woke, the input was sent and not read back, and the record keeps how long it took.
+local function expect_on_accepted(s, m)
+	local rec = on_record(s, m)
+	assert(rec, "no On record: " .. table.concat(s:last_actions(m), " | "))
+	assert.same({ "accepted", "input_not_confirmed" }, { rec.result, rec.reason })
+	assert(tonumber(rec.ms) and rec.ms > 0, "the accepted On's record has no duration")
+	return rec
+end
+
 -- A held boot with the input landed and the hold read passed, the proxy ON still held (a delay far above the
 -- boot). Returns the mark of the press.
 local function held_boot(s, delay, input)
@@ -2042,7 +2064,8 @@ describe("P18: the amendments of 2026-12-03, end to end", function()
 				s:advance(130000)
 				local on = s:outcomes(m, "On")
 				assert.equal(1, #on, table.concat(s:last_actions(m), " | "))
-				assert.matches(H.HHMM .. "On: failed: .*off again", on[1])
+				assert.matches(H.HHMM .. "On: failed: turned off before ready$", on[1])
+				assert.equal("turned_off_again", on_record(s, m).reason)
 				assert.same({}, s:notified(m, "ON"), "the proxy ON of a cancelled hold")
 				assert.same({}, s:notified(m, "INPUT_CHANGED"), "a held INPUT_CHANGED must be dropped with its hold")
 				assert.equal(1, s:fired(m, H.EVENT.powered_on), "Powered On fired at ready")
@@ -2210,12 +2233,13 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 				assert.truthy(fresh_4660(s, ons[1].t), "no new 4660 connection in the " .. config.FRESH_READ_MS
 					.. " ms before the ON")
 				assert.same({}, s:notified(m, "INPUT_CHANGED"), "no read-back, so no INPUT_CHANGED")
-				assert.matches(H.HHMM .. "On: accepted in %d+ s %(HDMI 2 not confirmed: " .. ends .. "%)$", text)
+				assert.matches(H.HHMM .. "On: accepted %(HDMI 2: " .. ends .. "%)$", text)
+				expect_on_accepted(s, m)
 				assert.equal(0, s:fired(m, H.EVENT.on_failed))
 			end)
 		end
 		unusable("held by another system", function(s) s.pj:fault("holder", { hold_s = 30, gap_s = 0.1 }) end,
-			"PJLink held by another system")
+			"PJLink in use elsewhere")
 		-- PJLink refuses from the network's coming up (the wake looks at it too), so by the end of the input step it has
 		-- refused for more than BOOT_WINDOW_MS while 4660 answers: health calls that "switched off" (§6.2)
 		unusable("switched off in its menu", function(s) s.pj:set("settings.pjlink", false) end,
@@ -2384,7 +2408,8 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 			assert(took >= first + config.BOOT_SETTLE_MS, "ready " .. took .. " ms after the press, first contact " .. first)
 			assert(took < config.BOOT_WINDOW_MS, "4660's rule waited for the whole boot window")
 			local text = s:wait_outcome(m, "On", H.WINDOW.on)
-			assert.matches(H.HHMM .. "On: accepted in %d+ s %(HDMI 2 not confirmed: PJLink held by another system%)$", text)
+			assert.matches(H.HHMM .. "On: accepted %(HDMI 2: PJLink in use elsewhere%)$", text)
+			expect_on_accepted(s, m)
 		end)
 	end)
 
@@ -2498,7 +2523,11 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 			s.pj:set("source", "hdmi3")
 			local text = s:wait_outcome(m, "On", H.WINDOW.on)
 			s:advance(60000)
-			assert.matches(H.HHMM .. "On: the projector is on, HDMI 2 did not stay: it switched to HDMI 3", text)
+			assert.matches(H.HHMM .. "On: HDMI 2 did not stay, now HDMI 3$", text)
+			-- the projector is on (the text no longer says it): only the input failed
+			assert.same({ "failed", "input_reverted" }, { on_record(s, m).result, on_record(s, m).reason })
+			assert.equal("On", s:row("Power State"))
+			assert.equal("on", s.pj:get("power"))
 			assert.equal(1, s:fired(m, H.EVENT.on_failed), "Power On Failed")
 			assert.equal(sets, s:count(m, { kind = "rx", server = "pjlink", cmd = "INPT 32" }), "set again after a revert")
 			assert.equal(0, s:count(m, { kind = "rx", server = "pjlink", cmd = "INPT 31" }), "set back after a revert")
@@ -2540,7 +2569,11 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 			local m = late_tv(s, { picture_s = 900, delay = 120 })
 			local text = s:wait_outcome(m, "On", H.WINDOW.on + 120000)
 			local at = s:now()
-			assert.matches(H.HHMM .. "On: the projector is on, HDMI 2 not confirmed after %d+ tries", text)
+			assert.matches(H.HHMM .. "On: HDMI 2 not confirmed, %d+ tries", text)
+			-- the projector is on for Control4 (the text no longer says it; the fake's own boot waits for the TV app):
+			-- only the input failed
+			assert.equal("failed", on_record(s, m).result)
+			assert.equal("On", s:row("Power State"))
 			assert.equal(1, s:fired(m, H.EVENT.on_failed), "Power On Failed")
 			-- the hold goes on (the projector is on: TR2 cancels it for a leaving state, an OFF or a stop, not for a
 			-- failed input): Control4 is told ON at the release, after the failure was reported
@@ -2639,6 +2672,9 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 	end)
 
 	describe("PTA6: the Power-On Timing row", function()
+		-- G3: the row keeps the stages that fit its field, by rank (the first answer, ready, the input, told; then the
+		-- TV app and PJLink), and is written again as each stage is reached: every stage is named, with its time, in
+		-- the row written when it was reached, and the last row keeps the four the delays are set from.
 		case("names every stage reached with its time from the Wake-on-LAN, in time order", function(s)
 			s:installed()
 			set_delays(s, 15)
@@ -2646,22 +2682,40 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 			s:wait_outcome(m, "On", H.WINDOW.on + 15000)
 			s:advance(H.SETTLE)
 			local row = tostring(s:row("Power-On Timing"))
-			assert.matches("^%d%d:%d%d from Wake%-on%-LAN: ", row)
-			local order, last = {}, -1
-			for _, stage in ipairs({ "port answers", "PJLink", "TV app", "ready", "HDMI 2 landed", "Control4 told" }) do
-				local n = row:match(plain(stage) .. " (%d+) s")
-				assert(n, "no '" .. stage .. "' in: " .. row)
-				order[#order + 1] = tonumber(n)
+			local STAGES = { "answer", "PJLink", "TV app", "ready", "HDMI 2", "told" }
+			local seen, rows = {}, {}
+			for _, st in ipairs(s:stamped("UpdateProperty", m)) do
+				if st.args[1] == "Power-On Timing" then
+					local text = tostring(st.args[2])
+					rows[#rows + 1] = text
+					assert.matches("^%d%d:%d%d wake: ", text)
+					-- the stages of each row are listed in time order, whatever order they were marked in
+					local last = -1
+					for n in text:gmatch(" (%d+) s") do
+						assert(tonumber(n) >= last, "stages out of time order: " .. text)
+						last = tonumber(n)
+					end
+					for _, stage in ipairs(STAGES) do
+						local n = tonumber(text:match(plain(stage) .. " (%d+) s"))
+						if n then
+							assert(seen[stage] == nil or seen[stage] == n, stage .. " changed its time: " .. text)
+							seen[stage] = n
+						end
+					end
+				end
 			end
-			-- the stages are listed in time order, whatever order they were marked in
-			local listed = {}
-			for n in row:gmatch(" (%d+) s") do listed[#listed + 1] = tonumber(n) end
-			for _, n in ipairs(listed) do
-				assert(n >= last, "stages out of time order: " .. row)
-				last = n
+			assert.equal(row, rows[#rows], "the row's last write")
+			local order = {}
+			for i, stage in ipairs(STAGES) do
+				assert(seen[stage], "no '" .. stage .. "' in any row written: " .. table.concat(rows, " | "))
+				order[i] = seen[stage]
+			end
+			for _, stage in ipairs({ "answer", "ready", "HDMI 2", "told" }) do
+				assert.equal(seen[stage], tonumber(row:match(plain(stage) .. " (%d+) s")), "the last row keeps " .. stage
+					.. ": " .. row)
 			end
 			local first = math.floor((s:first_alive(m.t) - m.t) / 1000 + 0.5)
-			assert.equal(first, order[1], "port answers: " .. row)
+			assert.equal(first, order[1], "the first answer: " .. row)
 			assert.equal(first + 15, order[6], "Control4 told: the first answer + 15 s: " .. row)
 		end)
 
@@ -2669,7 +2723,7 @@ describe("P18: PTA2 to PTA7, the power-on timing end to end", function()
 			s:installed()
 			local m = press_on(s)
 			s:wait_outcome(m, "On", H.WINDOW.on)
-			assert.matches("from Wake%-on%-LAN", tostring(s:row("Power-On Timing")))
+			assert.matches("^%d%d:%d%d wake: ", tostring(s:row("Power-On Timing")))
 			for _, how in ipairs({ "director", "update", "power" }) do
 				s:restart(how, how == "update" and "DIT_UPDATING" or "DIT_STARTUP")
 				assert.equal("No power-on seen since the driver started", s:row("Power-On Timing"), how)
@@ -2720,10 +2774,10 @@ describe("P18: finding and following the address, end to end (AFA2, AFA4 to AFA6
 	end
 
 	local function followed(s, m, max_ms)
-		local ok = s:wait(function() return s:wrote_last_action("Followed the projector from", m) ~= nil end, max_ms, 10)
+		local ok = s:wait(function() return s:wrote_last_action("Followed from ", m) ~= nil end, max_ms, 10)
 		assert(ok, "never followed; Status reads " .. tostring(s:row("Status")) .. ", Last Action "
 			.. tostring(s:row("Last Action")))
-		return s:wrote_last_action("Followed the projector from", m)
+		return s:wrote_last_action("Followed from ", m)
 	end
 
 	-- The first of the driver's contacts after m that found the old address silent or refused.
@@ -2754,7 +2808,8 @@ describe("P18: finding and following the address, end to end (AFA2, AFA4 to AFA6
 				assert.equal(H.MOVED, s:row("Projector Address"))
 				assert.equal(1, #s:writes(m), "one write of the Network page")
 				assert.equal(H.MOVED, s:writes(m)[1].address)
-				assert.truthy(tostring(s:last_actions(m)[1] or s:row("Last Action")):find("(MAC …:53:01)", 1, true))
+				assert.truthy(tostring(s:last_actions(m)[1] or s:row("Last Action")):find("to " .. H.MOVED .. " (…:53:01)", 1,
+					true))
 				-- every command lands, at the new address (the unit answers nowhere else)
 				s:advance(H.SETTLE)
 				local key = s:mark("key")
@@ -2965,15 +3020,19 @@ describe("P18: finding and following the address, end to end (AFA2, AFA4 to AFA6
 				assert.same({}, s.c4.calls_to("NetConnect"), "AF-D1: no NetConnect")
 			end)
 
-			case("an adoption of a password-protected projector: no line is sent, nothing is adopted, it is offered", function(s)
+			case("a password-protected adoption: only the harmless read, no digest; nothing adopted, offered", function(s)
 				s:projector({ set = { ["settings.password"] = PASSWORD } })
 				s:configure(H.ARMED)
 				s:start({ dit = "DIT_ADDING", properties = { ["PJLink Password"] = PASSWORD } })
 				local m = s:mark("start")
 				s:advance(300000)
 				assert.equal(0, #s:writes(m), "adopted a projector it could not check")
-				assert.equal(0, s:count(m, { kind = "rx", server = "pjlink" }), "a line to a candidate that asks for a password")
-				assert.truthy(tostring(s:row("Status")):find("asks for a PJLink password and was not checked", 1, true),
+				-- G2 (V5 amended, docs/projector-driver-design.md §11): a greeting the driver declines carries only the
+				-- harmless read, with no digest, so nothing of the password goes anywhere
+				for _, l in ipairs(s:pjlink_lines(m)) do
+					assert.same({ "%1CLSS ?", false }, { l.line, l.digest }, "a line to a candidate that asks for a password")
+				end
+				assert.truthy(tostring(s:row("Status")):find(H.HOST .. " asks for a password; type the address", 1, true),
 					s:row("Status"))
 				assert.truthy(tostring(s:row("Found Projectors")):find("(password set: not checked)", 1, true),
 					s:row("Found Projectors"))
@@ -3044,7 +3103,7 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 		s:installed()
 	end
 
-	-- The volume or mute records since m: "Volume: 3 steps up accepted", "Mute on: accepted (...)".
+	-- The volume or mute records since m: "Volume up: 3 steps accepted", "Mute on: accepted (...)".
 	local function audio_records(s, m, what)
 		local out = {}
 		for _, text in ipairs(s:last_actions(m)) do
@@ -3066,7 +3125,7 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 			s:advance(5000)
 			local records = audio_records(s, m, "Volume")
 			assert.equal(1, #records, table.concat(s:last_actions(m), " | "))
-			assert.matches(H.HHMM .. "Volume: 3 steps up accepted$", records[1])
+			assert.matches(H.HHMM .. "Volume up: 3 steps accepted$", records[1])
 			assert.equal(3, s:frames(m, "vol_up"), "one frame a step")
 			assert.equal(3, s.pj:count({ action = "key:vol_up", since = m.seq }), "one injection a step")
 			assert.equal(23, s.pj:get("volume"))
@@ -3088,9 +3147,9 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 			s:advance(config.VOL_BURST_MS + 2000)
 			local records = audio_records(s, m, "Volume")
 			assert.equal(3, #records, table.concat(s:last_actions(m), " | "))
-			assert.matches("Volume: 1 step up accepted$", records[1])
-			assert.matches("Volume: 1 step up accepted$", records[2])
-			assert.matches("Volume: 1 step down accepted$", records[3])
+			assert.matches("Volume up: 1 step accepted$", records[1])
+			assert.matches("Volume up: 1 step accepted$", records[2])
+			assert.matches("Volume down: 1 step accepted$", records[3])
 		end)
 
 		case("a ramp ends at a STOP_VOL_*, once, with its steps in one record", function(s)
@@ -3103,7 +3162,7 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 			s:advance(5000)
 			local records = audio_records(s, m, "Volume")
 			assert.equal(1, #records, table.concat(s:last_actions(m), " | "))
-			assert.matches(H.HHMM .. "Volume: %d+ steps up accepted$", records[1])
+			assert.matches(H.HHMM .. "Volume up: %d+ steps accepted$", records[1])
 			assert(s:frames(stopped, "vol_up") <= 1, "pressed again after the release")
 			assert.equal(s:frames(m, "vol_up"), s.pj:count({ action = "key:vol_up", since = m.seq }))
 		end)
@@ -3115,7 +3174,7 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 			s:advance(config.VOL_HOLD_MAX_MS + 8000)
 			local records = audio_records(s, m, "Volume")
 			assert.equal(1, #records, table.concat(s:last_actions(m), " | "))
-			local n = tonumber(records[1]:match("Volume: (%d+) steps down accepted$"))
+			local n = tonumber(records[1]:match("Volume down: (%d+) steps accepted$"))
 			assert(n and n >= 1 and n <= config.VOL_HOLD_MAX_STEPS, records[1])
 			assert.equal(n, s:frames(m, "vol_down"), "the steps the record counts are the frames sent")
 			assert(s:frames(m, "vol_down") <= config.VOL_HOLD_MAX_STEPS)
@@ -3136,7 +3195,7 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 			local records = audio_records(s, m, "Volume")
 			assert.equal(1, #records, table.concat(s:last_actions(m), " | "))
 			local all = s:last_actions(m)
-			assert.matches(H.HHMM .. "Volume: ", all[1], "the volume record comes before the Off's")
+			assert.matches(H.HHMM .. "Volume up: ", all[1], "the volume record comes before the Off's")
 			assert.matches(H.HHMM .. "Off: landed", off)
 			-- the ramp ended by the OFF itself (the halt's reason, "off"), not at its own cap while the projector still ran
 			local run
@@ -3195,7 +3254,7 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 			s:advance(10000)
 			local records = audio_records(s, m, "Mute")
 			assert.equal(1, #records, table.concat(s:last_actions(m), " | "))
-			assert.matches(H.HHMM .. "Mute on: accepted %(the projector stored it; the sound is not read%)$", records[1])
+			assert.matches(H.HHMM .. "Mute on: accepted %(stored; sound not read%)$", records[1])
 			assert.equal(true, s.pj:get("muted"))
 			assert.equal(1, s:count(m, { kind = "rx", server = "pjlink", cmd = "AVMT 21" }), "one AVMT 21")
 		end)
@@ -3304,10 +3363,10 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 			s:proxy("MUTE_ON", { OUTPUT = 4000 })
 			s:advance(60000)
 			never_interleaved(avmt_sequence(s, m))
-			local blank, mute = audio_records(s, m, "Picture blank"), audio_records(s, m, "Mute")
+			local blank, mute = audio_records(s, m, "Blank"), audio_records(s, m, "Mute")
 			assert.equal(1, #blank, table.concat(s:last_actions(m), " | "))
 			assert.equal(1, #mute, table.concat(s:last_actions(m), " | "))
-			assert.matches("Picture blank On: landed", blank[1])
+			assert.matches("Blank On: landed", blank[1])
 			assert.matches("Mute on: accepted", mute[1])
 			assert.equal(1, s:count(m, { kind = "rx", server = "pjlink", cmd = "AVMT 11" }))
 			assert.equal(1, s:count(m, { kind = "rx", server = "pjlink", cmd = "AVMT 21" }))
@@ -3320,7 +3379,7 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 			s:command("Picture Blank", { State = "On" })
 			s:advance(60000)
 			never_interleaved(avmt_sequence(s, m))
-			assert.equal(1, #audio_records(s, m, "Picture blank"), table.concat(s:last_actions(m), " | "))
+			assert.equal(1, #audio_records(s, m, "Blank"), table.concat(s:last_actions(m), " | "))
 			assert.equal(1, #audio_records(s, m, "Mute"), table.concat(s:last_actions(m), " | "))
 			assert.equal(1, #s:notified(m, "MUTE_CHANGED"), "the mute was told once")
 		end)
@@ -3335,7 +3394,7 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 				s:command("Picture Blank", { State = "On" })
 				s:advance(90000)
 				never_interleaved(avmt_sequence(s, m))
-				assert.equal(1, #audio_records(s, m, "Picture blank"), table.concat(s:last_actions(m), " | "))
+				assert.equal(1, #audio_records(s, m, "Blank"), table.concat(s:last_actions(m), " | "))
 				assert.equal(1, #audio_records(s, m, "Mute"), table.concat(s:last_actions(m), " | "))
 				assert.equal(1, #s:notified(m, "MUTE_CHANGED"), "the mute was read back before the blank touched the value")
 			end)
@@ -3349,8 +3408,8 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 			s:proxy("MUTE_ON", { OUTPUT = 4000 })
 			s:advance(90000)
 			never_interleaved(avmt_sequence(s, m))
-			assert.equal(1, #audio_records(s, m, "Picture blank"), table.concat(s:last_actions(m), " | "))
-			assert.matches("Picture blank On: landed", audio_records(s, m, "Picture blank")[1])
+			assert.equal(1, #audio_records(s, m, "Blank"), table.concat(s:last_actions(m), " | "))
+			assert.matches("Blank On: landed", audio_records(s, m, "Blank")[1])
 			assert.equal(1, #audio_records(s, m, "Mute"), table.concat(s:last_actions(m), " | "))
 		end)
 
@@ -3365,7 +3424,7 @@ describe("P18: the audio frame end to end (ARA1 to ARA4; AUDIO_FRAME on only ins
 			s:command("Picture Blank", { State = "Toggle" })
 			s:advance(20000)
 			assert.same({}, s:changes(m), "a Toggle of an unknown state sent something")
-			local text = audio_records(s, m, "Picture blank")[1]
+			local text = audio_records(s, m, "Blank")[1]
 			assert(text, table.concat(s:last_actions(m), " | "))
 			assert.truthy(text:find("Toggle", 1, true), text)
 			assert.is_nil(text:find("landed", 1, true), text)

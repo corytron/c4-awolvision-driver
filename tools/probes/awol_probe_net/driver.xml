@@ -194,20 +194,33 @@
 				<command>K14_SILENT_LONG</command>
 				<sort_order>23</sort_order>
 			</action>
+			<!-- K14 late close (#55): a Close from a timer on an established connection that has read nothing,
+			     ReadUntil pending; the VM listener's late port (4363) records the FIN and its late greeting's
+			     answer (reset or ACK). -->
+			<action>
+				<name>K14 Late Port (4363), Close(false) at 3 s</name>
+				<command>K14_LATE_CLOSE_FALSE</command>
+				<sort_order>24</sort_order>
+			</action>
+			<action>
+				<name>K14 Late Port (4363), Close(true) at 3 s</name>
+				<command>K14_LATE_CLOSE_TRUE</command>
+				<sort_order>25</sort_order>
+			</action>
 			<action>
 				<name>K15 Digests and MD5</name>
 				<command>K15_MD5</command>
-				<sort_order>24</sort_order>
+				<sort_order>26</sort_order>
 			</action>
 			<action>
 				<name>K16 Wake-on-LAN to port 8096</name>
 				<command>K16_WOL</command>
-				<sort_order>25</sort_order>
+				<sort_order>27</sort_order>
 			</action>
 			<action>
 				<name>K16 Broadcast SRCH to port 4352</name>
 				<command>K16_SRCH</command>
-				<sort_order>26</sort_order>
+				<sort_order>28</sort_order>
 			</action>
 		</actions>
 	</config>

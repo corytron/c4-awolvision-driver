@@ -1122,6 +1122,83 @@ describe("projector.power", function()
 			for _, r in ipairs(h.records) do assert.is_true(r.from ~= "outside", "an outside record") end
 		end)
 
+		-- #52 item 1 (beta 3): the edge of the window an Off awaits. Whenever the boot of the cancelled wake answers, just
+		-- before the wake window ends, at its end, just after it, or near the Off's own deadline, Power State reads
+		-- Turning Off from the Off to its landing and then Off: never Off and then Turning Off again.
+		it("WAKING | Control4 OFF, the cancelled wake's boot answering around the window's end or near the Off's "
+			.. "deadline: Turning Off and then Off, nothing else (#52.1)", function()
+			local W, L = config.WAKE_WINDOW_MS, config.LATE_ADOPT_MS
+			for _, up in ipairs({ W - 3000, W - 1001, W - 1000, W - 999, W, W + 1, W + 2000, L - 3000 }) do
+				h = harness({ start = "standby", sim = { boot = { up = up, pj = up + 1000, k01 = up + 2000 } } }).settled()
+				h.pw:request_on({ from = "proxy" })
+				h.run(1000)
+				local mark = #h.states
+				h.pw:request_off({ from = "proxy" })
+				h.run(L + config.BOOT_WINDOW_MS + 60000)
+				local trail = {}
+				for i = mark + 1, #h.states do
+					if h.states[i].new ~= h.states[i].old then trail[#trail + 1] = h.states[i].new end
+				end
+				assert.same({ "SHUTTING_DOWN", "OFF" }, trail, "boot up at " .. up .. " ms")
+				local off = rec_of(h, "off")
+				assert.equal(1, #off, "one Off record, boot up at " .. up)
+				assert.equal("landed", off[1].result, "boot up at " .. up .. ": " .. tostring(off[1].reason))
+				assert.equal(1, #h.jobs("power_off"), "the boot put back off once, boot up at " .. up)
+				assert.same({}, h.events, "never On, never outside, boot up at " .. up)
+				for _, r in ipairs(h.records) do assert.is_true(r.from ~= "outside", "an outside record at " .. up) end
+			end
+		end)
+
+		-- #52 item 2 (beta 3): every Control4 command ends a late boot's adoption (§6.1), whether the adopted On still
+		-- waits for ready or its input step runs: that step is cancelled, and nothing of it starts afterwards.
+		it("BOOTING | a late boot adopted after a failed wake: a Control4 OFF before ready leaves it nothing to apply "
+			.. "(#52.2)", function()
+			h = harness({ start = "standby", sim = { wol_from_standby = false, boot = { up = 15000, pj = 18000 } } })
+				.settled()
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.run(config.WAKE_WINDOW_MS + 1000)
+			h.sim.boot_now()
+			h.wait_for("BOOTING", config.POLL_OFF_MS + 30000)
+			h.pw:request_off({ from = "proxy" })
+			h.run(120000)
+			assert.equal(0, #h.inputs.applies, "the adopted On's input never starts")
+			assert.equal("OFF", h.obs())
+		end)
+
+		it("ON | a late boot's adopted input step still running: a Control4 OFF cancels it (#52.2)", function()
+			h = harness({ start = "standby", sim = { wol_from_standby = false } }).settled()
+			h.inputs.apply_ms = 60000   -- a slow input step, still running when the Off comes
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.run(config.WAKE_WINDOW_MS + 1000)
+			h.sim.boot_now()
+			h.wait_for("ON", config.POLL_OFF_MS + 60000)
+			h.run(config.INPUT_AFTER_READY_MS + 5000)
+			assert.equal(1, #h.inputs.applies, "the adopted On's input step runs")
+			h.pw:request_off({ from = "proxy" })
+			assert.same({ "superseded by Off" }, h.inputs.cancels)
+			assert.is_true(h.inputs.applies[1].cancelled, "the step is cancelled")
+			h.run(120000)
+			assert.equal(1, #h.inputs.applies, "nothing of it again")
+		end)
+
+		it("ON | a late boot's adopted input step still running: a Control4 ON cancels it, and its own input is the one "
+			.. "wanted (#52.2)", function()
+			h = harness({ start = "standby", sim = { wol_from_standby = false } }).settled()
+			h.inputs.apply_ms = 60000
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.run(config.WAKE_WINDOW_MS + 1000)
+			h.sim.boot_now()
+			h.wait_for("ON", config.POLL_OFF_MS + 60000)
+			h.run(config.INPUT_AFTER_READY_MS + 5000)
+			assert.equal(1, #h.inputs.applies)
+			local wants = #h.inputs.wants
+			h.pw:request_on({ input = 1002, from = "proxy" })
+			assert.same({ "superseded by On" }, h.inputs.cancels)
+			assert.is_true(h.inputs.applies[1].cancelled)
+			assert.equal(1002, h.inputs.wants[#h.inputs.wants], "the new On's input named again after the cancel")
+			assert.is_true(#h.inputs.wants > wants)
+		end)
+
 		it("BOOTING | ready with an intent: picture, then the input; Powered On; no Turned On Outside", function()
 			h = harness({ start = "standby" }).settled()
 			h.pw:request_on({ input = 1003, from = "proxy" })

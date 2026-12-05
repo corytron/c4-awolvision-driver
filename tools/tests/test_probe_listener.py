@@ -1,7 +1,8 @@
 """Unit tests for the probes' VM-side listener (tools/probes/listener.py; tools/probes/README.md, "The VM listener"):
 the TCP 4352 greeting and replies, one log line per recv(), the FIN and reset delays, TCP 4660, the refused and silent
-ports, the two UDP ports and the magic packet, the idle close, the refusals (a taken port, the wildcard, equal ports),
-the private and redacted logs, the addresses each socket binds, and send-k9.
+ports, the late port of K14's Close from a timer (its FIN, its late greeting acknowledged or reset), the two UDP ports
+and the magic packet, the idle close, the refusals (a taken port, the wildcard, equal ports), the private and redacted
+logs, the addresses each socket binds, and send-k9.
 
 Everything binds 127.0.0.1 on ports the system picks (the refused port: one found free); nothing is sent off
 loopback. No test waits more than a fraction of a second, but for a condition polled with a deadline.
@@ -63,15 +64,17 @@ def read_line(sock, timeout=2.0):
 class Running:
     """A listener on 127.0.0.1 in a thread, every port the system's pick, its terminal output in memory."""
 
-    def __init__(self, test, check_silent=False, idle_s=60.0, controller=None, **ports):
+    def __init__(self, test, check_silent=False, idle_s=60.0, controller=None, late_greeting_s=0.3, **ports):
         folder = tempfile.TemporaryDirectory()
         test.addCleanup(folder.cleanup)
         self.dir = folder.name
         self.log = listener.Log(self.dir, listener.Redactor(HOST, controller), io.StringIO())
         test.addCleanup(self.log.close)
-        chosen = {"pjlink": 0, "k01": 0, "silent": 0, "search": 0, "wol": 0, "refused": free_port()}
+        chosen = {"pjlink": 0, "k01": 0, "silent": 0, "late": 0, "search": 0, "wol": 0, "refused": free_port()}
         chosen.update(ports)
-        self.listener = listener.ProbeListener(HOST, self.log, chosen, idle_s=idle_s, check_silent=check_silent)
+        self.listener = listener.ProbeListener(
+            HOST, self.log, chosen, idle_s=idle_s, check_silent=check_silent, late_greeting_s=late_greeting_s
+        )
         self.listener.open()
         self.bound = self.listener.bound
         self.thread = threading.Thread(target=self.listener.run, daemon=True)
@@ -172,6 +175,60 @@ class OtherTcpPortsTest(unittest.TestCase):
         self.assertEqual(run.lines("tcp/%d" % run.bound["silent"]), [])
 
 
+class LatePortTest(unittest.TestCase):
+    """K14's Close from a timer (#55): the late port stays silent, logs the client's FIN, greets late and records
+    whether the client's stack acknowledges the greeting (its socket still open) or resets it (the socket gone)."""
+
+    def test_silent_until_the_late_greeting_which_an_open_socket_acknowledges(self):
+        run = Running(self)
+        client = run.connect("late")
+        self.addCleanup(client.close)
+        readable, _, _ = select.select([client], [], [], 0.1)
+        self.assertEqual(readable, [], "nothing before the late greeting")
+        self.assertEqual(read_line(client), b"AWOL-PROBE-LISTENER\r")
+        self.assertTrue(run.wait("late greeting acked", "no FIN before it"))
+        self.assertTrue(run.wait("closed by the listener", "after the late greeting"))
+        port = "tcp/%d" % run.bound["late"]
+        self.assertTrue(run.lines(port, "accept"))
+        self.assertTrue(run.lines(port, "sent", '"AWOL-PROBE-LISTENER\\r"'))
+        self.assertEqual(client.recv(10), b"", "the listener closed its side")
+
+    def test_a_close_draws_a_fin_and_the_late_greeting_a_reset(self):
+        run = Running(self)
+        client = run.connect("late")
+        client.close()  # a full close: FIN now, and a reset for whatever arrives afterwards
+        self.assertTrue(run.wait("fin", "after the accept", "kept for the late greeting"))
+        self.assertTrue(run.wait("late greeting reset", "a FIN came"))
+        self.assertFalse(run.lines("late greeting acked"))
+
+    def test_a_half_close_draws_a_fin_and_the_late_greeting_is_still_acknowledged(self):
+        run = Running(self)
+        client = run.connect("late")
+        self.addCleanup(client.close)
+        client.shutdown(socket.SHUT_WR)  # FIN, the socket still open for reading
+        self.assertTrue(run.wait("fin", "kept for the late greeting"))
+        self.assertTrue(run.wait("late greeting acked", "a FIN came"))
+        self.assertEqual(read_line(client), b"AWOL-PROBE-LISTENER\r")
+
+    def test_a_reset_before_the_greeting_ends_it_with_no_greeting(self):
+        run = Running(self, late_greeting_s=0.2)
+        client = run.connect("late")
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        client.close()
+        self.assertTrue(run.wait("reset", "after the accept"))
+        time.sleep(0.35)
+        self.assertFalse(run.lines("sent", "AWOL-PROBE-LISTENER"))
+        self.assertFalse(run.lines("late greeting"))
+
+    def test_the_greeting_delay_and_the_port_are_options(self):
+        args = listener.build_parser().parse_args(
+            ["serve", "--bind", HOST, "--log-dir", "x", "--late-port", "5000", "--late-greeting", "2.5"]
+        )
+        self.assertEqual((args.late, args.late_greeting), (5000, 2.5))
+        defaults = listener.build_parser().parse_args(["serve", "--bind", HOST, "--log-dir", "x"])
+        self.assertEqual((defaults.late, defaults.late_greeting), (4363, 6.0))
+
+
 class UdpPortsTest(unittest.TestCase):
     def send(self, port, data):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -230,7 +287,7 @@ class RefusalsTest(unittest.TestCase):
         self.addCleanup(self.log.close)
 
     def make(self, **ports):
-        chosen = {"pjlink": 0, "k01": 0, "silent": 0, "search": 0, "wol": 0, "refused": free_port()}
+        chosen = {"pjlink": 0, "k01": 0, "silent": 0, "late": 0, "search": 0, "wol": 0, "refused": free_port()}
         chosen.update(ports)
         probe = listener.ProbeListener(HOST, self.log, chosen, check_silent=False)
         self.addCleanup(probe.close)
