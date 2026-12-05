@@ -55,14 +55,14 @@ listed; what a prerelease brought is in the release that follows it.
   10 and 60 seconds and then every minute, no longer every hour. After a move
   from 1.0, the new device listens within about a minute of the 1.0 device's
   deletion. Until then, while the new device cannot take the port and
-  another device of this driver is in the project, Control Ports reads
+  another device of this driver is in the project, Control Ports ends
   "UDP: held (family?)" and Attention "UDP 4352 held by 1.0 device N or
   another driver; retrying" (naming the first of those devices); while the
   new device also has no address and Find And Follow Address is On, Status
   reads "No address: type it in Connections ▸ Network (see Attention)".
   Where Control4 reports the 1.0 device's address (it did not on the first
   controller moved), a new device with no address leaves the port to it
-  instead: Control Ports reads "UDP: left to N", Status, while Find And
+  instead: Control Ports ends "UDP: left to N", Status, while Find And
   Follow Address is On, "No address: UDP 4352 left to 1.0 device N; type the
   address", and Attention says nothing of the port. Once the new device has
   an address and the 1.0 device still holds the port, Control Ports and
@@ -100,11 +100,19 @@ listed; what a prerelease brought is in the release that follows it.
   driver no longer depends on how the controller closes such a connection:
   before it gives up on one it writes a harmless status query on it
   (`%1CLSS ?`), so the projector, as its firmware reads, answers and closes
-  it itself. As a safety net the driver keeps at most one PJLink connection
-  per host (per projector address) at a time, ends each one on its answer,
-  on an error or at a hard time limit, and before it reports the port busy
-  or held by another system it looks for connections of its own that it
-  closed with nothing on them, ends them and tries once more (#55).
+  it itself. Every PJLink connection the driver closes, once it is open,
+  carries a line first, the command or that query (except one the
+  projector refuses at once with PJLINK ERRA, where it waits for no line), and is closed so that
+  the line goes out before the close; a connection whose greeting the driver
+  does not answer with its command gets the query too: one that asks for a
+  password the driver does not send there (a projector with a password set
+  refuses the query and closes), and one greeted at an address the driver
+  has since moved away from, where nothing else is sent. As a safety net
+  the driver keeps at most one PJLink connection per host (per projector
+  address) at a time, ends each one on its answer, on an error or at a hard
+  time limit, and before it reports the port busy or held by another system
+  it looks for connections of its own that it closed with nothing on them,
+  closes them again and tries once more (#55).
 - The log line that records what Control4 reports of another device's
   Network page prints only the field names Control4 documents; any other
   name, which could be a room's or a device's, is printed as its length

@@ -343,7 +343,7 @@ describe("projector.family", function()
 			assert.equal("{<key:len 9>=1, <key:len 24>=1}",
 				family.shape({ addr_type = 1, [string.rep("k", 24)] = 1 }), "a word that is not a documented field")
 			assert.equal("{<key:len 7>=1}", family.shape({ Theater = 1 }), "a room's name as a key")
-			assert.equal("{<key:len 15>=1}", family.shape({ ["Living Room Hub"] = 1 }), "a device's name as a key")
+			assert.equal("{<key:len 15>=1}", family.shape({ ["Example Den Hub"] = 1 }), "a device's name as a key")
 			assert.equal("{ADDR=string(10), DeviceID=1, networkBindingId=6001}",
 				family.shape({ ADDR = HOST, DeviceID = 1, networkBindingId = 6001 }), "a field name in any case")
 			assert.equal("{addr=string(10), addresstype=1, autobind=false, binding_info=\"\", bindingid=15, class=\"TCP\", "

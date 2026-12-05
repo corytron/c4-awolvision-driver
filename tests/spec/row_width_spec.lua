@@ -92,7 +92,7 @@ describe("the read-only rows fit Composer's field (G3)", function()
 		assert.is_true(texts.len(texts.fit(string.rep("W", 100))) < WIDTH)
 		assert.is_true(texts.width(texts.fit(string.rep("é", 100))) <= FIELD)
 		-- a name in mixed case keeps its characters; one in capitals is cut shorter
-		assert.equal("Living Room", words.name("Living Room", 14))
+		assert.equal("Example Room", words.name("Example Room", 14))
 		local caps = words.name("AV RECEIVER WMX-9900", 14)
 		assert.equal("…", caps:sub(-3))
 		assert.is_true(texts.len(caps) < 14 and texts.width(caps) <= 14 * words.NAME_UNITS, caps)

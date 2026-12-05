@@ -893,15 +893,21 @@ run. Standing approval covers it and goes in the brief.
     nothing (G1, #55).** Not the projector: the probe talks only to the VM's
     listener, so the room need not be free. The runbook is
     [`tools/probes/README.md`](../tools/probes/README.md), part A2, K14,
-    its variant: a `Close` made from a timer, with a `ReadUntil` pending, on
+    steps 7 to 9: a `Close` made from a timer, with a `ReadUntil` pending, on
     an established connection that has read nothing, the Close build 50's
-    greeting deadline made. Run it as the runbook says (the coordinator
-    starts the VM listener and serves the probe package; the session
-    installs it, runs the variant and copies the probe's log) and report the
-    probe's log lines with their times. The coordinator reads the VM
-    listener's log: whether the controller sent the FIN after that `Close`,
-    and how long after, or kept the socket open until the listener's idle
-    close. **Means:** a socket kept open measures #55's assumed cause, and
+    greeting deadline made. The two actions are **K14 Late Port (4363),
+    Close(false) at 3 s** (step 7) and **K14 Late Port (4363), Close(true)
+    at 3 s** (step 8); step 9 repeats step 7 with the listener restarted at
+    `--late-greeting 3`, only if step 7 shows no FIN. Run them as the
+    runbook says (the coordinator starts the VM listener and serves the
+    probe package; the session installs it, clicks each action, waits for
+    its `RESULT` line, about 10 s, and copies the probe's log) and report
+    the probe's log lines with their times. The coordinator reads the VM
+    listener's log for port 4363: the `fin` line (whether the controller
+    sent the FIN after that `Close`, and how long after) and the `late
+    greeting acked`, `late greeting reset` or `late greeting no answer`
+    line (whether the controller's socket was still open when the greeting
+    came); no wait for an idle close. **Means:** a socket kept open measures #55's assumed cause, and
     beta 3's harmless read is the fix at that cause; a prompt FIN means
     build 50's leak went through another path, and #55 stays open to find
     it. Either way the harmless read and G2's net stay. Delete the probe

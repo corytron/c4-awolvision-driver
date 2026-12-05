@@ -575,7 +575,7 @@ describe("projector.texts", function()
 			-- the device names share what the rest leaves, in characters and in width; the shortest keep their whole
 			-- name
 			assert.equal("HDMI 1: Apple T… · HDMI 2: AV Rece… · HDMI 3: Xbox · AV In: VCR",
-				texts.inputs({ { name = "HDMI 1", bound = "Apple TV Living Room" }, { name = "HDMI 2", bound = "AV Receiver X1" },
+				texts.inputs({ { name = "HDMI 1", bound = "Apple TV Example Room" }, { name = "HDMI 2", bound = "AV Receiver X1" },
 					{ name = "HDMI 3", bound = "Xbox" }, { name = "AV In", bound = "VCR" } }))
 			-- names in capitals are wider: they are cut shorter, and the row still fits the field (row_width_spec)
 			local caps = texts.inputs({ { name = "HDMI 1" }, { name = "HDMI 2", bound = "AV RECEIVER WMX-9900 HDMI MAIN" },

@@ -45,10 +45,17 @@ with no reboot, like beta 2.
   for it: pull request #56 refers to #55 and does not close it. **Beta 3 no longer depends on such a Close:** a
   connection given up at its greeting gets a harmless `%1CLSS ?` written before anything can close it, so the
   projector answers and closes it itself (assumed from FW 08 R2.1 and true of both fakes; not yet seen on the
-  unit). G2 is the safety net: one PJLink connection per host at a time (the bound exchange and a read of another
+  unit). Every PJLink connection the transport closes once it is established carries a line first (the
+  caller's or that read, also at a greeting the driver declines: a password it does not send there, or an
+  address the binding has left, which gets nothing of the caller's), except one greeted `PJLINK ERRA`, where
+  the projector refused the session and waits for no line, and is closed with flush, so the line goes
+  before the close (`Close(false)` drops a queued write, API `14_lua_tcp_client/_2-Close.md`). G2 is the safety net: one PJLink connection per host at a time (the bound exchange and a read of another
   host may run together), each ended on its reply, its error or a hard cap, and, before any busy, refused or
-  "another system" verdict, a check of the driver's own connections that were closed with nothing on them (ended,
-  logged once at warn, one retry).
+  "another system" verdict, a check of the driver's own connections that were closed with nothing on them (closed
+  again, nothing written after a Close, logged once at warn, one retry). That list now holds only connects
+  cancelled before they were confirmed, connections whose every harmless write raised, and unlined clients whose
+  Close raised. Known edge, left unfixed: a `Write` that raises inside `OnRead` leaves that connection closed in
+  the callback with nothing on it and unlisted (not what #55 suspects).
 - **#55 (G3), rows that fit.** The owner's screenshot of 2026-12-04 showed Last Action, Attention, Control Ports,
   Power-On Timing and Inputs cut off. Measured on it: 75 characters of Last Action and 74 of Attention show
   before the cut, 69 of the Inputs row (heavy in capitals and digits); every read-only row now keeps to 65
@@ -93,7 +100,7 @@ with no reboot, like beta 2.
 - **#48 (E2 to E5), the small findings.** Built on the branch: Composer's `SET_DEFAULT_INPUT` naming binding 0 at
   every page load is logged at debug only, so Last Action keeps the real last action (E2); Status, Control Ports
   and Attention name a 1.0 device "the 1.0 device N (awol_projector)" (E3; beta 3's G3 shortens it to "1.0 device
-  N"); no text depends on Director reporting
+  N" in Status and Attention, while Control Ports names the device by its id alone, "left to N"); no text depends on Director reporting
   another device's address, which it did not at the cutover: while another device of the family is in the
   project and UDP 4352 cannot be bound, Control Ports, and Status while the device has no address and looks for
   the projector by itself, read that another device of this driver family, or another driver, holds UDP 4352
