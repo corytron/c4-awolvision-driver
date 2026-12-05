@@ -20,9 +20,12 @@
 -- and FIELD units wide (texts_reasons.lua says how both were measured), with each variable part at its longest;
 -- tests/spec/row_width_spec.lua renders them all through M.raw, the functions without the last-resort cut
 -- (texts_reasons.fit) the public ones apply, and a free-form name (a device's, a room's, a model) is cut by
--- texts_reasons.name, shorter in capitals. A row of several items (Control Ports, Inputs, Power-On Timing, Found
--- Projectors, several Attention items) shortens its items alike, keeps as many as fit and counts the rest ("+2
--- more"). The meaning of each short text, and the advice the longer texts of 1.0 and beta 2 carried, is in the
+-- texts_reasons.name, shorter in capitals. The rows of several items fit in their own ways: Found Projectors and
+-- several Attention items (their titles, texts_reasons.join_fit) keep as many as fit and count the rest ("+2 more");
+-- Inputs lists the inputs with a device first, then the free ones, and cuts the devices' names with "…" to share the
+-- field; Power-On Timing keeps its stages by rank (the first answer, ready, the input, "told") and leaves out those
+-- that do not fit, with no count; Control Ports keeps its three ports, each in a short word. The meaning of each
+-- short text, and the advice the longer texts of 1.0 and beta 2 carried, is in the
 -- manual's tables; Attention's every line goes to the log (attention_log), each Last Action line goes there with its
 -- reason key (surface.lua).
 --

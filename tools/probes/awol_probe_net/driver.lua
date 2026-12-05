@@ -61,6 +61,8 @@ local K3F_OFFSETS = { 0, 1000, 3000 } -- K3f: GetDeviceMAC(6900) at 0, 1 and 3 s
 local REBIND_GAPS_MS = { 0, 250, 500, 1000, 2000 } -- K9b: when to try CreateServer again after DestroyServer
 local PJLINK_PORT, UDP_PORT = 4352, 4352
 local REFUSED_PORT, SILENT_PORT = 4361, 4362 -- on the VM: nothing listens; SYNs dropped (README)
+local LATE_PORT = 4363 -- on the VM: accepts, stays silent, greets 6 s after the accept (README, K14 late close)
+local LATE_CLOSE_MS, LATE_TAIL_MS = 3000, 7000 -- K14 late close: the Close's timer, then how long callbacks are logged
 local WOL_PORT = 8096 -- the VM listener's Wake-on-LAN port (9 and 7 need a privilege there)
 local DOC_MAC = "00:00:5e:00:53:01" -- RFC 7042's documentation range (docs/scaffold-design.md 2.2)
 local MARKER = "AWOL-PROBE-LISTENER" -- the VM listener's greeting on TCP 4352
@@ -563,6 +565,62 @@ local function connect_only(name, port, cancel_ms)
 	end)
 end
 
+-- K14 late close (#55): the Close the driver's greeting deadline made in build 50, on an established connection that
+-- has read nothing. Connect to the VM listener's late port, which accepts and sends nothing; in OnConnect a ReadUntil
+-- with a function (as common/tcp_tx.lua reads), and a timer: LATE_CLOSE_MS later, Close(flush) from that timer, the
+-- read still pending. Nothing is written, before or after. The listener logs whether a FIN follows the Close, then
+-- greets the connection 6 s after its accept and logs whether this controller answers with a reset (the socket is
+-- gone) or an ACK (Director kept it open). Here: what Close returned and every callback that comes after it, for
+-- LATE_TAIL_MS. Never on 4352: a projector at 6001's address by mistake has nothing on 4363 (refused).
+local function late_close(name, flush)
+	local e = begin(name, LATE_CLOSE_MS + LATE_TAIL_MS + 5000)
+	if not e then
+		return
+	end
+	e.state = "connecting"
+	local closed_at, after_close, handlers = nil, {}, {}
+	local function note(what)
+		if closed_at then
+			after_close[#after_close + 1] = what .. " " .. math.floor(now() - closed_at) .. " ms after the Close"
+		end
+		return closed_at ~= nil
+	end
+	function handlers.OnConnect(cl)
+		e.state = "open"
+		read_line(e, cl, "function")
+		e.cancel = after(LATE_CLOSE_MS, function()
+			closed_at, e.state = now(), "closed"
+			cl.closed, clients[cl] = true, nil -- one Close only: finish() must not close it again
+			step(e, "Close(" .. tostring(flush) .. ") from a timer, a ReadUntil pending, nothing read: "
+				.. client_outcome(cl, call(cl.obj, "Close", flush)))
+			e.cancel = after(LATE_TAIL_MS, function()
+				finish(e, string.format("Close(%s) %d ms after OnConnect; %s; read the listener's fin and late "
+					.. "greeting lines (4363)", tostring(flush), LATE_CLOSE_MS,
+					#after_close > 0 and table.concat(after_close, ", ") or "no callback after the Close"))
+			end)
+		end)
+	end
+	function handlers.OnRead(_, data)
+		note(string.format('OnRead %d byte(s) "%s"', #tostring(data), escape(data)))
+	end
+	function handlers.OnError(_, code, msg)
+		local what = "OnError " .. tostring(code) .. " (" .. tostring(msg) .. ")"
+		if not note(what) then
+			finish(e, what .. " at step " .. e.state .. ", before the Close (is the listener's late port up?)")
+		end
+	end
+	function handlers.OnDisconnect(_, code, msg)
+		local what = "OnDisconnect " .. tostring(code) .. " (" .. tostring(msg) .. ")"
+		if not note(what) then
+			finish(e, what .. " at step " .. e.state .. ", before the Close")
+		end
+	end
+	local cl = new_client(e, handlers)
+	if cl then
+		connect(e, cl, LATE_PORT)
+	end
+end
+
 -- K2 route A: NetConnect on 6001 [32_serial_network_device/_23-NetConnect.md;
 -- the port's options come from driver.xml], the greeting and the reply in
 -- ReceivedFromNetwork, SendToNetwork [_20-SendToNetwork.md], NetDisconnect
@@ -1044,6 +1102,12 @@ local ACTIONS = {
 	end,
 	K14_SILENT_LONG = function()
 		connect_only("K14-silent-4362-45s", SILENT_PORT, 45000)
+	end,
+	K14_LATE_CLOSE_FALSE = function()
+		late_close("K14-late-close-false", false)
+	end,
+	K14_LATE_CLOSE_TRUE = function()
+		late_close("K14-late-close-true", true)
 	end,
 	K15_MD5 = md5_check,
 	K16_WOL = wake,

@@ -74,12 +74,14 @@ listed; what a prerelease brought is in the release that follows it.
   Ports, Power-On Timing, Inputs, Found Projectors and the other rows the
   driver writes are shorter and are no longer cut off. A name the driver
   shows (a connected device's, a room's, a model) is cut to fit with "…",
-  shorter when it is in capitals. A row that lists several things keeps as
-  many as fit and counts the rest ("+2 more"): Inputs lists the inputs with
-  a device and then the free ones ("free: HDMI 1, HDMI 3, AV In"), Power-On
-  Timing keeps the first answer, ready, the input and when Control4 was
-  told, and Attention with several items names them by short titles
-  ("PJLink held · Wake-on-LAN failed"). Where a short text suggests Use
+  shorter when it is in capitals. Found Projectors and Attention keep as
+  many items as fit and count the rest ("+2 more"), and Attention with
+  several items names them by short titles ("PJLink held · Wake-on-LAN
+  failed"). Inputs lists the inputs with a device first, then the free ones
+  ("free: HDMI 1, HDMI 3, AV In"), and cuts long device names with "…";
+  Power-On Timing keeps the first answer, ready, the input and when
+  Control4 was told, and leaves out the stages that do not fit. Where a
+  short text suggests Use
   This Projector, it still says the step that makes the click safe (type the
   other projector's address first; click it only if the projector was
   replaced). The Documentation tab's tables say what each short text means
@@ -87,15 +89,22 @@ listed; what a prerelease brought is in the release that follows it.
   item in full, also right after Debug Mode is switched On (#55).
 
 ### Fixed
-- A connection the driver itself opened to the projector's PJLink port
-  could stay open after a power-on and keep the projector's only PJLink
-  session busy until the driver restarted; the driver then reported that
-  another system held the port, and inputs failed with "connection refused".
-  It no longer stays open, and as a safety net the driver keeps at most one
-  PJLink connection per device, closes each one on its answer, on an error
-  or after a short time limit, and before it reports the port busy or held
-  by another system it closes any connection of its own that is still open
-  and tries once more (#55).
+- After a power-on the projector's only PJLink session could stay busy
+  until the driver restarted; the driver then reported that another system
+  held the port, and inputs failed with "connection refused". The cause is
+  assumed, not yet measured: a connection the driver gave up on while it
+  waited for the projector's greeting was closed with nothing written on
+  it, and the controller may keep such a connection open, so the projector
+  greets it later and waits for its line for ever. A check on the
+  controller will tell, and the issue stays open until it has run. The
+  driver no longer depends on how the controller closes such a connection:
+  before it gives up on one it writes a harmless status query on it
+  (`%1CLSS ?`), so the projector, as its firmware reads, answers and closes
+  it itself. As a safety net the driver keeps at most one PJLink connection
+  per host (per projector address) at a time, ends each one on its answer,
+  on an error or at a hard time limit, and before it reports the port busy
+  or held by another system it looks for connections of its own that it
+  closed with nothing on them, ends them and tries once more (#55).
 - The log line that records what Control4 reports of another device's
   Network page prints only the field names Control4 documents; any other
   name, which could be a room's or a device's, is printed as its length

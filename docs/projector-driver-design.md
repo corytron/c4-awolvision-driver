@@ -158,3 +158,19 @@ with no reboot.
 | G2 | **Safety net.** | One PJLink client per device at a time. Every client the driver opens is closed on its reply, its error, or a hard cap (a little longer than the longest single PJLink exchange, and under the projector's own idle drop), whichever comes first. Before a busy, refused or "another system" verdict, the driver checks for an open client of its own. If it has one, it closes it, logs it once at warn, and retries once. |
 | G3 | **Property rows fit Composer's field.** On the house, the values of Last Action, Attention, Control Ports, Power-On Timing and Inputs are cut off at the field's width (screenshot kept in `local/refs`, 2026-12-04). | Every read-only property value fits within the visible width, measured from that screenshot, and a spec enforces it for every text the Lua can produce. The detail moves to the Documentation tab (the meaning of each short text) and to the log. Each row still says what happened, why, and what to do, in short form. |
 | G4 | **#52's leftovers** | Items 1 to 7 of #52, as written there. |
+
+**Where G1 and G2 stand (2026-12-05, the review of beta 3).** G1's "find the path" stays open, pending K14's
+variant. The cause of #55 is [assumed]: a controller `Close(false)`, made from a timer (tcp_tx's greeting deadline)
+on a connection that has read nothing, may keep the socket, and the projector, which greets it later, then waits for
+its line for ever (FW `08` R2.1). `tests/spec/pjlink_leak_spec.lua` and the e2e check fail on build 50 only under
+that Close, which they model; the house's sequence passes on build 50, and no path of build 50 that leaks under the
+Close the SDK describes has been found. The K14 variant of [`tools/probes/README.md`](../tools/probes/README.md) (a
+Close from a timer, a `ReadUntil` pending, on an established connection that has read nothing) measures it
+([`composer-checklist.md`](composer-checklist.md) step 69). Until it has run, #55 stays open: pull request #56 refers
+to it ("Refs #55") and closes only #52. What beta 3 builds no longer depends on that Close: a connection given up
+before its greeting carries the harmless `%1CLSS ?`, written before anything can close it, so the projector answers
+and closes it itself. That amends [`v1-design.md`](v1-design.md) V5; that the projector reads a line written before
+its greeting is [assumed] from FW `08` R2.1 and holds in both fakes, not yet seen on the unit. G2's "one PJLink
+client per device" is built as one per host: the bound exchange, or its one draining connection, and a `pjlink_at`
+read of another host may be open at once; before a busy, refused or "another system" verdict, the check covers the
+driver's own connections that were closed with nothing on them.

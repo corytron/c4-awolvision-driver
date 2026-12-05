@@ -1274,8 +1274,8 @@ def render_cutover(repo, commit, install):
         "- **C3.** Disable the old device's programming lines, then clear its address and its MAC override.",
         "- **C4.** Type the address on the new device, and the MAC override only if C0 found one typed on the old "
         'device (never the learned MAC). Expect Status On, the input the old device showed and "PJLink: answering" '
-        'within seconds, and `MAC Address` equal to the old device\'s (report "match", never the MAC); UDP 4352 may '
-        "read not listening until C9.",
+        'within seconds, and `MAC Address` equal to the old device\'s (report "match", never the MAC). Until C9, '
+        "`Control Ports` may end `UDP: not listening` or `UDP: held (family?)` while the old device keeps UDP 4352.",
         "- **C5.** Move the HDMI connection into the old device's input to the same input of the new device. Set the "
         "room's Video End Point (and the audio end points, as C0 recorded them) to the new device.",
         "- **C6.** The owner: pick a source, Room Off, pick another, Room Off. Read Power-On Timing and Last Action "
@@ -1286,8 +1286,9 @@ def render_cutover(repo, commit, install):
         '- **C8.** Rename the old device first, adding " (old)", then give the new device the name the old one had '
         '(its own without " (new)"). Hide the old device on Navigators, then Refresh Navigators. The owner looks at '
         "a Navigator, the app and a Halo (B3).",
-        "- **C9.** Delete the old device and its disabled lines. Within about a minute the new device reads "
-        '"UDP 4352: listening". Back up again.',
+        "- **C9.** Delete the old device and its disabled lines. Within about a minute the new device's "
+        "`Control Ports` ends `UDP: listening` (or `UDP: listening, <hh:mm>`, with the time of the last message). "
+        "Back up again.",
         "",
         "Report as well what the contract's §9 asks of this session: at C1 how Composer's driver search lists the "
         "new package (B1); from C1 to C5 the new device's Properties, Connections and programming events beside the "

@@ -959,10 +959,35 @@ local function tcp_event(client, ev)
 	end
 end
 
+-- Two switches of a runtime (c4), both off unless a spec sets them, for the faults #55 suspects (G1, G2):
+--   c4.tcp_queue_writes = true: Director's write queue. A Write while connected is queued and goes out when the
+--     driver's turn ends (one of Director's deliveries at the same millisecond), so a Close made in that same turn
+--     meets it still queued: Close(true) sends what is queued before it closes, Close(false) drops it [API 14/
+--     _2-Close.md: flush]. Off, every Write goes at once (the model every other spec runs on).
+--   c4.tcp_close_keeps = fn(client, flush) -> bool: called at the Close of an established connection, after the
+--     queue was settled; true means the controller keeps that socket open ([assumed]: a spec's fault, K14 has not
+--     run): the peer sees no FIN, Lua hears nothing more of the client, and nothing more is written on it (after Close
+--     no data can be written, API 14/_2-Close.md), a second Close included. Only the peer's close or the runtime's
+--     teardown ends it.
 new_tcp_client = function(c4, env, record)
 	local client = { c4 = c4, env = env, state = "idle", callbacks = {}, options = {}, buffer = "",
-		created_at = c4.now_ms, closes = 0, writes = 0, reads = 0 }   -- the last four: tracking
+		created_at = c4.now_ms, closes = 0, writes = 0, reads = 0, sent = 0, dropped = 0 }   -- the last six: tracking
 	tcp_log[#tcp_log + 1] = client
+
+	-- The queued writes go out (tcp_queue_writes), in order, unless the client is no longer connected.
+	local function send_queued(self)
+		local queue = self.queue or {}
+		if self.queue_ev then self.queue_ev.dead = true end
+		self.queue, self.queue_ev = nil, nil
+		for _, data in ipairs(queue) do
+			if self.state == "connected" and self.id and not self.kept then
+				self.sent = self.sent + 1   -- tracking
+				net_send("tcp_send", self.id, data)
+			else
+				self.dropped = self.dropped + 1   -- tracking
+			end
+		end
+	end
 
 	local function setter(method, name)
 		return function(self, fn)
@@ -1001,11 +1026,23 @@ new_tcp_client = function(c4, env, record)
 	-- One call, one write. Write has no page of its own; it appears in the
 	-- example of API 14/_1-Overview.md. It returns the client [assumed]; a
 	-- write while not connected is dropped [assumed], and after Close no data
-	-- can be written [API 14/_2-Close.md].
+	-- can be written [API 14/_2-Close.md]. With c4.tcp_queue_writes it waits
+	-- for the end of the turn (above).
 	function client:Write(data)
 		record("TCPClient:Write", data)
 		self.writes = self.writes + 1   -- tracking
-		if self.state == "connected" and self.id then net_send("tcp_send", self.id, tostring(data)) end
+		if self.state ~= "connected" or not self.id or self.kept then
+			self.dropped = self.dropped + 1   -- tracking
+			return self
+		end
+		if c4.tcp_queue_writes then
+			self.queue = self.queue or {}
+			self.queue[#self.queue + 1] = tostring(data)
+			if not self.queue_ev then self.queue_ev = net_later(env, c4.now_ms, function() send_queued(self) end) end
+			return self
+		end
+		self.sent = self.sent + 1   -- tracking
+		net_send("tcp_send", self.id, tostring(data))
 		return self
 	end
 
@@ -1047,7 +1084,9 @@ new_tcp_client = function(c4, env, record)
 
 	-- [API 14/_2-Close.md] closes an established connection, or cancels a
 	-- pending connect, which then gets its OnError (c4.tcp_errors.canceled).
-	-- Nothing else of this client fires afterwards.
+	-- Nothing else of this client fires afterwards. flush: what is still
+	-- queued goes first, else it is dropped (c4.tcp_queue_writes); a socket
+	-- c4.tcp_close_keeps keeps stays open (both above).
 	function client:Close(flush)
 		record("TCPClient:Close", flush)
 		local was = self.state
@@ -1055,8 +1094,23 @@ new_tcp_client = function(c4, env, record)
 		if self.closed_at == nil then
 			self.closed_at, self.close_state = c4.now_ms, was
 			self.close_from = self.in_callback or "outside its callbacks"
+			self.close_flush = flush == true
 		end
-		if was ~= "connecting" and was ~= "connected" then return end
+		if self.kept or (was ~= "connecting" and was ~= "connected") then return end
+		if self.queue then
+			if flush then
+				send_queued(self)
+			else
+				self.dropped = self.dropped + #self.queue   -- tracking
+				if self.queue_ev then self.queue_ev.dead = true end
+				self.queue, self.queue_ev = nil, nil
+			end
+		end
+		local keeps = c4.tcp_close_keeps
+		if was == "connected" and type(keeps) == "function" and keeps(self, flush) then
+			self.kept, self.callbacks, self.read = true, {}, nil
+			return
+		end
 		self.state = "closed"
 		self.read = nil
 		if self.id then
@@ -1090,13 +1144,16 @@ end
 
 -- The tracked clients (tcp_log above), oldest first, as copies:
 --   { id, host, port, state, device_id, created_at, connect_at, connected_at, closed_at, close_state, close_from,
---     closes, writes, reads, ended_at, end_kind, torn_down_at, open }
+--     close_flush, closes, writes, sent, dropped, reads, kept, ended_at, end_kind, torn_down_at, open }
 -- id is the transport's connection id ("t1"; nil before Connect). state is this file's: idle, connecting,
--- connected, closed (the driver's Close) or done (Director ended it). closed_at, close_state and close_from describe
--- the first Close: the time, the state it met, and "connect", "read", "error" or "disconnect" when it came from
--- inside that callback of the same client, else "outside its callbacks" (a timer, an entry point). ended_at and
--- end_kind: Director's end (refused, timeout, closed, reset). torn_down_at: fake.restart ended its runtime with the
--- client still open. open: connecting or connected, and not torn down (Director still holds a socket for it).
+-- connected, closed (the driver's Close) or done (Director ended it). closed_at, close_state, close_from and
+-- close_flush describe the first Close: the time, the state it met, "connect", "read", "error" or "disconnect" when it
+-- came from inside that callback of the same client, else "outside its callbacks" (a timer, an entry point), and its
+-- flush argument. writes counts the Write calls, sent those that reached the network, dropped those that never will
+-- (not connected, after the Close, or still queued at a Close(false)). kept: c4.tcp_close_keeps kept the socket at the
+-- Close (state stays connected until the peer ends it). ended_at and end_kind: Director's end (refused, timeout,
+-- closed, reset). torn_down_at: fake.restart ended its runtime with the client still open. open: connecting or
+-- connected, and not torn down (Director still holds a socket for it).
 -- filter (optional): { port = n, open = true | false }.
 function fake.tcp_clients(filter)
 	filter = filter or {}
@@ -1106,8 +1163,9 @@ function fake.tcp_clients(filter)
 		if (filter.port == nil or tonumber(filter.port) == c.port) and (filter.open == nil or filter.open == open) then
 			out[#out + 1] = { id = c.id, host = c.host, port = c.port, state = c.state, device_id = c.c4.device_id,
 				created_at = c.created_at, connect_at = c.connect_at, connected_at = c.connected_at,
-				closed_at = c.closed_at, close_state = c.close_state, close_from = c.close_from, closes = c.closes,
-				writes = c.writes, reads = c.reads, ended_at = c.ended_at, end_kind = c.end_kind,
+				closed_at = c.closed_at, close_state = c.close_state, close_from = c.close_from,
+				close_flush = c.close_flush, closes = c.closes, writes = c.writes, sent = c.sent, dropped = c.dropped,
+				reads = c.reads, kept = c.kept == true, ended_at = c.ended_at, end_kind = c.end_kind,
 				torn_down_at = c.torn_down_at, open = open }
 		end
 	end

@@ -82,26 +82,44 @@
 --    never written once its greeting was given up.
 --  * The same line ends every greeted connection whose greeting ends the exchange with the caller's line unsent:
 --    "PJLINK 1" with no password to answer (auth_required), at an unconfirmed address (unverified), at a host
---    pjlink_at reads (auth_required), and a greeting that is not PJLink's (not_pjlink). The harmless read carries no
---    digest, so nothing of the password goes anywhere; with a password set, the firmware answers it PJLINK ERRA and
---    closes (FW 08 R2.1). The caller hears the verdict at once; the connection drains. Two greeted connections stay
---    unlined: a greeting of PJLINK ERRA (the server refused the session itself) and a greeting at an address the
---    binding has left (AF8: nothing is written there).
+--    pjlink_at reads (auth_required), a greeting that is not PJLink's (not_pjlink), and a greeting at an address the
+--    binding has left (cancelled). The harmless read carries no digest, so nothing of the password goes anywhere;
+--    with a password set, the firmware answers it PJLINK ERRA and closes (FW 08 R2.1). The caller hears the verdict at
+--    once; the connection drains. At a left address (AF8) nothing of the caller's goes out, its line and any digest
+--    alike, but the connection carries the harmless read: it is one of the three standard reads AF21 lets go to any
+--    host, unconfirmed ones included, and a greeted connection closed with nothing on it is exactly the one the
+--    driver can no longer end if the controller keeps it (no Write after Close, _2-Close.md). Only a greeting of
+--    PJLINK ERRA stays unlined: the server refused the session itself, and nothing waits for a line on it.
+--  * No PJLink connection is closed with nothing on it, and none loses its line to its own Close. Every Close of a
+--    PJLink client goes through the watch (_watched), the one place that sees it: an established connection (OnConnect
+--    seen, the socket not ended by Director) that carries no line of the driver's gets the harmless read first, and a
+--    connection that carries one (the caller's line or the harmless read) is closed with flush, because Close(false)
+--    does not send a write that is still queued (_2-Close.md: flush), and a Write made in the same Lua turn is still
+--    under way (it completes later, with OnWrite or OnError: _1-Overview.md). This covers every path at once: the
+--    give-up's retry (G2), the hard cap, a drain closed before the next exchange, the watchdog, tcp_tx's own
+--    deadlines, a greeting that overflows, stop() and tcp_tx.invalidate(). A connect still pending has nothing to
+--    write on and is cancelled as before.
 --  * G2, the safety net. One PJLink client per host at a time: the active exchange or one draining connection,
 --    never both (a new exchange closes the drain, lined, first); the bound exchange and a pjlink_at read of another
 --    host may run at once. Every client ends on its reply, its error or the hard cap: PJLINK_CAP_MS (CAP_MS when
---    config.lua has none), and never less than the longest exchange (connect, greeting, reply) plus CAP_MARGIN_MS.
---    The projector drops no idle connection of its own (FW 08 R2.1: its 30 s timer never fires), so the cap is what
---    ends one that nothing answers. G2's list (self.unlined) holds every connection of the driver's own that may still
---    be open on the controller with nothing on it: a Close (watched) of one with no line on it whose socket Director
---    had not ended, which covers a greeted connection at a left address, a connect cancelled at its deadline (until
---    the OnError that confirms the cancel, _2-Close.md), a drain whose harmless write raised, and any client whose
---    Close raised; without a factory, a drain that ended unlined. Before a busy or refused result, and before
+--    config.lua has none), and never less than the longest exchange (connect, greeting, reply) plus CAP_MARGIN_MS,
+--    counted from the start of the exchange. The cap is the transport's own (_cap), and it lines a drain that is still
+--    unlined before it closes it; tcp_tx's greeting deadline is set past it (cap + CAP_MARGIN_MS from OnConnect), a
+--    backstop that never comes first. The projector drops no idle connection of its own (FW 08 R2.1: its 30 s timer
+--    never fires), so the cap is what ends one that nothing answers. G2's list (self.unlined) holds every connection
+--    of the driver's own that may still be open on the controller with nothing on it: a connect cancelled at its
+--    deadline (until the OnError that confirms the cancel, _2-Close.md), an established connection whose harmless
+--    write raised at every try (the give-up, the late greeting, the cap and the Close itself), and an unlined client
+--    whose Close raised; without a factory, a drain that ended unlined. Before a busy or refused result, and before
 --    usable() says "pjlink_slow" (another system), the transport looks for such a client to that host. If it finds
---    one it writes the harmless read on it and closes it again (flushed), logs once at warn, and retries once: the
---    request starts again on a new connection (busy, refused); usable() answers in_flight instead of blaming another
---    system. A path that closes nothing, or a socket the controller keeps after a Close that returned with a line on
---    it, is beyond this check.
+--    one it closes it again (flush), logs once at warn, and retries once: the request starts again on a new connection
+--    (busy, refused); usable() answers in_flight instead of blaming another system. Nothing is written on a listed
+--    client: once a client is closed no data can be written on it (_2-Close.md), so a second Close is the only call
+--    left, and the SDK says nothing of what it does. What G2 can recover is therefore a listed client that was not
+--    what held the thread (a cancel Director did confirm, only late; a socket that is gone); one the controller kept
+--    open with nothing on it holds the thread until the Lua is torn down, and the retry then ends busy. A path that
+--    closes nothing is beyond this check; a socket the controller keeps after a Close with a line on it needs none
+--    (the projector answers that line and closes it).
 --
 -- Beside every human text (a result's msg, usable's why, health.detail) goes a
 -- stable key from a closed list: result.reason on every result that is not
@@ -416,11 +434,13 @@ function T:_pj_start(req, host, line, opts)
 	req.line, req.cmd, req.opts = line, pjlink.command(line), opts
 	local reply_ms = tonumber(opts.reply_ms) or (req.cmd == "RCNC" and cfg.KEY_REPLY_MS or cfg.REPLY_MS)
 	local connect_ms, greeting_ms = cfg.CONNECT_MS, cfg.GREETING_MS
-	-- G2's hard cap on the connection, from its start: tcp_tx's own greeting deadline ends a drain by then
+	-- G2's hard cap on the connection, from its start (_cap), which lines a drain still unlined before it closes it.
+	-- tcp_tx's own greeting deadline counts from OnConnect and is set past the cap: a backstop that never comes first
 	local cap = math.max(self.cap_ms, connect_ms + greeting_ms + reply_ms + CAP_MARGIN_MS)
 	local spec = {
 		host = host, port = PJLINK_PORT, connect_ms = connect_ms, nodelay = true,
-		greeting = { ms = cap - connect_ms, max = GREETING_MAX, on_line = function(raw) return self:_greeted(req, raw) end },
+		greeting = { ms = cap + CAP_MARGIN_MS, max = GREETING_MAX,
+			on_line = function(raw) return self:_greeted(req, raw) end },
 		reply = { ms = reply_ms, max = REPLY_MAX },
 	}
 	req.started = self:_now()
@@ -465,8 +485,11 @@ end
 -- G1, G2: the client one PJLink connection (req) runs on, as tcp_tx gets it. Every call goes to the controller's own
 -- client (`real`, whose methods tcp_tx names as it always did); the transport watches four of them, API
 -- 14_lua_tcp_client: OnConnect (_6-OnConnect.md), from which the greeting's give-up counts; OnError (_8-OnError.md)
--- and OnDisconnect (_7-OnDisconnect.md), after which the socket is Director's to end; and Close (_2-Close.md), to
--- remember a connection closed with nothing on it. A note runs before tcp_tx's own callback, under pcall.
+-- and OnDisconnect (_7-OnDisconnect.md), after which the socket is Director's to end; and Close (_2-Close.md), which
+-- every Close of the connection goes through, whoever asks for it: an established connection with no line of the
+-- driver's on it gets the harmless read first (_line), one that carries a line is closed with flush (Close(false)
+-- drops a write still queued, as a Write of the same turn is), and one closed with nothing on it is remembered (G2's
+-- list). A note runs before tcp_tx's own callback, under pcall.
 function T:_watched(req, real)
 	local w = {}
 	local function watch(name, note)
@@ -483,7 +506,9 @@ function T:_watched(req, real)
 	watch("OnError", function(r) self:_sock_ended(r) end)
 	watch("OnDisconnect", function(r) self:_sock_ended(r) end)
 	function w.Close(_, flush)
-		local ok, err = pcall(real.Close, real, flush)
+		local okl, lerr = pcall(self._line, self, req)
+		if not okl then self.log.error("transport: a PJLink line before Close failed: %s", tostring(lerr)) end
+		local ok, err = pcall(real.Close, real, flush == true or req.lined == true or req.handed == true)
 		local okn, nerr = pcall(self._sock_closed, self, req)
 		if not okn then self.log.error("transport: a PJLink Close note failed: %s", tostring(nerr)) end
 		if not ok then error(err, 0) end
@@ -527,21 +552,26 @@ function T:_sock_closed(req)
 		req.greeted and "greeted" or (req.connected_at and "not greeted" or "a connect cancelled"))
 end
 
--- G1: write the harmless read on a connection whose own line will never go (its greeting given up), so the
--- projector's thread ends it itself whenever it reaches it. Only on the client tcp_tx made for it; once.
+-- G1: write the harmless read on a connection whose own line will never go (its greeting given up, or a Close on its
+-- way), so the projector's thread ends it itself whenever it reaches it. Only on the client tcp_tx made for it, only
+-- while it is established (OnConnect seen; not ended by Director, not closed: no Write after Close, _2-Close.md, and
+-- none on a connect still pending), never after a PJLINK ERRA greeting (nothing waits for a line there); once.
 function T:_line(req)
 	if req.lined or req.handed then return true end
 	local c = req.client
-	if c == nil or pjlink.allowed(HARMLESS) == nil then return false end   -- the last check before Write (V23)
+	if c == nil or not req.connected_at or req.sock_ended or req.closed or req.peer_done then return false end
+	if pjlink.allowed(HARMLESS) == nil then return false end   -- the last check before Write (V23)
 	local ok, err = pcall(c.Write, c, HARMLESS)   -- Write: API 14_lua_tcp_client/_1-Overview.md (its example)
 	if not ok then
-		self.log.warn("transport: PJLink at %s: the harmless read could not be written: %s", tostring(req.host),
-			tostring(err))
+		-- one warn a connection; the next tries (the late greeting, the cap, the Close) log at debug
+		local say = req.line_failed and self.log.debug or self.log.warn
+		req.line_failed = true
+		say("transport: PJLink at %s: the harmless read could not be written: %s", tostring(req.host), tostring(err))
 		return false
 	end
 	req.lined = true
-	self.log.debug("transport: PJLink at %s: no greeting in %d ms; the connection carries %s and drains",
-		tostring(req.host), self:_now() - (req.started or self:_now()), show(HARMLESS))
+	self.log.debug("transport: PJLink at %s: the connection carries %s (%d ms after its start)", tostring(req.host),
+		show(HARMLESS), self:_now() - (req.started or self:_now()))
 	return true
 end
 
@@ -565,9 +595,10 @@ end
 -- projector's thread answers it and closes the connection itself, whatever the controller's Close does (FW 08 R2.1:
 -- a thread whose connection sends nothing waits for ever, password or not; with a password set, a line without the
 -- digest draws PJLINK ERRA, then the close). The caller hears the verdict at once (from a timer: never inside a socket
--- callback); the connection drains, as one given up at its greeting does. Inside OnRead.
-function T:_decline(req, outcome)
-	req.decided = outcome
+-- callback); the connection drains, as one given up at its greeting does. Inside OnRead. Also a greeting at an address
+-- the binding has left (outcome "cancelled", AF8): nothing of the caller's goes there, the harmless read does.
+function T:_decline(req, outcome, msg)
+	req.decided, req.decided_msg = outcome, msg
 	if pjlink.allowed(HARMLESS) == nil then return nil, outcome end   -- the last check before Write (V23)
 	req.lined, req.over = true, true
 	self:_cancel(req.give_up)
@@ -576,7 +607,7 @@ function T:_decline(req, outcome)
 	self.drains[req.host], req.draining = req, true
 	self.log.debug("transport: PJLink at %s: %s at the greeting; the connection carries %s and drains",
 		tostring(req.host), outcome, show(HARMLESS))
-	self:_later(req, { outcome = outcome, written = false,
+	self:_later(req, { outcome = outcome, written = false, msg = msg,
 		t = { greeting = self:_now() - (req.connected_at or req.started) } }, true)
 	return HARMLESS
 end
@@ -597,7 +628,8 @@ function T:_drained(req, r)
 end
 
 -- Close the draining connection to `host`, if any, before another (G2: one client per host). It is lined first
--- when it can be (a spec's double cannot): then its Close is a courtesy, not what ends it on the projector.
+-- when it can be (a spec's double cannot), and the watch closes it with flush, so a line written just now goes before
+-- the Close: then its Close is a courtesy, not what ends it on the projector.
 function T:_drain_close(host, why)
 	local d = self.drains[host]
 	if not d then return end
@@ -608,8 +640,9 @@ function T:_drain_close(host, why)
 	if self.drains[host] == d then self:_drained(d, { outcome = "cancelled" }) end
 end
 
--- The hard cap (G2): whatever is still open of this request's connection ends now. A connection in its normal
--- exchange never gets here (the cap is longer than the exchange, and the watchdog comes first).
+-- The hard cap (G2): whatever is still open of this request's connection ends now, lined first (here, and again in
+-- the watch's Close) and closed with flush. A connection in its normal exchange never gets here (the cap is longer
+-- than the exchange, and the watchdog comes first).
 function T:_cap(req)
 	if req.tx_done then return end
 	if self.drains[req.host] == req then return self:_drain_close(req.host, "the hard cap") end
@@ -635,8 +668,10 @@ function T:_unlist(req)
 end
 
 -- G2's check before a busy, refused or "another system" verdict about `host`: any connection of the driver's own
--- that may still be open with nothing on it is lined and closed again (both no-ops on a socket that is gone), with
--- one warn. True when there was one: the caller retries once instead of blaming another system.
+-- that may still be open with nothing on it is closed again, with one warn. Nothing is written on it: it is closed
+-- already, and once a client is closed no data can be written on it (API 14_lua_tcp_client/_2-Close.md); a second
+-- Close is the only call left (the SDK says nothing of what it does), a no-op on a socket that is gone. True when
+-- there was one: the caller retries once instead of blaming another system.
 function T:_own_check(host, except)
 	local found, oldest = 0, nil
 	-- a drain with nothing on it (a tx without a factory) is closed first, and so listed below
@@ -650,20 +685,18 @@ function T:_own_check(host, except)
 			found = found + 1
 			oldest = math.min(oldest or u.at, u.at)
 			local c = u.client   -- the controller's own client, not the watch: this Close is listed nowhere
-			if c ~= nil then
-				pcall(c.Write, c, HARMLESS)
-				pcall(c.Close, c, true)   -- API 14_lua_tcp_client/_2-Close.md: flush, so the line goes before the close
-			end
+			if c ~= nil then pcall(c.Close, c, true) end   -- API 14_lua_tcp_client/_2-Close.md
 		end
 	end
 	if found == 0 then return false end
 	self.log.warn("transport: PJLink at %s: %d connection(s) of the driver's own may still have been open with "
-		.. "nothing sent (the oldest from %d s ago); written the harmless read, closed, trying once more before "
-		.. "blaming another system", tostring(host), found, math.floor((self:_now() - oldest) / 1000))
+		.. "nothing sent (the oldest from %d s ago); closed again, trying once more before blaming another system",
+		tostring(host), found, math.floor((self:_now() - oldest) / 1000))
 	return true
 end
 
--- G2's one retry: this connection ends now (lined), and the request starts again on a new one, in its slot.
+-- G2's one retry: this connection ends now (lined; the watch closes it with flush, so the line written in this same
+-- turn goes before the Close), and the request starts again on a new one, in its slot.
 function T:_retry(req)
 	local again = { server = req.server, op = req.op, done = req.done, host = req.host, what = req.what, at = req.at,
 		retried = true }
@@ -699,15 +732,15 @@ function T:_greeted(req, raw)
 	req.greeted = true
 	self:_cancel(req.give_up)
 	req.give_up = nil
-	-- the binding moved while this exchange waited for its greeting: nothing is written to an address the
-	-- driver has left (it may be another device now), whatever the greeting says (AF8, AF21); with nothing on it,
-	-- the connection goes on G2's list when tcp_tx closes it (_sock_closed)
+	-- the binding moved while this exchange waited for its greeting: nothing of the caller's goes to an address the
+	-- driver has left (it may be another device now), its line and any digest alike, whatever the greeting says (AF8,
+	-- AF21); the connection carries the harmless read, a standard read AF21 lets go to any host, so the server there
+	-- answers and closes it, and none is closed with nothing on it (G2)
 	if not req.at then
 		local live = self.ctx.address and self.ctx.address() or nil
 		if live == "" then live = nil end
 		if live ~= req.host then
-			req.decided, req.decided_msg = "cancelled", "the address moved while the exchange waited"
-			return nil, "cancelled"
+			return self:_decline(req, "cancelled", "the address moved while the exchange waited")
 		end
 	end
 	-- G2: every other greeting that ends the exchange with the caller's line unsent gets the harmless read (_decline)
@@ -739,16 +772,12 @@ end
 
 -- The greeting of a connection already given up (G1): the caller has had "busy". Its own line never goes. Lined
 -- already: nothing more (one line per connection), and tcp_tx closes it in this callback while the projector answers
--- the harmless read and closes its side. Not lined (no client to write on): the harmless read goes now, its reply
--- is read and the projector closes the connection. Nothing goes to an address the binding has left (AF8).
+-- the harmless read and closes its side. Not lined (no client to write on, or its write raised): the harmless read
+-- goes now, its reply is read and the projector closes the connection; at an address the binding has left as well
+-- (AF8: nothing of the caller's goes there; the harmless read is AF21's, allowed to any host).
 function T:_greeted_late(req)
 	req.greeted = true
 	if req.lined then return nil, "drained" end
-	if not req.at then
-		local live = self.ctx.address and self.ctx.address() or nil
-		if live == "" then live = nil end
-		if live ~= req.host then return nil, "cancelled" end
-	end
 	if pjlink.allowed(HARMLESS) == nil then return nil, "error" end   -- the last check before Write (V23)
 	req.lined = true
 	self.log.debug("transport: PJLink at %s: a late greeting gets %s", tostring(req.host), show(HARMLESS))

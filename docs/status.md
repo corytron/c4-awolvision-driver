@@ -33,11 +33,22 @@ by", the d-pad's single press), the five native Navigator renders (N1 to N4) and
 **Beta 3, in progress** (contract §11, G1 to G4; branch `fix/beta3-55`, pull request #56). An update in place
 with no reboot, like beta 2.
 
-- **#55 (G1, G2), the leaked PJLink session.** On the house, build 50 held the projector's only PJLink session from
-  a power-on at 17:31 until its Lua restarted (17:46), and blamed "another system". G1 finds and fixes the path
-  that left a PJLink client open, with a spec and an e2e scenario that fail on build 50; G2 is the safety net: one
-  PJLink client per device, each closed on its reply, its error or a hard cap, and a check for a client of the
-  driver's own (closed, logged once at warn, one retry) before any busy, refused or "another system" verdict.
+- **#55 (G1, G2), the held PJLink session.** On the house, build 50 held the projector's only PJLink session from
+  a power-on at 17:31 until its Lua restarted (17:46), and blamed "another system". **The cause is assumed, not
+  measured:** a controller `Close(false)`, made from a timer (tcp_tx's greeting deadline) on a connection that has
+  read nothing, may keep the socket, so the projector greets it later and waits for its line for ever (FW 08
+  R2.1). `tests/spec/pjlink_leak_spec.lua` and the e2e check model that Close ([assumed]) and fail on build 50
+  only under it; the house's sequence and its variants pass on build 50, and no path of build 50 that leaks under
+  the Close the SDK describes has been found. So G1's "find the path" stays open until the K14 variant of
+  [`tools/probes/README.md`](../tools/probes/README.md) (a Close from a timer, a `ReadUntil` pending, on an
+  established connection that has read nothing) has run on the controller (checklist step 69), and #55 stays open
+  for it: pull request #56 refers to #55 and does not close it. **Beta 3 no longer depends on such a Close:** a
+  connection given up at its greeting gets a harmless `%1CLSS ?` written before anything can close it, so the
+  projector answers and closes it itself (assumed from FW 08 R2.1 and true of both fakes; not yet seen on the
+  unit). G2 is the safety net: one PJLink connection per host at a time (the bound exchange and a read of another
+  host may run together), each ended on its reply, its error or a hard cap, and, before any busy, refused or
+  "another system" verdict, a check of the driver's own connections that were closed with nothing on them (ended,
+  logged once at warn, one retry).
 - **#55 (G3), rows that fit.** The owner's screenshot of 2026-12-04 showed Last Action, Attention, Control Ports,
   Power-On Timing and Inputs cut off. Measured on it: 75 characters of Last Action and 74 of Attention show
   before the cut, 69 of the Inputs row (heavy in capitals and digits); every read-only row now keeps to 65
@@ -47,9 +58,10 @@ with no reboot, like beta 2.
   characters, a device id of 5 digits, times in the hundreds of seconds, the longest input, reason, room and model
   words, and every free-form name also in wide capitals: `texts_reasons.name` cuts a name by characters and by
   width, and Inputs shares the field by both), which `tests/spec/row_width_spec.lua` renders and checks,
-  unfitted. Rows of several items keep as many
-  as fit and count the rest ("+2 more"); Inputs lists the bound inputs and then the free ones; Power-On Timing
-  keeps the first answer, ready, the input and "told" first; Attention with several items shows their titles and
+  unfitted. Found Projectors and Attention keep as many items as fit and count the rest ("+2 more"); Inputs
+  lists the bound inputs and then the free ones, cutting long device names with "…"; Power-On Timing keeps the
+  first answer, ready, the input and "told" first and leaves out the stages that do not fit, with no count;
+  Control Ports keeps its three ports in short words; Attention with several items shows their titles and
   logs every line at info when the set changes and again when Debug Mode is switched On; a reason phrase is 26
   characters at most. The texts that suggest Use This Projector keep the step that makes it safe, since the click
   takes the MAC at the bound address: "Another LTV at {address}: type it, then Use This Projector", "{address} is
@@ -57,8 +69,9 @@ with no reboot, like beta 2.
   the address only, since no row holds a whole MAC when several answer (the manual points at the projector's
   Settings ▸ About ▸ Information). A last-resort cut
   (`texts_reasons.fit`) holds any row inside the field for a value nobody foresaw. The manual's tables give the
-  meaning of every short text (every Last Action form, every reason, every Control Ports word, every Status and
-  every Attention line with its title), and `texts_spec` checks that the manual quotes each word for word.
+  meaning of every short text (every Last Action form, every reason, every Control Ports word and Test
+  Connection's own `resting` and `unusable`, every Status and every Attention line with its title), and
+  `texts_spec` checks that the manual quotes each word for word.
 - **#52 (G4), beta 2's leftovers.** Items 3 to 6: `GET_DEFAULT_INPUT` is described everywhere as the proxy's
   initialization (PP 18/_7, 28/_7), never a page load (proxy.lua, driver.lua, this page, checklist step 66); the
   changelog's UDP 4352 entry quotes its texts with the conditions under which each shows; the manual's Inputs
@@ -293,15 +306,17 @@ The settings below were read on 2026-12-02:
 ## Open
 
 Every open item is an issue (`gh issue list --state open`); this list says
-where each stands on 2026-12-04.
+where each stands on 2026-12-05.
 
-- **#55, #52** 2.0 beta 3: the PJLink session build 50 left open and the
-  safety net (#55, G1 and G2), the rows that fit Composer's field (#55, G3)
-  and beta 2's review leftovers (#52, G4). Contract
+- **#55, #52** 2.0 beta 3: the PJLink session build 50 held, the harmless
+  read that no longer leaves it to the controller's Close, and the safety
+  net (#55, G1 and G2), the rows that fit Composer's field (#55, G3) and
+  beta 2's review leftovers (#52, G4). Contract
   [`projector-driver-design.md`](projector-driver-design.md) §11; one branch
-  (`fix/beta3-55`) and one pull request, #56, which closes both. Open: the
-  integration, `v2.0-beta.3` and its install in place (the first section of
-  this page).
+  (`fix/beta3-55`) and one pull request, #56, which closes #52 and refers to
+  #55. Open: the integration, `v2.0-beta.3` and its install in place (the
+  first section of this page); and #55 itself, whose cause is assumed until
+  the K14 variant has run on the controller (checklist step 69).
 - **#47, #48, #50** 2.0 beta 2: closed, merged in #51 and on the house as
   `v2.0-beta.2` (build 50, deploy issue #54). Checklist steps 65 and 66 (an
   Off during a power-on, the Inputs row after a connection change) wait for

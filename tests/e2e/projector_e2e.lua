@@ -723,23 +723,15 @@ check("the cutover: a 1.0 device holds UDP 4352; deleted, the new device binds w
 -- `%1CLSS ?` (projector/transport.lua, G1), which the projector answers and closes once it greets it. It says nothing
 -- of a leak by any other path.
 
--- The Close #55 suspects (tests/spec/pjlink_leak_spec.lua, hold_closes): the first Close of an established TCP 4352
--- connection that has read nothing, made outside that client's own callbacks, leaves its socket open (the bridge
--- keeps it), and Lua hears nothing more of the client.
+-- The Close #55 suspects (tests/spec/pjlink_leak_spec.lua, hold_closes), with fake_c4's honest model of the client
+-- (the second review of beta 3): the Close of an established TCP 4352 connection that has read nothing, made outside
+-- that client's own callbacks, leaves its socket open (the bridge keeps it), Lua hears nothing more of the client and
+-- nothing more is written on it; a Write waits for the end of its Lua turn, and a Close(false) drops what is still
+-- queued (API 14_lua_tcp_client/_2-Close.md: flush; _1-Overview.md: a Write completes with OnWrite).
 local function hold_closes(c4)
-	local create = c4.CreateTCPClient
-	c4.CreateTCPClient = function(me)
-		local client = create(me)
-		local close = client.Close
-		client.Close = function(self, flush)
-			if self.port == 4352 and self.state == "connected" and self.reads == 0 and not self.in_callback then
-				self.closes = self.closes + 1
-				self.callbacks, self.read = {}, nil
-				return
-			end
-			return close(self, flush)
-		end
-		return client
+	c4.tcp_queue_writes = true
+	c4.tcp_close_keeps = function(client)
+		return client.port == 4352 and client.reads == 0 and not client.in_callback
 	end
 end
 
@@ -786,6 +778,11 @@ check("#55: a greeting later than GREETING_MS leaves no connection of the driver
 			return not tostring(w.env.Properties["Status"]):find("PJLink busy", 1, true)
 		end, 10000)
 		expect(clear, "Status ", tostring(w.env.Properties["Status"]))
+		-- no Close dropped a line still queued, and no socket the controller kept was left with nothing on it (G2)
+		for _, c in ipairs(fake.tcp_clients({ port = 4352 })) do
+			expect(c.dropped == 0, tostring(c.id), ": ", tostring(c.dropped), " write(s) dropped by its Close")
+			expect(not c.kept or c.sent > 0, tostring(c.id), ": kept by the controller with nothing on it")
+		end
 	end)
 	w:close()
 	if not ok then error(err, 0) end

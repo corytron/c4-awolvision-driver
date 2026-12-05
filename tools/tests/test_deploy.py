@@ -2381,6 +2381,12 @@ class CutoverTest(DeployCase):
         )
         self.assertNotIn("the MAC override C0 recorded", step["C4"])
         self.assertIn("`MAC Address` equal to the old device's", step["C4"])
+        # C4 and C9 quote Control Ports in the driver's words (src/awol_ltv3500/projector/texts_address.lua's
+        # udp_text, beta 3's "UDP: " part), never 1.0's "UDP 4352: listening".
+        self.assertIn("`UDP: not listening`", step["C4"])
+        self.assertIn("`UDP: held (family?)`", step["C4"])
+        self.assertIn("`Control Ports` ends `UDP: listening`", step["C9"])
+        self.assertNotIn("UDP 4352: ", brief)
         # C8: the old device takes " (old)" first, and B3 is the owner's look.
         self.assertIn('Rename the old device first, adding " (old)", then give the new device the name', step["C8"])
         self.assertLess(step["C8"].find('" (old)"'), step["C8"].find('" (new)"'))

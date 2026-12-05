@@ -153,7 +153,7 @@ describe("projector.keys", function()
 		assert.equal(1, #h.records)
 		assert.same({ "key", "down", "refused", "key_in_flight" },
 			{ h.records[1].cmd, h.records[1].what, h.records[1].result, h.records[1].reason })
-		assert.equal("Key Down: dropped (another key was still in flight)", text(h.records[1]))
+		assert.equal("Key Down: dropped (another key in flight)", text(h.records[1]))
 		h.serve(rcnc_ok)
 		assert.equal("Key Up: accepted", text(h.records[2]))
 		assert.is_false(h.k:busy())
@@ -176,7 +176,7 @@ describe("projector.keys", function()
 		assert.is_true(h.q:idle())
 		local rec = h.records[1]
 		assert.same({ "failed", "no_reply" }, { rec.result, rec.reason })
-		assert.equal("Key OK: no answer in 5 s: it may have been pressed; not repeated", text(rec))
+		assert.equal("Key OK: no answer in 5 s, not repeated", text(rec))
 		-- nothing written: failed with the cause, and still one job for the press
 		h = harness()
 		h.k:press("up")

@@ -32,21 +32,32 @@
 -- held thread, and only under an [assumed] Close; so does the e2e check of
 -- tests/e2e/projector_e2e.lua, which injects the same Close. If Director's Close does release such a socket, build
 -- 50's leak went through a path nobody has named, and these cases stay green while it is still there. Until a K14
--- variant of the shape above has run on the controller, the cause in #55 is [assumed], and #55 stays open for it.
+-- variant of the shape above has run on the controller, the cause in #55 is [assumed], and #55 stays open for it. That
+-- variant is in the net probe (tools/probes/README.md, K14 steps 7 to 9: a Close(false) and a Close(true) from a timer
+-- at 3 s on a connection the VM listener leaves silent; the listener records the FIN, then whether its late greeting
+-- draws a reset or an ACK); it has not run.
 --
 -- The fix (projector/transport.lua, amended 2026-12-05): the transport gives up on a greeting itself, GREETING_MS
 -- after OnConnect, and, before anything can close that socket, writes one harmless read on it (`%1CLSS ?`), so the
 -- projector's thread ends it itself whenever it reaches it; the connection drains until its greeting, the next
 -- exchange or G2's hard cap. A greeting that ends the exchange with the caller's line unsent (a password asked for
--- and none set, an unconfirmed address, a greeting that is not PJLink's) gets the same line. G2's list holds every
--- connection of the driver's own closed with nothing on it (a harmless write that raised, a greeting at an address
--- the binding has left, a cancelled connect Director did not confirm, a Close that raised), and the check before a
--- busy, refused or "another system" verdict lines and closes those, with one warn, before trying once more. The
--- last cases of the second part are those. The third part widens the assumed fault to every Close of an
--- established PJLink connection (hold_all_closes) and runs the two paths the review of beta 3 named beyond the give-up:
--- a projector with a password and the property empty, and an address cleared while a greeting is awaited; both fail
--- without the harmless read at the greeting and without G2's list. A path that never closes a client at all is beyond
--- all of this.
+-- and none set, an unconfirmed address, a greeting that is not PJLink's, an address the binding has left) gets the
+-- same line. Every Close of a PJLink client goes through one watch in the transport, which lines an established
+-- connection that carries nothing and closes one that carries a line with flush; the hard cap is the transport's, and
+-- lines a drain whose harmless write raised before it closes it. G2's list keeps what is left: a cancelled connect
+-- Director did not confirm, a connection whose harmless write raised at every try; the check before a busy, refused
+-- or "another system" verdict closes those again, with one warn, before trying once more. The third part widens the
+-- assumed fault to every Close of an established PJLink connection (hold_all_closes) and runs the two paths the
+-- review of beta 3 named beyond the give-up: a projector with a password and the property empty, and an address
+-- cleared while a greeting is awaited; both fail without the harmless read at the greeting. A path that never closes
+-- a client at all is beyond all of this.
+--
+-- The faults are modelled as the SDK has the client (the second review of beta 3): a Write is under way until the
+-- Lua turn that made it ends (it completes later, with OnWrite: API 14_lua_tcp_client/_1-Overview.md), a Close(false)
+-- in that turn drops it (flush, _2-Close.md), and nothing written on a client after its Close goes anywhere (_2-Close:
+-- once Close is called no more data can be written), a second Close included (fake_c4's switches
+-- c4.tcp_queue_writes and c4.tcp_close_keeps). So G2 recovers here only what it can recover on a controller: nothing
+-- it writes after a Close counts. The last part shows the model itself.
 --
 -- The fourth part is the review of beta 3's: Director may serve a timer late [API 34_timer/_1-SetTimer.md]. A
 -- give-up counted from the start of the exchange then fired before tcp_tx had reported a connect that failed, and a
@@ -71,48 +82,25 @@ local EXCHANGE_MS = config.CONNECT_MS + config.GREETING_MS + config.REPLY_MS
 local CAP_MS = math.max(config.PJLINK_CAP_MS or 15000, EXCHANGE_MS + 1000)
 local HARMLESS = "%1CLSS ?\r"
 
--- The controller's Close as #55 suspects it, [assumed] (see the header): the first Close of an established PJLink
+-- The controller's Close as #55 suspects it, [assumed] (see the header): the Close of an established PJLink
 -- connection that has read nothing, made outside that client's own callbacks (a deadline's timer, its ReadUntil
--- pending), leaves the socket open, and Lua hears nothing more of the client. Every other Close is fake_c4's.
+-- pending), leaves the socket open: the projector sees no FIN, Lua hears nothing more of the client, and nothing more
+-- is written on it. Writes wait for the end of their turn, and a Close(false) drops what is still queued, every Close
+-- alike (API 14_lua_tcp_client/_2-Close.md). Every other Close is fake_c4's.
 local function hold_closes(c4)
-	local create = c4.CreateTCPClient
-	c4.CreateTCPClient = function(me)
-		local client = create(me)
-		local close = client.Close
-		client.Close = function(self, flush)
-			if self.port == PJLINK and self.state == "connected" and self.reads == 0 and not self.in_callback then
-				self.closes = self.closes + 1
-				self.closed_at = self.closed_at or c4.now_ms
-				self.close_state, self.close_from = self.close_state or "connected", "outside its callbacks"
-				self.callbacks, self.read = {}, nil   -- the socket stays: the projector sees no FIN
-				return
-			end
-			return close(self, flush)
-		end
-		return client
+	c4.tcp_queue_writes = true
+	c4.tcp_close_keeps = function(client)
+		return client.port == PJLINK and client.reads == 0 and not client.in_callback
 	end
 end
 
 -- A stronger controller fault, [assumed] like hold_closes and wider: every Close of an established PJLink connection,
--- wherever it is made, leaves the socket open, and Lua hears nothing more of the client. Only the projector's own
--- close ends such a socket; so no connection of the driver's may end with nothing on it unless G2's list keeps it.
+-- wherever it is made, leaves the socket open, Lua hears nothing more of the client, and nothing more is written on
+-- it. Only the projector's own close ends such a socket; so no connection of the driver's may be closed with nothing
+-- on it.
 local function hold_all_closes(c4)
-	local create = c4.CreateTCPClient
-	c4.CreateTCPClient = function(me)
-		local client = create(me)
-		local close = client.Close
-		client.Close = function(self, flush)
-			if self.port == PJLINK and self.state == "connected" then
-				self.closes = self.closes + 1
-				self.closed_at = self.closed_at or c4.now_ms
-				self.close_state, self.close_from = self.close_state or "connected", self.in_callback or "outside"
-				self.callbacks, self.read = {}, nil
-				return
-			end
-			return close(self, flush)
-		end
-		return client
-	end
+	c4.tcp_queue_writes = true
+	c4.tcp_close_keeps = function(client) return client.port == PJLINK end
 end
 
 local World = {}
@@ -359,16 +347,18 @@ describe("#55: the projector's one PJLink session after the driver's own exchang
 			w:check("a greeting after the cap")
 		end)
 
-		it("G2: a connection left with nothing on it (the harmless write raised) is lined and closed at the next "
-			.. "verdict, with one warn, and PJLink answers again", function()
+		it("G2: a connection whose harmless write raised is lined again before anything closes it (the hard cap, with "
+			.. "flush), so the thread is freed, PJLink answers again and nothing blames a connection of the driver's",
+			function()
 			local w = world({ close = "held" })
-			-- the first harmless write of each client raises; a second one works
+			-- the first harmless read each client writes outside its callbacks (the give-up's, from a timer) raises; the
+			-- next one works. A line written inside OnRead (a caller's CLSS ? read has the same bytes) never raises.
 			local create = w.c4.CreateTCPClient
 			w.c4.CreateTCPClient = function(me)
 				local client = create(me)
 				local write, failed = client.Write, false
 				client.Write = function(self, data)
-					if data == HARMLESS and not failed then
+					if data == HARMLESS and not failed and not self.in_callback then
 						failed = true
 						error("Write failed (spec)")
 					end
@@ -376,16 +366,27 @@ describe("#55: the projector's one PJLink session after the driver's own exchang
 				end
 				return client
 			end
-			local warned = 0
+			local warned, raised = 0, 0
 			log.sink = function(line)
 				if line:find("of the driver's own may still", 1, true) then warned = warned + 1 end
+				if line:find("the harmless read could not be written", 1, true) then raised = raised + 1 end
 			end
 			held_for(w, config.POLL_ON_MS / 1000 + CAP_MS / 1000 + 5)
 			w:run(4 * 60000)
-			assert.equal(1, warned, "one warn")
+			assert.is_true(raised >= 1, "a give-up's harmless write raised")
+			assert.equal(0, warned, "nothing for G2's list: every connection was lined before its Close")
+			-- no socket the controller kept was left with nothing on it, and no Close dropped a line
+			local kept = 0
+			for _, c in ipairs(fake.tcp_clients({ port = PJLINK })) do
+				if c.kept then
+					kept = kept + 1
+					assert.is_true(c.sent > 0, tostring(c.id) .. " was kept with nothing on it")
+				end
+				assert.equal(0, c.dropped, tostring(c.id) .. ": a write dropped by its Close")
+			end
+			assert.is_true(kept >= 1, "the controller kept the connections given up behind the holder")
 			assert.is_nil(w:row("Status"):find("PJLink busy", 1, true), w:row("Status"))
-			-- held from its late greeting until the next exchange's check, within a poll: G2's net, not G1's
-			w:check("an unlined connection", config.POLL_ON_MS + EXCHANGE_MS)
+			w:check("a connection whose harmless write raised")
 		end)
 	end)
 
@@ -399,9 +400,9 @@ describe("#55: the projector's one PJLink session after the driver's own exchang
 			w:check("a password asked for")
 		end)
 
-		it("an address cleared while an exchange waits for its greeting: nothing goes to the address it left (AF8), the "
-			.. "connection stays on G2's list, and once the address is back the next verdict lines and closes it, with "
-			.. "one warn, and PJLink answers again", function()
+		it("an address cleared while an exchange waits for its greeting: nothing of the caller's goes to the address it "
+			.. "left (AF8), the connection carries the harmless read, which the projector answers and closes, and PJLink "
+			.. "answers again once the address is back, with no G2 warn", function()
 			local w = world({ close = "all" })
 			w:run(20000)
 			assert.equal("On", w:row("Power State"))
@@ -420,17 +421,23 @@ describe("#55: the projector's one PJLink session after the driver's own exchang
 				end
 			end
 			assert.is_true(waiting, "an exchange of the driver's waits for its delayed greeting")
+			local seq = w.pj:log({ n = 1 })[1].seq
 			fake.identify_network(w.env, NET, nil)
 			w:run(config.GREETING_MS)
-			local th = w.pj:pjlink_thread()
-			assert.truthy(th and th.id and th.state == "reading", "the connection greeted at the old address is kept")
-			assert.equal(1, #fake.tcp_clients({ port = PJLINK, open = true }))
+			local rx = {}
+			for _, e in ipairs(w.pj:log({ kind = "rx", server = "pjlink" })) do
+				if e.seq > seq then rx[#rx + 1] = e.bytes end
+			end
+			assert.same({ (HARMLESS:gsub("\r", "\\r")) }, rx, "the harmless read alone reached the address left")
+			assert.is_nil(w.pj:pjlink_thread(), "the projector answered it and freed its thread")
+			assert.same({}, fake.tcp_clients({ port = PJLINK, open = true }), "nothing of the driver's open")
 			fake.identify_network(w.env, NET, HOST)
 			w:run(2 * config.POLL_ON_MS + EXCHANGE_MS)
-			assert.equal(1, warned, "one warn")
+			assert.equal(0, warned, "nothing for G2's list")
 			assert.is_nil(w:row("Status"):find("PJLink busy", 1, true), w:row("Status"))
 			assert.same({}, fake.tcp_clients({ port = PJLINK, open = true }), "nothing of the driver's open")
 			assert.is_nil(w.pj:pjlink_thread(), "the projector's PJLink thread is free")
+			w:check("an address cleared and restored")
 		end)
 	end)
 
@@ -476,6 +483,88 @@ describe("#55: the projector's one PJLink session after the driver's own exchang
 			assert.equal("On", w:row("Power State"))
 			assert.equal("On, HDMI 2", w:row("Status"))
 			w:check("an ON from standby")
+		end)
+	end)
+	-- The model the second and third parts run on (fake_c4's c4.tcp_queue_writes and c4.tcp_close_keeps), against the
+	-- Lua fake projector with no driver: a Write is under way until its turn ends, so a Close(false) in that turn drops
+	-- it, a Close(true) sends it first [API 14_lua_tcp_client/_2-Close.md: flush; _1-Overview.md: a Write completes
+	-- with OnWrite]; and once a client is closed nothing written on it goes anywhere (_2-Close.md).
+	describe("the controller's Close as these cases model it", function()
+		-- a client of a bare runtime connected to the fake projector's PJLink port, once it has been greeted
+		local function greeted(close)
+			log.sink = function() end
+			local c4 = fake.install_c4()
+			local pj = fake_projector.new({ start = "on", host = HOST, controller = CONTROLLER })
+			pj:attach(fake, c4)
+			if close == "held" then hold_closes(c4) else hold_all_closes(c4) end
+			local client, greeting = c4:CreateTCPClient(), nil
+			client:OnConnect(function(cl) cl:ReadUntil("\r") end)
+			client:OnRead(function(_, data) greeting = data end)
+			client:Connect(HOST, PJLINK)
+			c4.advance(100)
+			assert.truthy(tostring(greeting):find("^PJLINK 0"), tostring(greeting))
+			return c4, pj, client
+		end
+
+		local function lines_read(pj)
+			local out = {}
+			for _, e in ipairs(pj:log({ kind = "rx", server = "pjlink" })) do out[#out + 1] = e.bytes end
+			return out
+		end
+
+		it("Close(false) drops a write still queued: the projector reads nothing, and a socket the controller keeps "
+			.. "holds its thread", function()
+			local c4, pj, client = greeted("all")
+			c4:SetTimer(1, function()
+				client:Write(HARMLESS)
+				client:Close(false)
+			end)
+			c4.advance(1000)
+			assert.same({}, lines_read(pj))
+			local c = fake.tcp_clients({ port = PJLINK })[1]
+			assert.equal(1, c.dropped)
+			assert.equal(0, c.sent)
+			assert.is_true(c.kept and c.open)
+			assert.truthy(pj:pjlink_thread(), "the thread waits for a line that never comes")
+		end)
+
+		it("Close(true) sends it first: the projector reads the line, answers and closes, and its thread is free",
+			function()
+			local c4, pj, client = greeted("all")
+			c4:SetTimer(1, function()
+				client:Write(HARMLESS)
+				client:Close(true)
+			end)
+			c4.advance(1000)
+			assert.same({ (HARMLESS:gsub("\r", "\\r")) }, lines_read(pj))
+			local c = fake.tcp_clients({ port = PJLINK })[1]
+			assert.equal(1, c.sent)
+			assert.equal(0, c.dropped)
+			assert.is_false(c.open, "the projector closed it")
+			assert.is_nil(pj:pjlink_thread())
+		end)
+
+		it("a write made in an earlier turn has gone: a later Close(false) loses nothing", function()
+			local c4, pj, client = greeted("all")
+			client:Write(HARMLESS)
+			c4.advance(1)
+			client:Close(false)
+			c4.advance(1000)
+			assert.same({ (HARMLESS:gsub("\r", "\\r")) }, lines_read(pj))
+			assert.equal(0, fake.tcp_clients({ port = PJLINK })[1].dropped)
+		end)
+
+		it("nothing written after a Close goes anywhere, a second Close included", function()
+			local c4, pj, client = greeted("all")
+			client:Close(true)
+			client:Write(HARMLESS)
+			client:Close(true)
+			c4.advance(1000)
+			assert.same({}, lines_read(pj))
+			local c = fake.tcp_clients({ port = PJLINK })[1]
+			assert.equal(1, c.dropped)
+			assert.equal(2, c.closes)
+			assert.is_true(c.open, "still held: only the projector's close or a teardown ends it")
 		end)
 	end)
 end)
