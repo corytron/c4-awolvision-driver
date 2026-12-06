@@ -99,6 +99,24 @@ listed; what a prerelease brought is in the release that follows it.
   the driver, hidden, and are kept holding the same values, so a return to
   an earlier build shows what was set last; a value set under a new name
   always wins (#61).
+- The HDMI inputs HDMI 1, HDMI 2 and HDMI 3 are now listed once in
+  Composer's Connections, as video inputs: an HDMI input carries the
+  picture and the sound in one cable, as Control4's own example of a TV
+  driver declares it, so the three separate HDMI audio inputs of the same
+  names are gone. AV In
+  keeps its stereo audio input, and the outputs and the room connection are
+  unchanged. Connect a source's HDMI output to the projector's HDMI input
+  only. When moving from 1.0, an audio connection into one of the 1.0
+  device's HDMI audio inputs has no counterpart on the new device: move the
+  HDMI output only. A device of an earlier 2.0 beta updated in place loses
+  the three inputs and any connection made to them, which Control4 advises
+  against for an update; read the device's Connections before updating, and
+  afterwards connect such a source's HDMI output to the HDMI input of the
+  same name. That update changes the driver's capabilities, so reboot the
+  controller from System Manager once after it (Composer's "Restart
+  Director?" is not enough), then choose File ▸ Refresh Navigators. A
+  source pick or programming line that still names one of the old HDMI
+  audio inputs selects that HDMI input (#68).
 
 ### Fixed
 - Attention no longer reads "PJLink held by another client" while the

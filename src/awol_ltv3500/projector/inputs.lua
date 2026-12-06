@@ -13,8 +13,8 @@
 -- PJLink cannot be read, the sequence ends accepted, not confirmed, with the
 -- reason.
 --
---   inputs.TABLE                -- { video, audio, name, pj, k01, var } per row, in back-panel order
---   inputs.by_binding(id) -> row | nil          -- a video or an audio binding id
+--   inputs.TABLE                -- { video, audio | alias, name, pj, k01, var } per row, in back-panel order
+--   inputs.by_binding(id) -> row | nil          -- a video or an audio binding id, or an HDMI row's alias
 --   inputs.by_code(code) -> row | "android" | "other" | nil   -- an INPT ? answer
 --   inputs.cause(result, info, generic) -> the queue's reason key (queue.REASONS), or `generic`
 --   inputs.profile(config, from, input_ms) -> { tries, window, gap, hold, pre_set_ms, fresh_first }
@@ -65,10 +65,15 @@ local M = {}
 
 -- §3.4, frozen: binding ids and names follow the back panel and never move;
 -- if H23 shows another order, only the pj and k01 codes move between rows.
+-- `audio` is a declared audio input: only AV In has one (3003, STEREO). An HDMI
+-- input carries its sound with the picture, so 2.0 beta 5 removed the HDMI
+-- rows' audio inputs 3000 to 3002 from driver.xml (#68); `alias` keeps each old
+-- id, which SET_INPUT (and an intent persisted before the update) may still
+-- name, as that HDMI input. No connection carries an alias any more.
 M.TABLE = {
-	{ video = 1000, audio = 3000, name = "HDMI 1", pj = "31", k01 = "input_hdmi1", var = "HDMI 1" },
-	{ video = 1001, audio = 3001, name = "HDMI 2", pj = "32", k01 = "input_hdmi2", var = "HDMI 2" },
-	{ video = 1002, audio = 3002, name = "HDMI 3", pj = "33", k01 = "input_hdmi3", var = "HDMI 3" },
+	{ video = 1000, alias = 3000, name = "HDMI 1", pj = "31", k01 = "input_hdmi1", var = "HDMI 1" },
+	{ video = 1001, alias = 3001, name = "HDMI 2", pj = "32", k01 = "input_hdmi2", var = "HDMI 2" },
+	{ video = 1002, alias = 3002, name = "HDMI 3", pj = "33", k01 = "input_hdmi3", var = "HDMI 3" },
 	{ video = 1003, audio = 3003, name = "AV In", pj = "34", k01 = "input_av", var = "AV In" },
 }
 
@@ -86,7 +91,7 @@ function M.by_binding(id)
 	local n = tonumber(id)
 	if not n then return nil end
 	for _, row in ipairs(M.TABLE) do
-		if row.video == n or row.audio == n then return row end
+		if row.video == n or row.audio == n or row.alias == n then return row end
 	end
 	return nil
 end

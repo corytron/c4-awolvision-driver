@@ -27,6 +27,12 @@
 -- lower case (P4), and the Navigator icons of F4 must be declared as the
 -- ledger lists them, each a PNG of its size under the package's www/.
 --
+-- Amended 2026-12-06 (#68, beta 5): the HDMI inputs' audio inputs 3000 to
+-- 3002 are removed and audio_consumer_count is 1 (F6). docs/v1-design.md
+-- sections 3.2 to 3.4 are held to their 1.0 values (ledger.release_1 and the
+-- count's own release_1), or to 2.0's where they were amended in place; F6's
+-- row in the 2.0 contract is pending until that contract has it.
+--
 -- Amended 2026-12-03 (v1 V59, the frame commit): the contract's tables now
 -- carry the icon pair (3.1), the fallback audio frame with the eARC output
 -- 4001 (3.2, 3.3, 3.12), properties 17 to 20 with their range, default and
@@ -210,10 +216,14 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 					seen[name] = "absent"
 				else
 					assert.is_not_nil(want[name], "the ledger lacks " .. name)
-					assert.equal(value, want[name].value, name)
+					-- A row 2.0 amended (audio_consumer_count, #68 F6) is held to its 1.0 value here, or to 2.0's
+					-- where the contract was amended in place.
+					local cap = want[name]
+					if cap.release_1 and value ~= cap.value then cap = cap.release_1 end
+					assert.equal(value, cap.value, name)
 					local pending = cells[3]:match("^pending ([%w%s+]+)")
 					if pending then
-						assert.truthy(want[name].status:find("pending", 1, true), name .. " is pending in the contract")
+						assert.truthy(cap.status:find("pending", 1, true), name .. " is pending in the contract")
 					end
 					seen[name] = true
 				end
@@ -249,6 +259,9 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 
 	it("3.3: every connection: id, type, name, classes, consumer, binding, ports; 4001 declared", function()
 		local want = by(LEDGER.connections, "id")
+		-- 1.0's connections that 2.0 removed (3000 to 3002, #68 F6): held to their 1.0 values where the
+		-- contract still lists them, counted apart.
+		local removed = by(LEDGER.release_1.connections, "id")
 		local count = 0
 		for _, cells in ipairs(contract_table("### 3.3 ")) do
 			local first, last = cells[1]:match("^(%d+)–(%d+)$")
@@ -266,8 +279,8 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 				if cells[7]:find("left out", 1, true) then
 					assert.same(LEDGER.connections_absent, { id })
 				else
-					count = count + 1
 					local c = want[id]
+					if c ~= nil then count = count + 1 else c = removed[id] end
 					assert.is_not_nil(c, "the ledger lacks connection " .. id)
 					assert.equal(tonumber(cells[2]:match("^(%d+)")), c.type, "type of " .. id)
 					assert.equal(row_names[i] or row_names[1], c.name, "name of " .. id)
@@ -303,12 +316,18 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 	end)
 
 	it("3.4: the input table: binding ids, names and PJLink codes", function()
-		local rows = {}
-		for _, cells in ipairs(contract_table("### 3.4 ")) do
-			rows[#rows + 1] = { video = tonumber(cells[1]), audio = tonumber(cells[2]), name = cells[3],
-				pj = ticked(cells[4])[1] }
+		-- The Audio id column is 1.0's: an HDMI row's id there is the alias 2.0 keeps (#68), or, where the
+		-- contract was amended in place, no id at all.
+		local rows, want = {}, {}
+		for i, cells in ipairs(contract_table("### 3.4 ")) do
+			local audio = tonumber(cells[2]:match("^(%d+)"))
+			local r = LEDGER.inputs[i] or {}
+			rows[#rows + 1] = { video = tonumber(cells[1]), audio = audio, name = cells[3], pj = ticked(cells[4])[1] }
+			want[#want + 1] = { video = r.video, audio = (audio ~= nil and audio == r.alias) and r.alias or r.audio,
+				name = r.name, pj = r.pj }
 		end
-		assert.same(LEDGER.inputs, rows)
+		assert.equal(#LEDGER.inputs, #rows)
+		assert.same(want, rows)
 	end)
 
 	-- What the Values cell of a property row says is its default: "`Off` (default)",
@@ -461,10 +480,18 @@ describe("the ledger against the 2.0 contract (docs/projector-driver-design.md s
 	local F = contract_2_rows("## 3. ")
 
 	it("names a row of the contract for every amendment, and every amendment changes 1.0's value", function()
-		local rows = { P = P, F = F }
+		local rows, lagging = { P = P, F = F }, {}
 		for _, a in ipairs(LEDGER.release_2_amends) do
-			assert.truthy(rows[a.row:sub(1, 1)][a.row], a.row .. " is a row of " .. CONTRACT_2_PATH)
+			if a.issue and not rows[a.row:sub(1, 1)][a.row] then
+				-- An amendment made after the contract (#68's F6): pending until the contract has its row.
+				lagging[#lagging + 1] = a.row .. " (#" .. a.issue .. ")"
+			else
+				assert.truthy(rows[a.row:sub(1, 1)][a.row], a.row .. " is a row of " .. CONTRACT_2_PATH)
+			end
 			assert.are_not.equal(a.from, a.to, a.row .. ": " .. a.what .. " is not changed")
+		end
+		if #lagging > 0 then
+			pending(CONTRACT_2_PATH .. " has no row " .. table.concat(lagging, ", ") .. " yet")
 		end
 	end)
 
@@ -557,6 +584,43 @@ describe("the ledger against the 2.0 contract (docs/projector-driver-design.md s
 		assert.same(want_addresses, addresses)
 		assert.equal("controller://driver/" .. h.file:gsub("%.c4z$", "") .. "/", nav.prefix,
 			"the address names the package's own file name")
+	end)
+
+	it("F6: the HDMI inputs' audio inputs 3000 to 3002 removed, audio_consumer_count 1 (#68)", function()
+		-- The ledger: 1.0's three rows are gone from 2.0's connections, each was an HDMI audio input of an
+		-- HDMI video input of the same name that the input table keeps the id of as its alias, and the
+		-- count follows the audio inputs left (3003).
+		local now, video = by(LEDGER.connections, "id"), by(LEDGER.inputs, "video")
+		local aliases = {}
+		for _, r in ipairs(LEDGER.inputs) do
+			if r.alias then aliases[r.alias] = r end
+		end
+		local ids = {}
+		for _, c in ipairs(r1.connections) do
+			ids[#ids + 1] = c.id
+			assert.is_nil(now[c.id], c.id .. " is not a connection of 2.0")
+			assert.same({ 6, true, { "HDMI" } }, { c.type, c.consumer, c.classes }, c.id .. " was an HDMI audio input")
+			assert.equal(c.name, aliases[c.id] and aliases[c.id].name, c.id .. " is its HDMI input's alias")
+			assert.is_nil(aliases[c.id].audio, c.id .. ": its HDMI input has no audio input")
+		end
+		assert.same({ 3000, 3001, 3002 }, ids)
+		local inputs = 0
+		for _, c in ipairs(LEDGER.connections) do
+			if c.type == 6 and c.consumer then inputs = inputs + 1 end
+		end
+		local cap = by(LEDGER.capabilities, "name").audio_consumer_count
+		assert.same({ tostring(inputs), "4" }, { cap.value, cap.release_1.value })
+		assert.equal(3003, video[1003].audio, "AV In keeps its audio input")
+		-- The 2.0 contract's row, once it has one: it names the ids and the issue.
+		local row = F["F6"]
+		if not row then
+			pending(CONTRACT_2_PATH .. " has no row F6 for #68 yet")
+			return
+		end
+		local text = table.concat(row, " | ")
+		for _, needle in ipairs({ "3000", "3002", "#68" }) do
+			assert.truthy(text:find(needle, 1, true), "row F6 names " .. needle)
+		end
 	end)
 end)
 
@@ -706,7 +770,7 @@ describe("the ledger against the Lua that answers for it", function()
 		end
 		local got = {}
 		for _, row in ipairs(inputs.TABLE) do
-			got[#got + 1] = { video = row.video, audio = row.audio, name = row.name, pj = row.pj }
+			got[#got + 1] = { video = row.video, audio = row.audio, alias = row.alias, name = row.name, pj = row.pj }
 		end
 		assert.same(LEDGER.inputs, got)
 	end)
@@ -948,7 +1012,8 @@ describe("the ledger against driver.xml", function()
 	end, function()
 		-- The fallback frame is all False, the audio frame has_audio, the volume steps and the mute
 		-- toggle True (the discrete mute False if K19 picks the toggle only); no level exists in
-		-- either, and both declare the same audio counts, 4001 included.
+		-- either, and both declare the same audio counts, 4001 included, and 3003 the only audio
+		-- input since beta 5 (#68).
 		local caps = section(XML, "capabilities")
 		local audio = field(caps, "has_audio") == "True"
 		assert.equal("False", field(caps, "has_discrete_volume_control"))
@@ -956,8 +1021,21 @@ describe("the ledger against driver.xml", function()
 		assert.equal(expect, field(caps, "has_up_down_volume_control"))
 		assert.equal(expect, field(caps, "has_toggle_mute_control"))
 		if not audio then assert.equal("False", field(caps, "has_discrete_mute_control")) end
-		assert.equal("4", field(caps, "audio_consumer_count"))
+		assert.equal("1", field(caps, "audio_consumer_count"))
 		assert.equal("2", field(caps, "audio_provider_count"))
+		-- AV A31: each count is the number of connections of its kind (type 5 video, 6 audio; consumer or not).
+		local counted = { video_consumer_count = 0, video_provider_count = 0, audio_consumer_count = 0,
+			audio_provider_count = 0 }
+		for body in section(XML, "connections"):gmatch("<connection[^>]*>(.-)</connection>") do
+			local kind = ({ ["5"] = "video", ["6"] = "audio" })[field(body, "type")]
+			if kind then
+				local name = kind .. (field(body, "consumer") == "True" and "_consumer_count" or "_provider_count")
+				counted[name] = counted[name] + 1
+			end
+		end
+		for name, n in pairs(counted) do
+			assert.equal(tostring(n), field(caps, name), name .. " counts its connections")
+		end
 	end)
 
 	it("config.lua mirrors what the XML freezes: AUDIO_FRAME and the delay maxima (sections 3.12, 6.4)", function()

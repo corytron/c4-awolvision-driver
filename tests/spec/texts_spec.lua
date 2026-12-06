@@ -13,7 +13,7 @@ local function at(h, m, day, s)
 end
 
 local MAC1, MAC2 = "00:00:5e:00:53:01", "00:00:5e:00:53:02"
-local HDMI1 = { video = 1000, audio = 3000, name = "HDMI 1", pj = "31", var = "HDMI 1" }
+local HDMI1 = { video = 1000, alias = 3000, name = "HDMI 1", pj = "31", var = "HDMI 1" }
 
 -- Every reason key the modules emit, found at run time (the coordinator's
 -- rule of 2026-12-02), so a key added later without a phrase fails here:

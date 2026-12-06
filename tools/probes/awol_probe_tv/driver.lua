@@ -53,12 +53,15 @@ local TAG = "[AWOL probe display]"
 local PROXY = 5001
 local NET = 6001 -- driver.xml's static connection, written by the K3 actions and never connected
 local CHECKS = "K3 K4 K5 K6 K8 K12 K13 K19 AFK1 PTK1"
--- driver.xml's AV connections (docs/v1-design.md 3.3, with 4001 for K13).
+-- driver.xml's AV connections (docs/v1-design.md 3.3, with 4001 for K13). 3000 to 3002 are
+-- only on the avswitch probe, which runs this file too: the display probes, like the real
+-- driver since 2.0 beta 5, have no HDMI audio inputs (#68, docs/hdmi-audio-design.md).
 local INPUTS = { 1000, 1001, 1002, 1003, 3000, 3001, 3002, 3003 }
 local OUTPUTS = { 2000, 4000, 4001, 7000 } -- 2000 only on the avswitch probe
 local BINDING_NAMES = {
 	[1000] = "HDMI 1 video", [1001] = "HDMI 2 video", [1002] = "HDMI 3 video", [1003] = "AV In video",
-	[3000] = "HDMI 1 audio", [3001] = "HDMI 2 audio", [3002] = "HDMI 3 audio", [3003] = "AV In audio",
+	[3000] = "HDMI 1 audio (avswitch)", [3001] = "HDMI 2 audio (avswitch)", [3002] = "HDMI 3 audio (avswitch)",
+	[3003] = "AV In audio",
 	[2000] = "HDMI Out (avswitch)", [4000] = "Optical Out", [4001] = "HDMI 2 eARC Out", [5001] = "proxy",
 	[6001] = "Projector Network",
 	[7000] = "Room Selection",

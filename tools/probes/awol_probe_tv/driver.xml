@@ -314,7 +314,7 @@
 		<has_up_down_treble_control>False</has_up_down_treble_control>
 		<has_up_down_balance_control>False</has_up_down_balance_control>
 		<video_consumer_count>4</video_consumer_count>
-		<audio_consumer_count>4</audio_consumer_count>
+		<audio_consumer_count>1</audio_consumer_count>
 		<audio_provider_count>2</audio_provider_count>
 		<video_provider_count>0</video_provider_count>
 	</capabilities>
@@ -441,53 +441,10 @@
 				</class>
 			</classes>
 		</connection>
-		<!-- K13: audio inputs 3000 to 3003, named as the video inputs they pair
-		     with (docs/v1-design.md 3.3). -->
-		<connection proxybindingid="5001">
-			<id>3000</id>
-			<facing>6</facing>
-			<connectionname>HDMI 1</connectionname>
-			<type>6</type>
-			<consumer>True</consumer>
-			<audiosource>False</audiosource>
-			<videosource>False</videosource>
-			<linelevel>True</linelevel>
-			<classes>
-				<class>
-					<classname>HDMI</classname>
-				</class>
-			</classes>
-		</connection>
-		<connection proxybindingid="5001">
-			<id>3001</id>
-			<facing>6</facing>
-			<connectionname>HDMI 2</connectionname>
-			<type>6</type>
-			<consumer>True</consumer>
-			<audiosource>False</audiosource>
-			<videosource>False</videosource>
-			<linelevel>True</linelevel>
-			<classes>
-				<class>
-					<classname>HDMI</classname>
-				</class>
-			</classes>
-		</connection>
-		<connection proxybindingid="5001">
-			<id>3002</id>
-			<facing>6</facing>
-			<connectionname>HDMI 3</connectionname>
-			<type>6</type>
-			<consumer>True</consumer>
-			<audiosource>False</audiosource>
-			<videosource>False</videosource>
-			<linelevel>True</linelevel>
-			<classes>
-				<class>
-					<classname>HDMI</classname>
-				</class>
-			</classes>
-		</connection>
+		<!-- K13: the audio input 3003, named as the video input it pairs with
+		     (docs/v1-design.md 3.3). HDMI 1 to 3 have no audio input of their
+		     own since 2.0 beta 5, as in the real driver (#68,
+		     docs/hdmi-audio-design.md). -->
 		<connection proxybindingid="5001">
 			<id>3003</id>
 			<facing>6</facing>

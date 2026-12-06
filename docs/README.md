@@ -97,7 +97,9 @@ How the work is done; each is kept in step with the tools.
   the projector's were written from the v1 contract on 2026-12-02 (#10); the
   2026-12-03 amendments add steps in agent P17's pass (v1 section 12.2), and
   section J (2026-12-04) the house cutover from the 1.0 device to 2.0 and the
-  beta's checks B1 to B4; no step has run, every one is Open.
+  beta's checks B1 to B4; sections K to N the updates in place of betas 2
+  to 5, section N (2026-12-06, #68) with the Connections read before and
+  after the HDMI audio inputs go; no step has run, every one is Open.
 
 ## Process and tooling
 
@@ -186,6 +188,16 @@ follow them, and each says where its numbers are cited.
   [`v1-design.md`](v1-design.md) (V2, V55, V56, V64) and
   [`icons-design.md`](icons-design.md), and its evidence is the research
   notes 09 to 12 below.
+- [`hdmi-audio-design.md`](hdmi-audio-design.md) (contract, 2026-12-06,
+  #68): 2.0 beta 5 removes the three HDMI audio inputs (3000 to 3002), since
+  an HDMI input carries picture and sound in one connection, and keeps AV
+  In's stereo input; `audio_consumer_count` goes from 4 to 1. The owner's
+  decision and words, the exact `driver.xml` change, `SET_INPUT`'s aliases
+  for the old ids, the departure D7 from Control4's rule that an update only
+  adds connections, the lifecycle cases (HL1 to HL7), the Control4
+  guidelines rows and the install round's Connections read (HK1, checklist
+  section N). It amends the contracts, the checklist and the review in place
+  with dated notes.
 
 The Composer probe packages for that session, throwaway drivers that answer
 questions about Director and are never part of the real driver, have their
@@ -244,7 +256,8 @@ the driver acts by itself, offers a click, or does nothing without one.
   contracts added.
 - [`edge-cases-control4.md`](edge-cases-control4.md) (current): Director,
   Composer, the room and the move from AWOL's own driver. Amended the same day
-  in the same way.
+  in the same way, and on 2026-12-06 for the HDMI audio inputs removed in 2.0
+  beta 5 (#68, its section 14.6).
 
 The checklist every feature contract answers:
 
@@ -254,8 +267,10 @@ The checklist every feature contract answers:
   decided on 2026-12-03, amended on 2026-12-04 for the projector driver;
   the departures that remain with their reasons, D2 and D4 recorded as the
   owner's choices, which the contract records as departures from the rule
-  (he was not asked to call them exceptions), and D5 and D6, which follow
-  from the projector proxy.
+  (he was not asked to call them exceptions), D5 and D6, which follow
+  from the projector proxy, and D7 (2026-12-06, #68), the owner's: beta 5
+  removes the three HDMI audio inputs in an update, once, although an update
+  should only add connections.
 
 ## Reviews
 

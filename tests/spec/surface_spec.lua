@@ -9,8 +9,8 @@
 local fake = require("helpers.fake_c4")
 local surface = require("projector.surface")
 
-local HDMI1 = { video = 1000, audio = 3000, name = "HDMI 1", pj = "31", var = "HDMI 1" }
-local HDMI2 = { video = 1001, audio = 3001, name = "HDMI 2", pj = "32", var = "HDMI 2" }
+local HDMI1 = { video = 1000, alias = 3000, name = "HDMI 1", pj = "31", var = "HDMI 1" }
+local HDMI2 = { video = 1001, alias = 3001, name = "HDMI 2", pj = "32", var = "HDMI 2" }
 local BY_CODE = { ["31"] = HDMI1, ["32"] = HDMI2 }
 local function by_code(code)
 	return BY_CODE[code] or (code == "0" and "other") or nil

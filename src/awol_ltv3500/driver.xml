@@ -97,8 +97,10 @@
 		<has_discrete_loudness_control>False</has_discrete_loudness_control>
 		<has_toggle_loudness_control>False</has_toggle_loudness_control>
 		<video_consumer_count>4</video_consumer_count>
-		<!-- PENDING K13: the four audio inputs 3000-3003, default included. -->
-		<audio_consumer_count>4</audio_consumer_count>
+		<!-- One audio input, AV In's 3003 (STEREO). The HDMI inputs have no
+		     audio input of their own, since HDMI carries both (#68): 3000 to
+		     3002 were removed in 2.0 beta 5, so this count went from 4 to 1. -->
+		<audio_consumer_count>1</audio_consumer_count>
 		<!-- PENDING K13: 2, the optical output 4000 and the eARC output 4001,
 		     which is declared now because adding it later changes this count
 		     and costs a controller reboot (V53); K13 checks 4001's class and
@@ -695,57 +697,22 @@
 				</class>
 			</classes>
 		</connection>
-		<!-- Audio inputs, paired by name with the video inputs, and the
-		     optical output at 4000 (PP 30.5_tv_proxy_events/_0-HEADER.md):
-		     routing only, no projector volume in v1. PENDING K13: whether
-		     Composer routes a source's audio through them with has_audio
-		     False; default included on both audio frames (V53). The eARC
-		     output 4001 follows 4000, declared now. -->
-		<connection proxybindingid="5001">
-			<id>3000</id>
-			<facing>6</facing>
-			<connectionname>HDMI 1</connectionname>
-			<type>6</type>
-			<consumer>True</consumer>
-			<audiosource>False</audiosource>
-			<videosource>False</videosource>
-			<linelevel>True</linelevel>
-			<classes>
-				<class>
-					<classname>HDMI</classname>
-				</class>
-			</classes>
-		</connection>
-		<connection proxybindingid="5001">
-			<id>3001</id>
-			<facing>6</facing>
-			<connectionname>HDMI 2</connectionname>
-			<type>6</type>
-			<consumer>True</consumer>
-			<audiosource>False</audiosource>
-			<videosource>False</videosource>
-			<linelevel>True</linelevel>
-			<classes>
-				<class>
-					<classname>HDMI</classname>
-				</class>
-			</classes>
-		</connection>
-		<connection proxybindingid="5001">
-			<id>3002</id>
-			<facing>6</facing>
-			<connectionname>HDMI 3</connectionname>
-			<type>6</type>
-			<consumer>True</consumer>
-			<audiosource>False</audiosource>
-			<videosource>False</videosource>
-			<linelevel>True</linelevel>
-			<classes>
-				<class>
-					<classname>HDMI</classname>
-				</class>
-			</classes>
-		</connection>
+		<!-- Audio inputs: only AV In's analog STEREO input 3003, paired by
+		     name with the composite input 1003. An HDMI input carries both
+		     the picture and the sound, so HDMI 1 to 3 have no audio input of
+		     their own (#68), as in the TV example of XML
+		     15_common_xml/_34-connections.md, where only the composite input
+		     has one. 1.0 and 2.0 betas 1 to 4 declared 3000 to 3002 (class
+		     HDMI) too; beta 5 removed them although an update should only add
+		     connections (Fundamentals 14_updating_released_drivers/_2), a
+		     departure the owner accepted because nothing in the house project
+		     was bound to them. SET_INPUT still takes 3000 to 3002 as HDMI 1
+		     to 3 (projector/inputs.lua). Then the optical output at 4000 (PP
+		     30.5_tv_proxy_events/_0-HEADER.md): routing only, no projector
+		     volume in v1. PENDING K13: whether Composer routes a source's
+		     audio through them with has_audio False; default included on both
+		     audio frames (V53). The eARC output 4001 follows 4000, declared
+		     now. -->
 		<connection proxybindingid="5001">
 			<id>3003</id>
 			<facing>6</facing>

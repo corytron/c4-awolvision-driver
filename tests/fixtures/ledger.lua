@@ -35,6 +35,16 @@
 -- docs/v1-design.md section 3, which stays 1.0's contract, as does every row
 -- 2.0 does not amend. From the first device of this package on, the frame is
 -- frozen as 1.0's was (F5).
+--
+-- Amended 2026-12-06 (#68), beta 5: the one departure from F5. HDMI carries
+-- both picture and sound, so the HDMI inputs' audio inputs 3000 to 3002 are
+-- removed and audio_consumer_count goes from 4 to 1, although an update should
+-- only add connections (FUND 14_updating_released_drivers/_2): the owner
+-- accepted the risk, since nothing in the house project was bound to them.
+-- The three rows are 1.0's (and betas 1 to 4's) in ledger.release_1.connections,
+-- the count's 1.0 value is its row's release_1, the amendment is F6 of
+-- ledger.release_2_amends, and inputs.lua keeps each old id as its HDMI row's
+-- alias, which SET_INPUT still takes.
 
 local ledger = {}
 
@@ -114,6 +124,17 @@ ledger.release_1 = {
 	large = "images/devices_lg/awol_projector_32.png",
 	-- 1.0 declared no Navigator capability (pending K17, v1 V56).
 	navigator_absent = { "navigator_display_option", "display_icons" },
+	-- The audio inputs of the HDMI inputs, declared by 1.0 and by 2.0 betas 1
+	-- to 4 (v1 section 3.3) and removed in beta 5 (#68, F6): with the
+	-- ledger.connections columns, held to docs/v1-design.md section 3.3.
+	connections = {
+		{ id = 3000, type = 6, name = "HDMI 1", classes = { "HDMI" }, consumer = true, binding = 5001,
+			audiosource = false, videosource = false, linelevel = true, status = "pending K13" },
+		{ id = 3001, type = 6, name = "HDMI 2", classes = { "HDMI" }, consumer = true, binding = 5001,
+			audiosource = false, videosource = false, linelevel = true, status = "pending K13" },
+		{ id = 3002, type = 6, name = "HDMI 3", classes = { "HDMI" }, consumer = true, binding = 5001,
+			audiosource = false, videosource = false, linelevel = true, status = "pending K13" },
+	},
 }
 ledger.release_2_amends = {
 	{ row = "P1", what = "file", from = ledger.release_1.file, to = ledger.header.file },
@@ -125,6 +146,10 @@ ledger.release_2_amends = {
 	{ row = "F1", what = "the proxy on 5001", from = ledger.release_1.proxy, to = ledger.proxy.proxy },
 	{ row = "F2", what = "the status of 5001's class TV", from = "pending K12", to = "reported" },
 	{ row = "F4", what = "navigator_display_option", from = "not declared", to = "declared" },
+	-- After the contract (beta 5): `issue` marks an amendment the 2.0 contract may not carry yet; the spec
+	-- reports it pending, not failed, until docs/projector-driver-design.md has its row.
+	{ row = "F6", what = "the HDMI audio inputs 3000 to 3002, and audio_consumer_count",
+		from = "declared, 4", to = "removed, 1", issue = 68 },
 }
 
 -- Section 3.2: declared with these values (the fallback audio frame of section
@@ -152,7 +177,9 @@ ledger.capabilities = {
 	{ name = "has_discrete_loudness_control", value = "False", status = "final" },
 	{ name = "has_toggle_loudness_control", value = "False", status = "final" },
 	{ name = "video_consumer_count", value = "4", status = "final" },
-	{ name = "audio_consumer_count", value = "4", status = "pending K13" },
+	-- 3003 only (#68, F6); 1.0's 4 (3000 to 3003) is release_1's.
+	{ name = "audio_consumer_count", value = "1", status = "final (#68)",
+		release_1 = { value = "4", status = "pending K13" } },
 	{ name = "audio_provider_count", value = "2", status = "pending K13" },
 	{ name = "video_provider_count", value = "0", status = "final" },
 }
@@ -199,12 +226,7 @@ ledger.connections = {
 		audiosource = false, videosource = false, linelevel = true, status = "final" },
 	{ id = 1003, type = 5, name = "AV In", classes = { "COMPOSITE" }, consumer = true, binding = 5001,
 		audiosource = false, videosource = false, linelevel = true, status = "final" },
-	{ id = 3000, type = 6, name = "HDMI 1", classes = { "HDMI" }, consumer = true, binding = 5001,
-		audiosource = false, videosource = false, linelevel = true, status = "pending K13" },
-	{ id = 3001, type = 6, name = "HDMI 2", classes = { "HDMI" }, consumer = true, binding = 5001,
-		audiosource = false, videosource = false, linelevel = true, status = "pending K13" },
-	{ id = 3002, type = 6, name = "HDMI 3", classes = { "HDMI" }, consumer = true, binding = 5001,
-		audiosource = false, videosource = false, linelevel = true, status = "pending K13" },
+	-- No audio input of class HDMI: 3000 to 3002 went in beta 5 (#68, F6; release_1.connections).
 	{ id = 3003, type = 6, name = "AV In", classes = { "STEREO" }, consumer = true, binding = 5001,
 		audiosource = false, videosource = false, linelevel = true, status = "pending K13" },
 	{ id = 4000, type = 6, name = "Optical Out", classes = { "DIGITAL_OPTICAL" }, consumer = false, binding = 5001,
@@ -219,10 +241,13 @@ ledger.connections = {
 ledger.connections_absent = {}
 
 -- Section 3.4: the binding ids and names never move; the codes are pending H23.
+-- `audio`: the input's declared audio input (AV In's 3003 only, #68); `alias`:
+-- 1.0's audio id of an HDMI input, no longer a connection, which SET_INPUT
+-- still takes as that input (section 3.4's Audio id column is 1.0's).
 ledger.inputs = {
-	{ video = 1000, audio = 3000, name = "HDMI 1", pj = "31" },
-	{ video = 1001, audio = 3001, name = "HDMI 2", pj = "32" },
-	{ video = 1002, audio = 3002, name = "HDMI 3", pj = "33" },
+	{ video = 1000, alias = 3000, name = "HDMI 1", pj = "31" },
+	{ video = 1001, alias = 3001, name = "HDMI 2", pj = "32" },
+	{ video = 1002, alias = 3002, name = "HDMI 3", pj = "33" },
 	{ video = 1003, audio = 3003, name = "AV In", pj = "34" },
 }
 

@@ -65,6 +65,12 @@ still quote the texts of the day they were written, and the driver's texts and t
 new **section M** (steps 70 to 73) is beta 4's update in place: the rows at 1280 px, the carried values and the log
 lines.
 
+**Amended 2026-12-06 for 2.0 beta 5** ([`hdmi-audio-design.md`](hdmi-audio-design.md), #68, the owner's decision). Beta 5 removes the
+device's three HDMI audio inputs (3000 to 3002: an HDMI input carries the picture and the sound) and lowers
+`audio_consumer_count` from 4 to 1, so its install is an update in place that changes `<capabilities>` and needs
+the owner's reboot from System Manager. The new **section N** (steps 75 to 77) reads the device's Connections
+before and after it.
+
 ## Before you start
 
 - **Release builds.** A release reaches the house from GitHub
@@ -984,6 +990,50 @@ covers every step and goes in the brief. None of these steps switches the projec
     the contract assumes; `…:53:01` means Director kept the dropped
     property) and the start's `properties:` log lines whole, the MACs as
     placeholders. Way back: set the row as it was.
+    - **Open.**
+
+## N. 2.0 beta 5: the three HDMI audio inputs removed (added 2026-12-06)
+
+Beta 5 ([`hdmi-audio-design.md`](hdmi-audio-design.md), HA1 to HA5, #68) removes the audio inputs `HDMI 1`, `HDMI 2` and `HDMI 3`
+(3000 to 3002) and keeps AV In's (3003); nothing else of the frame changes, but `audio_consumer_count` goes from 4
+to 1, a `<capabilities>` change, so the install needs the owner's reboot from System Manager. Control4's update
+guide asks that an update only add connections; the owner accepted the removal because nothing in the house project
+is bound to these inputs (departure D7), and steps 75 and 77 check exactly that. Standing approval covers every
+step (Connections included) and goes in the brief; the reboot is the owner's. Only step 77's last part switches
+the projector, so the room is free for it.
+
+75. **Connections before the update.** In the Connections view, select
+    the projector device and read every one of its connections with what
+    is bound to it: the video inputs `HDMI 1` to `HDMI 3` and `AV In`, the
+    audio inputs `HDMI 1`, `HDMI 2`, `HDMI 3` and `AV In`, `Optical Out`,
+    `HDMI 2 eARC Out`, `Room Selection - Output` and the network row. Then
+    read the room's Video End Point and audio end points. Expect the three
+    HDMI audio inputs with **nothing bound**, the receiver's HDMI output on
+    video `HDMI 2`, and the room connection bound. If any HDMI audio input
+    is bound, stop before step 76 and report it to #68: the install waits
+    for the owner. Paste the list with the device names replaced by the
+    placeholders (a source as `<source>`, the receiver as `<receiver>`, the
+    room as Example Room).
+    - **Open.**
+76. **The install, and the reboot.** Driver » "Add or Update Driver or
+    Agent…" with `awol_ltv3500.c4z` of `v2.0-beta.5`: reported as updated.
+    Composer is expected to ask "Restart Director?": answer Yes, and report
+    whether it asked. Then the owner reboots the controller from System
+    Manager; wait until Composer has Director again, choose File » Refresh
+    Navigators, and read `Driver Version` (the new build) and the Lua tab
+    (no `[ERROR]`). Way back: update in place to `v2.0-beta.4`, which adds
+    the three inputs again, empty, and needs the same reboot.
+    - **Open.**
+77. **Connections after the update, and the room.** Read the same list as
+    step 75. Expect the audio inputs `HDMI 1`, `HDMI 2` and `HDMI 3`
+    **gone**, the audio input `AV In` **present**, and every other
+    connection present with **every binding as step 75 read it**; report
+    any difference. Then, the room free and `Debug Mode` On, the owner picks
+    the receiver's source in Example Room once: the room's Video End Point
+    is still the device, `Last Action` reads the input landed (`HDMI 2`),
+    and the Lua tab shows the `SET_INPUT` with its input binding id (1001
+    expected; report it whole, and say so if it is 3001, the alias). Room
+    Off if the room was off before, and `Debug Mode` Off again.
     - **Open.**
 
 ## What to paste back
