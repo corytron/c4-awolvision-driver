@@ -194,15 +194,23 @@ end
 describe("projector.inputs", function()
 	before_each(quiet)
 
-	it("holds §3.4's four inputs, found by video or audio id and by the code INPT ? answers", function()
+	it("holds §3.4's four inputs, found by video or audio id (or an HDMI input's old audio id) and by the code"
+		.. " INPT ? answers", function()
 		assert.equal(4, #inputs.TABLE)
+		-- { video, audio or alias, name, code, frame }: an HDMI input has no audio input of its own since beta 5,
+		-- only its old audio id as an alias (#68); AV In keeps its audio input 3003.
 		local want = {
 			{ 1000, 3000, "HDMI 1", "31", "input_hdmi1" }, { 1001, 3001, "HDMI 2", "32", "input_hdmi2" },
 			{ 1002, 3002, "HDMI 3", "33", "input_hdmi3" }, { 1003, 3003, "AV In", "34", "input_av" },
 		}
 		for i, w in ipairs(want) do
 			local row = inputs.TABLE[i]
-			assert.same(w, { row.video, row.audio, row.name, row.pj, row.k01 })
+			assert.same(w, { row.video, row.audio or row.alias, row.name, row.pj, row.k01 })
+			if row.name == "AV In" then
+				assert.same({ 3003, nil }, { row.audio, row.alias })
+			else
+				assert.same({ nil, w[2] }, { row.audio, row.alias }, row.name .. ": an alias, no audio input")
+			end
 			assert.equal(w[3], row.var)
 			assert.equal(row, inputs.by_binding(w[1]))
 			assert.equal(row, inputs.by_binding(w[2]))
@@ -221,7 +229,7 @@ describe("projector.inputs", function()
 	it("requests only the four codes of §3.4: an unknown id is refused and nothing is sent", function()
 		for _, row in ipairs(inputs.TABLE) do
 			local h = harness()
-			assert.equal(row, h.s:want(row.audio))
+			assert.equal(row, h.s:want(row.audio or row.alias))
 			h.s:apply("proxy", h.done("a"))
 			local set = h.q:start()
 			assert.equal("input_set", set.op)

@@ -1,10 +1,10 @@
-# Status of the AWOL projector driver (2026-12-05)
+# Status of the AWOL projector driver (2026-12-06)
 
 The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this
 page disagree about the present, this page and the code win.
 
-**The house runs prerelease 2.0-beta.3 "Rachael", build 57, since 2026-12-05; beta 4 is in progress (#61).**
+**The house runs prerelease 2.0-beta.4 "Rachael", build 61, since 2026-12-06; beta 5 is in progress (#68).**
 **2.0** makes the driver a projector in Control4: the `projector` proxy (#42), Composer's IP tag (#43) and the
 driver's own picture on Navigators, the app and Halo remotes (#40), all in a new package, `awol_ltv3500.c4z`,
 "AWOL Vision LTV-3500 Pro Projector (community)". The contract is
@@ -30,10 +30,21 @@ to L5: the family of file names, UDP 4352 following the device that needs it, th
 by", the d-pad's single press), the five native Navigator renders (N1 to N4) and the cutover brief of
 `tools/deploy.py` (T2). The sitting left three issues.
 
-**Beta 4, in progress** (contract §12, H1 to H6; issue #61, branch `fix/beta4-61`). The evidence is #55's last
-comment (build 57 on the house, 2026-12-05: Composer's log with Debug Mode Off and three property readings) and the
-owner's decisions D1 and D2 of 2026-12-05 in #61. No `<capabilities>` or connection changes, so an update in place
-with no reboot. The pull request closes #61 and refers to #55, which stays open for K14 (H6).
+**Beta 5, in progress** (contract [`hdmi-audio-design.md`](hdmi-audio-design.md); issue #68, branch `feat/hdmi-audio-68`). The owner,
+2026-12-06: Composer shows three HDMI video inputs and three HDMI audio inputs on the projector; "eliminate the 3
+hdmi audio inputs, it is not usual to have that. hdmi is assumed to be both video and audio". Beta 5 removes the
+audio inputs 3000 to 3002 and keeps AV In's stereo input 3003; `audio_consumer_count` goes from 4 to 1; a
+`SET_INPUT` that names 3000 to 3002 still selects HDMI 1 to 3. Control4's update guide asks that an update only add
+connections, so this is departure D7, the owner's, once: he decided to skip the probe round first planned, since
+nothing in the house project is bound to those inputs. The count is a `<capabilities>` change, so the install is
+an update in place followed by the owner's reboot from System Manager; the Windows session reads the device's
+Connections before and after (checklist section N, steps 75 to 77).
+
+**Beta 4 on the house** (2026-12-06, build 61; contract §12, H1 to H6; issue #61, pull request #62, deploy issue
+#65). The evidence was #55's last comment (build 57 on the house, 2026-12-05: Composer's log with Debug Mode Off and
+three property readings) and the owner's decisions D1 and D2 of 2026-12-05 in #61. No `<capabilities>` or
+connection changes, so an update in place with no reboot, recorded as deployed. #61 is closed; #55 stays open for
+K14 (H6).
 
 - **H1, the boot "held by another client" and the 17 G2 warns (#55).** In standby the OFF poll's PJLink connect
   never completes, and the house's controller (OS 3.4.3) delivers the cancel's `OnError` late or never
@@ -275,11 +286,14 @@ the dev loop and the Windows session's Composer automation. There is no release,
 
 ## What runs on the house
 
-- **Prerelease 2.0-beta.2 "Rachael", build 50**, one device of
-  `awol_ltv3500.c4z` (the `projector` proxy), updated in place on 2026-12-04:
-  `deploy/house.yaml` reads `release: v2.0-beta.2`, `build: 50`, `drivers:
+- **Prerelease 2.0-beta.4 "Rachael", build 61**, one device of
+  `awol_ltv3500.c4z` (the `projector` proxy), updated in place on 2026-12-06:
+  `deploy/house.yaml` reads `release: v2.0-beta.4`, `build: 61`, `drivers:
   awol_ltv3500`, and the environment `house` records it as deployed (deploy
-  issue #54). Before it, `v2.0-beta.1` (build 45) replaced the 1.0 device by
+  issue #65). Beta 3 (build 57, deploy issue #59) and beta 2 (build 50,
+  deploy issue #54) came the same way. Its connections still include the
+  three HDMI audio inputs, with nothing bound to them (the owner's word);
+  beta 5 removes them (#68). Before it, `v2.0-beta.1` (build 45) replaced the 1.0 device by
   the cutover of [`projector-driver-design.md`](projector-driver-design.md)
   §7 (deploy issue #46, Discussion #49): the new device is the room's Video
   End Point, fed by the receiver into its HDMI 2, and the 1.0 device is
@@ -351,7 +365,17 @@ The settings below were read on 2026-12-02:
 ## Open
 
 Every open item is an issue (`gh issue list --state open`); this list says
-where each stands on 2026-12-05.
+where each stands on 2026-12-05, and #68 and #66 on 2026-12-06.
+
+- **#68** 2.0 beta 5: the three HDMI audio inputs removed (contract
+  [`hdmi-audio-design.md`](hdmi-audio-design.md), departure D7). One branch (`feat/hdmi-audio-68`) and
+  one pull request. Open: the integration, `v2.0-beta.5` and its install in
+  place with the owner's reboot and the Connections read before and after
+  (checklist steps 75 to 77).
+- **#66** The e2e check's AC3 (PJLink held, the input through 4660 within
+  5 s) fails about one run in three on the development machine (run alone it
+  passes). CI does not run e2e, so nothing is blocked, but `tools/check.sh`
+  is not reliably green on the VM until it is fixed.
 
 - **#55, #52** 2.0 beta 3: the PJLink session build 50 held, the harmless
   read that no longer leaves it to the controller's Close, and the safety

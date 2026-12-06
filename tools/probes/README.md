@@ -30,7 +30,7 @@ step of this page changes one.
 | Package | Composer name (device) | Proxy | Checks | What makes it different |
 | --- | --- | --- | --- | --- |
 | `awol_probe_net.c4z` | AWOL probe: network (AWOL Probe Network) | none: a combo driver | K1, K2, K3 a to g (and the parked f), K8 (connection list), K9 a to c, K14, K15, K16 | its own `driver.xml` and `driver.lua`; declares the static connection 6001 of [§3.3](../../docs/v1-design.md#33-connections): TCP 4352 and 4660, `auto_connect`, `monitor_connection`, `keep_connection` and `keep_alive` False, `suppress_connection_events` True, no delimiter |
-| `awol_probe_tv.c4z` | AWOL probe: tv proxy (AWOL Probe TV) | `tv` on 5001 | K3 b and d, K4, K5, K6, K8, K12, K13, K19, AFK1, PTK1 | **the base display probe**: the audio frame of [§3.12](../../docs/v1-design.md#312-the-audio-frames-v51-to-v53) (`has_audio`, up/down volume and both mutes True, no level), §3.3's connections (5001, 6001, video 1000 to 1003, audio 3000 to 3003, Optical Out 4000, room 7000) plus HDMI 2 eARC Out 4001 (class `HDMI`), no icon; the only `driver.lua` of the display probes |
+| `awol_probe_tv.c4z` | AWOL probe: tv proxy (AWOL Probe TV) | `tv` on 5001 | K3 b and d, K4, K5, K6, K8, K12, K13, K19, AFK1, PTK1 | **the base display probe**: the audio frame of [§3.12](../../docs/v1-design.md#312-the-audio-frames-v51-to-v53) (`has_audio`, up/down volume and both mutes True, no level), §3.3's connections (5001, 6001, video 1000 to 1003, audio 3003 (AV In; HDMI 1 to 3 have no audio input since 2.0 beta 5, [#68](../../docs/hdmi-audio-design.md)), Optical Out 4000, room 7000) plus HDMI 2 eARC Out 4001 (class `HDMI`), no icon; the only `driver.lua` of the display probes |
 | `awol_probe_projector.c4z` | AWOL probe: projector proxy (AWOL Probe Projector) | `projector` on 5001 | K12, and K3 to K6, K13, K19 if K12 favours it | the base with the `<proxy>` text `projector` |
 | `awol_probe_fallback.c4z` | AWOL probe: fallback frame (AWOL Probe Fallback) | `tv` on 5001 | K13, K19 | the base with `has_audio`, `has_up_down_volume_control`, `has_discrete_mute_control` and `has_toggle_mute_control` False: the fallback frame of §3.12, beside the audio frame |
 | `awol_probe_icons.c4z` | AWOL probe: icons (AWOL Probe Icons) | `tv` on 5001 | K17 | the base with the icon pair declared (header and proxy) and `www/` holding the pair and the Navigator group; no `navigator_display_option` |
@@ -943,12 +943,14 @@ own, to read what Composer accepts with `has_audio` True **and** False.
 
 1. Add a generic receiver from Composer's database (IR-only), renamed
    **Probe Receiver**, in the room: never the house's receiver.
-2. Bind Probe Source A's audio out to the probe's audio input **HDMI 1**
-   (3000), and the probe's **HDMI 2 eARC Out** (4001) to Probe Receiver's HDMI
-   audio input; read what Composer offers for 4001's class `HDMI`, and whether
-   it accepts the binding. Read whether the audio inputs 3000 to 3002 (HDMI
-   class) and the three room classes of 7000 (`VIDEO_SELECTION`,
-   `AUDIO_SELECTION`, `AUDIO_VOLUME`) are accepted.
+2. Bind Probe Source A's analog (stereo) audio out to the probe's audio input
+   **AV In** (3003), and the probe's **HDMI 2 eARC Out** (4001) to Probe
+   Receiver's HDMI audio input; read what Composer offers for 4001's class
+   `HDMI`, and whether it accepts the binding. Read whether the three room
+   classes of 7000 (`VIDEO_SELECTION`, `AUDIO_SELECTION`, `AUDIO_VOLUME`) are
+   accepted. (The probes no longer carry the HDMI-class audio inputs 3000 to
+   3002: 2.0 beta 5 removed them from the real driver, and the HDMI half of
+   K13 is withdrawn, [#68](../../docs/hdmi-audio-design.md).)
 3. Make Probe Receiver the room's audio end point (Video Audio End Point) if
    Composer offers it. **K5 Watch Room Variables**; **Clear Log**; Watch
    Probe Source A; **Print Log (in 5 s)**.
@@ -956,16 +958,18 @@ own, to read what Composer accepts with `has_audio` True **and** False.
    input instead; Room Off, Watch Probe Source A again; **Print Log (in 5 s)**.
 
 **Read**: which bindings Composer accepts; the room's audio path (Composer,
-and variable 1009); the `SET_INPUT` lines (`INPUT` 1000 or 3000, `OUTPUT`
-4000 or 4001); and, for each of the two frames, whether anything differs.
+and variable 1009); the `SET_INPUT` lines (`INPUT` 1000, A's video on
+HDMI 1, or 3003, its audio on AV In; `OUTPUT` 4000 or 4001); and, for
+each of the two frames, whether anything differs.
 
 **Means** ([V29, V53](../../docs/v1-design.md#2-decisions), §3.3): Composer routes a
-source's audio through 3000 and out of 4000 on **both** frames: the audio
+source's audio through 3003 and out of 4000 on **both** frames: the audio
 connections stay in release 1, as the default says. It refuses or never routes
 on either: they are left out (they can be added later). 4001 binds and routes
 with class `HDMI`: it ships; otherwise it is dropped before the first install,
-since a connection can never be removed afterwards (K20 reads the receiver's
-side). A room class refused on one frame is a finding for §3.12.
+since a connection is never removed afterwards, but for 2.0 beta 5's one
+exception ([#68](../../docs/hdmi-audio-design.md), D7) (K20 reads the
+receiver's side). A room class refused on one frame is a finding for §3.12.
 
 ### K19: the audio frame in four rooms, beside the fallback probe
 

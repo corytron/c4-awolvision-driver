@@ -28,11 +28,12 @@
 local proxy = require("projector.proxy")
 local texts = require("projector.texts")
 
+-- As inputs.TABLE: AV In has an audio input (3003); an HDMI input only its old audio id, as an alias (#68).
 local ROWS = {
-	[1000] = { video = 1000, audio = 3000, name = "HDMI 1" }, [1001] = { video = 1001, audio = 3001, name = "HDMI 2" },
-	[1002] = { video = 1002, audio = 3002, name = "HDMI 3" }, [1003] = { video = 1003, audio = 3003, name = "AV In" },
+	[1000] = { video = 1000, alias = 3000, name = "HDMI 1" }, [1001] = { video = 1001, alias = 3001, name = "HDMI 2" },
+	[1002] = { video = 1002, alias = 3002, name = "HDMI 3" }, [1003] = { video = 1003, audio = 3003, name = "AV In" },
 }
-for _, row in pairs(ROWS) do ROWS[row.audio] = row end
+for id = 1000, 1003 do ROWS[ROWS[id].audio or ROWS[id].alias] = ROWS[id] end
 
 -- calls: every call into the doubles; sent: every notification; records: every outcome; lines: every
 -- log line, "level: text"; ready, takes, report_at: what the power double answers (ready_calls counts
@@ -555,7 +556,7 @@ describe("projector.proxy", function()
 			assert.same({}, records)
 		end)
 
-		it("takes the audio binding of an input", function()
+		it("takes AV In's audio binding, and an HDMI input's old audio id (#68)", function()
 			local px = world({ ready = true })
 			px:command("SET_INPUT", { Input = 3002 })
 			px:command("SET_INPUT", { input = "1003" })
@@ -839,7 +840,7 @@ describe("projector.proxy", function()
 			local px = world()
 			assert.is_true(px:input(ROWS[1000]))
 			assert.is_false(px:input(ROWS[1000]))
-			assert.is_false(px:input(ROWS[3000]), "the audio id of the same port is the same input")
+			assert.is_false(px:input(ROWS[3000]), "the old audio id of the same port is the same input (#68)")
 			assert.is_false(px:input("android"))
 			assert.is_false(px:input("other"))
 			assert.is_false(px:input(nil))

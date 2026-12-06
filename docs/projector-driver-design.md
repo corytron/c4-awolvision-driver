@@ -46,9 +46,10 @@ re-adds.
 | --- | --- | --- | --- |
 | F1 | proxy on 5001 | `<proxy proxybindingid="5001" primary="True" name="AWOL LTV-3500 Pro" image_source="c4z" small_image=… large_image=…>projector</proxy>` | O1 |
 | F2 | 5001's connection class | `TV`, as Control4's certified Epson projector drivers declare (12 §6, from Control4's database; REPORTED) and one community projector-proxy driver too (09 §1.5) | REPORTED; the `projector` pages document no class |
-| F3 | capabilities | 1.0's fallback frame, item for item, under the TV capability names. The `projector` proxy has no capability pages, and the community driver uses the TV names (09 §2.4). | ASSUMED accepted; the beta's Composer read checks it |
+| F3 | capabilities | 1.0's fallback frame, item for item, under the TV capability names. The `projector` proxy has no capability pages, and the community driver uses the TV names (09 §2.4). | ASSUMED accepted; the beta's Composer read checks it. Amended 2026-12-06: beta 5 lowers `audio_consumer_count` to 1 (F6) |
 | F4 | Navigator icons | inside `<capabilities>`: `<navigator_display_option proxybindingid="5001"><display_icons>` with one `<Icon width="N" height="N">controller://driver/awol_ltv3500/icons/device/experience_N.png</Icon>` for N = 70, 90, 300, 512, 1024 | 12 §7 (documented for UI Button; Snap One's icon guide asks every driver for these sizes; public AV drivers declare it, REPORTED). In the package's first build, so it costs no reboot (12 §5, v1 V64). |
-| F5 | every connection, command, event, variable and LIST item | as in 1.0, ids unchanged | the ledger (`tests/fixtures/ledger.lua`) holds them. From the first device of this package on, the frame is frozen as 1.0's was. |
+| F5 | every connection, command, event, variable and LIST item | as in 1.0, ids unchanged | the ledger (`tests/fixtures/ledger.lua`) holds them. From the first device of this package on, the frame is frozen as 1.0's was. Amended 2026-12-06: beta 5 removes the three HDMI audio inputs (F6, the one exception). |
+| F6 | the HDMI inputs' audio inputs | 3000 to 3002 (class HDMI) removed and `audio_consumer_count` 4 → 1 in beta 5; 3003 (AV In, STEREO) stays; SET_INPUT keeps 3000–3002 as aliases of HDMI 1–3 | owner's decision 2026-12-06, #68, departure D7 ([hdmi-audio-design.md](hdmi-audio-design.md)); a capabilities change, so the install needs a controller reboot from System Manager |
 
 With F1 to F5 in its first build, the package needs no controller reboot to
 install (HOUSE: Modern Forms 1.3 and Hue Discussion 549 added new packages to

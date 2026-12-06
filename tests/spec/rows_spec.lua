@@ -10,7 +10,7 @@ local texts = require("projector.texts")
 
 local MAC = "00:00:5e:00:53:01"
 local MAC2 = "00:00:5e:00:53:02"
-local HDMI1 = { video = 1000, audio = 3000, name = "HDMI 1", pj = "31", var = "HDMI 1" }
+local HDMI1 = { video = 1000, alias = 3000, name = "HDMI 1", pj = "31", var = "HDMI 1" }
 
 local function at(h, m, s)
 	return os.time({ year = 2026, month = 12, day = 3, hour = h, min = m, sec = s or 0 })
