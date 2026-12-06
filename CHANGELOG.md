@@ -23,9 +23,9 @@ listed; what a prerelease brought is in the release that follows it.
   after adding the device (#40, #50).
 - A device counts a 1.0 device in the project as a device of the same
   driver: while one exists it never picks the projector by itself, and
-  Attention reads "Also run by 1.0 device N in Example Room: clear one
-  address" (with that device's number and room) when the 1.0 device has the
-  same address on its Network tab and Control4 reports that address (a 1.0
+  Attention reads "1.0 device N runs it too: clear one" (with that device's
+  number, and its room where it fits) when the 1.0 device has the same
+  address on its Network tab and Control4 reports that address (a 1.0
   device is matched by its address only). Status and Attention call a 1.0
   device "1.0 device N" wherever they name one. The driver only reports this
   and never changes the other device (#42, #48).
@@ -56,39 +56,72 @@ listed; what a prerelease brought is in the release that follows it.
   from 1.0, the new device listens within about a minute of the 1.0 device's
   deletion. Until then, while the new device cannot take the port and
   another device of this driver is in the project, Control Ports ends
-  "UDP: held (family?)" and Attention "UDP 4352 held by 1.0 device N or
-  another driver; retrying" (naming the first of those devices); while the
-  new device also has no address and Find And Follow Address is On, Status
-  reads "No address: type it in Connections ▸ Network (see Attention)".
+  "UDP held" and Attention "UDP 4352 held by 1.0 device N?" (naming the
+  first of those devices); while the new device also has no address and
+  Follow Address is On, Status reads "No address: type it (see Attention)".
   Where Control4 reports the 1.0 device's address (it did not on the first
   controller moved), a new device with no address leaves the port to it
-  instead: Control Ports ends "UDP: left to N", Status, while Find And
-  Follow Address is On, "No address: UDP 4352 left to 1.0 device N; type the
-  address", and Attention says nothing of the port. Once the new device has
+  instead: Control Ports ends "UDP left", Status, while Follow Address is
+  On, "UDP left to 1.0 device N: type IP", and Attention says nothing of the
+  port. Once the new device has
   an address and the 1.0 device still holds the port, Control Ports and
   Attention read as in the first case (#42, #48, #52).
 - The device's icon in Composer is redrawn in the style of its Navigator
   picture: a crisp, symmetric low-poly figure in two tones of dark grey (#50).
-- Every read-only property fits Composer's field, which shows about 65
-  characters, fewer in capitals: Status, Last Action, Attention, Control
-  Ports, Power-On Timing, Inputs, Found Projectors and the other rows the
-  driver writes are shorter and are no longer cut off. A name the driver
-  shows (a connected device's, a room's, a model) is cut to fit with "…",
-  shorter when it is in capitals. Found Projectors and Attention keep as
-  many items as fit and count the rest ("+2 more"), and Attention with
-  several items names them by short titles ("PJLink held · Wake-on-LAN
-  failed"). Inputs lists the inputs with a device first, then the free ones
-  ("free: HDMI 1, HDMI 3, AV In"), and cuts long device names with "…";
-  Power-On Timing keeps the first answer, ready, the input and when
-  Control4 was told, and leaves out the stages that do not fit. Where a
-  short text suggests Use
-  This Projector, it still says the step that makes the click safe (type the
-  other projector's address first; click it only if the projector was
-  replaced). The Documentation tab's tables say what each short text means
-  and what to do, and the Lua log, with Debug Mode On, has each Attention
-  item in full, also right after Debug Mode is switched On (#55).
+- Every property value the driver writes is at most 40 characters, so it
+  shows whole in a Composer window 1280 pixels wide, whose value field holds
+  about 41 (fewer in capitals): Status, Last Action, Attention, Control
+  Ports, Power-On Timing, Inputs, Projector, MAC Address, Found Projectors
+  and the other rows are short and are no longer cut off. Each row says
+  what happened, why and what to do in short words, for example Control
+  Ports "PJLink ok, 4660 ok, UDP listen", Projector "LTV-3500Pro · fw
+  20250506", MAC Address "00:00:5e:00:53:01 ARP 2026-12-03", Inputs "HDMI 2:
+  AV Receiver · 3 free" (short labels H1, H2, H3 and AV when two or more
+  inputs are connected), Power-On Timing "21:02 C4 up 31s ready 41s HDMI 2
+  42s" and Last Action "21:02 On: landed in 46 s, HDMI 2"; the reasons at
+  the end of a Last Action line are at most 20 characters ("PJLink in
+  use"). A name the driver shows (a connected device's, a room's, a model)
+  is cut to fit with "…", shorter when it is in capitals. Found Projectors
+  and Attention keep as many items as fit and count the rest ("+2 more"),
+  and Attention with several items names them by short titles ("PJLink held
+  · Wake-on-LAN failed"). The moment Control4 is told the projector is on
+  moved from Status to Power-On Timing ("told"). The Documentation tab has a
+  table of the short words and says what each text means and what to do;
+  the Lua log has the full detail (times, device numbers, the whole firmware
+  string, every port, every Attention item) each time a row changes (#55,
+  #61).
+- Three properties are renamed so that their names show whole in
+  Composer's label column: MAC Address Override is now MAC Override, Find
+  And Follow Address is Follow Address, and Input Switch Delay (s) is Input
+  Delay (s). A device updated in place keeps what was typed: at its first
+  start the driver copies each value set under an old name into the new
+  one, once, and logs it ("properties: carried …"). The old names stay in
+  the driver, hidden, and are kept holding the same values, so a return to
+  an earlier build shows what was set last; a value set under a new name
+  always wins (#61).
 
 ### Fixed
+- Attention no longer reads "PJLink held by another client" while the
+  projector is only starting: it is raised only when PJLink is still busy
+  after the driver's second rest, about a minute later (Status still says
+  "(PJLink busy)"). A connection still being opened to a projector in
+  standby is no longer taken for a held port, so the log no longer warns
+  every two minutes that a connection of the driver's own may still have
+  been open; such a cancelled connection is logged at debug, and one that
+  completes after all gets the harmless query and is closed at once, and is
+  still counted as possibly open, so the next busy answer retries once
+  before it blames another system. A refusal or a silent connect (standby,
+  a boot) starts the count of rests again, so a rest from an earlier wake
+  never raises the Attention at the next one (#55, #61).
+- Attention no longer reads "Set PJLink remote IP to …" after a power-off
+  Control4 sent: only two changes from one input to another, seen by reads
+  while the projector was on and not announced by it, raise it (#61).
+- The picture blank: a power-on no longer logs a warning when the picture
+  was already shown, and when PJLink was busy at the end of a power-on, the
+  check that unblanks a picture left blanked waits for PJLink, at most 2
+  minutes, and runs once, instead of being dropped; any power command
+  received meanwhile cancels it, and it checks again just before it sets
+  the picture (#55, #61).
 - After a power-on the projector's only PJLink session could stay busy
   until the driver restarted; the driver then reported that another system
   held the port, and inputs failed with "connection refused". The cause is

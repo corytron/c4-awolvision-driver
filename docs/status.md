@@ -4,7 +4,7 @@ The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this
 page disagree about the present, this page and the code win.
 
-**The house runs prerelease 2.0-beta.2 "Rachael", build 50, since 2026-12-04; beta 3 is in progress.**
+**The house runs prerelease 2.0-beta.3 "Rachael", build 57, since 2026-12-05; beta 4 is in progress (#61).**
 **2.0** makes the driver a projector in Control4: the `projector` proxy (#42), Composer's IP tag (#43) and the
 driver's own picture on Navigators, the app and Halo remotes (#40), all in a new package, `awol_ltv3500.c4z`,
 "AWOL Vision LTV-3500 Pro Projector (community)". The contract is
@@ -30,8 +30,46 @@ to L5: the family of file names, UDP 4352 following the device that needs it, th
 by", the d-pad's single press), the five native Navigator renders (N1 to N4) and the cutover brief of
 `tools/deploy.py` (T2). The sitting left three issues.
 
-**Beta 3, in progress** (contract §11, G1 to G4; branch `fix/beta3-55`, pull request #56). An update in place
-with no reboot, like beta 2.
+**Beta 4, in progress** (contract §12, H1 to H6; issue #61, branch `fix/beta4-61`). The evidence is #55's last
+comment (build 57 on the house, 2026-12-05: Composer's log with Debug Mode Off and three property readings) and the
+owner's decisions D1 and D2 of 2026-12-05 in #61. No `<capabilities>` or connection changes, so an update in place
+with no reboot. The pull request closes #61 and refers to #55, which stays open for K14 (H6).
+
+- **H1, the boot "held by another client" and the 17 G2 warns (#55).** In standby the OFF poll's PJLink connect
+  never completes, and the house's controller (OS 3.4.3) delivers the cancel's `OnError` late or never
+  (inferred), so beta 3 took every pending connect 0.5 s old for a held thread and warned of its own cancelled
+  connect each 120 s. A pending connect is now never a hold (`pjlink_slow`, no own-connection check), the hold
+  counts from `OnConnect`, a list of cancelled connects alone logs at debug, a cancelled connect that completes
+  after all is written to and closed at once, and Attention's `pjlink_held` waits for a second rest of the run of
+  busies (`health:copy().rests >= 2`): a starting projector raises none, a real holder about 40 to 60 s later
+  than in beta 3. Status keeps "(PJLink busy)".
+- **H2, "Instant updates off" after a Control4 Off.** The power-off dialog read (`ERR3`, read as Android) counted
+  as a missed `%2INPT=` datagram. A miss now counts only for a change from one input to another seen while
+  steadily On.
+- **H3, the `picture: blank Off` warns and the lost unblank.** Normal results log at info; an unblank that could
+  not run at ready because PJLink was not usable waits for PJLink, at most 120 s, and runs once.
+- **H4 (D1), every property value in 40 characters.** In a Composer window 1280 px wide the value field is 243 px,
+  about 41 characters; beta 3's rows fitted a wider window (G3) and the house showed Control Ports (52 characters),
+  Projector (54), MAC Address (49) and Inputs (48) cut. `texts_reasons.WIDTH` is now 40, `FIELD` 1850 (beta 3's
+  calibration of 46 units a character, less 3 % for Composer's font, [derived]) and `PHRASE_MAX` 20, pinned and
+  checked by `tests/spec/row_width_spec.lua` for every text the Lua can produce. Each row has a short-text rule
+  (Control Ports "PJLink ok, 4660 ok, UDP listen", Projector "LTV-3500Pro · fw 20250506", MAC Address
+  "00:00:5e:00:53:01 ARP 2026-12-03", Inputs "HDMI 2: AV Receiver · 3 free", Last Action "HH:MM subject: reason",
+  Power-On Timing "21:02 C4 up 31s ready 41s HDMI 2 42s"); the reason codes keep their names and their phrases
+  are at most 20 characters. What a short word means is the Documentation tab's (its new table "Short words"),
+  and the detail goes to the log through one `texts.*_log` function per row (`status_log`, `ports_log`,
+  `projector_log`, `mac_log`, `inputs_log`, `found_log`, `timing_log`). Where §12's table and the 40/1850 limits
+  disagree, the limits win: the departures are in the texts' comments and the pull request.
+- **H5 (D2), three labels renamed.** "MAC Address Override" is now "MAC Override", "Find And Follow Address"
+  "Follow Address" and "Input Switch Delay (s)" "Input Delay (s)" (Composer's label column holds about 18
+  characters). The old properties stay in `driver.xml`, hidden at every late init; each non-default old value is
+  copied once into the new property at the first start (`awol.renamed` records it), and the old property is kept
+  in step so a downgrade to beta 3 shows what was set last. The Documentation tab, the cutover brief of
+  `tools/deploy.py` (C1 types into the new labels; C0 still records the 1.0 device's own) and the checklist use
+  the new labels.
+
+**Beta 3 on the house** (2026-12-05, build 57; contract §11, G1 to G4; pull request #56). An update in place
+with no reboot, like beta 2. Where its texts are quoted below, beta 4 shortened them (H4).
 
 - **#55 (G1, G2), the held PJLink session.** On the house, build 50 held the projector's only PJLink session from
   a power-on at 17:31 until its Lua restarted (17:46), and blamed "another system". **The cause is assumed, not

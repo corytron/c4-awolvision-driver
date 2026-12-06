@@ -291,7 +291,7 @@ describe("projector.surface", function()
 		local sf = new(nil)
 		local t = os.time({ year = 2026, month = 12, day = 3, hour = 21, min = 2 })
 		sf:picture({ blanked = true, how = "set", at = t })
-		assert.equal("Blanked by Control4 at 21:02", Properties["Picture"])
+		assert.equal("Blanked by C4 at 21:02", Properties["Picture"])
 		assert.equal("1", c4.variables.PICTURE_BLANKED.value)
 		sf:picture({ blanked = false, how = "set", at = t })
 		assert.equal("Shown (set 21:02)", Properties["Picture"])
@@ -380,8 +380,8 @@ describe("projector.surface", function()
 			end
 			assert.same({
 				"info Outcome #1 on landed -: 21:02 On: landed in 1 s",
-				"warn Outcome #2 off failed still_answering: 21:02 Off: failed: answers 60 s after standby; not repeated",
-				"info Outcome #3 key refused key_in_flight: 21:02 Key Up: dropped (another key in flight)",
+				"warn Outcome #2 off failed still_answering: 21:02 Off: on after 60 s, not resent",
+				"info Outcome #3 key refused key_in_flight: 21:02 Key Up: key still pending",
 			}, outcomes)
 		end)
 
@@ -398,7 +398,7 @@ describe("projector.surface", function()
 			local h = s:history()
 			assert.equal(3, #h)
 			assert.same({ 3, 4, 5 }, { h[1].seq, h[2].seq, h[3].seq })
-			assert.equal("21:02 Key Down: accepted", h[3].text)
+			assert.equal("21:02 Key Down: sent", h[3].text)
 			h[3].seq = 99
 			assert.equal(5, s:history()[3].seq, "copies")
 		end)
@@ -407,7 +407,7 @@ describe("projector.surface", function()
 	it("status: texts.status on the Status row", function()
 		local sf = new(nil)
 		sf:status({ address = nil })
-		assert.equal("No address: identify the projector under Connections ▸ Network", Properties["Status"])
+		assert.equal("No address: Connections ▸ Network", Properties["Status"])
 	end)
 
 	describe("the rows of 2026-12-03", function()
@@ -418,16 +418,21 @@ describe("projector.surface", function()
 		end)
 
 		it("sf:status writes texts.status of the table rows.lua builds, the address states included, on change", function()
-			local text = "No address yet: looking for the projector on the network"
+			local text = "No address: searching the network"
 			assert.is_true(sf:status({ address = nil, find = { kind = "looking" } }))
 			assert.equal(text, Properties["Status"])
 			assert.is_false(sf:status({ address = nil, find = { kind = "looking" } }))
 			assert.is_true(sf:status({ address = "10.0.2.161", following = "10.0.2.161" }))
-			assert.equal("Moving to 10.0.2.161: checking it is the same projector", Properties["Status"])
-			assert.is_true(sf:status({ address = "10.0.2.160", power = "UNREACHABLE", since = os.time({ year = 2026,
+			assert.equal("Moving to 10.0.2.161, checking", Properties["Status"])
+			local unreachable = { address = "10.0.2.160", power = "UNREACHABLE", since = os.time({ year = 2026,
 				month = 12, day = 3, hour = 14, min = 2 }), changed_at = os.time({ year = 2026, month = 12, day = 3,
-				hour = 21, min = 2 }) }))
-			assert.equal("Not answering at 10.0.2.160 since 14:02 (changed at 21:02)", Properties["Status"])
+				hour = 21, min = 2 }) }
+			assert.is_true(sf:status(unreachable))
+			assert.equal("Not answering since 14:02; IP changed", Properties["Status"])
+			-- beta 4: the address and the moment it changed left the row for the log line
+			local full = require("projector.texts").status_log(unreachable)
+			assert.truthy(full:find("address 10.0.2.160", 1, true), full)
+			assert.truthy(full:find("address changed 21:02", 1, true), full)
 			assert.is_true(sf:status({ address = "10.0.2.160", power = "OFF", since = os.time({ year = 2026, month = 12,
 				day = 3, hour = 21, min = 14 }) }))
 			assert.equal("Off since 21:14", Properties["Status"])
@@ -435,7 +440,7 @@ describe("projector.surface", function()
 		end)
 
 		it("sf:timing writes the Power-On Timing row on change only, and nothing after stop", function()
-			local none = "No power-on seen since the driver started"
+			local none = "No power-on seen yet"
 			local line = "21:02 from Wake-on-LAN: port answers 8 s · PJLink 9 s · ready 13 s"
 			assert.is_true(sf:timing(none))
 			assert.is_false(sf:timing(none))

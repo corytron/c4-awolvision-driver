@@ -12,10 +12,15 @@
 -- On Delay (detail.report_s), an input that did not stay says what it switched to (reason input_reverted,
 -- detail.reverted), and the count of a failed input is the number of sets made (detail.sets, up to 12).
 --
--- Beta 3 (G3, docs/projector-driver-design.md §11): every line fits Composer's field (texts_reasons.WIDTH and FIELD)
--- with its time, its variable parts at their longest (a name nobody foresaw cut by texts_reasons.name, so one in
--- capitals is cut shorter) and any reason phrase (PHRASE_MAX); the causes and the advice the lines
--- once carried in parentheses are the manual's (its Last Action table), and each line is logged with its reason key.
+-- Beta 3 (G3, docs/projector-driver-design.md §11) and beta 4 (H4, §12): every line fits Composer's field
+-- (texts_reasons.WIDTH, 40 characters, and FIELD) with its time, its variable parts at their longest (a name nobody
+-- foresaw cut by texts_reasons.name, so one in capitals is cut shorter) and any reason phrase (PHRASE_MAX). The form
+-- is "HH:MM <subject>: <phrase>": a subject of at most 14 characters with its colon (`Blank On:`, `HDMI 3:`, `Use
+-- Address:`) and the reason's phrase, which says by itself that the command was not done (a refusal and a failure
+-- read alike; the log line keeps the result and the reason key). An accepted command says `sent` where its subject
+-- leaves room; a part that is only useful (how long an On waited for the Power On Delay, what a failed input showed)
+-- is added only when it fits. The causes and the advice the lines once carried are the manual's (its Last Action
+-- table), and each line is logged with its reason key.
 --
 -- Pure: no C4 call, no state between calls (layers: texts_reasons <- texts_timing <- this file).
 
@@ -26,7 +31,7 @@ local timing = require("projector.texts_timing")
 local M = {}
 
 local hhmm, seconds, short_mac = words.hhmm, words.seconds, words.short_mac
-local phrase, paren, count, clip, name_of = words.phrase, words.paren, words.count, words.clip, words.name
+local phrase, count, clip, name_of = words.phrase, words.count, words.clip, words.name
 local input_name = timing.input_name
 
 M.KEY_NAMES = {
@@ -34,17 +39,33 @@ M.KEY_NAMES = {
 	menu = "Menu", settings = "Settings", home = "Home",
 }
 
+-- The room a line leaves after "HH:MM " (the time comes before every line).
+local TIME = "00:00 "
+
+-- `text` .. `extra` when the line still fits with its time, else `text` alone.
+local function plus(text, extra)
+	if type(extra) ~= "string" or extra == "" then
+		return text
+	end
+	return words.fits(TIME .. text .. extra) and (text .. extra) or text
+end
+
 local function in_secs(r)
 	local secs = seconds(r.ms)
 	return secs and (" in " .. secs) or ""
 end
 
--- What the projector showed when an input was not confirmed.
+-- "<subject>: <phrase>" (the subject carries its colon): the phrase of the reason, or `none` when there is none.
+local function why(subject, reason, none)
+	return subject .. " " .. (phrase(reason) or none)
+end
+
+-- What the projector showed when an input was not confirmed (added only when it fits).
 local function seen_hint(seen)
 	if seen == "android" then
-		return " (Android in front?)"
+		return " (Android)"
 	elseif seen == "other" then
-		return " (shows another source)"
+		return " (other source)"
 	end
 	return (type(seen) == "string" and seen ~= "") and (" (shows " .. input_name(seen) .. ")") or ""
 end
@@ -59,21 +80,8 @@ local function tries_of(d)
 	return n == 1 and ", 1 try" or (", " .. n .. " tries")
 end
 
-local function not_confirmed(d)
-	return " not confirmed" .. tries_of(d) .. seen_hint(d.seen)
-end
-
--- The parenthesis of a landed On: the input read back, and the delay Control4's notification waited for.
-local function landed_detail(d)
-	local parts = {}
-	if d.input then
-		parts[1] = input_name(d.input) .. " confirmed"
-	end
-	local told = timing.told_after(d)
-	if told then
-		parts[#parts + 1] = told
-	end
-	return #parts > 0 and table.concat(parts, "; ") or nil
+local function not_confirmed(head, d)
+	return plus(head .. " unconfirmed" .. tries_of(d), seen_hint(d.seen))
 end
 
 -- An On's input step: projector/power.lua passes the input sequence's detail
@@ -81,33 +89,29 @@ end
 local function on_text(r, d)
 	local result, reason = r.result, r.reason
 	local step = type(d.input_detail) == "table" and d.input_detail or d
+	local told = timing.told_after(d)
+	local with = d.input and (", " .. input_name(d.input)) or ""
 	if result == "landed" and reason == "already_on" then
-		return "On: already on" .. paren(landed_detail(d))
+		return plus("On: already on" .. with, told and (", " .. told))
 	elseif result == "landed" then
-		return "On: landed" .. in_secs(r) .. paren(landed_detail(d))
+		return plus("On: landed" .. in_secs(r) .. with, told and (", " .. told))
 	elseif result == "accepted" then
-		local why = (reason == "input_not_confirmed" and step.reason) or reason
-		return "On: accepted (" .. (d.input and (input_name(d.input) .. ": ") or "")
-			.. (phrase(why ~= "input_not_confirmed" and why or nil) or "no read-back") .. ")"
+		local because = (reason == "input_not_confirmed" and step.reason) or reason
+		return why("On" .. with .. ":", because ~= "input_not_confirmed" and because or nil, "no read-back")
 	elseif result == "superseded" then
-		return (reason == nil or reason == "superseded_by_off") and "On cancelled by Off"
-			or ("On: cancelled (" .. phrase(reason) .. ")")
-	elseif result == "refused" and reason == "startup_guard" then
-		return "On at Director start: not acted on"
-	elseif result == "refused" and reason == "dropped_at_start" then
-		return "On: dropped (Director restarted)"
+		return why("On:", reason or "superseded_by_off")
 	elseif result == "refused" then
-		return "On: not sent: " .. (phrase(reason) or "refused")
+		return why("On:", reason, "refused")
 	elseif reason == "input_reverted" then
 		return "On: " .. timing.reverted_text(d.input, d.reverted or step.reverted)
 	elseif reason == "input_not_confirmed" or (reason == "input_failed" and step.reason == "input_not_confirmed") then
-		return "On: " .. input_name(d.input) .. not_confirmed(step)
+		return not_confirmed("On: " .. input_name(d.input), step)
 	elseif reason == "input_failed" then
-		return "On: " .. input_name(d.input) .. " failed (" .. (phrase(step.reason) or "no detail") .. ")"
+		return why("On, " .. input_name(d.input) .. ":", step.reason, "input failed")
 	elseif reason == "no_answer" then
-		return "On: failed: no answer " .. (seconds(d.after_ms or r.ms) or "long") .. " after Wake-on-LAN"
+		return "On: no answer " .. (seconds(d.after_ms or r.ms) or "long") .. " after WOL"
 	end
-	return "On: failed: " .. (phrase(reason) or "no detail")
+	return why("On:", reason, "failed")
 end
 
 -- The off's detail says whether the OK that confirms the projector's power-off screen was pressed (detail.ok, set
@@ -117,191 +121,214 @@ local function off_text(r, d)
 	if result == "landed" and reason == "already_off" then
 		return "Off: already off"
 	elseif result == "landed" or result == "accepted" then
-		return "Off: " .. result .. in_secs(r) .. (d.ok == true and " (power-off screen: OK pressed)" or "")
+		return plus("Off: " .. (result == "landed" and "landed" or "sent") .. in_secs(r), d.ok == true and ", OK pressed")
 	elseif result == "superseded" then
-		return (reason == nil or reason == "superseded_by_on") and "Off cancelled by On"
-			or ("Off: cancelled (" .. phrase(reason) .. ")")
+		return why("Off:", reason or "superseded_by_on")
 	elseif result == "refused" then
-		return "Off: not sent: " .. (phrase(reason) or "refused")
+		return why("Off:", reason, "refused")
 	elseif reason == "still_answering" then
 		-- never repeated: a second standby could turn the projector back on (the manual says so)
-		return "Off: failed: answers " .. (seconds(d.after_ms or r.ms) or "long") .. " after "
-			.. (d.path == "shutdown" and "shutdown" or ("standby" .. (d.ok == true and "+OK" or ""))) .. "; not repeated"
+		return "Off: on after " .. (seconds(d.after_ms or r.ms) or "long") .. ", not resent"
 	elseif reason == "not_sent" and tonumber(d.waited_ms) then
 		-- the standby is a 4660 frame and 4660 stayed closed for OFF_K01_WAIT_MS (power_seq.lua off_waits_for_k01)
-		return "Off: failed: 4660 did not open in " .. (seconds(d.waited_ms) or "time") .. "; nothing sent"
+		return "Off: 4660 shut " .. (seconds(d.waited_ms) or "too long") .. ", not sent"
 	elseif reason == "no_fresh_answer" then
 		-- d.cause: why the reads before the off gave no answer (a key of texts.REASONS); the standby (or the
 		-- shutdown) was not sent
-		return "Off: failed, nothing sent (" .. (phrase(d.cause) or phrase(reason)) .. ")"
+		return "Off not sent: " .. (phrase(d.cause) or phrase(reason))
 	end
-	return "Off: failed: " .. (phrase(reason) or "no detail")
+	return why("Off:", reason, "failed")
 end
 
 local function input_text(r, d)
 	local name, result, reason = input_name(r.what or d.input or "Input"), r.result, r.reason
 	if result == "refused" and reason == "no_input" and d.id ~= nil then
-		return "Not switched: no input " .. clip(d.id, 5) .. " on this projector"
+		return "Input " .. clip(d.id, 5) .. ": no such input"
 	elseif result == "refused" and (reason == "no_input" or reason == "no_input_given") then
-		return "Not switched: the command named no input"
+		return "Input: no input named"
 	elseif result == "landed" then
 		return name .. ": landed" .. in_secs(r)
 	elseif result == "accepted" then
-		return name .. ": accepted (" .. (phrase(reason) or "no read-back") .. ")"
+		return why(name .. " sent:", reason, "no read-back")
 	elseif result == "superseded" then
-		return name .. ": cancelled (a later input replaced it)"
-	elseif result == "refused" then
-		return name .. ": not sent: " .. (phrase(reason) or "refused")
+		return why(name .. ":", "superseded")
 	elseif reason == "input_not_confirmed" then
-		return name .. ":" .. not_confirmed(d)
+		return not_confirmed(name .. ":", d)
 	end
-	return name .. ": failed: " .. (phrase(reason) or "no detail")
+	return why(name .. ":", reason, result == "refused" and "refused" or "failed")
 end
 
 local function blank_text(r, d)
 	-- a Toggle is named as asked; its record's what is the state it set (section 4.12)
-	local head = "Blank " .. (d.toggle and "Toggle" or clip(r.what or "?", 6)) .. ": "
-	local stored = d.stored and paren("stores " .. clip(d.stored, 6)
-		.. (r.reason == "stored_other" and " after a re-send" or "")) or nil
+	local what = r.what or "?"
+	local head = "Blank " .. ((d.toggle or what == "Toggle") and "Toggle" or (what == "On" or what == "Off") and what
+		or name_of(what, 5))
 	local result = r.result
 	if result == "landed" then
-		return head .. result .. (stored or "")
+		if r.reason == "stored_other" then
+			return head .. ": landed on re-send"
+		end
+		return plus(head .. ": landed", d.stored and (", stores " .. clip(d.stored, 6)))
 	elseif result == "accepted" then
-		return head .. "accepted" .. paren(phrase(r.reason) or "no read-back")
+		return why(head .. ":", r.reason, "no read-back")
 	elseif result == "refused" then
-		return head .. "not sent" .. paren(phrase(r.reason) or "refused")
+		return why(head .. ":", r.reason, "refused")
 	elseif result == "superseded" then
-		return head .. "cancelled (a later command replaced it)"
+		return why(head .. ":", "superseded")
 	elseif d.toggle and r.reason == "not_read" then
-		return head .. "failed (stored value not read)"
+		return head .. ": stored value unread"
+	elseif d.stored then
+		return plus(head .. ": failed", ", stores " .. clip(d.stored, 6))
 	end
-	return head .. "failed" .. (stored or paren(phrase(r.reason) or "no detail"))
+	return why(head .. ":", r.reason, "failed")
 end
 
-local HOLD_ENDED = { released = "released", cap = "hold limit", another_key = "another key" }
+local HOLD_ENDED = { released = "released", cap = "limit", another_key = "next key" }
 
 local function key_text(r, d)
-	local head = "Key " .. (M.KEY_NAMES[r.what] or name_of(r.what or "?", 8))
-	if d.hold then
-		head = head .. " held"
-	end
+	local key = M.KEY_NAMES[r.what] or name_of(r.what or "?", 6)
+	local head = (d.hold and "Hold " or "Key ") .. key
 	local result, reason = r.result, r.reason
 	if reason == "no_reply" then
 		-- it may have been pressed, so it is never repeated (the manual says so)
-		return head .. ": no answer in " .. (seconds(d.ms or r.ms) or "time") .. ", not repeated"
+		return head .. ": no reply; no resend"
 	elseif d.hold and (result == "accepted" or result == "landed") then
 		local n = count(d.presses, 0, 9999) or 0
-		return head .. ": " .. n .. (n == 1 and " press" or " presses") .. " accepted" .. paren(HOLD_ENDED[d.ended])
+		return plus(head .. ": " .. n .. " sent", HOLD_ENDED[d.ended] and (", " .. HOLD_ENDED[d.ended]))
 	elseif result == "accepted" or result == "landed" then
-		return head .. ": accepted"
-	elseif result == "refused" then
-		return head .. ": " .. (reason == "key_in_flight" and "dropped" or "not sent") .. paren(phrase(reason) or "refused")
+		return head .. ": sent"
 	elseif result == "superseded" then
-		return head .. ": cancelled (a later key replaced it)"
+		return why(head .. ":", "superseded")
 	end
-	return head .. ": failed" .. paren(phrase(reason) or "no detail")
+	return why(head .. ":", reason, result == "refused" and "refused" or "failed")
 end
 
--- Section 10.2 for volume (its "…" stands for "Not supported by the
--- projector", as the manual reads it), section 4.16 for input cycling.
+-- Section 10.2 for volume, section 4.16 for input cycling.
 local function unsupported_text(r)
-	if r.reason == "choose_input" then
-		return "Not supported: choose an input"
-	elseif r.reason == "volume" then
-		return "Not supported: " .. phrase(r.reason)
+	if r.reason == "choose_input" or r.reason == "volume" then
+		return why("Unsupported:", r.reason)
 	end
-	return "Not supported by the projector: " .. name_of(r.what or "?", 26)
+	return "Unsupported: " .. name_of(r.what or "?", 16)
 end
 
 -- A change outside Control4: cmd "outside" with what "on" | "off", or
 -- projector/power.lua's record with cmd "on" | "off" and from "outside"
 -- (reason "outside", or "found_on" / "found_off" at a start).
 local OUTSIDE = {
-	on = { "Turned on outside Control4", found_on = "found on at the start", answering_again = "answering again" },
-	off = { "Turned off outside Control4", default = "remote, timer or power", found_off = "found off at the start",
-		not_answering = "stopped answering" },
+	on = { "On outside Control4", found_on = "Found on at start", answering_again = "Answering again, on" },
+	off = { "Off outside Control4", found_off = "Found off at start", not_answering = "Stopped answering" },
 }
 
 local function outside_text(r)
 	local t = OUTSIDE[tostring((r.cmd == "outside" and r.what) or r.cmd or "off"):lower()] or OUTSIDE.off
-	return t[1] .. paren(t[r.reason or "default"] or t.default)
+	return t[r.reason or ""] or t[1]
 end
 
 local START = { DIT_STARTUP = "Director started", DIT_ADDING = "Added", DIT_LOADED = "Loaded" }
 local START_POWER = { on = "on", off = "projector off", unreachable = "not answering" }
 
--- "Updated to build 51; on, HDMI 2": the input is cut to what is left of the field after the rest.
+-- "Build 51; On resumes", "Director started; on, HDMI 2": the update line keeps the build and what resumes (a power-on
+-- that resumes says nothing more: it is on its way); otherwise the power state, and the input cut to what is left.
 local function start_text(r, d)
 	local head = START[r.what] or "Started"
 	if r.what == "DIT_UPDATING" then
-		head = d.build and ("Updated to build " .. clip(d.build, 9)) or "Updated"
+		head = d.build and ("Build " .. clip(d.build, 9)) or "Updated"
 	end
 	local power = d.power and tostring(d.power):lower()
 	local tail = START_POWER[power] or "not read yet"
-	local resumed = d.resumed and "; On resumes" or ""
-	if power == "on" and d.input then
-		-- "hh:mm " comes before the line
-		local frame = "00:00 " .. head .. "; on, " .. resumed
-		tail = tail .. ", " .. clip(d.input, words.WIDTH - words.len(frame), words.FIELD - words.width(frame))
+	if d.resumed then
+		return head .. "; On resumes"
 	end
-	return head .. "; " .. tail .. resumed
+	local text = head .. "; " .. tail
+	if power == "on" and d.input then
+		local frame = TIME .. text .. ", "
+		local left = words.WIDTH - words.len(frame)
+		if left >= 4 then
+			text = text .. ", " .. clip(d.input, left, words.FIELD - words.width(frame))
+		end
+	end
+	return text
 end
 
--- Test Connection's parts: PJLink, 4660, the MAC check, in the words of Control Ports (texts.lua's PORT_WORDS) where
--- they are the same; the firmware is the Projector row's.
+-- Test Connection's parts, worst first: PJLink, 4660, the MAC check, in the words of Control Ports (texts.lua's
+-- PORT_WORDS) where they are the same. Only what is not fine is named; all fine reads "all ok" with PJLink's time.
 local PJLINK_SEEN = {
-	busy = "busy", resting = "resting", auth_required = "password set", auth_rejected = "bad password",
-	not_pjlink = "not PJLink", refused = "refused", silent = "silent", off = "switched off", none = "not tried",
+	busy = "busy", resting = "busy", auth_required = "pw set", auth_rejected = "bad pw",
+	not_pjlink = "not PJ", refused = "refused", silent = "silent", off = "off", none = "untried",
 	unusable = "unusable",
 }
 local K01_SEEN = {
-	refused = "refused", silent = "silent", none = "not tried", mute = "no reply", unusable = "unusable",
+	refused = "refused", silent = "silent", none = "untried", mute = "mute", unusable = "unusable",
 }
 local VERDICTS = {
-	same = "same", learned = "learned", unverified = "no ARP entry", mismatch = "other device", unknown = "not checked",
+	unverified = "no ARP", mismatch = "mismatch", unknown = "unchecked",
 }
+M.TEST_WORDS = { pjlink = PJLINK_SEEN, k01 = K01_SEEN, mac = VERDICTS }
 
 local function test_text(d)
 	local pj, k = d.pjlink or {}, d.k01 or {}
-	local parts = {
-		"PJLink " .. (pj.seen == "answer" and ("ok " .. (seconds(pj.ms) or "")):gsub("%s+$", "")
-			or PJLINK_SEEN[pj.seen or "none"] or name_of(pj.seen, 10)),
-		"4660 " .. (k.seen == "answer" and "answering" or K01_SEEN[k.seen or "none"] or name_of(k.seen, 8)),
-		d.mac and ("MAC " .. (VERDICTS[d.verdict or "unknown"] or name_of(d.verdict, 12))) or "MAC not known",
-	}
-	return "Test: " .. table.concat(parts, ", ")
+	local bad = {}
+	if pj.seen ~= "answer" then
+		bad[#bad + 1] = "PJLink " .. (PJLINK_SEEN[pj.seen or "none"] or name_of(pj.seen, 8))
+	end
+	if k.seen ~= "answer" then
+		bad[#bad + 1] = "4660 " .. (K01_SEEN[k.seen or "none"] or name_of(k.seen, 8))
+	end
+	if not d.mac then
+		bad[#bad + 1] = "MAC unknown"
+	elseif d.verdict ~= "same" and d.verdict ~= "learned" then
+		bad[#bad + 1] = "MAC " .. (VERDICTS[d.verdict or "unknown"] or name_of(d.verdict, 8))
+	end
+	if #bad == 0 then
+		local secs = seconds(pj.ms)
+		return "Test: all ok" .. (secs and (", PJLink " .. secs) or "")
+	end
+	-- as many as fit, worst first, then ", +N more"
+	for n = #bad, 1, -1 do
+		local text = "Test: " .. table.concat(bad, ", ", 1, n) .. (n < #bad and (", +" .. (#bad - n) .. " more") or "")
+		if words.fits(TIME .. text) then
+			return text
+		end
+	end
+	return "Test: " .. bad[1]
 end
 
+-- The actions as a subject (at most 14 characters with the colon): driver.xml's names, shortened.
+local ACTION = {
+	["Test Connection"] = "Test", ["Find Projector"] = "Find", ["Use This Address"] = "Use Address",
+	["Use This Projector"] = "Use Projector", ["Use Previous Projector"] = "Use Previous",
+}
+M.ACTION_SUBJECTS = ACTION
+
 local function action_text(r, d)
-	-- the actions are named as driver.xml names them; one nobody foresaw is cut as a name (texts_reasons.name)
+	-- one nobody foresaw is cut as a name (texts_reasons.name)
 	local raw = r.what or "Action"
-	local what = name_of(raw, 22)
+	local what = ACTION[raw] or name_of(raw, 10)
 	if raw == "Test Connection" and r.result ~= "refused" then
 		return test_text(d)
 	elseif r.result == "refused" or r.result == "failed" then
-		-- an action has nothing to land: a reason after its name says it was not done
-		return what .. ": " .. (phrase(r.reason) or "not done")
+		-- an action has nothing to land: the reason after its name says it was not done
+		return why(what .. ":", r.reason, "not done")
 	elseif raw == "Find Projector" then
 		local n = count(d.count, 0, 9999) or 0
 		if n == 0 then
-			return "Find Projector: no answers in " .. (seconds(d.window_ms or 5000) or "5 s")
+			return "Find: no answers in " .. (seconds(d.window_ms or 5000) or "5 s")
 		end
-		return "Find Projector: " .. n .. (n == 1 and " answer" or " answers")
+		return "Find: " .. n .. (n == 1 and " answer" or " answers")
 	elseif raw == "Use This Projector" and d.was ~= nil and d.was == d.mac then
-		return "Use This Projector: still " .. short_mac(d.mac) .. " (the same one answers)"
-	elseif raw == "Use This Projector" then
-		return "Use This Projector: now " .. short_mac(d.mac) .. paren(d.was and ("was " .. short_mac(d.was)))
-	elseif raw == "Use Previous Projector" then
-		return "Use Previous Projector: now " .. short_mac(d.mac) .. paren(d.was and ("was " .. short_mac(d.was)))
+		return what .. ": still " .. short_mac(d.mac)
+	elseif raw == "Use This Projector" or raw == "Use Previous Projector" then
+		-- "…:53:01 to …:53:02": the MAC before and the MAC now (H4: "now X, was Y" does not fit)
+		return what .. ": " .. (d.was and (short_mac(d.was) .. " to " .. short_mac(d.mac)) or ("now " .. short_mac(d.mac)))
 	end
-	return name_of(raw, 16) .. ": " .. clip(r.result or "done", 10) .. paren(phrase(r.reason))
+	return why(what .. ":", r.reason, clip(r.result or "done", 10))
 end
 
 local BY_CMD = {
 	on = on_text, off = off_text, input = input_text, blank = blank_text, key = key_text,
 	unsupported = unsupported_text, outside = outside_text, start = start_text, action = action_text,
 	debug = function(_, d)
-		return "Debug Mode turned itself off after " .. (count(d.hours, 0, 999) or 8) .. " hours"
+		return "Debug Mode off after " .. (count(d.hours, 0, 999) or 8) .. " h"
 	end,
 }
 
@@ -316,8 +343,8 @@ function M.last_action(record, plug)
 	end
 	if text == nil then
 		local fn = r.from == "outside" and outside_text or BY_CMD[r.cmd]
-		text = fn and fn(r, d) or (name_of(r.what or r.cmd or "Command", 8) .. ": " .. clip(r.result or "done", 10)
-			.. in_secs(r) .. paren(phrase(r.reason)))
+		text = fn and fn(r, d) or why(name_of(r.what or r.cmd or "Command", 8) .. ":", r.reason,
+			clip(r.result or "done", 10) .. in_secs(r))
 	end
 	return num.timestamp(r.at) and (hhmm(r.at) .. " " .. text) or text
 end

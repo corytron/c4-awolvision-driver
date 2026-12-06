@@ -190,6 +190,12 @@ for _, n in ipairs(LEVEL_OR_TONE) do IS_LEVEL_OR_TONE[n] = true end
 -- What section 4.16 says one command does, as { calls, records }, while AUDIO_FRAME is false, for a command with no
 -- parameters. Beta 2's E2: a SET_DEFAULT_INPUT that names no input is Composer's page load, logged only; it and a
 -- GET_DEFAULT_INPUT (the proxy's start, PP 18/_7: no page load) read the Inputs row again (E5), with no binding id.
+-- H4 (docs/projector-driver-design.md §12): a command nobody foresaw is named in 40 characters with the time, its
+-- name cut as a name (texts_reasons.name, 16)
+local function unsupported(name)
+	return "21:09 Unsupported: " .. require("projector.texts_reasons").name(name, 16)
+end
+
 local function expected(name)
 	if name == "SET_DEFAULT_INPUT" or name == "GET_DEFAULT_INPUT" then return { { "on_bindings", nil, name } }, {} end
 	if name == "ON" then return { { "power:request_on", { from = "proxy" } } }, {} end
@@ -200,10 +206,10 @@ local function expected(name)
 	if stop and HELD[stop] then return { { "keys:release", HELD[stop] } }, {} end
 	if LOGGED[name] then return {}, {} end
 	if VOLUME[name] then
-		return {}, { "21:09 Not supported: volume is the receiver's" }
+		return {}, { "21:09 Unsupported: volume: receiver's" }
 	end
-	if CHOOSE[name] then return {}, { "21:09 Not supported: choose an input" } end
-	return {}, { "21:09 Not supported by the projector: " .. name }
+	if CHOOSE[name] then return {}, { "21:09 Unsupported: choose an input" } end
+	return {}, { unsupported(name) }
 end
 
 local function texts_of(list)
@@ -239,7 +245,7 @@ describe("projector.proxy", function()
 			assert.equal("unsupported", px:command("SOMETHING_NEW", { X = "1" }))
 			assert.equal("logged", px:command(nil, {}))
 			assert.equal("logged", px:command("", {}))
-			assert.same({ "21:09 Not supported by the projector: SOMETHING_NEW" }, texts_of(records))
+			assert.same({ unsupported("SOMETHING_NEW") }, texts_of(records))
 		end)
 
 		it("refuses volume and mute: the room's receiver or soundbar owns them (V15)", function()
@@ -335,7 +341,7 @@ describe("projector.proxy", function()
 			for _, name in ipairs({ "START_SCAN_FWD", "START_SCAN_REV" }) do
 				local px = world({ kind = "projector" })
 				assert.equal("unsupported", px:command(name, {}))
-				assert.same({ "21:09 Not supported by the projector: " .. name }, texts_of(records))
+				assert.same({ unsupported(name) }, texts_of(records))
 				assert.equal("unsupported", records[1].reason)
 			end
 		end)
@@ -406,7 +412,7 @@ describe("projector.proxy", function()
 			it("says why in Last Action, and the refusal is a fault (Power On Failed and the like fire)", function()
 				local px = guarded()
 				px:command("ON", {})
-				assert.same({ "21:09 On: not sent: wrong proxy: see Attention" },
+				assert.same({ "21:09 On: wrong proxy" },
 					texts_of(records))
 				assert.is_true(texts.FAULTS.wrong_proxy)
 			end)
@@ -442,7 +448,7 @@ describe("projector.proxy", function()
 				{ BINDING_ID = "x" } }) do
 				local px = world({ ready = true })
 				assert.equal("refused", px:command("SET_DEFAULT_INPUT", params))
-				assert.same({ "21:09 Not supported: choose an input" }, texts_of(records))
+				assert.same({ "21:09 Unsupported: choose an input" }, texts_of(records))
 				assert.same({}, calls)
 			end
 		end)
@@ -562,7 +568,7 @@ describe("projector.proxy", function()
 				local px = world({ ready = on })
 				px:command("SET_INPUT", { INPUT = 1005 })
 				assert.same({}, calls)
-				assert.same({ "21:09 Not switched: no input 1005 on this projector" }, texts_of(records))
+				assert.same({ "21:09 Input 1005: no such input" }, texts_of(records))
 				assert.same({}, sent)
 			end
 		end)
@@ -573,8 +579,8 @@ describe("projector.proxy", function()
 			px:command("SET_INPUT", { INPUT = "HDMI" })
 			px:command("SET_INPUT", nil)
 			assert.same({}, calls)
-			assert.same({ "21:09 Not switched: the command named no input", "21:09 Not switched: the command named no input",
-				"21:09 Not switched: the command named no input" }, texts_of(records))
+			assert.same({ "21:09 Input: no input named", "21:09 Input: no input named",
+				"21:09 Input: no input named" }, texts_of(records))
 		end)
 
 		it("without by_binding, inputs:want decides while on, and power while off", function()
@@ -582,7 +588,7 @@ describe("projector.proxy", function()
 			px.by_binding = nil
 			px:command("SET_INPUT", { INPUT = 1005 })
 			assert.same({ { "inputs:want", 1005 } }, calls)
-			assert.same({ "21:09 Not switched: no input 1005 on this projector" }, texts_of(records))
+			assert.same({ "21:09 Input 1005: no such input" }, texts_of(records))
 			ready, takes = false, false
 			calls = {}
 			px:command("SET_INPUT", { INPUT = 1005 })
@@ -625,7 +631,7 @@ describe("projector.proxy", function()
 				px:command("SET_INPUT", { ["PREV DEV LIST"] = "1000", ["Output Binding ID"] = 1002, PREV_DEV_LIST = 1003,
 					OutputBindingID = 1000 })
 				assert.same({}, calls, "neither of them is an input")
-				assert.same({ "21:09 Not switched: the command named no input" }, texts_of(records))
+				assert.same({ "21:09 Input: no input named" }, texts_of(records))
 			end)
 
 			it("takes INPUT before Input Binding ID when both come, and the same key spelled twice the same way", function()
@@ -753,7 +759,7 @@ describe("projector.proxy", function()
 		dispatch.received_from_proxy(5001, "CONNECT_OUTPUT", { ["Output Binding ID"] = 2000 })
 		assert.same({ { "keys:press", "ok", "proxy" }, { "inputs:want", 1000 }, { "inputs:apply", "proxy", "function" } },
 			calls)
-		assert.same({ "21:09 Not supported by the projector: SOMETHING_NEW" }, texts_of(records))
+		assert.same({ unsupported("SOMETHING_NEW") }, texts_of(records))
 		-- The table also answers every other name through its __index fallback, so a plain lookup proves
 		-- nothing: rawget asks whether the name itself was registered.
 		local handlers = dispatch.binding(5001)
@@ -1387,10 +1393,10 @@ describe("projector.proxy", function()
 				assert.equal("unsupported", px:command(name, {}))
 			end
 			assert.same({}, calls)
-			assert.same({ "21:09 Not supported by the projector: SET_VOL_DOWN",
-				"21:09 Not supported by the projector: MUTE_SIDEWAYS",
-				"21:09 Not supported by the projector: START_VOL_SIDEWAYS",
-				"21:09 Not supported by the projector: PULSE_VOL_UPWARDS" }, texts_of(records))
+			assert.same({ unsupported("SET_VOL_DOWN"),
+				unsupported("MUTE_SIDEWAYS"),
+				unsupported("START_VOL_SIDEWAYS"),
+				unsupported("PULSE_VOL_UPWARDS") }, texts_of(records))
 		end)
 
 		it("the frame is read when a command arrives: the same proxy refuses with it off and routes with it on", function()
@@ -1572,10 +1578,10 @@ describe("projector.proxy", function()
 			if phrase == nil then
 				pending("texts_reasons.lua has no steps_only phrase yet (agent P10): the reason key proxy.lua emits")
 			else
-				assert.matches("steps only", phrase)
+				assert.matches("only volume steps", phrase)
 				local px = world({ audio = true, ready = true })
 				px:command("SET_VOLUME_LEVEL", { LEVEL = 30 })
-				assert.matches("steps only", texts.last_action(records[1]))
+				assert.matches("only volume steps", texts.last_action(records[1]))
 			end
 		end)
 

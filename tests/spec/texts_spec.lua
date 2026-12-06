@@ -70,19 +70,19 @@ describe("projector.texts", function()
 	describe("Status (section 10.1)", function()
 		local ip = "10.0.2.160"
 		local cases = {
-			{ { os_old = true, address = ip }, "Needs controller OS 3.3.0 or later" },
-			{ { address = nil, power = "ON" }, "No address: identify the projector under Connections ▸ Network" },
-			{ { address = "" }, "No address: identify the projector under Connections ▸ Network" },
+			{ { os_old = true, address = ip }, "Needs OS 3.3.0 or later" },
+			{ { address = nil, power = "ON" }, "No address: Connections ▸ Network" },
+			{ { address = "" }, "No address: Connections ▸ Network" },
 			{ { address = ip, held = true, power = "ON" },
-				"10.0.2.160 is another device: no command sent (reads go on)" },
+				"Another device at 10.0.2.160" },
 			{ { address = ip, other_line = true, power = "ON" },
-				"Another AWOL line at 10.0.2.160: this driver is for the LTV" },
-			{ { address = ip, power = "UNKNOWN" }, "Reading the projector at 10.0.2.160…" },
-			{ { address = ip }, "Reading the projector at 10.0.2.160…" },
+				"Other AWOL line at 10.0.2.160" },
+			{ { address = ip, power = "UNKNOWN" }, "Reading 10.0.2.160…" },
+			{ { address = ip }, "Reading 10.0.2.160…" },
 			{ { address = ip, power = "WAKING", elapsed_ms = 35400 }, "Waking the projector (35 s)" },
 			{ { address = ip, power = "BOOTING", elapsed_ms = 12000 }, "Projector starting (12 s)" },
 			{ { address = ip, power = "ON", input = HDMI1 }, "On, HDMI 1" },
-			{ { address = ip, power = "ON", input = "android" }, "On, Android home or app" },
+			{ { address = ip, power = "ON", input = "android" }, "On, Android home" },
 			{ { address = ip, power = "ON", input = "other" }, "On, other source" },
 			{ { address = ip, power = "ON", pjlink = "busy" }, "On, input not read (PJLink busy)" },
 			{ { address = ip, power = "ON", input = HDMI1, pjlink = "resting" }, "On, HDMI 1 (PJLink busy)" },
@@ -95,7 +95,7 @@ describe("projector.texts", function()
 			{ { address = ip, power = "OFF", since = at(21, 14) }, "Off since 21:14" },
 			{ { address = ip, power = "OFF", since = at(20, 0), wake_failed_at = at(21, 14) }, "Off since 20:00" },
 			{ { address = ip, power = "UNREACHABLE", since = at(14, 2) },
-				"Not answering at 10.0.2.160 since 14:02" },
+				"Not answering since 14:02" },
 		}
 		for i, case in ipairs(cases) do
 			it("case " .. i .. ": " .. case[2], function()
@@ -104,8 +104,8 @@ describe("projector.texts", function()
 		end
 
 		it("takes the first case that applies", function()
-			assert.equal("Needs controller OS 3.3.0 or later", texts.status({ os_old = true, held = true }))
-			assert.equal("10.0.2.160 is another device: no command sent (reads go on)",
+			assert.equal("Needs OS 3.3.0 or later", texts.status({ os_old = true, held = true }))
+			assert.equal("Another device at 10.0.2.160",
 				texts.status({ address = "10.0.2.160", held = true, other_line = true, power = "WAKING" }))
 		end)
 	end)
@@ -116,30 +116,30 @@ describe("projector.texts", function()
 		end
 
 		it("On", function()
-			assert.equal("21:02 On: landed in 41 s (HDMI 1 confirmed)",
+			assert.equal("21:02 On: landed in 41 s, HDMI 1",
 				la({ cmd = "on", result = "landed", ms = 41000, at = at(21, 2), detail = { input = "HDMI 1" } }))
 			assert.equal("21:02 On: landed in 41 s", la({ cmd = "on", result = "landed", ms = 40600, at = at(21, 2) }))
-			assert.equal("21:02 On: already on (HDMI 1 confirmed)", la({ cmd = "on", result = "landed",
+			assert.equal("21:02 On: already on, HDMI 1", la({ cmd = "on", result = "landed",
 				reason = "already_on", ms = 2300, at = at(21, 2), detail = { input = "HDMI 1" } }))
 			-- the causes (Wake-on-LAN off in the projector's menu, power, cable, another network segment, a full shutdown)
 			-- are the manual's
-			assert.equal("21:02 On: failed: no answer 180 s after Wake-on-LAN",
+			assert.equal("21:02 On: no answer 180 s after WOL",
 				la({ cmd = "on", result = "failed", reason = "no_answer", ms = 180000, at = at(21, 2) }))
-			assert.equal("21:02 On: HDMI 1 not confirmed, 3 tries (Android in front?)",
+			assert.equal("21:02 On: HDMI 1 unconfirmed, 3 tries",
 				la({ cmd = "on", result = "failed", reason = "input_not_confirmed", at = at(21, 2),
 					detail = { input = "HDMI 1", tries = 3, seen = "android" } }))
-			assert.equal("21:02 On: not sent: MAC not known yet",
+			assert.equal("21:02 On: MAC not known yet",
 				la({ cmd = "on", result = "refused", reason = "no_mac", at = at(21, 2) }))
-			assert.equal("21:02 On: not sent: no address",
+			assert.equal("21:02 On: no address",
 				la({ cmd = "on", result = "refused", reason = "no_address", at = at(21, 2) }))
-			assert.equal("21:02 On: not sent: a different device answers",
+			assert.equal("21:02 On: other unit answers",
 				la({ cmd = "on", result = "refused", reason = "identity_held", at = at(21, 2) }))
-			assert.equal("21:02 On at Director start: not acted on",
+			assert.equal("21:02 On: no On at a restart",
 				la({ cmd = "on", result = "refused", reason = "startup_guard", at = at(21, 2) }))
-			assert.equal("21:02 On cancelled by Off",
+			assert.equal("21:02 On: cancelled by Off",
 				la({ cmd = "on", result = "superseded", reason = "superseded_by_off", at = at(21, 2) }))
-			assert.equal("21:02 On cancelled by Off", la({ cmd = "on", result = "superseded", at = at(21, 2) }))
-			assert.equal("21:02 On: accepted (HDMI 1: PJLink in use elsewhere)",
+			assert.equal("21:02 On: cancelled by Off", la({ cmd = "on", result = "superseded", at = at(21, 2) }))
+			assert.equal("21:02 On, HDMI 1: PJLink in use",
 				la({ cmd = "on", result = "accepted", reason = "pjlink_held", ms = 41000, at = at(21, 2),
 					detail = { input = "HDMI 1" } }))
 		end)
@@ -147,40 +147,40 @@ describe("projector.texts", function()
 		it("Off", function()
 			assert.equal("21:06 Off: landed in 7 s", la({ cmd = "off", result = "landed", ms = 7000, at = at(21, 6) }))
 			-- never repeated: a second press could turn it back on (the manual says so)
-			assert.equal("21:06 Off: failed: answers 60 s after standby; not repeated",
+			assert.equal("21:06 Off: on after 60 s, not resent",
 				la({ cmd = "off", result = "failed", reason = "still_answering", ms = 60000, at = at(21, 6),
 					detail = { path = "standby" } }))
-			assert.equal("21:06 Off: failed: answers 60 s after shutdown; not repeated",
+			assert.equal("21:06 Off: on after 60 s, not resent",
 				la({ cmd = "off", result = "failed", reason = "still_answering", ms = 60000, at = at(21, 6),
 					detail = { path = "shutdown" } }))
-			assert.equal("21:06 Off cancelled by On", la({ cmd = "off", result = "superseded", at = at(21, 6) }))
+			assert.equal("21:06 Off: cancelled by On", la({ cmd = "off", result = "superseded", at = at(21, 6) }))
 			-- the confirming OK of the power-off screen (the settling contract, 2026-12-03): a pressed OK is named,
 			-- an OK that was not pressed (or that the off never reached) changes no word
-			assert.equal("21:06 Off: landed in 11 s (power-off screen: OK pressed)",
+			assert.equal("21:06 Off: landed in 11 s, OK pressed",
 				la({ cmd = "off", result = "landed", reason = "silence", ms = 11000, at = at(21, 6),
 					detail = { path = "standby", ok = true } }))
 			assert.equal("21:06 Off: landed in 28 s", la({ cmd = "off", result = "landed", reason = "silence", ms = 28000,
 				at = at(21, 6), detail = { path = "standby", ok = false, ok_why = "not_dialog" } }))
 			assert.equal("21:06 Off: landed in 7 s", la({ cmd = "off", result = "landed", reason = "silence", ms = 7000,
 				at = at(21, 6), detail = { path = "shutdown" } }))
-			assert.equal("21:06 Off: failed: answers 60 s after standby+OK; not repeated",
+			assert.equal("21:06 Off: on after 60 s, not resent",
 				la({ cmd = "off", result = "failed", reason = "still_answering", ms = 60000, at = at(21, 6),
 					detail = { path = "standby", ok = true } }))
-			assert.equal("21:06 Off: failed: answers 60 s after standby; not repeated",
+			assert.equal("21:06 Off: on after 60 s, not resent",
 				la({ cmd = "off", result = "failed", reason = "still_answering", ms = 60000, at = at(21, 6),
 					detail = { path = "standby", ok = false, ok_why = "no_read" } }))
 			assert.equal("21:06 Off: already off", la({ cmd = "off", result = "landed", reason = "already_off",
 				ms = 3000, at = at(21, 6) }))
-			assert.equal("21:06 Off: failed, nothing sent (PJLink in use elsewhere)",
+			assert.equal("21:06 Off not sent: PJLink in use",
 				la({ cmd = "off", result = "failed", reason = "no_fresh_answer",
 				at = at(21, 6), detail = { reads = 2, cause = "pjlink_held", path = "standby" } }))
-			assert.equal("21:06 Off: failed: 4660 did not open in 90 s; nothing sent",
+			assert.equal("21:06 Off: 4660 shut 90 s, not sent",
 				la({ cmd = "off", result = "failed", reason = "not_sent", ms = 91000, at = at(21, 6),
 					detail = { waited_ms = 90000, outcome = "refused" } }))
-			assert.equal("21:06 Off: failed: nothing reached projector",
+			assert.equal("21:06 Off: nothing reached it",
 				la({ cmd = "off", result = "failed", reason = "not_sent", ms = 1000, at = at(21, 6),
 					detail = { outcome = "refused" } }))
-			assert.equal("21:06 Off: failed, nothing sent (no fresh answer before off)",
+			assert.equal("21:06 Off not sent: no fresh answer",
 				la({ cmd = "off", result = "failed", reason = "no_fresh_answer", at = at(21, 6),
 					detail = { reads = 2, path = "shutdown" } }))
 		end)
@@ -188,112 +188,112 @@ describe("projector.texts", function()
 		it("an input", function()
 			assert.equal("21:05 HDMI 1: landed in 2.1 s", la({ cmd = "input", what = "HDMI 1", result = "landed", ms = 2100,
 				at = at(21, 5) }))
-			assert.equal("21:05 HDMI 1: accepted (PJLink in use elsewhere)",
+			assert.equal("21:05 HDMI 1 sent: PJLink in use",
 				la({ cmd = "input", what = "HDMI 1", result = "accepted", reason = "pjlink_held", at = at(21, 5) }))
-			assert.equal("21:05 Not switched: no input 1005 on this projector",
+			assert.equal("21:05 Input 1005: no such input",
 				la({ cmd = "input", what = "1005", result = "refused", reason = "no_input", detail = { id = 1005 },
 					at = at(21, 5) }))
-			assert.equal("21:05 Not switched: the command named no input",
+			assert.equal("21:05 Input: no input named",
 				la({ cmd = "input", result = "refused", reason = "no_input_given", at = at(21, 5) }))
-			assert.equal("21:05 HDMI 1: cancelled (a later input replaced it)",
+			assert.equal("21:05 HDMI 1: replaced by newer",
 				la({ cmd = "input", what = "HDMI 1", result = "superseded", reason = "superseded", at = at(21, 5) }))
-			assert.equal("21:05 HDMI 2: not confirmed, 3 tries (Android in front?)",
+			assert.equal("21:05 HDMI 2: unconfirmed, 3 tries",
 				la({ cmd = "input", what = "HDMI 2", result = "failed", reason = "input_not_confirmed",
 					detail = { tries = 3, seen = "android" }, at = at(21, 5) }))
 		end)
 
 		it("the picture blank", function()
-			assert.equal("21:07 Blank On: landed (stores On)",
+			assert.equal("21:07 Blank On: landed, stores On",
 				la({ cmd = "blank", what = "On", result = "landed", detail = { stored = "On" }, at = at(21, 7) }))
-			assert.equal("21:07 Blank Off: failed (stores On after a re-send)",
+			assert.equal("21:07 Blank Off: failed, stores On",
 				la({ cmd = "blank", what = "Off", result = "failed", reason = "stored_other", detail = { stored = "On" },
 					at = at(21, 7) }))
-			assert.equal("21:07 Blank On: not sent (a different device answers)",
+			assert.equal("21:07 Blank On: other unit answers",
 				la({ cmd = "blank", what = "On", result = "refused", reason = "identity_held", at = at(21, 7) }))
-			assert.equal("21:07 Blank On: accepted (PJLink in use elsewhere)",
+			assert.equal("21:07 Blank On: PJLink in use",
 				la({ cmd = "blank", what = "On", result = "accepted", reason = "pjlink_held", at = at(21, 7) }))
-			assert.equal("21:07 Blank Toggle: landed (stores On)",
+			assert.equal("21:07 Blank Toggle: landed, stores On",
 				la({ cmd = "blank", what = "On", result = "landed", detail = { stored = "On", toggle = true }, at = at(21, 7) }))
-			assert.equal("21:07 Blank Toggle: failed (stored value not read)",
+			assert.equal("21:07 Blank Toggle: stored value unread",
 				la({ cmd = "blank", what = "Toggle", result = "failed", reason = "not_read", detail = { toggle = true },
 					at = at(21, 7) }))
-			assert.equal("21:07 Blank On: failed (PJLink in use elsewhere)",
+			assert.equal("21:07 Blank On: PJLink in use",
 				la({ cmd = "blank", what = "On", result = "failed", reason = "pjlink_held", at = at(21, 7) }))
 		end)
 
 		it("keys", function()
-			assert.equal("21:08 Key OK: accepted", la({ cmd = "key", what = "ok", result = "accepted", at = at(21, 8) }))
-			assert.equal("21:08 Key Up: dropped (another key in flight)",
+			assert.equal("21:08 Key OK: sent", la({ cmd = "key", what = "ok", result = "accepted", at = at(21, 8) }))
+			assert.equal("21:08 Key Up: key still pending",
 				la({ cmd = "key", what = "up", result = "refused", reason = "key_in_flight", at = at(21, 8) }))
-			assert.equal("21:08 Key Up: not sent (the projector is off)",
+			assert.equal("21:08 Key Up: projector is off",
 				la({ cmd = "key", what = "up", result = "refused", reason = "projector_off", at = at(21, 8) }))
-			assert.equal("21:08 Key Up: not sent (the projector is starting)",
+			assert.equal("21:08 Key Up: projector starting",
 				la({ cmd = "key", what = "up", result = "refused", reason = "projector_starting", at = at(21, 8) }))
 			-- it may have been pressed, so it is never repeated (the manual says so)
-			assert.equal("21:08 Key OK: no answer in 5 s, not repeated",
+			assert.equal("21:08 Key OK: no reply; no resend",
 				la({ cmd = "key", what = "ok", result = "failed", reason = "no_reply", detail = { ms = 5000 }, at = at(21, 8) }))
-			assert.equal("21:08 Key Home: failed (PJLink in use elsewhere)",
+			assert.equal("21:08 Key Home: PJLink in use",
 				la({ cmd = "key", what = "home", result = "failed", reason = "pjlink_held", at = at(21, 8) }))
-			assert.equal("21:08 Key Down held: 4 presses accepted (released)",
+			assert.equal("21:08 Hold Down: 4 sent, released",
 				la({ cmd = "key", what = "down", result = "accepted", at = at(21, 8),
 					detail = { hold = true, presses = 4, ended = "released" } }))
-			assert.equal("21:08 Key Down held: 1 press accepted (hold limit)",
+			assert.equal("21:08 Hold Down: 1 sent, limit",
 				la({ cmd = "key", what = "down", result = "accepted", at = at(21, 8),
 					detail = { hold = true, presses = 1, ended = "cap" } }))
 		end)
 
 		it("what the projector or this driver does not support", function()
-			assert.equal("21:09 Not supported by the projector: PULSE_ASPECT_RATIO",
+			assert.equal("21:09 Unsupported: PULSE_ASPECT…",
 				la({ cmd = "unsupported", what = "PULSE_ASPECT_RATIO", result = "refused", reason = "unsupported",
 					at = at(21, 9) }))
-			assert.equal("21:09 Not supported: volume is the receiver's",
+			assert.equal("21:09 Unsupported: volume: receiver's",
 				la({ cmd = "unsupported", what = "PULSE_VOL_UP", result = "refused", reason = "volume", at = at(21, 9) }))
-			assert.equal("21:09 Not supported: choose an input",
+			assert.equal("21:09 Unsupported: choose an input",
 				la({ cmd = "unsupported", what = "PULSE_INPUT", result = "refused", reason = "choose_input", at = at(21, 9) }))
 		end)
 
 		it("changes outside Control4 and starts", function()
-			assert.equal("19:02 Turned on outside Control4", la({ cmd = "outside", what = "on", at = at(19, 2) }))
-			assert.equal("21:14 Turned off outside Control4 (remote, timer or power)",
+			assert.equal("19:02 On outside Control4", la({ cmd = "outside", what = "on", at = at(19, 2) }))
+			assert.equal("21:14 Off outside Control4",
 				la({ cmd = "outside", what = "off", at = at(21, 14) }))
 			assert.equal("21:00 Director started; projector off",
 				la({ cmd = "start", what = "DIT_STARTUP", detail = { power = "off" }, at = at(21, 0) }))
-			assert.equal("21:00 Updated to build 41; on, HDMI 1",
+			assert.equal("21:00 Build 41; on, HDMI 1",
 				la({ cmd = "start", what = "DIT_UPDATING", detail = { build = 41, power = "on", input = "HDMI 1" },
 					at = at(21, 0) }))
 		end)
 
 		it("the actions", function()
 			-- the firmware is the Projector row's; the MAC's last octets are the MAC Address row's
-			assert.equal("Test: PJLink ok 0.1 s, 4660 answering, MAC same",
+			assert.equal("Test: all ok, PJLink 0.1 s",
 				la({ cmd = "action", what = "Test Connection", result = "landed", detail = {
 					pjlink = { seen = "answer", ms = 100 }, k01 = { seen = "answer" }, mac = MAC1, verdict = "same",
 					sver = "V1.00.1A.20250506.0101.0202" } }))
-			assert.equal("21:10 Test: PJLink busy, 4660 silent, MAC not known",
+			assert.equal("21:10 Test: PJLink busy, +2 more",
 				la({ cmd = "action", what = "Test Connection", result = "failed", at = at(21, 10), detail = {
 					pjlink = { seen = "busy" }, k01 = { seen = "silent" } } }))
-			assert.equal("Test Connection: no address",
+			assert.equal("Test: no address",
 				la({ cmd = "action", what = "Test Connection", result = "refused", reason = "no_address" }))
-			assert.equal("Find Projector: 1 answer", la({ cmd = "action", what = "Find Projector", result = "landed",
+			assert.equal("Find: 1 answer", la({ cmd = "action", what = "Find Projector", result = "landed",
 				detail = { count = 1 } }))
-			assert.equal("Find Projector: 2 answers", la({ cmd = "action", what = "Find Projector", result = "landed",
+			assert.equal("Find: 2 answers", la({ cmd = "action", what = "Find Projector", result = "landed",
 				detail = { count = 2 } }))
-			assert.equal("Find Projector: no answers in 5 s", la({ cmd = "action", what = "Find Projector",
+			assert.equal("Find: no answers in 5 s", la({ cmd = "action", what = "Find Projector",
 				result = "landed", detail = { count = 0, window_ms = 5000 } }))
-			assert.equal("Use This Projector: now …:53:02 (was …:53:01)",
+			assert.equal("Use Projector: …:53:01 to …:53:02",
 				la({ cmd = "action", what = "Use This Projector", result = "landed", detail = { mac = MAC2, was = MAC1 } }))
-			assert.equal("Use This Projector: nothing answers there",
+			assert.equal("Use Projector: nothing answers",
 				la({ cmd = "action", what = "Use This Projector", result = "refused", reason = "nothing_answers" }))
-			assert.equal("Use Previous Projector: now …:53:01 (was …:53:02)",
+			assert.equal("Use Previous: …:53:02 to …:53:01",
 				la({ cmd = "action", what = "Use Previous Projector", result = "landed", detail = { mac = MAC1, was = MAC2 } }))
-			assert.equal("Debug Mode turned itself off after 8 hours", la({ cmd = "debug", detail = { hours = 8 } }))
+			assert.equal("Debug Mode off after 8 h", la({ cmd = "debug", detail = { hours = 8 } }))
 		end)
 
 		it("every record ends in a text, a reason this file does not know included", function()
-			assert.equal("21:02 On: not sent: unknown reason (see log)",
+			assert.equal("21:02 On: unknown reason",
 				la({ cmd = "on", result = "refused", reason = "some_new_reason", at = at(21, 2) }))
 			-- a name nobody foresaw is cut by characters and by width (texts_reasons.name)
-			assert.equal("Someth…: failed (no reply)", la({ cmd = "mystery", what = "Something", result = "failed",
+			assert.equal("Someth…: no reply", la({ cmd = "mystery", what = "Something", result = "failed",
 				reason = "no_reply" }):gsub("projector did not reply", "no reply"))
 			assert.is_string(la(nil))
 			assert.is_string(la({}))
@@ -337,52 +337,44 @@ describe("projector.texts", function()
 		-- beta 3 (G3): each line says what, why and what to do within Composer's field; the manual's Attention table
 		-- gives the rest of the advice (the menu path of WOL, the other clients that hold PJLink, the router)
 		local items = {
-			{ { key = "pjlink_off" }, "PJLink off: switch it on in Settings ▸ General ▸ PJLink" },
-			{ { key = "password_needed" }, "PJLink asks for a password: enter it in PJLink Password" },
-			{ { key = "password_refused" }, "PJLink password refused: correct PJLink Password" },
-			{ { key = "pjlink_held" }, "PJLink held by another client: stop it; 4660 used meanwhile" },
-			{ { key = "hung" }, "The projector's software hangs: unplug it for a minute" },
+			{ { key = "pjlink_off" }, "PJLink off: Settings ▸ General ▸ PJLink" },
+			{ { key = "password_needed" }, "PJLink wants a password: enter it" },
+			{ { key = "password_refused" }, "PJLink password refused: correct it" },
+			{ { key = "pjlink_held" }, "PJLink held by another client: stop it" },
+			{ { key = "hung" }, "Projector hangs: unplug it a minute" },
 			{ { key = "another_device", address = "10.0.2.160", seen = MAC2, stored = MAC1 },
-				"10.0.2.160 is another device: replaced? Use This Projector" },
+				"Other unit at 10.0.2.160" },
 			-- rewritten 2026-12-03 (section 10.6): announced, not verified, held back
 			{ { key = "moved", address = "10.0.2.161", was = "10.0.2.160", why = "address_switched_off" },
-				"Moved to 10.0.2.161? Use This Address (Follow is Off)" },
+				"Now at 10.0.2.161? Follow is Off" },
 			{ { key = "settings_reset", old = "V1.00.1A.20250506.0101.0202", new = "<new>", controller = "10.0.2.10" },
-				"Settings look reset after an update: redo the projector's setup" },
-			{ { key = "wake_failed" }, "Wake-on-LAN got no answer: check its WOL setting, power, cable" },
-			{ { key = "no_mac" }, "MAC unknown: switch it on by remote, or fill MAC Address Override" },
-			{ { key = "other_segment" }, "Projector on another subnet: Wake-on-LAN needs a router relay" },
-			{ { key = "wifi" }, "Projector seems on Wi-Fi: use its wired network for Wake-on-LAN" },
-			{ { key = "notifications", controller = "10.0.2.10" }, "Instant updates off: set its PJLink remote IP to "
-				.. "10.0.2.10" },
+				"Settings reset after update: redo setup" },
+			{ { key = "wake_failed" }, "WOL got no answer: check WOL, cable" },
+			{ { key = "no_mac" }, "No MAC: remote on, or MAC Override" },
+			{ { key = "other_segment" }, "Other subnet: WOL needs a relay" },
+			{ { key = "wifi" }, "On Wi-Fi? Wire it for Wake-on-LAN" },
+			{ { key = "notifications", controller = "10.0.2.10" }, "Set PJLink remote IP to 10.0.2.10" },
 			-- changed 2026-12-03 (section 10.6)
-			{ { key = "udp_taken" }, "UDP 4352 held by another driver: no instant updates or finding" },
-			{ { key = "several_found", n = 2 }, "2 projectors found: type this one's address" },
-			{ { key = "flapping", n = 3, time = at(22, 5) }, "Moved 3 times in an hour: reserve its address (paused to "
-				.. "22:05)" },
-			{ { key = "follow_failed", address = "10.0.2.161", seen = MAC2 }, "Not followed to 10.0.2.161: ARP shows no "
-				.. "…:53:02 there" },
-			{ { key = "other_unit", address = "10.0.2.160", seen = MAC2, stored = MAC1 }, "Another LTV at 10.0.2.160: "
-				.. "type it, then Use This Projector" },
-			{ { key = "wifi_offer", address = "10.0.2.161", seen = MAC2 }, "Other interface at 10.0.2.161 (…:53:02): Use "
-				.. "This Address?" },
-			{ { key = "controller_moved", controller = "10.0.2.10" }, "Controller is now 10.0.2.10: set PJLink remote IP "
-				.. "to it" },
+			{ { key = "udp_taken" }, "UDP 4352 held by another driver" },
+			{ { key = "several_found", n = 2 }, "2 projectors found: type its IP" },
+			{ { key = "flapping", n = 3, time = at(22, 5) }, "3 moves/hour: reserve IP (to 22:05)" },
+			{ { key = "follow_failed", address = "10.0.2.161", seen = MAC2 }, "Not followed to 10.0.2.161: no ARP" },
+			{ { key = "other_unit", address = "10.0.2.160", seen = MAC2, stored = MAC1 }, "Other LTV at 10.0.2.160: type it" },
+			{ { key = "wifi_offer", address = "10.0.2.161", seen = MAC2 }, "Other interface at 10.0.2.161" },
+			{ { key = "controller_moved", controller = "10.0.2.10" }, "Controller moved: set remote IP" },
 			-- 2.0 (docs/projector-driver-design.md L4, L3)
 			-- beta 2's E3 (section 10), shortened by G3: a 1.0 device by its release, a device of 2.0 or later by its id
 			{ { key = "also_controlled", device = 1201, package = "awol_projector.c4z", room = "Example Room" },
-				"Also run by 1.0 device 1201 in Example Room: clear one address" },
+				"1.0 device 1201 runs it too: clear one" },
 			{ { key = "also_controlled", device = 1205, package = "awol_ltv3500.c4z", room = "Example Room" },
-				"Also run by device 1205 in Example Room: clear one address" },
-			{ { key = "udp_family", device = 1201, package = "awol_projector.c4z" }, "UDP 4352 held by 1.0 device 1201 or "
-				.. "another driver; retrying" },
-			{ { key = "udp_family", device = 1205, package = "awol_ltv3500.c4z" }, "UDP 4352 held by device 1205 or another "
-				.. "driver; retrying" },
+				"device 1205 runs it too: clear one" },
+			{ { key = "udp_family", device = 1201, package = "awol_projector.c4z" }, "UDP 4352 held by 1.0 device 1201?" },
+			{ { key = "udp_family", device = 1205, package = "awol_ltv3500.c4z" }, "UDP 4352 held by device 1205?" },
 			-- the way back by its file, as projector/family.lua's proxy_check gives it (a stray `file` is not read); the
 			-- release that carries it is the manual's
 			{ { key = "wrong_proxy", proxy = "tv", file = "awol_projector.c4z",
 				way_back = "awol_projector.c4z from the v1.0 release" },
-				"Wrong proxy (tv): update back to awol_projector.c4z" },
+				"Wrong proxy: use awol_projector.c4z" },
 		}
 		for _, case in ipairs(items) do
 			it(case[1].key, function()
@@ -396,7 +388,7 @@ describe("projector.texts", function()
 		it("`moved` keeps a clause the caller already worded, and never shows a key", function()
 			local text = texts.attention_item({ key = "moved", address = "10.0.2.161", was = "10.0.2.160",
 				why = "typed by hand" })
-			assert.equal("Moved to 10.0.2.161? Use This Address (typed by hand)", text)
+			assert.equal("Now at 10.0.2.161? typed by…", text)
 			assert.is_nil(texts.attention_item({ key = "moved", why = "write_refused_again" }):find("_", 1, true))
 		end)
 
@@ -424,16 +416,16 @@ describe("projector.texts", function()
 				for k, v in pairs(extra or {}) do item[k] = v end
 				return texts.attention_item(item)
 			end
-			local head = "Moved to 10.0.2.161? Use This Address ("
-			assert.equal(head .. "Follow is Off)", why("address_switched_off"))
-			assert.equal(head .. "not measured here)", why("build_not_measured"))
-			assert.equal(head .. "changed at 21:02)", why("pending", { typed = "10.0.2.162", time = at(21, 2) }))
-			assert.equal(head .. "outside the /24)", why("outside"))
-			assert.equal(head .. "3 moves an hour)", why("flapping", { n = 3 }))
-			assert.equal(head .. "write refused)", why("write_refused"))
+			local head = "Now at 10.0.2.161? "
+			assert.equal(head .. "Follow is Off", why("address_switched_off"))
+			assert.equal(head .. "not measured", why("build_not_measured"))
+			assert.equal(head .. "changed 21:02", why("pending", { typed = "10.0.2.162", time = at(21, 2) }))
+			assert.equal(head .. "outside /24", why("outside"))
+			assert.equal(head .. "flapping", why("flapping", { n = 3 }))
+			assert.equal(head .. "write refused", why("write_refused"))
 			-- a clause nobody describes, or none, is a plain one, never the key
-			assert.equal(head .. "unknown reason)", why("some_new_why"))
-			assert.equal(head .. "unknown reason)", texts.attention_item({ key = "moved", address = "10.0.2.161" }))
+			assert.equal(head .. "held back", why("some_new_why"))
+			assert.equal(head .. "held back", texts.attention_item({ key = "moved", address = "10.0.2.161" }))
 		end)
 
 		-- beta 3 (G3): one item is its line; several are named by their titles, a repeat once, as many as fit, then
@@ -450,7 +442,7 @@ describe("projector.texts", function()
 			for key in pairs(texts.ATTENTION_KEYS) do all[#all + 1] = key end
 			table.sort(all)
 			local row = texts.attention(all)
-			assert.truthy(row:find("^Two devices · Another device · ") and row:find(" %+%d+ more$"), row)
+			assert.truthy(row:find("^Two devices · Another device ") and row:find(" %+%d+ more$"), row)
 			assert.is_true(texts.len(row) <= texts.WIDTH, row)
 			assert.equal("None", texts.attention_log({}))
 			assert.equal(texts.attention_item("hung") .. " | " .. texts.attention_item("udp_taken"),
@@ -459,7 +451,7 @@ describe("projector.texts", function()
 		end)
 
 		it("a settings reset without a version change says only that the settings look reset", function()
-			assert.equal("Settings look reset: redo the projector's setup",
+			assert.equal("Settings reset: redo setup",
 				texts.attention_item({ key = "settings_reset", new = "V1.00.1A.20250506", controller = "10.0.2.10" }))
 		end)
 	end)
@@ -490,23 +482,23 @@ describe("projector.texts", function()
 
 		it("Picture", function()
 			assert.equal("Shown (set 21:02)", texts.picture({ blanked = false, how = "set", at = at(21, 2) }))
-			assert.equal("Blanked by Control4 at 21:02", texts.picture({ blanked = true, how = "set", at = at(21, 2) }))
-			assert.equal("Stored as blanked by the projector, not set here",
+			assert.equal("Blanked by C4 at 21:02", texts.picture({ blanked = true, how = "set", at = at(21, 2) }))
+			assert.equal("Blanked by projector",
 				texts.picture({ blanked = true, how = "stored" }))
 			assert.equal("Shown", texts.picture({ blanked = false, how = "stored" }))
 			assert.equal("Not read", texts.picture({}))
 		end)
 
 		it("Picture, the laser state last known across a mute code (V52)", function()
-			assert.equal("Blanked by Control4 at 21:02 (last known)",
+			assert.equal("Blanked by C4 at 21:02 (last known)",
 				texts.picture({ blanked = true, how = "set", at = at(21, 2), last_known = true }))
-			assert.equal("Stored as blanked by the projector, not set here (last known)",
+			assert.equal("Blanked by projector (last known)",
 				texts.picture({ blanked = true, how = "stored", last_known = true }))
 			assert.equal("Shown (set 21:02; last known)",
 				texts.picture({ blanked = false, how = "set", at = at(21, 2), last_known = true }))
 			assert.equal("Shown (last known)", texts.picture({ blanked = false, how = "stored", last_known = true }))
 			-- only a true last_known says so; the rest of the state is read as before
-			assert.equal("Blanked by Control4 at 21:02", texts.picture({ blanked = true, how = "set", at = at(21, 2),
+			assert.equal("Blanked by C4 at 21:02", texts.picture({ blanked = true, how = "set", at = at(21, 2),
 				last_known = false }))
 			assert.equal("Shown (set 21:02)", texts.picture({ blanked = false, how = "set", at = at(21, 2),
 				last_known = "yes" }))
@@ -516,49 +508,49 @@ describe("projector.texts", function()
 		it("Control Ports", function()
 			local now = 1000000
 			-- beta 3 (G3): a word for each port, the time of the last datagram after the UDP word
-			assert.equal("PJLink: answering · 4660: answering · UDP: listening, 21:02",
+			assert.equal("PJLink ok, 4660 ok, UDP listen",
 				texts.ports({ pjlink = { state = "ok" }, k01 = { state = "ok" },
 					udp = { bound = true, last = { at = now - 60000, epoch = at(21, 2) } }, now = now, epoch = at(21, 3) }))
-			assert.equal("PJLink: answering · 4660: answering · UDP: listening, 21:02",
+			assert.equal("PJLink ok, 4660 ok, UDP listen",
 				texts.ports({ pjlink = { state = "ok" }, k01 = { state = "ok" },
 					udp = { bound = true, last = { at = now - 60000 } }, now = now, epoch = at(21, 3) }))
-			assert.equal("PJLink: busy 28 s · 4660: answering · UDP: listening",
+			assert.equal("PJLink busy, 4660 ok, UDP listen",
 				texts.ports({ pjlink = { state = "busy", since = now - 28000 }, k01 = { state = "ok" }, udp = { bound = true },
 					now = now }))
-			assert.equal("PJLink: switched off · 4660: answering · UDP: held elsewhere",
+			assert.equal("PJLink off, 4660 ok, UDP taken",
 				texts.ports({ pjlink = { state = "off" }, k01 = { state = "ok" }, udp = { bound = false, err = "in use" } }))
-			assert.equal("PJLink: password set · 4660: silent · UDP: off, polling",
+			assert.equal("PJLink pw set, 4660 silent, UDP off",
 				texts.ports({ pjlink = { state = "auth_required" }, k01 = { state = "silent" },
 					udp = { bound = false, err = "switched off" } }))
-			assert.equal("PJLink: not tried · 4660: not tried · UDP: off", texts.ports({}))
-			assert.equal("PJLink: bad password · 4660: no reply · UDP: not listening",
+			assert.equal("PJLink untried, 4660 untried, UDP off", texts.ports({}))
+			assert.equal("PJLink bad pw, 4660 mute, UDP none",
 				texts.ports({ pjlink = { state = "auth_rejected" }, k01 = { state = "mute" }, udp = { bound = false } }))
 		end)
 
 		it("Projector", function()
-			assert.equal("LTV-3500Pro, firmware V1.00.1A.20250506, name AWOL",
+			assert.equal("LTV-3500Pro · fw 20250506 · AWOL",
 				texts.projector({ model = "LTV-3500Pro", sver = "V1.00.1A.20250506.0101.0202", name = "AWOL" }))
 			assert.equal("LTV-3500Pro", texts.projector({ model = "LTV-3500Pro" }))
 			-- beta 3 (G3): the model and the firmware cut to 16 and 20 characters, the name to what is left of the
 			-- field, in characters and in width
-			assert.equal("LTV-3500Pro, firmware V1.00.1A.20250506, name A Very Long Nam…",
+			assert.equal("LTV-3500Pro · fw 20250506 · A Very L…",
 				texts.projector({ model = "LTV-3500Pro", sver = "V1.00.1A.20250506", name = "A Very Long Name Indeed" }))
 			assert.equal("Not read yet", texts.projector(nil))
 		end)
 
 		it("MAC Address", function()
-			assert.equal("00:00:5e:00:53:01 (learned 2026-12-03 from the controller's ARP)",
+			assert.equal("00:00:5e:00:53:01 ARP 2026-12-03",
 				texts.mac({ mac = MAC1, how = "arp", at = at(12, 0) }))
-			assert.equal("00:00:5e:00:53:01 (typed in MAC Address Override)", texts.mac({ mac = MAC1, how = "override" }))
-			assert.equal("00:00:5e:00:53:01 (from the saved project)", texts.mac({ mac = MAC1, how = "project" }))
-			assert.equal("stored …:53:01 · ARP …:53:02 · projector reports …:53:02",
+			assert.equal("00:00:5e:00:53:01 typed", texts.mac({ mac = MAC1, how = "override" }))
+			assert.equal("00:00:5e:00:53:01 project", texts.mac({ mac = MAC1, how = "project" }))
+			assert.equal("…:53:01 vs ARP …:53:02, own …:53:02",
 				texts.mac({ verdict = "mismatch", stored = MAC1, mac = MAC1, arp = MAC2, reported = MAC2 }))
 			assert.equal("Not known yet", texts.mac({}))
 		end)
 
 		it("Found Projectors", function()
 			-- beta 3 (G3): one answer whole, its MAC with it; several as their addresses and a word each
-			assert.equal("10.0.2.160 00:00:5e:00:53:01 (this projector)",
+			assert.equal("10.0.2.160 00:00:5e:00:53:01 this",
 				texts.found({ { ip = "10.0.2.160", mac = MAC1, this = true } }))
 			assert.equal("10.0.2.160 (this) · 10.0.2.162",
 				texts.found({ { ip = "10.0.2.160", mac = MAC1, this = true }, { ip = "10.0.2.162", mac = MAC2 } }))
@@ -567,22 +559,22 @@ describe("projector.texts", function()
 
 		it("Inputs", function()
 			-- beta 3 (G3): the inputs with a device first, then the free ones in one list
-			assert.equal("HDMI 1: AV Receiver · free: HDMI 2, HDMI 3, AV In",
+			assert.equal("HDMI 1: AV Receiver · 3 free",
 				texts.inputs({ { name = "HDMI 1", bound = "AV Receiver" }, { name = "HDMI 2" }, { name = "HDMI 3", bound = "" },
 					{ name = "AV In" } }))
-			assert.equal("free: HDMI 1, HDMI 2, HDMI 3, AV In",
+			assert.equal("Nothing bound (4 free)",
 				texts.inputs({ { name = "HDMI 1" }, { name = "HDMI 2" }, { name = "HDMI 3" }, { name = "AV In" } }))
 			-- the device names share what the rest leaves, in characters and in width; the shortest keep their whole
 			-- name
-			assert.equal("HDMI 1: Apple T… · HDMI 2: AV Rece… · HDMI 3: Xbox · AV In: VCR",
+			assert.equal("H1: App… · H2: A… · H3: Xb… · AV: V…",
 				texts.inputs({ { name = "HDMI 1", bound = "Apple TV Example Room" }, { name = "HDMI 2", bound = "AV Receiver X1" },
 					{ name = "HDMI 3", bound = "Xbox" }, { name = "AV In", bound = "VCR" } }))
 			-- names in capitals are wider: they are cut shorter, and the row still fits the field (row_width_spec)
 			local caps = texts.inputs({ { name = "HDMI 1" }, { name = "HDMI 2", bound = "AV RECEIVER WMX-9900 HDMI MAIN" },
 				{ name = "HDMI 3" }, { name = "AV In" } })
-			assert.equal("HDMI 2: AV RECEIVER WMX-9900 H… · free: HDMI 1, HDMI 3, AV In", caps)
+			assert.equal("HDMI 2: AV RECEIVER WMX-… · 3 free", caps)
 			assert.is_true(texts.fits(caps))
-			assert.equal("HDMI 2: An Audio Video Receiver In… · free: HDMI 1, HDMI 3, AV In",
+			assert.equal("HDMI 2: An Audio Video Recei… · 3 free",
 				texts.inputs({ { name = "HDMI 1" }, { name = "HDMI 2", bound = "An Audio Video Receiver In The Theater" },
 					{ name = "HDMI 3" }, { name = "AV In" } }))
 		end)
@@ -590,7 +582,7 @@ describe("projector.texts", function()
 		it("Driver Version", function()
 			assert.equal("41", texts.driver_version(41))
 			assert.equal("41-dev", texts.driver_version("41-dev", true))
-			assert.equal("41: needs controller OS 3.3.0 or later", texts.driver_version("41", false))
+			assert.equal("41: needs OS 3.3.0+", texts.driver_version("41", false))
 		end)
 
 		it("helpers: short MACs and firmware", function()
@@ -612,32 +604,32 @@ describe("projector.texts", function()
 		-- beta 3 (G3): each fits Composer's field; why a projector answers only while on with PJLink switched on, and
 		-- where Found Projectors lists the answers, is the manual's
 		it("a device with no address that is armed says what the search found", function()
-			assert.equal("No address yet: looking for the projector on the network", find({ kind = "looking" }))
-			assert.equal("No address yet: none answered at 21:02; searching again 21:17",
+			assert.equal("No address: searching the network", find({ kind = "looking" }))
+			assert.equal("None found 21:02; next search 21:17",
 				find({ kind = "none_found", at = at(21, 2), next_at = at(21, 17) }))
-			assert.equal("No address yet: none answered; searching again later", find({ kind = "none_found" }))
-			assert.equal("No address: 10.0.2.160 unchecked (PJLink busy), retry 21:05",
+			assert.equal("None found; searching later", find({ kind = "none_found" }))
+			assert.equal("10.0.2.160 busy; retry 21:05",
 				find({ kind = "unchecked", address = ip, status = "busy", next_at = at(21, 5) }))
-			assert.equal("No address: 10.0.2.160 unchecked (silent), retry 21:05",
+			assert.equal("10.0.2.160 silent; retry 21:05",
 				find({ kind = "unchecked", address = ip, status = "unreachable", next_at = at(21, 5) }))
-			assert.equal("No address: 10.0.2.160 unchecked (not PJLink), retry later",
+			assert.equal("10.0.2.160 not PJLink; retry later",
 				find({ kind = "unchecked", address = ip, status = "not_pjlink" }))
-			assert.equal("No address: 10.0.2.160 checked too often; retry 22:05",
+			assert.equal("10.0.2.160 capped; retry 22:05",
 				find({ kind = "capped", address = ip, next_at = at(22, 5) }))
-			assert.equal("No address: 10.0.2.162 asks for a password; type the address",
+			assert.equal("10.0.2.162 has a password: type it",
 				find({ kind = "password", address = "10.0.2.162" }))
-			assert.equal("No address: 2 projectors answered; type this one's address", find({ kind = "several", n = 2 }))
-			assert.equal("No address: one found, used by device 1204 (Example Room)",
+			assert.equal("2 projectors found: type its IP", find({ kind = "several", n = 2 }))
+			assert.equal("Used by device 1204 (Example Room)",
 				find({ kind = "claimed", device = 1204, room = "Example Room" }))
 		end)
 
 		it("a count that is not one, and a device that is not an id, are not shown", function()
-			local several = "No address: several projectors answered; type this one's address"
+			local several = "Several projectors found: type its IP"
 			for _, n in ipairs({ 0 / 0, math.huge, -math.huge, -1, 0, 1, "many", 10000 }) do
 				assert.equal(several, find({ kind = "several", n = n }), tostring(n))
 			end
-			assert.equal("No address: 3 projectors answered; type this one's address", find({ kind = "several", n = "3" }))
-			local other = "No address: one found, used by another device"
+			assert.equal("3 projectors found: type its IP", find({ kind = "several", n = "3" }))
+			local other = "Used by another device"
 			assert.equal(other, find({ kind = "claimed" }))
 			assert.equal(other, find({ kind = "claimed", device = "Example Room" }))
 			assert.equal(other, find({ kind = "claimed", device = 0 / 0 }))
@@ -645,85 +637,92 @@ describe("projector.texts", function()
 			assert.equal(other .. " (Example Room)", find({ kind = "claimed", device = {}, room = "Example Room" }))
 			assert.equal(other, find({ kind = "claimed", room = "" }))
 			assert.equal(other, find({ kind = "claimed", room = {} }))
-			assert.equal("No address: one found, used by device 1204", find({ kind = "claimed", device = "1204" }))
+			assert.equal("Used by device 1204", find({ kind = "claimed", device = "1204" }))
 		end)
 
-		it("one eligible projector that is not taken by itself says why", function()
-			local head = "No address: Use This Address for 10.0.2.160 ("
-			local function why(key, version)
-				return find({ kind = "not_picked", address = ip, model = "LTV-3500Pro", why = key, version = version })
+		it("one eligible projector that is not taken by itself says what to do, and the log says why", function()
+			-- H4: the action in the row; why it was not taken by itself in the log (texts.status_log)
+			local function find_of(key)
+				return { kind = "not_picked", address = ip, model = "LTV-3500Pro", why = key, version = "4.0.1" }
 			end
-			assert.equal(head .. "other devices)", why("other_devices"))
+			for _, key in ipairs({ "other_devices", "build_not_measured", "adopt_off", "password", "devices_unknown",
+				"unresolved", "write_refused", "some_new_gate" }) do
+				assert.equal("10.0.2.160: Use This Address", find(find_of(key)), key)
+			end
+			local function why(key)
+				return texts.status_log({ find = find_of(key) }):match("not taken by itself: (.*)$")
+			end
+			assert.equal("other devices", why("other_devices"))
 			-- automatic address finding is off on this controller software until it has been checked here
-			assert.equal(head .. "not on this OS)", why("build_not_measured", "4.0.1"))
-			assert.equal(head .. "not on this OS)", why("adopt_off", "4.0.1"))
-			assert.equal(head .. "password seen)", why("password"))
-			-- the wording of this file where the contract names no clause, pinned so a later edit fails here
-			assert.equal(head .. "devices unread)", why("devices_unknown"))
-			assert.equal(head .. "unchecked)", why("unresolved"))
-			assert.equal(head .. "write refused)", why("write_refused"))
+			assert.equal("not on this OS", why("build_not_measured"))
+			assert.equal("not on this OS", why("adopt_off"))
+			assert.equal("password seen", why("password"))
+			assert.equal("devices unread", why("devices_unknown"))
+			assert.equal("unchecked", why("unresolved"))
+			assert.equal("write refused", why("write_refused"))
 			-- no key, a key nobody describes: the gate that is off, never the key
-			assert.equal(head .. "not on this OS)", why(nil))
-			assert.equal(head .. "not on this OS)", why("some_new_gate"))
+			assert.equal("not on this OS", why(nil))
+			assert.equal("not on this OS", why("some_new_gate"))
 		end)
 
 		it("a typed MAC Address Override that nothing answered says so in the contract's words", function()
 			-- address-follow DS5 and 6.3
-			assert.equal("No projector with MAC …:53:01 answered", find({ kind = "override_missing", mac = MAC1 }))
-			assert.equal("No projector with MAC … answered", find({ kind = "override_missing" }))
+			assert.equal("No projector with MAC …:53:01 seen", find({ kind = "override_missing", mac = MAC1 }))
+			assert.equal("No projector with MAC … seen", find({ kind = "override_missing" }))
 		end)
 
 		it("the one found projector that is not eligible says what it is", function()
-			assert.equal("No address: 10.0.2.162 is LTV-2500; type its address", find({ kind = "not_eligible",
+			assert.equal("10.0.2.162: LTV-2500, type IP", find({ kind = "not_eligible",
 				address = "10.0.2.162", class = "other_model", model = "LTV-2500" }))
-			assert.equal("No address: 10.0.2.162 is an unnamed LTV; type its address", find({ kind = "not_eligible",
+			assert.equal("10.0.2.162: an unnamed LTV, type IP", find({ kind = "not_eligible",
 				address = "10.0.2.162", class = "other_model" }))
-			assert.equal("No address: 10.0.2.162 is not an AWOL LTV; type its address", find({ kind = "not_eligible",
+			assert.equal("10.0.2.162: not an AWOL LTV, type IP", find({ kind = "not_eligible",
 				address = "10.0.2.162", class = "not_ltv" }))
-			assert.equal("No address: 10.0.2.162 is another unit; type its address", find({ kind = "not_eligible",
+			assert.equal("10.0.2.162: other unit, type IP", find({ kind = "not_eligible",
 				address = "10.0.2.162", class = "other_unit" }))
-			assert.equal("No address: 10.0.2.162 on another network; type its address", find({ kind = "not_eligible",
+			assert.equal("10.0.2.162: other subnet, type IP", find({ kind = "not_eligible",
 				address = "10.0.2.162", class = "outside" }))
 		end)
 
 		it("nothing can be heard, stopped, and the switch Off", function()
-			assert.equal("No address: type it in Connections ▸ Network (UDP 4352 held)", find({ kind = "no_listener" }))
+			assert.equal("No address: type it (UDP 4352 held)", find({ kind = "no_listener" }))
 			-- beta 2's E4 (section 10): another device of the family is in the project, its address read or not;
 			-- Attention's udp_family names it, hedged, since another driver may hold the port all the same
-			assert.equal("No address: type it in Connections ▸ Network (see Attention)",
+			assert.equal("No address: type it (see Attention)",
 				find({ kind = "no_listener", family = true }))
-			assert.equal("No address: identify the projector under Connections ▸ Network", find({ kind = "stopped" }))
-			assert.equal("No address: identify the projector under Connections ▸ Network", find(nil))
-			assert.equal("No address: identify the projector under Connections ▸ Network",
+			assert.equal("No address: Connections ▸ Network", find({ kind = "stopped" }))
+			assert.equal("No address: Connections ▸ Network", find(nil))
+			assert.equal("No address: Connections ▸ Network",
 				texts.status({ address = "", find = { kind = "something_new" } }))
 		end)
 
 		it("a follow under way, and a changed address waiting", function()
-			assert.equal("Moving to 10.0.2.161: checking it is the same projector",
+			assert.equal("Moving to 10.0.2.161, checking",
 				texts.status({ address = "10.0.2.160", following = "10.0.2.161", power = "ON" }))
 			-- changed on the Network page: not moved automatically until the projector answers there
-			assert.equal("Not answering at 10.0.2.160 since 14:02 (changed at 21:02)",
+			assert.equal("Not answering since 14:02; IP changed",
 				texts.status({ address = ip, power = "UNREACHABLE", since = at(14, 2), changed_at = at(21, 2) }))
-			assert.equal("Not answering at 10.0.2.160 since 14:02",
+			assert.equal("Not answering since 14:02",
 				texts.status({ address = ip, power = "UNREACHABLE", since = at(14, 2) }))
 			-- a follow that names no address (a flag, not the address)
-			assert.equal("Moving to the new address: checking it is the same projector",
+			assert.equal("Moving to new address, checking",
 				texts.status({ address = ip, following = true, power = "ON" }))
 			-- the pending clause belongs to Not Answering alone
 			assert.equal("On, HDMI 1", texts.status({ address = ip, power = "ON", input = HDMI1, changed_at = at(21, 2) }))
 			assert.equal("Off since 21:14", texts.status({ address = ip, power = "OFF", since = at(21, 14),
 				changed_at = at(21, 2) }))
-			assert.equal("Not answering at 10.0.2.160 since 14:02 (changed)", texts.status({ address = ip,
+			assert.equal("Not answering since 14:02; IP changed", texts.status({ address = ip,
 				power = "UNREACHABLE", since = at(14, 2), changed_at = "nonsense" }))
 		end)
 
-		it("a held ON names the clock time Control4 will be told, on Starting and On only", function()
+		-- H4 (docs/projector-driver-design.md §12): the moment Control4 is told moved to Power-On Timing and the log
+		it("a held ON keeps the row short; the log names the clock time Control4 will be told", function()
 			local told = at(21, 2, 3, 18)
-			assert.equal("Projector starting (12 s); Control4 told 21:02:18",
+			assert.equal("Projector starting (12 s)",
 				texts.status({ address = ip, power = "BOOTING", elapsed_ms = 12000, report_at = told }))
-			assert.equal("On, Android home or app; Control4 told 21:02:18",
+			assert.equal("On, Android home",
 				texts.status({ address = ip, power = "ON", input = "android", report_at = told }))
-			assert.equal("On, HDMI 1 (PJLink busy); Control4 told 21:02:18",
+			assert.equal("On, HDMI 1 (PJLink busy)",
 				texts.status({ address = ip, power = "ON", input = HDMI1, pjlink = "busy", report_at = told }))
 			assert.equal("Waking the projector (35 s)", texts.status({ address = ip, power = "WAKING",
 				elapsed_ms = 35400, report_at = told }))
@@ -732,13 +731,15 @@ describe("projector.texts", function()
 			assert.equal("On, HDMI 1", texts.status({ address = ip, power = "ON", input = HDMI1, report_at = "nonsense" }))
 			assert.equal("Control4 told 21:02:18", texts.told_suffix(told))
 			assert.is_nil(texts.told_suffix(nil))
+			assert.equal("Status: Projector starting (12 s); address 10.0.2.160; Control4 told 21:02:18",
+				texts.status_log({ address = ip, power = "BOOTING", elapsed_ms = 12000, report_at = told }))
 		end)
 
 		it("takes the first case that applies", function()
-			assert.equal("Needs controller OS 3.3.0 or later", texts.status({ os_old = true, find = { kind = "looking" } }))
-			assert.equal("No address yet: looking for the projector on the network",
+			assert.equal("Needs OS 3.3.0 or later", texts.status({ os_old = true, find = { kind = "looking" } }))
+			assert.equal("No address: searching the network",
 				texts.status({ find = { kind = "looking" }, following = "10.0.2.161", held = true }))
-			assert.equal("Moving to 10.0.2.161: checking it is the same projector",
+			assert.equal("Moving to 10.0.2.161, checking",
 				texts.status({ address = ip, following = "10.0.2.161", held = true, power = "ON" }))
 		end)
 	end)
@@ -749,37 +750,37 @@ describe("projector.texts", function()
 		end
 
 		it("a landed On that waited names the Power On Delay", function()
-			assert.equal("21:02 On: landed in 48 s (HDMI 2 confirmed; told after 20 s)",
+			assert.equal("21:02 On: landed in 48 s, HDMI 2",
 				la({ cmd = "on", result = "landed", reason = "ready", ms = 48000, at = at(21, 2),
 					detail = { input = "HDMI 2", report_s = 20 } }))
-			assert.equal("21:02 On: landed in 48 s (told after 5 s)",
+			assert.equal("21:02 On: landed in 48 s, told +5 s",
 				la({ cmd = "on", result = "landed", ms = 48000, at = at(21, 2), detail = { report_s = 5 } }))
-			assert.equal("21:02 On: landed in 48 s (HDMI 2 confirmed)",
+			assert.equal("21:02 On: landed in 48 s, HDMI 2",
 				la({ cmd = "on", result = "landed", ms = 48000, at = at(21, 2), detail = { input = "HDMI 2", report_s = 0 } }))
 			assert.equal("21:02 On: landed in 48 s", la({ cmd = "on", result = "landed", ms = 48000, at = at(21, 2) }))
 		end)
 
 		-- not switched back; why (its Default Source, or someone's remote) is the manual's
 		it("an input that did not stay says what it switched to", function()
-			assert.equal("21:02 On: HDMI 2 did not stay, now Android home or app",
+			assert.equal("21:02 On: HDMI 2 not kept, now Android",
 				la({ cmd = "on", result = "failed", reason = "input_reverted", at = at(21, 2),
 					detail = { input = "HDMI 2", reverted = "android" } }))
-			assert.equal("21:02 On: HDMI 2 did not stay, now another source",
+			assert.equal("21:02 On: HDMI 2 not kept, now other",
 				la({ cmd = "on", result = "failed", reason = "input_reverted", at = at(21, 2),
 					detail = { input = "HDMI 2", reverted = "other" } }))
-			assert.equal("21:02 On: HDMI 2 did not stay, now HDMI 3",
+			assert.equal("21:02 On: HDMI 2 not kept, now HDMI 3",
 				la({ cmd = "on", result = "failed", reason = "input_reverted", at = at(21, 2),
 					detail = { input = "HDMI 2", input_detail = { reverted = "HDMI 3" } } }))
 		end)
 
 		it("an input_reverted reason on an On that did not fail still ends in a sentence", function()
-			assert.equal("21:02 On: accepted (HDMI 1: the input did not stay)",
+			assert.equal("21:02 On, HDMI 1: input did not stay",
 				la({ cmd = "on", result = "accepted", reason = "input_reverted", ms = 41000, at = at(21, 2),
 					detail = { input = "HDMI 1" } }))
-			assert.equal("21:02 On: landed in 41 s (HDMI 1 confirmed)",
+			assert.equal("21:02 On: landed in 41 s, HDMI 1",
 				la({ cmd = "on", result = "landed", reason = "input_reverted", ms = 41000, at = at(21, 2),
 					detail = { input = "HDMI 1" } }))
-			assert.equal("21:02 On: not sent: the input did not stay",
+			assert.equal("21:02 On: input did not stay",
 				la({ cmd = "on", result = "refused", reason = "input_reverted", at = at(21, 2) }))
 		end)
 
@@ -790,71 +791,71 @@ describe("projector.texts", function()
 				return la({ cmd = "input", what = "HDMI 2", result = "failed", reason = "input_not_confirmed", detail = d,
 					at = at(21, 5) })
 			end
-			local none = "21:05 HDMI 2: not confirmed"
+			local none = "21:05 HDMI 2: unconfirmed"
 			assert.equal(none, sets({ sets = nan }))
 			assert.equal(none, sets({ sets = inf }))
 			assert.equal(none, sets({ sets = -inf }))
 			assert.equal(none, sets({ sets = 0 }))
 			assert.equal(none, sets({ sets = 1e10 }))
 			assert.equal(none, sets({ tries = nan }))
-			assert.equal("21:05 HDMI 2: not confirmed, 3 tries", sets({ sets = nan, tries = 3 }))
-			assert.equal("21:05 HDMI 2: not confirmed, 1 try", sets({ sets = 1.5 }))
+			assert.equal("21:05 HDMI 2: unconfirmed, 3 tries", sets({ sets = nan, tries = 3 }))
+			assert.equal("21:05 HDMI 2: unconfirmed, 1 try", sets({ sets = 1.5 }))
 			-- the steps of a volume run
-			assert.equal("21:07 Volume up: 0 steps accepted", la({ cmd = "volume", what = "up", result = "accepted",
+			assert.equal("21:07 Vol up: 0 steps accepted", la({ cmd = "volume", what = "up", result = "accepted",
 				detail = { steps = nan }, at = at(21, 7) }))
-			assert.equal("21:07 Volume up: failed (PJLink in use elsewhere)", la({ cmd = "volume", what = "up",
+			assert.equal("21:07 Vol up: PJLink in use", la({ cmd = "volume", what = "up",
 				result = "failed", reason = "pjlink_held", detail = { steps = inf }, at = at(21, 7) }))
-			assert.equal("21:07 Volume up: 3 steps accepted", la({ cmd = "volume", what = "up", result = "accepted",
+			assert.equal("21:07 Vol up: 3 steps accepted", la({ cmd = "volume", what = "up", result = "accepted",
 				detail = { steps = 3.7 }, at = at(21, 7) }))
 			-- the Power On Delay a landed On waited for
 			for _, secs in ipairs({ nan, inf, -5, 0, 1e10 }) do
 				assert.equal("21:02 On: landed in 48 s", la({ cmd = "on", result = "landed", ms = 48000, at = at(21, 2),
 					detail = { report_s = secs } }), tostring(secs))
 			end
-			assert.equal("21:02 On: landed in 48 s (told after 120 s)",
+			assert.equal("21:02 On: landed in 48 s, told +120 s",
 				la({ cmd = "on", result = "landed", ms = 48000, at = at(21, 2), detail = { report_s = 120 } }))
 			-- held key presses and the answers Find Projector counted
-			assert.equal("21:08 Key Down held: 0 presses accepted (released)", la({ cmd = "key", what = "down",
+			assert.equal("21:08 Hold Down: 0 sent, released", la({ cmd = "key", what = "down",
 				result = "accepted", detail = { hold = true, presses = nan, ended = "released" }, at = at(21, 8) }))
-			assert.equal("21:10 Find Projector: no answers in 5 s", la({ cmd = "action", what = "Find Projector",
+			assert.equal("21:10 Find: no answers in 5 s", la({ cmd = "action", what = "Find Projector",
 				result = "landed", detail = { count = nan }, at = at(21, 10) }))
-			assert.equal("21:10 Find Projector: no answers in 5 s", la({ cmd = "action", what = "Find Projector",
+			assert.equal("21:10 Find: no answers in 5 s", la({ cmd = "action", what = "Find Projector",
 				result = "landed", detail = { count = inf }, at = at(21, 10) }))
 		end)
 
 		it("a failed input counts the sets made, up to 12", function()
-			assert.equal("21:02 On: HDMI 1 not confirmed, 12 tries (shows another source)",
+			assert.equal("21:02 On: HDMI 1 unconfirmed, 12 tries",
 				la({ cmd = "on", result = "failed", reason = "input_not_confirmed", at = at(21, 2),
 					detail = { input = "HDMI 1", sets = 12, seen = "other" } }))
-			assert.equal("21:02 On: HDMI 1 not confirmed, 1 try (Android in front?)",
+			assert.equal("21:02 On: HDMI 1 unconfirmed, 1 try",
 				la({ cmd = "on", result = "failed", reason = "input_failed", at = at(21, 2),
 					detail = { input = "HDMI 1", input_detail = { reason = "input_not_confirmed", sets = 1, seen = "android" } } }))
-			assert.equal("21:05 HDMI 2: not confirmed, 12 tries (Android in front?)",
+			assert.equal("21:05 HDMI 2: unconfirmed, 12 tries",
 				la({ cmd = "input", what = "HDMI 2", result = "failed", reason = "input_not_confirmed",
 					detail = { sets = 12, seen = "android" }, at = at(21, 5) }))
-			assert.equal("21:05 HDMI 2: not confirmed, 2 tries (shows HDMI 3)",
+			assert.equal("21:05 HDMI 2: unconfirmed, 2 tries",
 				la({ cmd = "input", what = "HDMI 2", result = "failed", reason = "input_not_confirmed",
 					detail = { sets = 2, seen = "HDMI 3" }, at = at(21, 5) }))
-			assert.equal("21:05 HDMI 2: not confirmed",
+			assert.equal("21:05 HDMI 2: unconfirmed",
 				la({ cmd = "input", what = "HDMI 2", result = "failed", reason = "input_not_confirmed", at = at(21, 5) }))
 		end)
 
 		-- beta 3 (G3): what each means is the manual's (its Last Action table); the log line of each record says it in
 		-- full (projector/address.lua)
 		it("the six address records", function()
-			assert.equal("21:02 Projector found at 10.0.2.160 (…:53:01): address set", la({ cmd = "address",
+			assert.equal("21:02 Found at 10.0.2.160, …:53:01", la({ cmd = "address",
 				from = "driver", what = "adopted", address = "10.0.2.160", mac = MAC1, at = at(21, 2) }))
-			assert.equal("21:02 Followed from 10.0.2.160 to 10.0.2.161 (…:53:01)",
+			assert.equal("21:02 Followed to 10.0.2.161",
 				la({ cmd = "address", from = "driver", what = "followed", address = "10.0.2.161", was = "10.0.2.160",
 					mac = MAC1, at = at(21, 2) }))
-			assert.equal("21:02 Kept 10.0.2.160, not 10.0.2.161 (no ARP match)", la({ cmd = "address", from = "driver",
+			assert.equal("21:02 Kept 10.0.2.160 (no ARP)", la({ cmd = "address", from = "driver",
 				what = "undone", address = "10.0.2.161", was = "10.0.2.160", mac = MAC1, at = at(21, 2) }))
-			assert.equal("21:02 Address changed to 10.0.2.162",
+			assert.equal("21:02 Address now 10.0.2.162",
 				la({ cmd = "address", from = "driver", what = "edit", address = "10.0.2.162", was = "10.0.2.160",
 					at = at(21, 2) }))
-			assert.equal("21:02 Address changed to 10.0.2.161; …:53:01 forgotten", la({ cmd = "address", from = "driver",
+			assert.equal("21:02 New address; forgot …:53:01", la({ cmd = "address", from = "driver",
 				what = "forgotten", address = "10.0.2.161", mac = MAC1, was = "10.0.2.160", at = at(21, 2) }))
-			assert.equal("21:02 Set back to 10.0.2.160; wrote 10.0.2.161 again", la({ cmd = "address", from = "driver",
+			assert.equal("21:02 Wrote 10.0.2.161 again", la({ cmd = "address", from = "driver",
 				what = "reapplied", address = "10.0.2.161", was = "10.0.2.160", mac = MAC1, at = at(21, 2) }))
 			assert.equal("21:02 Address: something new", la({ cmd = "address", what = "something new", at = at(21, 2) }))
 		end)
@@ -883,15 +884,15 @@ describe("projector.texts", function()
 				return la({ cmd = "action", what = "Use This Address", result = result, reason = reason, detail = detail,
 					at = at(21, 2) })
 			end
-			assert.equal("21:02 Use This Address: now 10.0.2.161 (was 10.0.2.160)",
+			assert.equal("21:02 Use Address: 10.0.2.161",
 				use("landed", nil, { address = "10.0.2.161", was = "10.0.2.160" }))
-			assert.equal("21:02 Use This Address: now 10.0.2.161", use("landed", nil, { address = "10.0.2.161" }))
-			assert.equal("21:02 Use This Address: run Find Projector first", use("refused", "nothing_to_use"))
-			assert.equal("21:02 Use This Address: another unit: type its IP", use("refused", "other_mac"))
-			assert.equal("21:02 Use This Address: device 1204 uses it", use("refused", "claimed", { device = 1204 }))
-			assert.equal("21:02 Use This Address: another device uses it", use("refused", "claimed"))
-			assert.equal("21:02 Use This Address: stale: run Find Projector", use("refused", "offer_stale"))
-			assert.equal("21:02 Use This Address: address could not be set", use("failed", "write_refused"))
+			assert.equal("21:02 Use Address: 10.0.2.161", use("landed", nil, { address = "10.0.2.161" }))
+			assert.equal("21:02 Use Address: run Find Projector", use("refused", "nothing_to_use"))
+			assert.equal("21:02 Use Address: other unit: type IP", use("refused", "other_mac"))
+			assert.equal("21:02 Use Address: device 1204 has it", use("refused", "claimed", { device = 1204 }))
+			assert.equal("21:02 Use Address: another device's", use("refused", "claimed"))
+			assert.equal("21:02 Use Address: stale: Find again", use("refused", "offer_stale"))
+			assert.equal("21:02 Use Address: address not set", use("failed", "write_refused"))
 		end)
 
 		it("Use This Address reads a record it was not built for as plainly as it can", function()
@@ -900,74 +901,74 @@ describe("projector.texts", function()
 					at = at(21, 2) })
 			end
 			-- an outcome the action does not write today: the generic action line, never an error
-			assert.equal("21:02 Use This Address: accepted", use("accepted"))
-			assert.equal("21:02 Use This Address: superseded", use("superseded"))
-			assert.equal("21:02 Use This Address: not done", use("refused"))
-			assert.equal("21:02 Use This Address: not done", use("failed"))
-			assert.equal("21:02 Use This Address: unknown reason (see log)", use("failed", "some_new_reason"))
-			assert.equal("21:02 Use This Address: now the new address", use("landed"))
+			assert.equal("21:02 Use Address: accepted", use("accepted"))
+			assert.equal("21:02 Use Address: superseded", use("superseded"))
+			assert.equal("21:02 Use Address: not done", use("refused"))
+			assert.equal("21:02 Use Address: not done", use("failed"))
+			assert.equal("21:02 Use Address: unknown reason", use("failed", "some_new_reason"))
+			assert.equal("21:02 Use Address: new address", use("landed"))
 			-- a device that is not an id names no device
-			assert.equal("21:02 Use This Address: another device uses it",
+			assert.equal("21:02 Use Address: another device's",
 				use("refused", "claimed", { device = "Example Room" }))
-			assert.equal("21:02 Use This Address: another device uses it", use("refused", "claimed", { device = 0 / 0 }))
-			assert.equal("21:02 Use This Address: device 1204 uses it", use("refused", "claimed", { device = "1204" }))
+			assert.equal("21:02 Use Address: another device's", use("refused", "claimed", { device = 0 / 0 }))
+			assert.equal("21:02 Use Address: device 1204 has it", use("refused", "claimed", { device = "1204" }))
 		end)
 
 		it("Find Projector reads the answers it counted, the dropped ones included", function()
-			assert.equal("21:10 Find Projector: 3 answers", la({ cmd = "action", what = "Find Projector", result = "landed",
+			assert.equal("21:10 Find: 3 answers", la({ cmd = "action", what = "Find Projector", result = "landed",
 				detail = { count = 3, more = 1, pending = 0 }, at = at(21, 10) }))
 		end)
 
 		it("a Toggle of the laser from a state not known is not sent", function()
-			assert.equal("21:07 Blank Toggle: not sent (state unknown: pick On/Off)",
+			assert.equal("21:07 Blank Toggle: pick On or Off",
 				la({ cmd = "blank", what = "Toggle", result = "refused", reason = "blank_unknown", detail = { toggle = true },
 					at = at(21, 7) }))
 		end)
 
 		it("volume and mute, in the audio frame", function()
-			assert.equal("21:07 Volume up: 7 steps accepted", la({ cmd = "volume", what = "up", result = "accepted",
+			assert.equal("21:07 Vol up: 7 steps accepted", la({ cmd = "volume", what = "up", result = "accepted",
 				detail = { steps = 7, failed = 0, refused = 0 }, at = at(21, 7) }))
-			assert.equal("21:07 Volume down: 1 step accepted", la({ cmd = "volume", what = "down", result = "accepted",
+			assert.equal("21:07 Vol down: 1 step accepted", la({ cmd = "volume", what = "down", result = "accepted",
 				detail = { steps = 1 }, at = at(21, 7) }))
-			assert.equal("21:07 Volume up: 8 steps accepted", la({ cmd = "volume", what = "up", result = "accepted",
+			assert.equal("21:07 Vol up: 8 steps accepted", la({ cmd = "volume", what = "up", result = "accepted",
 				detail = { steps = 8, ramp = true, ended = "cap", cap = "steps" }, at = at(21, 7) }))
-			assert.equal("21:07 Volume up: not sent (the projector is off)", la({ cmd = "volume", what = "up",
+			assert.equal("21:07 Vol up: projector is off", la({ cmd = "volume", what = "up",
 				result = "refused", reason = "projector_off", detail = { steps = 0, refused = 1 }, at = at(21, 7) }))
-			assert.equal("21:07 Volume down: dropped (another key in flight)", la({ cmd = "volume", what = "down",
+			assert.equal("21:07 Vol down: key still pending", la({ cmd = "volume", what = "down",
 				result = "refused", reason = "key_in_flight", detail = { steps = 0 }, at = at(21, 7) }))
 			-- it may have been pressed, so it is never repeated (the manual says so)
-			assert.equal("21:07 Volume up: no answer, not repeated", la({ cmd = "volume",
+			assert.equal("21:07 Vol up: no reply; no resend", la({ cmd = "volume",
 				what = "up", result = "failed", reason = "no_reply", detail = { steps = 0 }, at = at(21, 7) }))
 			-- the reason of a run that stopped part way is in the log line (its key)
-			assert.equal("21:07 Volume up: 3 steps accepted, then failed",
+			assert.equal("21:07 Vol up: failed after 3",
 				la({ cmd = "volume", what = "up", result = "failed", reason = "pjlink_held", detail = { steps = 3 },
 					at = at(21, 7) }))
-			assert.equal("21:02 Mute on: accepted (stored; sound not read)",
+			assert.equal("21:02 Mute on: stored, sound not read",
 				la({ cmd = "mute", what = "On", result = "accepted", detail = { stored = "On", code = "21" }, at = at(21, 2) }))
-			assert.equal("21:02 Mute off: accepted (stored; sound not read)",
+			assert.equal("21:02 Mute off: stored, sound not read",
 				la({ cmd = "mute", what = "Off", result = "accepted", detail = { stored = "Off", code = "20" },
 					at = at(21, 2) }))
-			assert.equal("21:02 Mute toggle: accepted, not confirmed",
+			assert.equal("21:02 Mute toggle: sent, unconfirmed",
 				la({ cmd = "mute", what = "Toggle", result = "accepted", detail = {}, at = at(21, 2) }))
-			assert.equal("21:02 Mute on: accepted (could not be read back)",
+			assert.equal("21:02 Mute on: not read back",
 				la({ cmd = "mute", what = "On", result = "accepted", reason = "not_read", detail = {}, at = at(21, 2) }))
-			assert.equal("21:02 Mute on: not sent (the projector is off)",
+			assert.equal("21:02 Mute on: projector is off",
 				la({ cmd = "mute", what = "On", result = "refused", reason = "projector_off", at = at(21, 2) }))
-			assert.equal("21:02 Mute on: failed (another value is stored)",
+			assert.equal("21:02 Mute on: other value stored",
 				la({ cmd = "mute", what = "On", result = "failed", reason = "stored_other", detail = { stored = "20" },
 					at = at(21, 2) }))
-			assert.equal("21:02 Mute on: failed (projector did not reply)",
+			assert.equal("21:02 Mute on: no reply",
 				la({ cmd = "mute", what = "On", result = "failed", reason = "no_reply", at = at(21, 2) }))
-			assert.equal("21:02 Mute toggle: no answer, not repeated",
+			assert.equal("21:02 Mute toggle: no reply; no resend",
 				la({ cmd = "mute", what = "Toggle", result = "failed", reason = "no_reply", at = at(21, 2) }))
-			assert.equal("21:02 Mute on: cancelled (a later command replaced it)",
+			assert.equal("21:02 Mute on: replaced by newer",
 				la({ cmd = "mute", what = "On", result = "superseded", at = at(21, 2) }))
-			assert.equal("21:09 Not supported: volume in steps only",
+			assert.equal("21:09 Unsupported: only volume steps",
 				la({ cmd = "unsupported", what = "SET_VOLUME_LEVEL", result = "refused", reason = "steps_only", at = at(21, 9) }))
 		end)
 
 		it("the `volume` reason stays until the audio frame ships", function()
-			assert.equal("21:09 Not supported: volume is the receiver's",
+			assert.equal("21:09 Unsupported: volume: receiver's",
 				la({ cmd = "unsupported", what = "PULSE_VOL_UP", result = "refused", reason = "volume", at = at(21, 9) }))
 		end)
 	end)
@@ -977,19 +978,19 @@ describe("projector.texts", function()
 		-- reasons says what each means and what to do
 		it("has a phrase for each new key, and the old ones stay", function()
 			local want = {
-				input_reverted = "the input did not stay",
-				blank_unknown = "state unknown: pick On/Off",
-				nothing_to_use = "run Find Projector first",
-				offer_stale = "stale: run Find Projector",
-				other_mac = "another unit: type its IP",
-				claimed = "another device uses it",
-				address_switched_off = "Find And Follow is Off",
-				build_not_measured = "auto-follow off on this OS",
-				write_refused = "address could not be set",
+				input_reverted = "input did not stay",
+				blank_unknown = "pick On or Off",
+				nothing_to_use = "run Find Projector",
+				offer_stale = "stale: Find again",
+				other_mac = "other unit: type IP",
+				claimed = "another device's",
+				address_switched_off = "Follow Address Off",
+				build_not_measured = "no auto-follow here",
+				write_refused = "address not set",
 				use_no_result = "no result in time",
-				steps_only = "volume in steps only",
-				unverified = "address not confirmed yet",
-				volume = "volume is the receiver's",
+				steps_only = "only volume steps",
+				unverified = "not verified yet",
+				volume = "volume: receiver's",
 			}
 			for key, phrase in pairs(want) do
 				assert.equal(phrase, texts.REASONS[key], key)
@@ -1014,62 +1015,62 @@ describe("projector.texts", function()
 			{ "told", 18000 }, { "tvapp", 19000 } }
 
 		it("says nothing was seen until a boot is watched", function()
-			assert.equal("No power-on seen since the driver started", texts.TIMING_NONE)
+			assert.equal("No power-on seen yet", texts.TIMING_NONE)
 		end)
 
 		-- beta 3 (G3): as many stages as fit, kept in the order answer, ready, the input, told, TV app, PJLink and shown in
 		-- time order; the debug log has them all with their milliseconds
 		it("lists the stages reached, in time order, from the Wake-on-LAN", function()
-			assert.equal("21:02 wake: answer 8 s, ready 13 s, HDMI 2 16 s, told 18 s", texts.timing_row(stages(unpack(FULL)),
+			assert.equal("21:02 C4 up 8s told 18s HDMI 2 16s", texts.timing_row(stages(unpack(FULL)),
 				"wake", at(21, 2), { input = "HDMI 2", input_result = "landed" }))
-			assert.equal("21:02 wake: answer 8 s, PJLink 9 s, ready 13 s, told 18 s", texts.timing_row(stages({ "wake", 0 },
+			assert.equal("21:02 C4 up 8s told 18s", texts.timing_row(stages({ "wake", 0 },
 				{ "up", 8000 }, { "pjlink", 9000 }, { "ready", 13000 }, { "told", 18000 }), "wake", at(21, 2), {}))
-			assert.equal("21:02 wake: answer 8 s", texts.timing_row(stages({ "wake", 0 }, { "up", 8000 }), "wake", at(21, 2),
+			assert.equal("21:02 C4 up 8s", texts.timing_row(stages({ "wake", 0 }, { "up", 8000 }), "wake", at(21, 2),
 				{}))
-			assert.equal("21:02 wake: no answer yet", texts.timing_row(stages({ "wake", 0 }), "wake", at(21, 2)))
-			assert.equal("21:02 wake: no answer yet", texts.timing_row({}, "wake", at(21, 2)))
-			assert.equal("21:02 wake: answer 0.4 s", texts.timing_row(stages({ "up", 400 }), "wake", at(21, 2)))
+			assert.equal("21:02 C4 no answer yet", texts.timing_row(stages({ "wake", 0 }), "wake", at(21, 2)))
+			assert.equal("21:02 C4 no answer yet", texts.timing_row({}, "wake", at(21, 2)))
+			assert.equal("21:02 C4 up 0s", texts.timing_row(stages({ "up", 400 }), "wake", at(21, 2)))
 		end)
 
 		it("says so when a stage did not come", function()
 			-- the input's note ranks above the moment Control4 was told, which no longer fits
-			assert.equal("21:02 wake: answer 8 s, ready 13 s, HDMI 2 not confirmed",
+			assert.equal("21:02 C4 up 8s told 18s HDMI 2 failed",
 				texts.timing_row(stages({ "wake", 0 }, { "up", 8000 }, { "pjlink", 9000 }, { "ready", 13000 },
 				{ "told", 18000 }), "wake", at(21, 2), { input = "HDMI 2", input_result = "accepted" }))
-			assert.equal("21:02 wake: answer 8 s, ready 13 s, TV app not seen", texts.timing_row(stages({ "wake", 0 },
+			assert.equal("21:02 C4 up 8s ready 13s", texts.timing_row(stages({ "wake", 0 },
 				{ "up", 8000 }, { "ready", 13000 }), "wake", at(21, 2), { input_result = "landed" }))
 		end)
 
 		it("says when the input came and then went", function()
-			assert.equal("21:02 wake: answer 8 s, ready 13 s, HDMI 2 16 s, not kept",
+			assert.equal("21:02 C4 up 8s told 18s HDMI 2 undone",
 				texts.timing_row(stages(unpack(FULL)), "wake", at(21, 2),
 					{ input = "HDMI 2", input_result = "landed", reverted = "android" }))
-			assert.equal("21:02 wake: HDMI 2 16 s, not kept, TV app not seen", texts.timing_row(stages({ "input_landed",
+			assert.equal("21:02 C4 HDMI 2 undone", texts.timing_row(stages({ "input_landed",
 				16000 }), "wake", at(21, 2), { input = "HDMI 2", input_result = "landed", reverted = "other" }))
 		end)
 
 		it("reads a kind it does not know as a Wake-on-LAN, and needs no info", function()
 			local up = stages({ "up", 8000 })
-			assert.equal("21:02 wake: answer 8 s", texts.timing_row(up, "mystery", at(21, 2)))
-			assert.equal("21:02 wake: answer 8 s", texts.timing_row(up, nil, at(21, 2), nil))
+			assert.equal("21:02 C4 up 8s", texts.timing_row(up, "mystery", at(21, 2)))
+			assert.equal("21:02 C4 up 8s", texts.timing_row(up, nil, at(21, 2), nil))
 		end)
 
 		it("notes a stage that did not come only once the input step has ended, and drops the note when it does", function()
 			local early = { { "wake", 0 }, { "up", 8000 }, { "ready", 13000 } }
 			local with_tvapp = { { "wake", 0 }, { "up", 8000 }, { "ready", 13000 }, { "tvapp", 40000 } }
 			-- no input step (an outside boot, an On with no input): no notes, whatever came
-			assert.equal("21:02 wake: answer 8 s, ready 13 s", texts.timing_row(stages(unpack(early)), "wake", at(21, 2), {}))
+			assert.equal("21:02 C4 up 8s ready 13s", texts.timing_row(stages(unpack(early)), "wake", at(21, 2), {}))
 			-- the step ended and the TV app has not been seen yet; the row is written again when it is
-			assert.equal("21:02 wake: answer 8 s, ready 13 s, HDMI 2 not confirmed",
+			assert.equal("21:02 C4 up 8s ready 13s HDMI 2 failed",
 				texts.timing_row(stages(unpack(early)), "wake", at(21, 2), { input = "HDMI 2", input_result = "failed" }))
-			assert.equal("21:02 wake: answer 8 s, ready 13 s, TV app not seen",
+			assert.equal("21:02 C4 up 8s ready 13s",
 				texts.timing_row(stages(unpack(early)), "wake", at(21, 2), { input_result = "failed" }))
-			assert.equal("21:02 wake: answer 8 s, ready 13 s, TV app 40 s",
+			assert.equal("21:02 C4 up 8s ready 13s",
 				texts.timing_row(stages(unpack(with_tvapp)), "wake", at(21, 2), {}))
 		end)
 
 		it("reads a boot the driver did not start from the first answer, with no input stage", function()
-			assert.equal("19:02 outside Control4: PJLink 1 s, told 1 s, ready 6 s", texts.timing_row(stages({ "pjlink",
+			assert.equal("19:02 ext told 1s", texts.timing_row(stages({ "pjlink",
 				1000 }, { "told", 1000 }, { "ready", 6000 }), "first_answer", at(19, 2), {}))
 		end)
 	end)
@@ -1077,7 +1078,7 @@ describe("projector.texts", function()
 	describe("the other rows of section 10.6", function()
 		it("Projector Address", function()
 			assert.equal("10.0.2.160", texts.address_row({ address = "10.0.2.160" }))
-			assert.equal("10.0.2.160 (not moved automatically)", texts.address_row({ address = "10.0.2.160", pending = true }))
+			assert.equal("10.0.2.160 (not followed)", texts.address_row({ address = "10.0.2.160", pending = true }))
 			assert.equal("none", texts.address_row({}))
 			assert.equal("none", texts.address_row({ address = "" }))
 			assert.equal("none (stopped)", texts.address_row({ stopped = true }))
@@ -1094,8 +1095,12 @@ describe("projector.texts", function()
 				return a:row_text()
 			end
 			assert.equal(texts.address_row({ address = "10.0.2.160" }), written("10.0.2.160"))
+			-- H4 renames the pending state "(not followed)": address.lua writes the same words (and reads back both forms)
+			assert.equal("10.0.2.160 (not followed)", written("10.0.2.160", true, { address = "10.0.2.160", at = 0 }))
 			assert.equal(texts.address_row({ address = "10.0.2.160", pending = true }),
 				written("10.0.2.160", true, { address = "10.0.2.160", at = 0 }))
+			assert.is_true(#written("255.255.255.255", true, { address = "255.255.255.255", at = 0 }) <= 40,
+				"the widest IPv4 address fits WIDTH")
 			assert.equal(texts.address_row({}), written(nil))
 			assert.equal(texts.address_row({ stopped = true }), written(nil, true))
 		end)
@@ -1109,27 +1114,37 @@ describe("projector.texts", function()
 				{ address = "10.0.2.161", mac = "00:00:5e:00:53:03", class = "claimed", claimed_by = 1204 },
 				{ address = "10.0.2.170", mac = "00:00:5e:00:53:04", class = "not_ltv" },
 			}
-			assert.equal("10.0.2.160 (this) · 10.0.2.162 (free) +2 more",
+			assert.equal("10.0.2.160 (this) +3 more",
 				texts.found(list, 5000))
 			local function one(entry)
 				entry.address, entry.mac = "10.0.2.171", "00:00:5e:00:53:05"
 				return texts.found({ entry }, 5000)
 			end
 			local base = "10.0.2.171 00:00:5e:00:53:05"
-			assert.equal(base .. " (another unit)", one({ class = "other_unit" }))
-			assert.equal(base .. " (model LTV-2500)", one({ class = "other_model", model = "LTV-2500" }))
-			assert.equal(base .. " (LTV, no model name)", one({ class = "other_model" }))
-			assert.equal(base .. " (LTV, no model name)", one({ class = "other_model", model = "LTV" }))
-			assert.equal(base .. " (outside this network)", one({ class = "outside" }))
-			assert.equal(base .. " (PJLink busy: not checked)", one({ class = "busy" }))
-			assert.equal(base .. " (password set: not checked)", one({ class = "password" }))
-			assert.equal(base .. " (not answering on TCP)", one({ class = "unreachable" }))
-			assert.equal(base .. " (used by another device)", one({ class = "claimed" }))
-			assert.equal(base .. " (used by device 1204)", one({ class = "claimed", claimed_by = 1204 }))
-			assert.equal(base .. " (LTV-3500Pro, not used)", one({ class = "eligible" }))
-			assert.equal(base .. " (this projector)", one({ class = "this" }))
+			-- the MAC whole when the line fits with it (the dealer copies it), else its last two octets
+			local function form(word)
+				local long = base .. " " .. word
+				return texts.fits(long) and long or ("10.0.2.171 …:53:05 " .. word)
+			end
+			assert.equal("10.0.2.171 …:53:05 other model", form("other model"))
+			-- H4: one answer is "<address> <MAC> <word>", the MAC whole when it fits, the model for an eligible one
+			assert.equal(form("other unit"), one({ class = "other_unit" }))
+			assert.equal(form("LTV-2500"), one({ class = "other_model", model = "LTV-2500" }))
+			assert.equal(form("other model"), one({ class = "other_model" }))
+			assert.equal(form("other model"), one({ class = "other_model", model = "LTV" }))
+			assert.equal(form("outside"), one({ class = "outside" }))
+			assert.equal(form("busy"), one({ class = "busy" }))
+			assert.equal(form("password"), one({ class = "password" }))
+			assert.equal(form("silent"), one({ class = "unreachable" }))
+			assert.equal(form("claimed"), one({ class = "claimed" }))
+			assert.equal(form("device 1204"), one({ class = "claimed", claimed_by = 1204 }))
+			assert.equal(form("free"), one({ class = "eligible" }))
+			assert.equal(form("LTV-3500Pro"), one({ class = "eligible", model = "LTV-3500Pro" }))
+			assert.equal(form("this"), one({ class = "this" }))
 			assert.equal(base, one({}))
-			assert.equal("10.0.2.171 ? (this projector)", texts.found({ { address = "10.0.2.171", this = true } }))
+			assert.equal("255.255.255.255 …:53:05 LTV-3500Pro", texts.found({ { address = "255.255.255.255",
+				mac = "00:00:5e:00:53:05", class = "eligible", model = "LTV-3500Pro" } }))
+			assert.equal("10.0.2.171 ? this", texts.found({ { address = "10.0.2.171", this = true } }))
 			assert.equal("10.0.2.160 (this) +3 more", texts.found({ list[1] }, 5000, 3))
 			assert.equal("10.0.2.162 (free) · 10.0.2.170 (not LTV)", texts.found({ list[2], list[4] }, 5000))
 			assert.equal("No answers in 5 s", texts.found({}, 5000, 0))
@@ -1137,7 +1152,7 @@ describe("projector.texts", function()
 
 		it("a count of answers or devices that is not one adds nothing", function()
 			local list = { { address = "10.0.2.160", mac = MAC1, class = "this" } }
-			local one = "10.0.2.160 00:00:5e:00:53:01 (this projector)"
+			local one = "10.0.2.160 00:00:5e:00:53:01 this"
 			for _, more in ipairs({ 0 / 0, math.huge, -math.huge, -1, 0, "many", 1e9 }) do
 				assert.equal(one, texts.found(list, 5000, more), tostring(more))
 			end
@@ -1147,68 +1162,80 @@ describe("projector.texts", function()
 					devices = devices })
 			end
 			for _, devices in ipairs({ 0 / 0, math.huge, -1, 0, 1, "many", 1e9 }) do
-				assert.equal("PJLink: answering · 4660: answering · UDP: listening", ports(devices), tostring(devices))
+				assert.equal("PJLink ok, 4660 ok, UDP listen", ports(devices), tostring(devices))
 			end
-			assert.equal("PJLink: answering · 4660: answering · UDP: hub of 2", ports("2"))
-			assert.equal("PJLink: answering · 4660: answering · UDP: hub of 9+", ports(12))
+			assert.equal("PJLink ok, 4660 ok, UDP hub", ports("2"))
+			assert.equal("PJLink ok, 4660 ok, UDP hub", ports(12))
 		end)
 
-		-- beta 3 (G3): the UDP part in at most 16 characters; the manual's Control Ports table says what each means
+		-- H4: the UDP part in one word of at most 6; the manual's Control Ports table says what each means, and the log
+		-- (texts.ports_log) has the devices and the last datagram
 		it("Control Ports, the UDP part: the hub, a device behind it, and the port held", function()
 			local now = 1000000
 			local last = { at = now - 60000, epoch = at(21, 2) }
-			local function ports(udp, devices)
-				return texts.ports({ pjlink = { state = "ok" }, k01 = { state = "ok" }, udp = udp, devices = devices,
-					now = now, epoch = at(21, 3) })
+			local function health(udp, devices)
+				return { pjlink = { state = "ok" }, k01 = { state = "ok" }, udp = udp, devices = devices, now = now,
+					epoch = at(21, 3) }
 			end
-			local head = "PJLink: answering · 4660: answering · UDP: "
-			assert.equal(head .. "hub of 2, 21:02",
-				ports({ bound = true, receiving = true, role = "hub", hub = 1203, last = last }, 2))
+			local function ports(udp, devices)
+				return texts.ports(health(udp, devices))
+			end
+			local head = "PJLink ok, 4660 ok, UDP "
+			assert.equal(head .. "hub", ports({ bound = true, receiving = true, role = "hub", hub = 1203, last = last }, 2))
 			-- a hub nobody subscribed to, or one that says nothing of its devices, is one device with its own port
-			assert.equal(head .. "listening, 21:02", ports({ bound = true, receiving = true, role = "hub", last = last }, 1))
-			assert.equal(head .. "listening, 21:02", ports({ bound = true, receiving = true, role = "hub", last = last }))
-			assert.equal(head .. "hub of 3", ports({ bound = true, role = "hub" }, 3))
-			assert.equal(head .. "listening", ports({ bound = true, role = "hub" }))
-			assert.equal(head .. "via 1204, 21:02",
-				ports({ bound = false, receiving = true, role = "subscriber", hub = 1204, last = last }))
-			assert.equal(head .. "via 1204", ports({ bound = false, receiving = true, role = "subscriber", hub = 1204 }))
-			assert.equal(head .. "via hub", ports({ bound = false, receiving = true, role = "subscriber" }))
-			assert.equal(head .. "held elsewhere", ports({ bound = false, receiving = false, role = "none", err = "in use" }))
-			assert.equal(head .. "listening, 21:02", ports({ bound = true, receiving = true, role = "none", last = last }))
-			assert.equal(head .. "not listening", ports({ bound = false }))
-			-- 2.0 (docs/projector-driver-design.md L2 (a)): left to a device of the family that has an address, which
-			-- may drive another projector (neutral words), a 1.0 device as any other
-			assert.equal(head .. "left to 1201", ports({ bound = false, yielded = 1201 }))
-			assert.equal(head .. "left to a device", ports({ bound = false, yielded = "x" }))
-			assert.equal(head .. "left to 1201",
-				ports({ bound = false, yielded = 1201, yielded_package = "awol_projector.c4z" }))
+			assert.equal(head .. "listen", ports({ bound = true, receiving = true, role = "hub", last = last }, 1))
+			assert.equal(head .. "listen", ports({ bound = true, receiving = true, role = "hub", last = last }))
+			assert.equal(head .. "hub", ports({ bound = true, role = "hub" }, 3))
+			assert.equal(head .. "relay", ports({ bound = false, receiving = true, role = "subscriber", hub = 1204,
+				last = last }))
+			assert.equal(head .. "relay", ports({ bound = false, receiving = true, role = "subscriber" }))
+			assert.equal(head .. "taken", ports({ bound = false, receiving = false, role = "none", err = "in use" }))
+			assert.equal(head .. "none", ports({ bound = false }))
+			assert.equal("PJLink ok, 4660 ok, UDP off", texts.ports({ pjlink = { state = "ok" }, k01 = { state = "ok" } }))
+			-- 2.0 (docs/projector-driver-design.md L2 (a)): left to a device of the family that has an address
+			assert.equal(head .. "left", ports({ bound = false, yielded = 1201 }))
+			assert.equal(head .. "left", ports({ bound = false, yielded = "x" }))
 			-- beta 2's E4: a failed bind beside a device of the family
-			assert.equal(head .. "held (family?)",
-				ports({ bound = false, receiving = false, role = "none", err = "in use", family = true }))
-			assert.equal(head .. "off, polling", ports({ bound = false, err = "switched off", family = true }),
-				"switched off wins")
-			assert.equal(head .. "not listening", ports({ bound = false, family = true }), "no bind failed: nothing held")
-			assert.equal(head .. "via 1204", ports({ bound = false, receiving = true, role = "subscriber",
+			assert.equal(head .. "held", ports({ bound = false, receiving = false, role = "none", err = "in use",
+				family = true }))
+			assert.equal(head .. "off", ports({ bound = false, err = "switched off", family = true }), "switched off wins")
+			assert.equal(head .. "none", ports({ bound = false, family = true }), "no bind failed: nothing held")
+			assert.equal(head .. "relay", ports({ bound = false, receiving = true, role = "subscriber",
 				hub = 1204, yielded = 1201 }), "a device that hears the hub says so first")
+			-- every port word, busy and resting alike
+			for state, word in pairs({ unknown = "untried", ok = "ok", off = "off", auth_required = "pw set",
+				auth_rejected = "bad pw", not_pjlink = "not PJ", refused = "refused", silent = "silent", mute = "mute",
+				busy = "busy", resting = "busy" }) do
+				assert.equal("PJLink " .. word .. ", 4660 ok, UDP off", texts.ports({ pjlink = { state = state },
+					k01 = { state = "ok" } }), state)
+			end
+			-- the log says it in full
+			assert.equal("Control Ports: PJLink ok; 4660 ok; UDP 4352: hub for 2 devices, last datagram 21:02",
+				texts.ports_log(health({ bound = true, role = "hub", last = last }, 2)))
+			assert.equal("Control Ports: PJLink busy for 30 s, resting 20 s; 4660 mute; UDP 4352: via the hub, device 1204, "
+				.. "no datagram yet", texts.ports_log({ pjlink = { state = "busy", since = now - 30000, rest_until = now + 20000 },
+				k01 = { state = "mute" }, udp = { role = "subscriber", receiving = true, hub = 1204 }, now = now }))
+			assert.equal("Control Ports: PJLink ok; 4660 ok; UDP 4352: left to 1.0 device 1201",
+				texts.ports_log(health({ bound = false, yielded = 1201, yielded_package = "awol_projector.c4z" })))
 		end)
 	end)
 
 	describe("the 2.0 texts (docs/projector-driver-design.md L2 to L4)", function()
 		it("Status under the proxy guard comes before everything else", function()
-			assert.equal("Stopped: wrong proxy (tv); nothing sent (see Attention)",
+			assert.equal("Stopped: wrong proxy (tv)",
 				texts.status({ wrong_proxy = "tv", os_old = true, address = "10.0.2.160", power = "ON" }))
-			assert.equal("Stopped: wrong proxy (another); nothing sent (see Attention)", texts.status({ wrong_proxy = true }))
+			assert.equal("Stopped: wrong proxy (another)", texts.status({ wrong_proxy = true }))
 		end)
 
 		-- Neutral: in a project with two projectors, the device UDP 4352 is left to drives the other one, and clearing
 		-- its address would break it (the manual says to clear it only when it drives this same projector).
 		it("a device with no address that left UDP 4352 to a device that has one", function()
-			assert.equal("No address: UDP 4352 left to device 1201; type the address",
+			assert.equal("UDP left to device 1201: type IP",
 				texts.status({ address = nil, find = { kind = "yielded", device = 1201 } }))
-			assert.equal("No address: UDP 4352 left to another device; type the address",
+			assert.equal("UDP left to another device: type IP",
 				texts.status({ find = { kind = "yielded" } }))
 			-- beta 2's E3: a 1.0 device by its release
-			assert.equal("No address: UDP 4352 left to 1.0 device 1201; type the address",
+			assert.equal("UDP left to 1.0 device 1201: type IP",
 				texts.status({ find = { kind = "yielded", device = 1201, package = "awol_projector.c4z" } }))
 			for _, text in ipairs({ texts.status({ find = { kind = "yielded", device = 1201 } }),
 				texts.udp_text({ yielded = 1201 }), texts.status({ find = { kind = "no_listener", family = true } }) }) do
@@ -1291,9 +1318,43 @@ describe("projector.texts", function()
 		end
 
 		it("the two Attention items render without their fields", function()
-			assert.equal("Also run by another device: clear one address", texts.attention_item("also_controlled"))
-			assert.equal("UDP 4352 held by another device or another driver; retrying", texts.attention_item("udp_family"))
-			assert.equal("Wrong proxy (another): update back to its own package", texts.attention_item("wrong_proxy"))
+			assert.equal("another device runs it too: clear one", texts.attention_item("also_controlled"))
+			assert.equal("UDP 4352 held by another device?", texts.attention_item("udp_family"))
+			assert.equal("Wrong proxy: use its own package", texts.attention_item("wrong_proxy"))
+		end)
+	end)
+
+	-- H4: what no longer fits a row is said in full in the log, by one function per row, for the driver to log at info
+	-- when it changes
+	describe("the detail of the rows, for the log (H4)", function()
+		it("Projector, MAC Address, Inputs and Found Projectors in full", function()
+			assert.equal("Projector: model LTV-3500Pro, firmware V1.00.1A.20250506.0101.0202, name Example Room",
+				texts.projector_log({ model = "LTV-3500Pro", sver = "V1.00.1A.20250506.0101.0202", name = "Example Room" }))
+			assert.equal("LTV-3500Pro · fw 20250506 · Example…", texts.projector({ model = "LTV-3500Pro",
+				sver = "V1.00.1A.20250506.0101.0202", name = "Example Room" }))
+			assert.equal("LTV-3500Pro · fw V1.00.1A", texts.projector({ model = "LTV-3500Pro", sver = "V1.00.1A" }))
+			local log = texts.mac_log({ mac = MAC1, how = "arp", at = 1764763200, verdict = "same" })
+			assert.truthy(log:find("MAC Address: " .. MAC1 .. " (source arp", 1, true), log)
+			assert.equal("Inputs: HDMI 2: AV Receiver; free: HDMI 1, HDMI 3, AV In", texts.inputs_log({ { name = "HDMI 1" },
+				{ name = "HDMI 2", bound = "AV Receiver" }, { name = "HDMI 3" }, { name = "AV In" } }))
+			assert.equal("Inputs: nothing bound; free: HDMI 1", texts.inputs_log({ { name = "HDMI 1" } }))
+			assert.equal("Found Projectors: 10.0.2.160 " .. MAC1 .. " eligible LTV-3500Pro | 10.0.2.162 " .. MAC2
+				.. " busy | +2 not listed", texts.found_log({ { address = "10.0.2.160", mac = MAC1, class = "eligible",
+				model = "LTV-3500Pro" }, { ip = "10.0.2.162", mac = MAC2, class = "busy" } }, 2))
+			assert.equal("Found Projectors: none", texts.found_log({}))
+			assert.equal("address followed: 10.0.2.161 (was 10.0.2.160, MAC " .. MAC1 .. ")", texts.address_log({
+				what = "followed", address = "10.0.2.161", was = "10.0.2.160", mac = MAC1 }))
+		end)
+
+		it("Power-On Timing with every stage and note", function()
+			local list = { { name = "wake", ms = 0 }, { name = "up", ms = 8000 }, { name = "pjlink", ms = 9000 },
+				{ name = "ready", ms = 13000 }, { name = "input_landed", ms = 16000 }, { name = "told", ms = 18000 } }
+			assert.equal("21:02 C4 up 8s told 18s HDMI 2 16s", texts.timing_row(list, "wake", at(21, 2),
+				{ input = "HDMI 2", input_result = "landed" }))
+			assert.equal("Power-On Timing: 21:02 wake: answer 8 s, PJLink 9 s, ready 13 s, HDMI 2 16 s, told 18 s, TV app "
+				.. "not seen", texts.timing_log(list, "wake", at(21, 2), { input = "HDMI 2", input_result = "landed" }))
+			assert.equal("Power-On Timing: 19:02 outside Control4: no answer yet", texts.timing_log({}, "first_answer",
+				at(19, 2)))
 		end)
 	end)
 
@@ -1316,7 +1377,7 @@ describe("projector.texts", function()
 					assert.is_function(texts.FIELDS[placeholder], placeholder .. " in " .. name)
 				end
 			end
-			assert.is_true(n > 20, "found " .. n .. " placeholders")
+			assert.is_true(n > 12, "found " .. n .. " placeholders")
 			-- the five fields of 2026-12-03
 			for _, name in ipairs({ "was", "why", "n", "time", "typed" }) do
 				assert.is_function(texts.FIELDS[name], name)
@@ -1341,9 +1402,9 @@ describe("projector.texts", function()
 			for key in pairs(texts.ATTENTION_KEYS) do
 				assert.is_string(texts.attention_item({ key = key }), key)
 			end
-			assert.equal("2 projectors found: type this one's address",
+			assert.equal("2 projectors found: type its IP",
 				texts.attention_item({ key = "several_found", n = 2 }))
-			assert.equal("? projectors found: type this one's address",
+			assert.equal("? projectors found: type its IP",
 				texts.attention_item({ key = "several_found" }))
 		end)
 	end)
@@ -1351,7 +1412,7 @@ describe("projector.texts", function()
 	describe("the files under texts.lua", function()
 		it("texts_records builds a Last Action line alone, and a record its plug does not know falls back", function()
 			local records = require("projector.texts_records")
-			assert.equal("21:07 Blank On: landed (stores On)",
+			assert.equal("21:07 Blank On: landed, stores On",
 				records.last_action({ cmd = "blank", what = "On", result = "landed", detail = { stored = "On" }, at = at(21, 7) }))
 			assert.equal("21:02 followed: followed", records.last_action({ cmd = "address", what = "followed",
 				result = "followed", at = at(21, 2) }))
@@ -1367,9 +1428,9 @@ describe("projector.texts", function()
 			assert.is_function(require("projector.texts_timing").timing_row)
 			assert.is_function(require("projector.texts_address").find_status)
 			assert.is_function(require("projector.texts_audio").volume_text)
-			assert.equal("No address: identify the projector under Connections ▸ Network",
+			assert.equal("No address: Connections ▸ Network",
 				require("projector.texts_address").find_status())
-			assert.equal("Not supported: volume in steps only", require("projector.texts_audio").level_text({}))
+			assert.equal("Unsupported: only volume steps", require("projector.texts_audio").level_text({}))
 		end)
 	end)
 

@@ -80,6 +80,8 @@ local function tr_double(c4)
 	function d.pjlink(_, line, opts, done) call("pjlink", line, opts, done) end
 	function d.k01(_, id, opts, done) call("k01", id, opts, done) end
 	function d.probe(_, done) call("k01", "probe", { op = "probe" }, done) end
+	-- d.wait: what tr:pjlink_wait() answers ("connecting", "greeting", "held"; nil by default), H1 A4
+	function d.pjlink_wait() return d.wait end
 	function d.last() return d.calls[#d.calls] end
 	function d.sent()
 		local out = {}
@@ -703,6 +705,32 @@ describe("projector.queue", function()
 				assert.is_true(h.q:idle())
 				assert.equal(3, #h.tr.calls, "the read, the input and the key, each once")
 			end)
+
+		it("(AC3, §12 H1 A4) names a PJLink connect still pending as not connected yet, not as another client", function()
+			local lines = {}
+			log.sink = function(line) lines[#lines + 1] = line end
+			for _, t in ipairs({ { "connecting", "PJLink not connected yet; 4660 used meanwhile (input_set)" },
+				{ "greeting", "PJLink not greeted yet; 4660 used meanwhile (input_set)" },
+				{ "held", "PJLink is held by another client; input_set goes to 4660 beside it" },
+				{ nil, "PJLink is held by another client; input_set goes to 4660 beside it" } }) do
+				lines = {}
+				local h = harness()
+				h.tr.slow, h.tr.wait = true, t[1]
+				h.submit("read", { op = "identity_read", kind = "query", prio = "seq", pjlink = pjlink.line("NAME_Q") })
+				h.c4.advance(1)
+				h.submit("input", input_set(INPT_32, "input_hdmi2"))
+				h.c4.advance(config.GREETING_SLOW_MS + 3)
+				assert.equal("k01 input_hdmi2", h.tr.sent()[2], tostring(t[1]))
+				local found = 0
+				for _, line in ipairs(lines) do
+					if line:find("[INFO] queue: " .. t[2], 1, true) then found = found + 1 end
+					assert.is_nil(t[1] ~= "held" and t[1] ~= nil and line:find("another client", 1, true) or nil, line)
+				end
+				assert.equal(1, found, tostring(t[1]) .. ": " .. table.concat(lines, "\n"))
+				h.q:stop()
+			end
+			log.sink = function() end
+		end)
 
 		it("(AC3 3) keeps PJLink-only and non-user jobs waiting behind the stuck read, as before", function()
 			local h = harness()

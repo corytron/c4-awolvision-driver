@@ -354,7 +354,7 @@
 				<readonly>true</readonly>
 			</property>
 			<property>
-				<name>MAC Address Override</name>
+				<name>MAC Override</name>
 				<default></default>
 				<type>STRING</type>
 				<readonly>false</readonly>
@@ -390,16 +390,22 @@
 			     are frozen at the first install and stay open until the
 			     settling pull request. The three writable rows are read by
 			     the driver: the two delays when an ON is received (driver.lua
-			     build_control, projector/delays.lua) and Find And Follow
-			     Address by the address module (its property handler in
-			     driver.lua tells the module the switch moved). -->
+			     build_control, projector/delays.lua) and Follow Address by
+			     the address module (its property handler in driver.lua
+			     tells the module the switch moved). Beta 4 (the 2.0
+			     contract's section 12 H5): three labels renamed to fit
+			     Composer's label column (at most 18 characters): MAC
+			     Override, Follow Address and Input Delay (s) take the
+			     places of MAC Address Override, Find And Follow Address and
+			     Input Switch Delay (s), whose rows stay declared, hidden,
+			     after Power-On Timing. -->
 			<!-- PENDING K3 (and K16, AFK1; V46): the tooltip below says what the
 			     driver does only once the address flags (ADDRESS_ADOPT,
 			     ADDRESS_FOLLOW, MEASURED_OS) are on, and they ship off until K3,
 			     K16 and AFK1 set them. The settling pull request rewords it if
 			     1.0 ships the search and the click without an automatic move. -->
 			<property>
-				<name>Find And Follow Address</name>
+				<name>Follow Address</name>
 				<type>LIST</type>
 				<items>
 					<item>On</item>
@@ -430,7 +436,7 @@
 			     to them, as PTK2 decides; PENDING PTK2 and PTH2 also for the
 			     range (is 60 seconds of input delay ever too little?). -->
 			<property>
-				<name>Input Switch Delay (s)</name>
+				<name>Input Delay (s)</name>
 				<type>RANGED_INTEGER</type>
 				<minimum>0</minimum>
 				<maximum>60</maximum>
@@ -440,9 +446,45 @@
 			</property>
 			<property>
 				<name>Power-On Timing</name>
-				<default>No power-on seen since the driver started</default>
+				<default>No power-on seen yet</default>
 				<type>STRING</type>
 				<readonly>true</readonly>
+			</property>
+			<!-- Beta 4 (the 2.0 contract's section 12 H5): beta 3's three
+			     writable rows under their old labels, with beta 3's type,
+			     items, range and default, so that Director keeps each value
+			     across the update in place. The driver hides them with
+			     C4:SetPropertyAttribs (API 24_properties/_4-SetPropertyAttribs.md)
+			     at every late init, carries a value typed into one across to
+			     its new row once, and keeps each in step with its new row, so
+			     that a downgrade to beta 3 shows what was set last. Never read
+			     as a setting while the new row holds one. -->
+			<property>
+				<name>MAC Address Override</name>
+				<default></default>
+				<type>STRING</type>
+				<readonly>false</readonly>
+				<tooltip>Replaced by MAC Override; hidden, kept in step with it</tooltip>
+			</property>
+			<property>
+				<name>Find And Follow Address</name>
+				<type>LIST</type>
+				<items>
+					<item>On</item>
+					<item>Off</item>
+				</items>
+				<default>On</default>
+				<readonly>false</readonly>
+				<tooltip>Replaced by Follow Address; hidden, kept in step with it</tooltip>
+			</property>
+			<property>
+				<name>Input Switch Delay (s)</name>
+				<type>RANGED_INTEGER</type>
+				<minimum>0</minimum>
+				<maximum>60</maximum>
+				<default>0</default>
+				<readonly>false</readonly>
+				<tooltip>Replaced by Input Delay (s); hidden, kept in step with it</tooltip>
 			</property>
 			<!-- DEV-ONLY BEGIN: tools/build.sh strips this block from release
 				 builds (docs/dev-loop.md); development builds keep it. -->

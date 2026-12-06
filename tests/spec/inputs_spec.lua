@@ -445,7 +445,7 @@ describe("projector.inputs", function()
 		local rec = h.records[1]
 		assert.same({ "accepted", "pjlink_held", "k01" }, { rec.result, rec.reason, rec.detail.server })
 		assert.is_true(rec.detail.not_confirmed)
-		assert.equal("HDMI 1: accepted (PJLink in use elsewhere)",
+		assert.equal("HDMI 1 sent: PJLink in use",
 			texts.last_action({ cmd = "input", what = rec.what, result = rec.result, reason = rec.reason,
 				detail = rec.detail }))
 		assert.is_nil(h.s:current())
@@ -840,7 +840,7 @@ describe("projector.inputs, the power-on profile", function()
 		assert.same({}, h.records)               -- the power sequence reports the whole On
 	end)
 
-	it("adds the dealer's Input Switch Delay to the margin: from the caller at receipt, else from ctx.delays", function()
+	it("adds the dealer's Input Delay (s) to the margin: from the caller at receipt, else from ctx.delays", function()
 		local h = harness()
 		begin_power(h, 1001, { input_ms = 4000 })
 		h.serve(shows("ERR3"))

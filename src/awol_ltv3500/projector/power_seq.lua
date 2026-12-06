@@ -235,13 +235,34 @@ function S:drop_adopted(why)
 end
 
 -- picture:after_power_on (inside a power-on only), then inputs:apply when an input was asked.
+--
+-- H3 (#55, #61; docs/projector-driver-design.md §12): the picture gets still(), for an unblank it deferred because
+-- PJLink could not be used at ready: true (it may run now), nil (wait: this power-on's input step still runs, so the
+-- deferred read never falls between the input's sets and read-backs, power-timing §7.2) or false (drop: the power
+-- state is no longer On, a newer power intent started, or a newer command dropped this adopted step). So no list of
+-- the places that cancel it has to stay complete. "Started" means started since these steps began, whether that intent
+-- still runs or has ended already (an Off that failed path_unusable, an On met by a projector already on): the
+-- generation power.lua bumps at each new or begun intent.
 function S:apply_steps(it, done)
+	local input_running = false
+	local gen = self.intent_gen
+	local function still()
+		if self.stopped or it.dropped or self.obs ~= "ON" then return false end
+		if self.intent_gen ~= gen then return false end
+		if self.intent ~= nil and self.intent ~= it then return false end
+		if input_running then return nil end
+		return true
+	end
 	local function input_step()
 		if it.dropped then return end   -- an adopted step a newer command ended in its picture step (drop_adopted)
 		if it.input == nil then return done(nil) end
-		-- the power-on profile of PT6 (inputs.lua); the dealer's Input Switch Delay, read when the On was received,
+		-- the power-on profile of PT6 (inputs.lua); the dealer's Input Delay (s), read when the On was received,
 		-- goes with it (power-timing §10.3: pre_set_ms = INPUT_AFTER_READY_MS + it.input_ms)
-		self:obj("inputs", "apply", it.from == "resume" and "resume" or "power", done, { input_ms = it.input_ms or 0 })
+		input_running = true
+		self:obj("inputs", "apply", it.from == "resume" and "resume" or "power", function(...)
+			input_running = false
+			return done(...)
+		end, { input_ms = it.input_ms or 0 })
 	end
 	if it.powered ~= false and self.cfg.UNBLANK_ON_POWER_ON and self.ctx.picture then
 		local called = false
@@ -249,7 +270,7 @@ function S:apply_steps(it, done)
 			if called then return end
 			called = true
 			input_step()
-		end)
+		end, still)
 	else
 		input_step()
 	end

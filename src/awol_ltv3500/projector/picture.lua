@@ -36,9 +36,9 @@
 --   local p = picture.new(ctx)   -- ctx: now, timer, log, config, queue, on_outcome,
 --                                --      on_blank = fn(blanked, how) [, epoch] [, avmt]
 --   p:blank(state, from)         -- "On" | "Off" | "Toggle"; Toggle reads blank_read first
---   p:after_power_on(done)       -- UNBLANK_ON_POWER_ON: blank_read; if "11" (AUDIO_FRAME: or "31") a blank,
+--   p:after_power_on(done, still) -- UNBLANK_ON_POWER_ON: blank_read; if "11" (AUDIO_FRAME: or "31") a blank,
 --                                -- one blank_set "10"; done("landed" | "accepted" | "failed" | "unchanged"
---                                -- | "superseded", detail)
+--                                -- | "superseded" | "deferred", detail); still() -> true | nil | false (below)
 --   p:note(result)               -- every blank_read and mute_read result (both read `AVMT ?`)
 --   p:state() -> { blanked = bool | nil, how = "set" | "stored" | nil, at = epoch | nil, code = "11" | ...,
 --                  last_known = true | nil }   -- last_known (AUDIO_FRAME only): the code is a 2x one;
@@ -59,9 +59,34 @@
 -- detail.why keeps the queue's text, only to show; superseded (a later blank
 -- before this one's set was written; accepted when it was).
 -- after_power_on records nothing: the power sequence reports.
+--
+-- Amended 2026-12-05 (#55, #61; docs/projector-driver-design.md §12, H3):
+--  * The log. Info for landed, unchanged, superseded and deferred, and for accepted on the power-on path; warn for
+--    failed and refused, and for accepted on a user's command. The text is the reason, or when there is none what
+--    the projector stores ("blank Off unchanged: stores Off"; build 57 printed "nil" there, at warn).
+--  * The deferral. The power-on read goes only over PJLink, which may not be usable at ready (readiness rule (c)), and
+--    nothing ever tried the unblank again. When that read fails for any reason but stopped, cancelled and
+--    identity_held (a read writes nothing, so no reason is unsafe), after_power_on ends at once with "deferred" (the
+--    input step over 4660 is not delayed), logs at info "unblank waits for PJLink (<reason phrase>)", and keeps the
+--    deferral with the power sequence's still(): true (may run now), nil (wait: that power-on's input step is still
+--    running) or false (drop: the power state is no longer On, or a newer power intent started).
+--  * Run once. On the first PJLink result with outcome replied that note() sees after its de-duplication (the 30 s ON
+--    poll is one, a Test Connection another), while still() is true and within BOOT_WINDOW_MS (120 s) of the
+--    deferral: one AVMT ?, then at most one AVMT 10 (no re-send, priority "seq", not recorded), through the AVMT
+--    lane; logged at info "unblank after PJLink came free". A late read of a 2x code writes nothing.
+--  * Drop. A Control4 blank command (On, Off or Toggle: the last command wins), still() false, or the 120 s limit
+--    ends the deferral, logged at info "unblank dropped: a Control4 blank command", "... power changed" or "... past
+--    120 s". The limit is kept: a password fixed or PJLink switched back on hours later must not undo an AVMT 11
+--    another client set on purpose. ctx.timer, when given, ends it at the limit; note() checks the limit as well.
 
 local pjlink = require("projector.pjlink")
 local REASONS = require("projector.queue").REASONS
+local PHRASES = require("projector.texts_reasons").REASONS
+
+-- The reasons of a failed power-on read that defer nothing (H3): the lane or the object stopped, a read a newer
+-- command or power change cancelled, and an address another device answers for.
+local NO_DEFER = { stopped = true, cancelled = true, identity_held = true }
+local BOOT_WINDOW_MS = 120000   -- fallback for config.lua's
 
 local M = {}
 
@@ -149,8 +174,14 @@ local function finish(self, seq, result, detail)
 	if seq.written and seq.target and self.last_set and self.last_set.code == M.CODES[seq.target] then
 		detail.set_at = self.last_set.at
 	end
-	log(self, result == "landed" and "info" or "warn", "blank %s %s: %s", tostring(seq.target or seq.asked),
-		result, tostring(detail.reason))
+	-- H3: the normal endings at info; failed and refused, and a user's command left unconfirmed, at warn
+	local level = "warn"
+	if result == "landed" or result == "unchanged" or result == "superseded" or result == "deferred"
+		or (result == "accepted" and seq.from == "power") then
+		level = "info"
+	end
+	local why = detail.reason or (detail.stored and ("stores " .. tostring(detail.stored))) or "-"
+	log(self, level, "blank %s %s: %s", tostring(seq.target or seq.asked), result, tostring(why))
 	if seq.record then
 		protect(self, "on_outcome", self.ctx.on_outcome, {
 			cmd = "blank", what = seq.target or seq.asked, result = result, reason = detail.reason, detail = detail,
@@ -298,6 +329,7 @@ function Picture:blank(state, from)
 	end
 	local seq = { asked = asked, target = asked ~= "Toggle" and asked or nil, toggle = asked == "Toggle",
 		from = from, prio = "user", record = true, started = now(self) }
+	self:_drop_deferred("a Control4 blank command")   -- H3: the last command wins
 	take_over(self, seq)
 	if seq.target then
 		begin(self, seq, function() set(self, seq) end)
@@ -324,17 +356,17 @@ function Picture:blank(state, from)
 	return true
 end
 
-function Picture:after_power_on(done)
-	if self.stopped then return end
-	if not self.cfg.UNBLANK_ON_POWER_ON then
-		protect(self, "done", done, "unchanged", { reason = "switch_off" })
-		return
-	end
-	local seq = { asked = "Off", from = "power", prio = "seq", record = false, started = now(self), done = done }
+-- The power-on read, then at most one set: at ready (after_power_on), or once PJLink came free (H3, late = true:
+-- a read that fails then is not deferred again).
+local function unblank(self, seq, late)
 	take_over(self, seq)
 	begin(self, seq, function()
 		read(self, seq, function(stored, result, info)
-			if stored == nil then return finish(self, seq, "failed", failure(result, info, "not_read")) end
+			if stored == nil then
+				local detail = failure(result, info, "not_read")
+				if not late and not NO_DEFER[detail.reason] then return self:_defer(seq, detail) end
+				return finish(self, seq, "failed", detail)
+			end
 			-- only a blank is undone: 11 (in the audio frame also 31, blank and mute); a 2x code says
 			-- nothing of the laser
 			if stored ~= "11" and not (stored == "31" and audio_frame(self)) then
@@ -344,16 +376,88 @@ function Picture:after_power_on(done)
 				end
 				return finish(self, seq, "unchanged", { stored = word_of(stored), code = stored })
 			end
+			-- H3: a late unblank asks still() again between its read and its set (a power intent may have started)
+			if late and type(seq.still) == "function" then
+				local ok, v = pcall(seq.still)
+				if not ok or v ~= true then
+					log(self, "info", "unblank dropped: power changed before its set")
+					return finish(self, seq, "superseded", { reason = "superseded", stored = word_of(stored),
+						code = stored })
+				end
+			end
 			seq.target, seq.resent = "Off", true   -- one set, no re-send
 			set(self, seq)
 		end)
 	end)
 end
 
+function Picture:after_power_on(done, still)
+	if self.stopped then return end
+	-- a new power-on: a deferral of an earlier one is over
+	self:_drop_deferred("power changed")
+	if not self.cfg.UNBLANK_ON_POWER_ON then
+		protect(self, "done", done, "unchanged", { reason = "switch_off" })
+		return
+	end
+	local seq = { asked = "Off", from = "power", prio = "seq", record = false, started = now(self), done = done,
+		still = still }
+	unblank(self, seq, false)
+end
+
+-- H3: the power-on read failed with nothing written; the unblank waits for PJLink (see the header).
+function Picture:_defer(seq, detail)
+	local limit = tonumber(self.cfg.BOOT_WINDOW_MS) or BOOT_WINDOW_MS
+	local d = { at = now(self), still = seq.still, reason = detail.reason }
+	self.deferred = d
+	if type(self.ctx.timer) == "function" then
+		local ok, h = pcall(self.ctx.timer, limit + 1, function()
+			if self.deferred == d then self:_drop_deferred("past " .. math.floor(limit / 1000) .. " s") end
+		end)
+		if ok then d.timer = h end
+	end
+	log(self, "info", "unblank waits for PJLink (%s)", tostring(PHRASES[detail.reason] or detail.reason))
+	finish(self, seq, "deferred", detail)
+end
+
+-- Ends a deferral, if any, with one info line.
+function Picture:_drop_deferred(why)
+	local d = self.deferred
+	if not d then return end
+	self.deferred = nil
+	if d.timer and type(d.timer) == "table" and d.timer.cancel then pcall(d.timer.cancel, d.timer) end
+	log(self, "info", "unblank dropped: %s", why)
+end
+
+-- H3: one PJLink result note() saw first; the deferred unblank runs on the first replied one while still() is true.
+function Picture:_try_deferred(result)
+	local d = self.deferred
+	local limit = tonumber(self.cfg.BOOT_WINDOW_MS) or BOOT_WINDOW_MS
+	if now(self) - d.at > limit then return self:_drop_deferred("past " .. math.floor(limit / 1000) .. " s") end
+	if result.server ~= "pjlink" or result.outcome ~= "replied" then return end
+	local may = true
+	if type(d.still) == "function" then
+		local ok, v = pcall(d.still)
+		if not ok then
+			log(self, "error", "still failed: %s", tostring(v))
+			v = false
+		end
+		may = v
+	end
+	if may == nil then return end   -- that power-on's input step still runs: the next reply
+	if may ~= true then return self:_drop_deferred("power changed") end
+	self.deferred = nil
+	if d.timer and type(d.timer) == "table" and d.timer.cancel then pcall(d.timer.cancel, d.timer) end
+	log(self, "info", "unblank after PJLink came free")
+	unblank(self, { asked = "Off", from = "power", prio = "seq", record = false, started = now(self), still = d.still },
+		true)
+end
+
 function Picture:note(result)
-	if self.stopped or type(result) ~= "table" or not READS[result.op] then return end
+	if self.stopped or type(result) ~= "table" then return end
 	if self.noted[result] then return end
 	self.noted[result] = true
+	if self.deferred then self:_try_deferred(result) end
+	if not READS[result.op] then return end
 	local code = stored_of(result)
 	if code == nil then return end
 	local st, how, at = self.st, "stored", epoch(self)
@@ -383,6 +487,9 @@ function Picture:state()
 end
 
 function Picture:stop()
+	local d = self.deferred
+	self.deferred = nil
+	if d and type(d.timer) == "table" and d.timer.cancel then pcall(d.timer.cancel, d.timer) end
 	self.stopped = true
 	self.seq = nil
 	-- nothing of a stopped object may hold the lane: waiting sequences never start, a holder gives it back

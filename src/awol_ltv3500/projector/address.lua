@@ -98,6 +98,7 @@
 
 local finder = require("projector.finder")
 local pjlink = require("projector.pjlink")
+local texts_address = require("projector.texts_address")
 
 local M = {}
 
@@ -341,7 +342,8 @@ function A:from_row()
 	text = text:match("^%s*(.-)%s*$")
 	if text == "none (stopped)" then
 		self.rec.ever = true
-	elseif text:match("^%S+ %(not moved automatically%)$") then
+	-- beta 4's words, and beta 3's, so an update in place keeps a pending address
+	elseif text:match("^%S+ %(not followed%)$") or text:match("^%S+ %(not moved automatically%)$") then
 		local addr = text:match("^(%S+)")
 		if addr ~= "none" then
 			self.rec.ever, self.rec.pending = true, { address = addr, at = self:epoch() }
@@ -351,7 +353,7 @@ end
 
 function A:row_text()
 	if self.known == nil then return self.rec.ever and "none (stopped)" or "none" end
-	if self.rec.pending then return self.known .. " (not moved automatically)" end
+	if self.rec.pending then return self.known .. texts_address.NOT_FOLLOWED end
 	return self.known
 end
 

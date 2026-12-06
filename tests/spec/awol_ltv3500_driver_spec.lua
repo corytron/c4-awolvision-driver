@@ -32,6 +32,27 @@ local function capture_log()
 	return lines
 end
 
+-- Every outcome record the driver's surfaces keep (projector/surface.lua sf:history()): fake.load_driver has just
+-- loaded the module afresh, and the driver calls surface.new at late init. Returns last(cmd): the latest record of
+-- that command (beta 4's short Last Action leaves out what the record still holds: its result, reason, detail).
+local function watch_records()
+	local sm = package.loaded["projector.surface"]
+	local got, orig = {}, sm.new
+	sm.new = function(ctx)
+		local sf = orig(ctx)
+		got[#got + 1] = sf
+		return sf
+	end
+	return function(cmd)
+		local sf = got[#got]
+		local h = sf and sf:history() or {}
+		for i = #h, 1, -1 do
+			if cmd == nil or h[i].cmd == cmd then return h[i] end
+		end
+		return nil
+	end
+end
+
 local function read(path)
 	local file = assert(io.open(path))
 	local text = file:read("*a")
@@ -46,11 +67,17 @@ end
 -- The delays of the timers armed, sorted. The address module's standing compare of the page with its record
 -- (config.SYNC_MS, address-follow section 5.2) is left out: it is there in every late init, and the specs that count
 -- timers are about something else. With the switch Off (QUIET below) it is the only timer the address feature arms.
+-- So are the two later hides of the renamed properties' old rows (400 ms and 1.5 s after each late init, the 2.0
+-- contract's section 12 H5; property_rename_spec.lua checks them).
+local HIDE_AGAIN = { [400] = true, [1500] = true }
+
 local function delays(c4)
-	local out, skipped = {}, false
+	local out, skipped, hides = {}, false, {}
 	for _, timer in ipairs(c4.active_timers()) do
 		if timer.delay == config.SYNC_MS and not skipped then
 			skipped = true
+		elseif HIDE_AGAIN[timer.delay] and not hides[timer.delay] then
+			hides[timer.delay] = true
 		else
 			out[#out + 1] = timer.delay
 		end
@@ -59,8 +86,8 @@ local function delays(c4)
 	return out
 end
 
--- `Find And Follow Address` Off: a device with no address does not search, so its late init arms no ladder.
-local QUIET = { ["Find And Follow Address"] = "Off" }
+-- `Follow Address` Off: a device with no address does not search, so its late init arms no ladder.
+local QUIET = { ["Follow Address"] = "Off" }
 
 local function quiet_props(extra)
 	local props = {}
@@ -162,7 +189,7 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			-- Section 3.14: the checks the frame waits for; the Q11 marker went with the "no icons" comment.
 			-- A check is named as a whole token: "PENDING K1" is not "PENDING K13" or "PENDING K19", so
 			-- deleting the real K1 marker on connection 6001 fails this case. K3 is marked twice, on
-			-- connection 6001 (the driver's own write of the address) and on Find And Follow Address (its
+			-- connection 6001 (the driver's own write of the address) and on Follow Address (its
 			-- tooltip describes what the driver does only once the address flags are on, V46). K12 (the proxy)
 			-- and K17 (Navigator's icons) are settled by the 2.0 contract (O1, F4), so their markers may go.
 			for _, row in ipairs({ { "K1" }, { "K3", 2 }, { "K13" }, { "K19" }, { "K20" },
@@ -175,13 +202,15 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			assert.is_nil(xml:find("PENDING Q11", 1, true), "the Q11 marker is removed")
 		end)
 
-		it("declares the 20 rows of section 3.5 in order, and Dev Server in development builds only", function()
+		it("declares the 20 rows of section 3.5 in order, beta 3's three old rows after them, and Dev Server in"
+			.. " development builds only (contract §12 H5)", function()
 			local names = {}
 			for body in bare:gmatch("<property>(.-)</property>") do names[#names + 1] = field(body, "name") end
 			assert.same({ "Driver Version", "Debug Mode", "Status", "Last Action", "Attention", "Power State",
 				"Current Input", "Picture", "Control Ports", "Projector", "Projector Address", "MAC Address",
-				"MAC Address Override", "PJLink Password", "Found Projectors", "Inputs", "Find And Follow Address",
-				"Power On Delay (s)", "Input Switch Delay (s)", "Power-On Timing", "Dev Server" }, names)
+				"MAC Override", "PJLink Password", "Found Projectors", "Inputs", "Follow Address",
+				"Power On Delay (s)", "Input Delay (s)", "Power-On Timing",
+				"MAC Address Override", "Find And Follow Address", "Input Switch Delay (s)", "Dev Server" }, names)
 			local block = xml:match("<!%-%- DEV%-ONLY BEGIN.-<!%-%- DEV%-ONLY END %-%->")
 			assert.truthy(block and block:find("<name>Dev Server</name>", 1, true))
 			local password = bare:match("<property>%s*<name>PJLink Password</name>(.-)</property>")
@@ -210,7 +239,7 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			env.OnDriverInit("DIT_ADDING")
 			env.OnDriverLateInit("DIT_ADDING")
 			assert.equal("1", env.Properties["Driver Version"])
-			assert.equal("No address yet: looking for the projector on the network", env.Properties["Status"])
+			assert.equal("No address: searching the network", env.Properties["Status"])
 			assert.equal("Unknown", env.Properties["Power State"])
 			assert.equal("Unknown", env.Properties["Current Input"])
 			assert.equal("None", env.Properties["Attention"])
@@ -218,12 +247,15 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			assert.equal("none", env.Properties["Projector Address"], "the address module's row (AF28)")
 			assert.equal(require("projector.texts").TIMING_NONE, env.Properties["Power-On Timing"],
 				"every late init writes the none text (PTA6)")
-			assert.equal("free: HDMI 1, HDMI 2, HDMI 3, AV In", env.Properties["Inputs"])
+			assert.equal("Nothing bound (4 free)", env.Properties["Inputs"])
 			assert.is_false(log.enabled("debug"))
 			-- Armed with the switch On (V46): the address module's compare, the ladder's first search and the refresh
 			-- of the rows at it are the only timers, and nothing has been sent.
 			local armed = {}
-			for _, timer in ipairs(c4.active_timers()) do armed[#armed + 1] = timer.delay end
+			for _, timer in ipairs(c4.active_timers()) do
+				-- the two later hides of the old rows (§12 H5) aside
+				if timer.delay ~= 400 and timer.delay ~= 1500 then armed[#armed + 1] = timer.delay end
+			end
 			table.sort(armed)
 			assert.equal(3, #armed, "the ladder, the rows' refresh at it, the compare")
 			assert.truthy(armed[1] >= config.DISCOVER_LADDER_MS[1], "the first search is not before the ladder's first step")
@@ -253,11 +285,11 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			end
 		end)
 
-		it("stands off with Find And Follow Address Off: no ladder, no search", function()
+		it("stands off with Follow Address Off: no ladder, no search", function()
 			local env, c4 = fake.load_driver(DRIVER, quiet_props())
 			env.OnDriverInit("DIT_ADDING")
 			env.OnDriverLateInit("DIT_ADDING")
-			assert.equal("No address: identify the projector under Connections ▸ Network", env.Properties["Status"])
+			assert.equal("No address: Connections ▸ Network", env.Properties["Status"])
 			assert.same({}, delays(c4))
 			c4.advance(config.DISCOVER_REPEAT_MS)
 			assert.same({}, c4.calls_to("SendBroadcast"))
@@ -307,7 +339,9 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			for _, args in ipairs(c4.calls_to("GetDriverConfigInfo")) do
 				if args[1] == "version" then looks = looks + 1 end
 			end
-			assert.equal(3, looks, "three looks at the version (the proxy guard reads \"proxies\" once besides)")
+			-- the fourth is awol.renamed's first record (§12 H5), which names the build
+			assert.equal(4, looks, "three looks at the version and the record's (the proxy guard reads \"proxies\" once"
+				.. " besides)")
 		end)
 
 		it("shows the build's own stamp when Director answers the lookup with nothing", function()
@@ -340,8 +374,8 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			local env, c4 = fake.load_driver(DRIVER, {})
 			c4.director_version = "3.2.3.501234"
 			env.OnDriverLateInit("DIT_ADDING")
-			assert.equal("1: needs controller OS 3.3.0 or later", env.Properties["Driver Version"])
-			assert.equal("Needs controller OS 3.3.0 or later", env.Properties["Status"])
+			assert.equal("1: needs OS 3.3.0+", env.Properties["Driver Version"])
+			assert.equal("Needs OS 3.3.0 or later", env.Properties["Status"])
 			c4.director_version = table.concat({ 4, 0, 0, 1 }, ".") -- an OS version, not an address
 			env.OnDriverLateInit("DIT_UPDATING")
 			assert.equal("1", env.Properties["Driver Version"])
@@ -378,14 +412,14 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			-- EDIT_SETTLE_MS and runs v1's handler for an edit that is the dealer's (address-follow section 5.2)
 			assert.same({}, c4.calls_to("CreateTCPClient"), "nothing is read before the edit has settled")
 			c4.advance(config.EDIT_SETTLE_MS + 10)
-			assert.equal("10.0.2.160 (not moved automatically)", env.Properties["Projector Address"])
-			assert.equal("Reading the projector at 10.0.2.160…", env.Properties["Status"])
+			assert.equal("10.0.2.160 (not followed)", env.Properties["Projector Address"])
+			assert.equal("Reading 10.0.2.160…", env.Properties["Status"])
 			c4.advance(10)
 			assert.truthy(#c4.calls_to("CreateTCPClient") >= 1, "a read at the new address")
 			fake.identify_network(env, 6001, nil)
 			c4.advance(config.EDIT_SETTLE_MS + 10)
 			assert.equal("none (stopped)", env.Properties["Projector Address"], "a cleared address stops the device (AF4)")
-			assert.equal("No address: identify the projector under Connections ▸ Network", env.Properties["Status"])
+			assert.equal("No address: Connections ▸ Network", env.Properties["Status"])
 			assert.equal("offline", c4.binding_status[6001])
 			assert.same({}, c4.calls_to("SendWOL"))
 			assert.same({}, c4.calls_to("SetBindingAddress"), "the driver never writes the page's address by itself")
@@ -448,7 +482,7 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			return with_module("projector.listener", function() return wrapped end, function()
 				-- the projector sends no datagram at all (no notify address), so every change of the input is "outside"
 				local pj = fake_projector.new({ start = "on", host = "10.0.2.160", controller = "10.0.2.10" })
-				local env, c4 = fake.load_driver(DRIVER, quiet_props({ ["MAC Address Override"] = "00:00:5e:00:53:01" }))
+				local env, c4 = fake.load_driver(DRIVER, quiet_props({ ["MAC Override"] = "00:00:5e:00:53:01" }))
 				c4.network[6001] = { address = "10.0.2.160", ports = {} }
 				pj:attach(fake, c4)
 				env.OnDriverInit("DIT_ADDING")
@@ -464,16 +498,25 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 
 		it("counts missed input datagrams on a device that hears through the hub, as on one with its own socket (S4)",
 			function()
-				local notice = "Instant updates off"
-				assert.truthy(missed_world({ bound = true, receiving = true }).Properties["Attention"]:find(notice, 1, true))
+				-- the item: beta 3's "Instant updates off: set its PJLink remote IP to …" or beta 4's short "Set PJLink
+				-- remote IP to …" (§12 H4), in the row or the ATTENTION variable, which is not cut
+				local function notice(env)
+					local var = env.C4.variables.ATTENTION and tostring(env.C4.variables.ATTENTION.value) or ""
+					for _, text in ipairs({ tostring(env.Properties["Attention"]), var }) do
+						if text:find("Instant updates", 1, true) or text:find("remote IP", 1, true) then return true end
+					end
+					return false
+				end
+				assert.is_true(notice(missed_world({ bound = true, receiving = true })))
 				local env = missed_world({ bound = false, receiving = true })
-				assert.truthy(env.Properties["Attention"]:find(notice, 1, true), env.Properties["Attention"])
+				assert.is_true(notice(env), env.Properties["Attention"])
 				env = missed_world({ bound = false, receiving = false })
-				assert.is_nil(env.Properties["Attention"]:find(notice, 1, true), "a device that hears nothing says nothing of it")
+				assert.is_false(notice(env), "a device that hears nothing says nothing of it")
 			end)
 
 		it("routes the proxy, actions, commands, TestCondition and OnServerDataIn to the modules", function()
 			local env, c4 = fake.load_driver(DRIVER, {})
+			local last = watch_records()
 			c4.persist["awol.seen"] = { power = "on" }
 			env.OnDriverInit("DIT_STARTUP")
 			env.OnDriverLateInit("DIT_STARTUP")
@@ -482,11 +525,14 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			assert.is_false(env.TestCondition("NO_SUCH", {}))
 			env.ReceivedFromProxy(5001, "PULSE_VOL_UP", {})
 			c4.advance(10)
-			assert.truthy(env.Properties["Last Action"]:find("Not supported: volume is the receiver's", 1, true))
+			assert.truthy(env.Properties["Last Action"]:find("volume: receiver's", 1, true), env.Properties["Last Action"])
+			assert.equal("volume", (last() or {}).reason)
 			env.ExecuteCommand("Send Key", { Key = "Nope" })
-			assert.truthy(env.Properties["Last Action"]:find("Key Nope: not sent", 1, true))
+			assert.truthy(env.Properties["Last Action"]:find("Key Nope: not a projector key$"), env.Properties["Last Action"])
+			assert.same({ "key", "refused", "unknown_key" }, { last().cmd, last().result, last().reason })
 			env.ExecuteCommand("LUA_ACTION", { ACTION = "TestConnection" })
-			assert.truthy(env.Properties["Last Action"]:find("Test Connection: no address", 1, true))
+			assert.truthy(env.Properties["Last Action"]:find("Test: no address$"), env.Properties["Last Action"])
+			assert.equal("Test Connection", last().what)
 			assert.has_no.errors(function() env.OnServerDataIn(101, "%2INPT=31\r", "10.0.2.160", 40321) end)
 		end)
 
@@ -508,7 +554,7 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			assert.is_false(log.enabled("debug"))
 			assert.equal("Off", env.Properties["Debug Mode"])
 			assert.is_nil(c4.persist["awol.debug_until"])
-			assert.truthy(env.Properties["Last Action"]:find("Debug Mode turned itself off after 8 hours", 1, true))
+			assert.truthy(env.Properties["Last Action"]:find("Debug Mode off after 8 h$"), env.Properties["Last Action"])
 			-- a deadline already past at late init turns it off at once
 			c4.persist["awol.debug_until"] = os.time() - 1
 			env.Properties["Debug Mode"] = "On"
@@ -522,9 +568,10 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 		local function standby_world(props)
 			local pj = fake_projector.new({ set = { ["settings.notify_ip"] = "10.0.2.10" }, start = "standby",
 				host = "10.0.2.160", controller = "10.0.2.10" })
-			local all = quiet_props({ ["MAC Address Override"] = "00:00:5e:00:53:01" })
+			local all = quiet_props({ ["MAC Override"] = "00:00:5e:00:53:01" })
 			for k, v in pairs(props or {}) do all[k] = v end
 			local env, c4 = fake.load_driver(DRIVER, all)
+			local last = watch_records()
 			c4.network[6001] = { address = "10.0.2.160", ports = {} }
 			pj:attach(fake, c4)
 			local sent = {}
@@ -536,11 +583,11 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			env.OnDriverInit("DIT_ADDING")
 			env.OnDriverLateInit("DIT_ADDING")
 			c4.advance(1000)
-			return env, c4, pj, sent
+			return env, c4, pj, sent, last
 		end
 
 		it("reads Power On Delay (s) when an On arrives: the proxy ON waits, the rows say so (V38, PTA1)", function()
-			local env, c4, _, sent = standby_world({ ["Power On Delay (s)"] = "20" })
+			local env, c4, _, sent, last = standby_world({ ["Power On Delay (s)"] = "20" })
 			assert.equal(require("projector.texts").TIMING_NONE, env.Properties["Power-On Timing"])
 			env.ReceivedFromProxy(5001, "ON", {})
 			c4.advance(120000)
@@ -550,17 +597,19 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			end
 			assert.truthy(told, "the proxy was told")
 			local timing = env.Properties["Power-On Timing"]
-			-- G3: "hh:mm wake: answer 8 s, ready 13 s, HDMI 2 16 s, told 18 s"
-			local answers = tonumber(timing:match("wake: answer (%d+) s"))
-			local told_at = tonumber(timing:match(", told (%d+) s"))
+			-- H4: "hh:mm C4 up 46s told 66s": told shown because the delay held it past ready
+			local answers = tonumber(timing:match(" up (%d+)s"))
+			local told_at = tonumber(timing:match(" told (%d+)s"))
 			assert.truthy(answers and told_at, timing)
 			assert.equal(20, told_at - answers, "the report waited the delay from the first contact: " .. timing)
-			assert.truthy(env.Properties["Last Action"]:find("told after 20 s", 1, true), env.Properties["Last Action"])
+			assert.truthy(env.Properties["Last Action"]:find("On: landed", 1, true), env.Properties["Last Action"])
+			local rec = last("on")
+			assert.same({ "landed", 20 }, { rec.result, (rec.detail or {}).report_s }, "Control4 told after the delay")
 		end)
 
-		it("reads Input Switch Delay (s) when an On arrives: the input waits that long more (V39, PTA4)", function()
+		it("reads Input Delay (s) when an On arrives: the input waits that long more (V39, PTA4)", function()
 			local function input_set_at(delay)
-				local env, c4, pj = standby_world({ ["Input Switch Delay (s)"] = tostring(delay) })
+				local env, c4, pj = standby_world({ ["Input Delay (s)"] = tostring(delay) })
 				env.ReceivedFromProxy(5001, "SET_INPUT", { INPUT = 1001 })
 				env.ReceivedFromProxy(5001, "ON", {})
 				c4.advance(120000)
@@ -573,18 +622,18 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			assert.equal(10000, at10 - at0)
 		end)
 
-		it("Find And Follow Address Off stops the search and On starts it again, with no restart (AF13)", function()
+		it("Follow Address Off stops the search and On starts it again, with no restart (AF13)", function()
 			local env, c4 = fake.load_driver(DRIVER, {})
 			env.OnDriverInit("DIT_ADDING")
 			env.OnDriverLateInit("DIT_ADDING")
-			env.Properties["Find And Follow Address"] = "Off"
-			env.OnPropertyChanged("Find And Follow Address")
+			env.Properties["Follow Address"] = "Off"
+			env.OnPropertyChanged("Follow Address")
 			c4.advance(config.DISCOVER_REPEAT_MS)
 			assert.same({}, c4.calls_to("SendBroadcast"), "switched Off before the first step: nothing is sent")
-			assert.equal("No address: identify the projector under Connections ▸ Network", env.Properties["Status"])
-			env.Properties["Find And Follow Address"] = "On"
-			env.OnPropertyChanged("Find And Follow Address")
-			assert.equal("No address yet: looking for the projector on the network", env.Properties["Status"])
+			assert.equal("No address: Connections ▸ Network", env.Properties["Status"])
+			env.Properties["Follow Address"] = "On"
+			env.OnPropertyChanged("Follow Address")
+			assert.equal("No address: searching the network", env.Properties["Status"])
 			c4.advance(config.DISCOVER_LADDER_MS[1] + 8 * 2000 * 1.2)
 			assert.equal(1, #c4.calls_to("SendBroadcast"), "switched On: the ladder starts over")
 		end)
@@ -611,7 +660,8 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 		it("with AUDIO_FRAME true volume and mute go to volume.lua and the routes of config.lua (V52, ARA1, ARA2)", function()
 			local pj = fake_projector.new({ set = { ["settings.notify_ip"] = "10.0.2.10" }, start = "on",
 				host = "10.0.2.160", controller = "10.0.2.10" })
-			local env, c4 = fake.load_driver(DRIVER, quiet_props({ ["MAC Address Override"] = "00:00:5e:00:53:01" }))
+			local env, c4 = fake.load_driver(DRIVER, quiet_props({ ["MAC Override"] = "00:00:5e:00:53:01" }))
+			local last = watch_records()
 			local frame = require("projector.config") -- the table the driver just loaded
 			frame.AUDIO_FRAME = true
 			c4.network[6001] = { address = "10.0.2.160", ports = {} }
@@ -627,7 +677,8 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 			frame.AUDIO_FRAME = false
 			assert.equal(1, pj:count({ action = "key:vol_up" }), "one step, over 4660, where vol_step is routed")
 			assert.equal(1, pj:count({ action = "mute:on" }), "one discrete mute, over PJLink")
-			assert.truthy(env.Properties["Last Action"]:find("Mute on: accepted", 1, true), env.Properties["Last Action"])
+			assert.truthy(env.Properties["Last Action"]:find("Mute on: stored, sound not read$"), env.Properties["Last Action"])
+			assert.equal("accepted", last("mute").result)
 			local told
 			for _, m in ipairs(c4.proxy_messages(5001)) do
 				if m[1] == "MUTE_CHANGED" then told = m end
@@ -655,8 +706,7 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 				assert.same({}, c4.calls_to("NetConnect"))
 				assert.equal("10.0.2.160", env.Properties["Projector Address"])
 				assert.equal("On, HDMI 1", env.Properties["Status"])
-				assert.truthy(env.Properties["Last Action"]:find("Projector found at 10.0.2.160 (…:53:01): address set", 1,
-					true), env.Properties["Last Action"])
+				assert.truthy(env.Properties["Last Action"]:find("Found at 10.0.2.160, …:53:01$"), env.Properties["Last Action"])
 				assert.same({}, pj:actions(), "nothing was done to the projector: reads and the Network page only")
 				assert.same({}, c4.calls_to("SendWOL"))
 				assert.equal("None", env.Properties["Attention"])

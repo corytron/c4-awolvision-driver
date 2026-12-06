@@ -13,18 +13,19 @@ local DRIVER = "awol_ltv3500"
 local HOST, HOST2 = "10.0.2.160", "10.0.2.161"
 local OLD = 1201          -- the 1.0 device (the contract's placeholder ids: 1201 the tv device)
 local PROXY = 5001
--- The wrong proxy and the way back by the file of its package (L3), shortened by G3: the package by its identity
--- (never by the file it runs as) and the release of the way back are the log's and the manual's.
-local GUARD_TEXT = "Wrong proxy (tv): update back to awol_projector.c4z"
--- Neutral words (L2 (a)): the device the port is left to may drive another projector. Control Ports names it by its
--- id (G3: 16 characters); beta 2's E3 names a 1.0 device by its release on Status.
-local LEFT_TO = "left to 1201"
-local LEFT_TO_STATUS = "No address: UDP 4352 left to 1.0 device 1201; type the address"
--- Beta 2's E4: the words while the 1.0 device holds the port, whatever Director says of its address; hedged as the
--- Attention item is, since another driver may hold the port all the same.
-local FAMILY_STATUS = "No address: type it in Connections ▸ Network (see Attention)"
-local FAMILY_PORT = "held (family?)"
-local FAMILY_ITEM = "UDP 4352 held by 1.0 device 1201 or another driver; retrying"
+-- The wrong proxy and the way back by the file of its package (L3), shortened by G3 and beta 4's H4: the package by
+-- its identity (never by the file it runs as) and the release of the way back are the log's and the manual's; the
+-- proxy this device has is on Status ("Stopped: wrong proxy (tv)").
+local GUARD_TEXT = "Wrong proxy: use awol_projector.c4z"
+-- Neutral words (L2 (a)): the device the port is left to may drive another projector. Beta 4's H4 leaves Control
+-- Ports one word for UDP ("left"); Status names the device, a 1.0 device by its release (beta 2's E3).
+local LEFT_TO = "left"
+local LEFT_TO_STATUS = "UDP left to 1.0 device 1201: type IP"
+-- Beta 2's E4: the words while the 1.0 device holds the port, whatever Director says of its address; hedged (beta 4:
+-- the question mark), since another driver may hold the port all the same.
+local FAMILY_STATUS = "No address: type it (see Attention)"
+local FAMILY_PORT = "held"
+local FAMILY_ITEM = "UDP 4352 held by 1.0 device 1201?"
 
 local function quiet()
 	log.sink = function() end
@@ -62,7 +63,7 @@ local function binds(c4)
 end
 
 local function udp_row(env)
-	return tostring(env.Properties["Control Ports"]):match("UDP: (.*)$")
+	return tostring(env.Properties["Control Ports"]):match("UDP (%a+)$")
 end
 
 -- The calls that would reach the projector, the network or another device.
@@ -106,8 +107,8 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 				c4.enumeration = "fail"
 			end)
 			assert.equal(1, binds(c4))
-			assert.equal("listening", udp_row(env))
-			assert.is_nil(env.Properties["Attention"]:find("Also run by", 1, true))
+			assert.equal("listen", udp_row(env))
+			assert.is_nil(env.Properties["Attention"]:find("runs it too", 1, true))
 		end)
 	end)
 
@@ -160,7 +161,7 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 			fake.delete_device(OLD)                         -- C9
 			c4.advance(60000)
 			assert.equal(15, binds(c4))
-			assert.equal("listening", udp_row(env), "within a minute of the deletion")
+			assert.equal("listen", udp_row(env), "within a minute of the deletion")
 			assert.is_nil(env.Properties["Attention"]:find("UDP 4352", 1, true))
 		end)
 
@@ -170,7 +171,7 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 				assert.equal(0, binds(c4))
 				fake.identify_network(env, 6001, HOST2)
 				assert.equal(1, binds(c4))
-				assert.equal("listening", udp_row(env))
+				assert.equal("listen", udp_row(env))
 			end)
 
 		it("a restart with both devices (PX17): the one with the address keeps the port, whatever the order", function()
@@ -188,7 +189,7 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 			fake.identify_network(env, 6001, nil)
 			c4.advance(config.EDIT_SETTLE_MS + 10)
 			assert.same({}, c4.calls_to("DestroyServer"), "releasing it could leave nobody listening")
-			assert.equal("listening", udp_row(env))
+			assert.equal("listen", udp_row(env))
 		end)
 	end)
 
@@ -208,7 +209,7 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 		for _, how in ipairs({ "declared", "device" }) do
 			it("a tv-proxy device (" .. how .. ") is driven by nothing: no read, no wake, no bind, no write", function()
 				local env, c4 = guarded(how)
-				assert.equal("Stopped: wrong proxy (tv); nothing sent (see Attention)", env.Properties["Status"])
+				assert.equal("Stopped: wrong proxy (tv)", env.Properties["Status"])
 				assert.equal(GUARD_TEXT, env.Properties["Attention"]:match("^[^·]+"):gsub("%s+$", ""))
 				c4.advance(config.DISCOVER_REPEAT_MS)
 				fake.identify_network(env, 6001, HOST2)
@@ -234,7 +235,7 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 				c4.calls = {}
 			end)
 			assert.equal("awol_projector.c4z", c4:GetDriverFileName())
-			assert.equal("Stopped: wrong proxy (tv); nothing sent (see Attention)", env.Properties["Status"])
+			assert.equal("Stopped: wrong proxy (tv)", env.Properties["Status"])
 			assert.equal(GUARD_TEXT, env.Properties["Attention"]:match("^[^·]+"):gsub("%s+$", ""))
 			assert.is_nil(env.Properties["Attention"]:find("awol_projector.c4z drives", 1, true))
 			assert.is_true(has(lines, "this driver's 2.0 package (awol_ltv3500, running as awol_projector.c4z) drives "
@@ -253,7 +254,7 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 				return out
 			end
 			env.ReceivedFromProxy(PROXY, "ON", {})
-			assert.truthy(env.Properties["Last Action"]:find("On: not sent: wrong proxy: see Attention", 1, true),
+			assert.truthy(env.Properties["Last Action"]:find("On: wrong proxy", 1, true),
 				env.Properties["Last Action"])
 			assert.same({ 5 }, events(), "Power On Failed")
 			env.ReceivedFromProxy(PROXY, "OFF", {})
@@ -265,10 +266,10 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 			env.ReceivedFromProxy(PROXY, "STOP_UP", {})
 			assert.same({}, events(), "a STOP_ is logged only")
 			env.ExecuteCommand("LUA_ACTION", { ACTION = "TestConnection" })
-			assert.truthy(env.Properties["Last Action"]:find("Test Connection", 1, true), env.Properties["Last Action"])
+			assert.truthy(env.Properties["Last Action"]:find("Test: wrong proxy", 1, true), env.Properties["Last Action"])
 			env.ExecuteCommand("LUA_ACTION", { ACTION = "FindProjector" })
 			env.ExecuteCommand("Send Key", { Key = "Up" })
-			assert.truthy(env.Properties["Last Action"]:find("Key Up: not sent (wrong proxy: see Attention)", 1, true),
+			assert.truthy(env.Properties["Last Action"]:find("Key Up: wrong proxy", 1, true),
 				env.Properties["Last Action"])
 			c4.advance(60000)
 			nothing_sent(c4)
@@ -304,16 +305,16 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 				fake.identify_network(e, 6001, HOST)
 			end)
 			c4.advance(config.EDIT_SETTLE_MS + 10)
-			assert.truthy(env.Properties["Attention"]:find("Also run by 1.0 device 1201 in Example Room: clear one address",
-				1, true), env.Properties["Attention"])
+			-- beta 4 (H4): the room only when it fits the 40 characters, which "Example Room" does not
+			assert.equal("1.0 device 1201 runs it too: clear one", env.Properties["Attention"])
 			for _, name in ipairs({ "SetBindingAddress", "Bind", "Unbind", "RenameDevice", "AddDevice" }) do
 				assert.same({}, c4.calls_to(name), name)
 			end
 			-- the old device's address cleared (C3): the item goes at the next lookup
 			fake.set_device_address(OLD, "")
 			c4.advance(config.SYNC_MS + 1000)
-			env.OnPropertyChanged("MAC Address Override")
-			assert.is_nil(env.Properties["Attention"]:find("Also run by", 1, true), env.Properties["Attention"])
+			env.OnPropertyChanged("MAC Override")
+			assert.is_nil(env.Properties["Attention"]:find("runs it too", 1, true), env.Properties["Attention"])
 		end)
 
 		it("says nothing for a 1.0 device at another address, or under the proxy guard", function()
@@ -321,7 +322,7 @@ describe("the cutover from a 1.0 device (docs/projector-driver-design.md L1 to L
 				fake.add_v1_device({ address = HOST2, udp = {} })
 				fake.identify_network(e, 6001, HOST)
 			end)
-			assert.is_nil(env.Properties["Attention"]:find("Also run by", 1, true))
+			assert.is_nil(env.Properties["Attention"]:find("runs it too", 1, true))
 			local blocked = added(nil, function(e, c4)
 				c4.config_info.proxies = "<proxy>tv</proxy>"
 				fake.add_v1_device({ address = HOST, udp = {} })
@@ -396,7 +397,7 @@ describe("the cutover's findings (beta 2, #48)", function()
 				assert.truthy(env.Properties["Attention"]:find(FAMILY_ITEM, 1, true), env.Properties["Attention"])
 				fake.delete_device(OLD)
 				c4.advance(60000)
-				assert.equal("listening", udp_row(env))
+				assert.equal("listen", udp_row(env))
 				assert.is_nil(env.Properties["Attention"]:find("UDP 4352", 1, true), env.Properties["Attention"])
 			end)
 
@@ -406,8 +407,8 @@ describe("the cutover's findings (beta 2, #48)", function()
 				c4.bindings_by = "nil"
 			end)
 			assert.equal(FAMILY_STATUS, env.Properties["Status"])
-			assert.truthy(env.Properties["Attention"]:find("UDP 4352 held by device 1201 or another driver; retrying",
-				1, true), env.Properties["Attention"])
+			assert.truthy(env.Properties["Attention"]:find("UDP 4352 held by device 1201?", 1, true),
+				env.Properties["Attention"])
 			assert.is_nil(env.Properties["Attention"]:find("1.0 device", 1, true), env.Properties["Attention"])
 		end)
 
@@ -415,7 +416,7 @@ describe("the cutover's findings (beta 2, #48)", function()
 			local lines = capture_log()
 			local env, c4 = house({ ["Debug Mode"] = "On" })
 			c4.advance(config.SYNC_MS * 3)
-			env.OnPropertyChanged("MAC Address Override")   -- a refresh of the rows, the lookup again
+			env.OnPropertyChanged("MAC Override")   -- a refresh of the rows, the lookup again
 			local n = 0
 			for _, line in ipairs(lines) do
 				if line:find("(K8, PQ4)", 1, true) then
@@ -434,7 +435,7 @@ describe("the cutover's findings (beta 2, #48)", function()
 			local env, c4 = added()
 			env.ReceivedFromProxy(PROXY, "PULSE_INPUT", {})
 			local before = env.Properties["Last Action"]
-			assert.truthy(before:find("Not supported: choose an input", 1, true), before)
+			assert.truthy(before:find("Unsupported: choose an input", 1, true), before)
 			c4.calls = {}
 			env.ReceivedFromProxy(PROXY, "SET_DEFAULT_INPUT", { BINDING_ID = "0" })
 			env.ReceivedFromProxy(PROXY, "SET_DEFAULT_INPUT", {})
@@ -443,15 +444,15 @@ describe("the cutover's findings (beta 2, #48)", function()
 			assert.same({}, c4.calls_to("FireEventByID"))
 			nothing_sent(c4)
 			env.ReceivedFromProxy(PROXY, "SET_DEFAULT_INPUT", { BINDING_ID = "1001" })
-			assert.truthy(env.Properties["Last Action"]:find("Not supported: choose an input", 1, true),
+			assert.truthy(env.Properties["Last Action"]:find("Unsupported: choose an input", 1, true),
 				"one that names an input is still refused (AV A15)")
 		end)
 	end)
 
 	-- E5 (#48.4): the Inputs row took about an hour to show a source newly connected to HDMI 2.
 	describe("E5: the Inputs row follows binding changes", function()
-		local EMPTY = "free: HDMI 1, HDMI 2, HDMI 3, AV In"
-		local BOUND = "HDMI 2: AV Receiver · free: HDMI 1, HDMI 3, AV In"
+		local EMPTY = "Nothing bound (4 free)"
+		local BOUND = "HDMI 2: AV Receiver · 3 free"
 
 		-- The receiver's HDMI output connected to the new device's HDMI 2 (1001), as Composer's Connections view does:
 		-- no OnBindingChanged reaches a protocol driver for an AV binding [API 9_helper/_12-OnBindingChanged.md].
@@ -538,10 +539,10 @@ describe("the cutover's findings (beta 2, #48)", function()
 			assert.same({}, c4.calls_to("RegisterSystemEvent"), "a runtime without system events")
 			connect(env, c4)
 			c4.advance(30000)
-			env.OnPropertyChanged("MAC Address Override")   -- a refresh of the rows
+			env.OnPropertyChanged("MAC Override")   -- a refresh of the rows
 			assert.equal(EMPTY, env.Properties["Inputs"], "not before the minute")
 			c4.advance(30000)
-			env.OnPropertyChanged("MAC Address Override")
+			env.OnPropertyChanged("MAC Override")
 			assert.equal(BOUND, env.Properties["Inputs"])
 		end)
 

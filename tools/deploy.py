@@ -1264,18 +1264,21 @@ def render_cutover(repo, commit, install):
         % (CUTOVER_CONTRACT, contract, old_device),
         "",
         "- **C0.** Back up the project. Record the room's end points, the old device's Connections, every script "
-        "and agent line that names it (Copy All), its properties (`Power On Delay (s)`, `Input Switch Delay (s)`, "
-        "`Find And Follow Address`, `MAC Address Override`, `MAC Address`) and the Watch list.",
+        "and agent line that names it (Copy All), its properties under the 1.0 labels (`Power On Delay (s)`, "
+        "`Input Switch Delay (s)`, `Find And Follow Address`, `MAC Address Override`, `MAC Address`) and the Watch "
+        "list.",
         "- **C1.** Section 2's step 1, then add a device of %s to the old device's room, named as the old one with "
         '" (new)", its address left empty. Read the end points at once; if adding moved them, set them back. Copy '
-        "`Power On Delay (s)`, `Input Switch Delay (s)` and `Find And Follow Address` from C0's record with Set. "
-        "Never type the old device's learned `MAC Address` into the override." % new,
+        "C0's record into the new device with Set, under its labels: `Power On Delay (s)` into `Power On Delay (s)`, "
+        "`Input Switch Delay (s)` into `Input Delay (s)`, `Find And Follow Address` into `Follow Address`. "
+        "Never type the old device's learned `MAC Address` into `MAC Override`." % new,
         "- **C2.** With the old device, pick a source so that the projector is on.",
         "- **C3.** Disable the old device's programming lines, then clear its address and its MAC override.",
-        "- **C4.** Type the address on the new device, and the MAC override only if C0 found one typed on the old "
-        'device (never the learned MAC). Expect Status On, the input the old device showed and "PJLink: answering" '
-        'within seconds, and `MAC Address` equal to the old device\'s (report "match", never the MAC). Until C9, '
-        "`Control Ports` may end `UDP: not listening` or `UDP: held (family?)` while the old device keeps UDP 4352.",
+        "- **C4.** Type the address on the new device, and in its `MAC Override` the MAC override only if C0 found "
+        "one typed on the old device (never the learned MAC). Expect Status On, the input the old device showed and "
+        '`Control Ports` starting "PJLink ok" within seconds, and `MAC Address` equal to the old device\'s (report '
+        '"match", never the MAC). Until C9, `Control Ports` may end `UDP none` or `UDP held` while the old device '
+        "keeps UDP 4352.",
         "- **C5.** Move the HDMI connection into the old device's input to the same input of the new device. Set the "
         "room's Video End Point (and the audio end points, as C0 recorded them) to the new device.",
         "- **C6.** The owner: pick a source, Room Off, pick another, Room Off. Read Power-On Timing and Last Action "
@@ -1287,8 +1290,7 @@ def render_cutover(repo, commit, install):
         '(its own without " (new)"). Hide the old device on Navigators, then Refresh Navigators. The owner looks at '
         "a Navigator, the app and a Halo (B3).",
         "- **C9.** Delete the old device and its disabled lines. Within about a minute the new device's "
-        "`Control Ports` ends `UDP: listening` (or `UDP: listening, <hh:mm>`, with the time of the last message). "
-        "Back up again.",
+        "`Control Ports` ends `UDP listen` (the Lua log has the time of the last message). Back up again.",
         "",
         "Report as well what the contract's §9 asks of this session: at C1 how Composer's driver search lists the "
         "new package (B1); from C1 to C5 the new device's Properties, Connections and programming events beside the "

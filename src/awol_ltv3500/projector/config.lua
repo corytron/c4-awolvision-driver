@@ -127,7 +127,7 @@ M.GUARD_STARTUP_ON = true -- pending owner question Q5, K10
 -- maxima of the two delay properties, which the XML's <maximum> must equal.
 M.AUDIO_FRAME = false
 M.REPORT_DELAY_MAX_S = 120 -- Power On Delay (s); pending PTK1
-M.INPUT_DELAY_MAX_S = 60 -- Input Switch Delay (s); pending PTK2
+M.INPUT_DELAY_MAX_S = 60 -- Input Delay (s) (beta 3: Input Switch Delay (s)); pending PTK2
 
 -- Power-on timing (docs/power-timing-design.md; v1 V37 to V45). Readiness by
 -- evidence is built and off; the power-on input profile; the hold of the
