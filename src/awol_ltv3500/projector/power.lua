@@ -303,11 +303,13 @@ function P:new_intent(kind, opts, row)
 			+ c.INPUT_WINDOW_ON_MS + c.INPUT_HOLD_MS
 	end
 	it.deadline = now + span
+	self.intent_gen = (self.intent_gen or 0) + 1   -- H3: a newer power intent drops a deferred unblank (power_seq)
 	return it
 end
 
 function P:begin_intent(it)
 	self.intent = it
+	self.intent_gen = (self.intent_gen or 0) + 1
 	if it.kind == "on" then self:persist_intent(it) end
 	self:arm("deadline", it.deadline - self:now(), P.intent_deadline)
 end

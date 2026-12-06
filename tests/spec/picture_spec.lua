@@ -184,10 +184,10 @@ describe("projector.picture", function()
 		assert.same({ "blank", "On", "landed", "programming" }, { rec.cmd, rec.what, rec.result, rec.from })
 		assert.same({ "On", "11" }, { rec.detail.stored, rec.detail.code })
 		assert.equal(EPOCH0 + 1000, rec.detail.set_at)
-		assert.equal("Blank On: landed (stores On)", text(rec))
+		assert.equal("Blank On: landed, stores On", text(rec))
 		local st = h.p:state()
 		assert.same({ true, "set", EPOCH0 + 1000, "11" }, { st.blanked, st.how, st.at, st.code })
-		assert.equal("Blanked by Control4 at " .. texts.hhmm(EPOCH0 + 1000), texts.picture(st))
+		assert.equal("Blanked by C4 at " .. texts.hhmm(EPOCH0 + 1000), texts.picture(st))
 		assert.same({ { true, "set" } }, h.blanks)
 		for k in pairs(st) do assert.is_nil(k:find("observ"), k) end
 		for k in pairs(rec.detail) do assert.is_nil(k:find("observ"), k) end
@@ -278,7 +278,7 @@ describe("projector.picture", function()
 		h.serve(stores("11"))
 		local st = h.p:state()
 		assert.same({ true, "stored" }, { st.blanked, st.how })
-		assert.equal("Stored as blanked by the projector, not set here", texts.picture(st))
+		assert.equal("Blanked by projector", texts.picture(st))
 		assert.same({ { true, "stored" } }, h.blanks)
 		assert.same({}, h.records)
 		-- this driver sets 11: now it is Control4's
@@ -409,6 +409,266 @@ end)
 
 -- The audio frame is dormant (V51, V52): with config.AUDIO_FRAME false, the build default, nothing the
 -- audio work changed is done on the wire or shown; the module is what it was before it.
+-- §12 H3 (#55, #61): build 57 logged every power-on unblank that did not land at warn ("blank Off unchanged: nil",
+-- "blank Off failed: pjlink_held"), and an unblank whose read met a PJLink that could not be used at ready was lost.
+describe("projector.picture: the power-on unblank's log and its deferral (§12 H3)", function()
+	local lines
+
+	before_each(function()
+		lines = {}
+		log.sink = function(line) lines[#lines + 1] = line end
+		log.set_debug(true)
+	end)
+
+	after_each(function()
+		log.set_debug(false)
+		quiet()
+	end)
+
+	local function grep(needle, level)
+		local out = {}
+		for _, line in ipairs(lines) do
+			if line:find(needle, 1, true) and (level == nil or line:find("[" .. level .. "]", 1, true)) then
+				out[#out + 1] = line
+			end
+		end
+		return out
+	end
+
+	local function warns()
+		local out = {}
+		for _, line in ipairs(lines) do
+			if line:find("[WARN]", 1, true) then out[#out + 1] = line end
+		end
+		return out
+	end
+
+	-- one PJLink result of another op, replied (an ON poll's INPT ?)
+	local function poll_reply()
+		return { server = "pjlink", op = "input_read", outcome = "replied", written = true,
+			reply = assert(pjlink.reply("%1INPT=32\r")) }
+	end
+
+	-- the power-on read refused with `reason` by the queue (nothing written), or answered with outcome `outcome`
+	local function deferred(reason, how, still)
+		local h = harness()
+		if how == "result" then
+			h.p:after_power_on(h.done, still)
+			h.serve(function(job)
+				return { server = "pjlink", op = job.op, outcome = reason == "no_reply" and "no_reply" or "unusable",
+					written = reason == "no_reply", reason = reason }, { reason = reason, why = "spec" }
+			end)
+		else
+			h.q.refuse = function(job) if job.op == "blank_read" then return "spec: " .. reason, reason end end
+			h.p:after_power_on(h.done, still)
+			h.q.refuse = nil
+		end
+		return h
+	end
+
+	it("logs a stored 10 as unchanged at info, with what the projector stores, never 'nil' at warn", function()
+		local h = harness()
+		h.p:after_power_on(h.done)
+		h.serve(stores("10"))
+		assert.equal("unchanged", h.dones[1].result)
+		assert.equal(1, #grep("picture: blank Off unchanged: stores Off", "INFO"))
+		assert.same({}, warns())
+		assert.same({}, grep("nil"))
+	end)
+
+	it("logs landed, superseded and an accepted power-on unblank at info, and a failed one at warn", function()
+		local h = harness()
+		h.p:after_power_on(h.done)
+		h.serve(stores("11"))
+		h.serve(ok)
+		h.serve(function(job) return { op = job.op, outcome = "unusable", written = false, reason = "pjlink_held" },
+			{ reason = "pjlink_held" } end)
+		assert.equal("accepted", h.dones[1].result)
+		assert.equal(1, #grep("blank Off accepted: pjlink_held", "INFO"))
+		assert.same({}, warns())
+		h = harness()
+		h.p:after_power_on(h.done)
+		h.serve(stores("11"))
+		h.serve(ok)
+		h.serve(stores("11"))
+		assert.equal("failed", h.dones[1].result)
+		assert.equal(1, #grep("blank Off failed: stored_other", "WARN"))
+		-- a user's blank left unconfirmed is a warn
+		lines = {}
+		h = harness()
+		h.p:blank("On")
+		h.serve(ok)
+		h.serve(function(job) return { op = job.op, outcome = "unusable", written = false, reason = "pjlink_held" },
+			{ reason = "pjlink_held" } end)
+		assert.equal(1, #grep("blank On accepted: pjlink_held", "WARN"))
+	end)
+
+	for _, t in ipairs({ { "pjlink_held" }, { "pjlink_slow" }, { "in_flight" }, { "no_reply", "result" },
+		{ "pjlink_held", "result" } }) do
+		local reason, how = t[1], t[2]
+		it("defers when the power-on read fails " .. reason .. (how and " (the queue's result)" or " (refused)")
+			.. ": done 'deferred' at once, nothing written, then one read and one set at the first PJLink reply",
+			function()
+			local h = deferred(reason, how, function() return true end)
+			assert.same({ "deferred", reason }, { h.dones[1].result, h.dones[1].detail.reason })
+			assert.equal(1, #h.dones, "at once, so the input step is not delayed")
+			assert.same({}, h.sets())
+			assert.equal(1, #grep("unblank waits for PJLink (", "INFO"))
+			assert.equal(1, #grep("blank Off deferred: " .. reason, "INFO"))
+			assert.same({}, warns())
+			local before = #h.q.submitted
+			h.p:note(poll_reply())
+			assert.equal(before + 1, #h.q.submitted, "one AVMT ?")
+			assert.equal("%1AVMT ?\r", h.q.submitted[#h.q.submitted].pjlink)
+			assert.equal(1, #grep("unblank after PJLink came free", "INFO"))
+			local read = h.serve(stores("11"))
+			assert.equal("seq", read.prio)
+			local set = h.serve(ok)
+			assert.equal("%1AVMT 10\r", set.pjlink)
+			assert.equal("seq", set.prio)
+			h.serve(stores("10"))
+			assert.same({ "%1AVMT 10\r" }, h.sets())
+			assert.same({}, h.records, "not recorded: the power sequence reports")
+			assert.equal(1, #h.dones, "the power sequence heard once")
+			-- once only: a later reply starts nothing
+			local n = #h.q.submitted
+			h.p:note(poll_reply())
+			assert.equal(n, #h.q.submitted)
+			h.only_allowed()
+		end)
+	end
+
+	for _, reason in ipairs({ "identity_held", "stopped", "cancelled" }) do
+		it("does not defer a power-on read that failed " .. reason .. ": failed, and a later reply starts nothing",
+			function()
+			local h = deferred(reason, nil, function() return true end)
+			assert.same({ "failed", reason }, { h.dones[1].result, h.dones[1].detail.reason })
+			assert.same({}, grep("unblank waits"))
+			local n = #h.q.submitted
+			h.p:note(poll_reply())
+			assert.equal(n, #h.q.submitted)
+		end)
+	end
+
+	it("waits while still() is nil (the input step runs), and runs at the first reply after it is true", function()
+		local state = nil
+		local h = deferred("pjlink_held", nil, function() return state end)
+		local n = #h.q.submitted
+		h.p:note(poll_reply())
+		assert.equal(n, #h.q.submitted, "the input step still runs")
+		state = true
+		h.p:note(poll_reply())
+		assert.equal(n + 1, #h.q.submitted)
+		h.serve(stores("10"))
+		assert.same({}, h.sets(), "a stored 10: nothing set")
+	end)
+
+	it("drops the deferral when still() is false (power changed), and a later reply starts nothing", function()
+		local state = false
+		local h = deferred("pjlink_held", nil, function() return state end)
+		local n = #h.q.submitted
+		h.p:note(poll_reply())
+		assert.equal(1, #grep("unblank dropped: power changed", "INFO"))
+		state = true
+		h.p:note(poll_reply())
+		assert.equal(n, #h.q.submitted)
+	end)
+
+	it("asks still() again between the late read and its set: a power intent started meanwhile sets nothing",
+		function()
+		local state = true
+		local h = deferred("pjlink_held", nil, function() return state end)
+		h.p:note(poll_reply())
+		assert.equal("%1AVMT ?\r", h.q.submitted[#h.q.submitted].pjlink)
+		state = false   -- e.g. an Off that ended path_unusable while the read was out
+		local n = #h.q.submitted
+		h.serve(stores("11"))
+		assert.equal(n, #h.q.submitted, "no AVMT 10")
+		assert.same({}, h.sets())
+		assert.equal(1, #grep("unblank dropped: power changed before its set", "INFO"))
+		assert.equal(1, #grep("blank Off superseded: superseded", "INFO"))
+		h.p:note(poll_reply())
+		assert.equal(n, #h.q.submitted, "once only")
+	end)
+
+	it("ignores results that are not PJLink replies: a 4660 answer, a busy PJLink", function()
+		local h = deferred("pjlink_held", nil, function() return true end)
+		local n = #h.q.submitted
+		h.p:note({ server = "k01", op = "input_set", outcome = "replied", written = true, reply = { ack = true } })
+		h.p:note({ server = "pjlink", op = "input_read", outcome = "busy", written = false, reason = "pjlink_held" })
+		assert.equal(n, #h.q.submitted)
+		h.p:note(poll_reply())
+		assert.equal(n + 1, #h.q.submitted)
+	end)
+
+	it("drops the deferral past 120 s, at its own timer, and runs nothing after", function()
+		local h = deferred("pjlink_held", nil, function() return true end)
+		h.c4.advance(config.BOOT_WINDOW_MS)
+		assert.same({}, grep("unblank dropped"))
+		h.c4.advance(2)
+		assert.equal(1, #grep("unblank dropped: past 120 s", "INFO"))
+		local n = #h.q.submitted
+		h.p:note(poll_reply())
+		assert.equal(n, #h.q.submitted)
+	end)
+
+	it("drops it past 120 s at the next result too, when the timer is late or missing", function()
+		local c4 = fake.install_c4()
+		local q = new_queue()
+		local p = picture.new({ now = function() return c4:GetTime() end, log = log, config = config, queue = q })
+		q.refuse = function() return "spec", "pjlink_held" end
+		p:after_power_on(function() end, function() return true end)
+		q.refuse = nil
+		c4.advance(config.BOOT_WINDOW_MS + 1)
+		p:note(poll_reply())
+		assert.equal(1, #grep("unblank dropped: past 120 s", "INFO"))
+		assert.equal(0, #q.submitted)
+	end)
+
+	it("writes nothing for a 2x code read late", function()
+		local h = deferred("pjlink_held", nil, function() return true end)
+		h.p:note(poll_reply())
+		h.serve(stores("21"))
+		assert.same({}, h.sets())
+		assert.equal(1, #grep("blank Off unchanged: stores 21", "INFO"))
+	end)
+
+	it("drops it at a Control4 blank command: the last command wins, and only that command goes out", function()
+		for _, cmd in ipairs({ "On", "Off", "Toggle" }) do
+			lines = {}
+			local h = deferred("pjlink_held", nil, function() return true end)
+			h.p:blank(cmd)
+			assert.equal(1, #grep("unblank dropped: a Control4 blank command", "INFO"), cmd)
+			local n = #h.q.submitted
+			h.p:note(poll_reply())
+			assert.equal(n, #h.q.submitted, cmd .. ": the reply starts no unblank")
+		end
+	end)
+
+	it("does not defer again when the late read fails: failed, at warn", function()
+		local h = deferred("pjlink_held", nil, function() return true end)
+		h.p:note(poll_reply())
+		h.serve(function(job) return { op = job.op, outcome = "unusable", written = false, reason = "pjlink_held" },
+			{ reason = "pjlink_held" } end)
+		assert.equal(1, #grep("blank Off failed: pjlink_held", "WARN"))
+		local n = #h.q.submitted
+		h.p:note(poll_reply())
+		assert.equal(n, #h.q.submitted)
+	end)
+
+	it("a new power-on ends an older deferral; stop ends it too", function()
+		local h = deferred("pjlink_held", nil, function() return true end)
+		h.p:after_power_on(h.done, function() return true end)
+		assert.equal(1, #grep("unblank dropped: power changed", "INFO"))
+		h.serve(stores("10"))
+		h = deferred("pjlink_held", nil, function() return true end)
+		h.p:stop()
+		local n = #h.q.submitted
+		h.p:note(poll_reply())
+		assert.equal(n, #h.q.submitted)
+	end)
+end)
+
 describe("projector.picture with the audio frame off (the build default)", function()
 	before_each(quiet)
 

@@ -286,9 +286,13 @@ end
 
 -- Attention (section 10.3) ------------------------------------------------------------------
 
--- The PJLink items of Attention (section 10.3), from the two servers' health (section 6.2).
+-- The PJLink items of Attention (section 10.3), from the two servers' health (section 6.2). Beta 4 (H1 B,
+-- docs/projector-driver-design.md §12): `pjlink_held` waits for a second rest of the current run of busies
+-- (health:copy().rests >= 2: the try after the first rest was still busy), so a projector that is only starting
+-- raises none; Status keeps "(PJLink busy)" and Last Action the reason pjlink_held.
 local function port_items(O, add)
-	local pj, k = O.transport:health("pjlink").state, O.transport:health("k01").state
+	local health = O.transport:health("pjlink") or {}
+	local pj, k = health.state, O.transport:health("k01").state
 	if pj == "off" then
 		add("pjlink_off")
 	elseif pj == "auth_required" then
@@ -297,7 +301,7 @@ local function port_items(O, add)
 		add("password_refused")
 	elseif (pj == "busy" or pj == "resting") and k == "mute" then
 		add("hung")
-	elseif pj == "busy" or pj == "resting" then
+	elseif (pj == "busy" or pj == "resting") and (tonumber(health.rests) or 0) >= 2 then
 		add("pjlink_held")
 	end
 end

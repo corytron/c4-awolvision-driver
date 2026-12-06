@@ -2368,25 +2368,36 @@ class CutoverTest(DeployCase):
         """The steps as docs/composer-checklist.md section J words them (steps 50, 51, 54, 58 and 63)."""
         step = {line[4:6]: line for line in brief.splitlines() if line[:4] == "- **" and line[6:9] == ".**"}
         self.assertEqual(sorted(step), ["B4"] + ["C%d" % n for n in range(10)])
-        # C0 records the settings C1 copies and the two MAC rows C4 tells apart.
+        # C0 records the settings C1 copies, under the 1.0 device's own labels, and the two MAC rows C4 tells apart.
         for name in ("`Power On Delay (s)`", "`Input Switch Delay (s)`", "`Find And Follow Address`"):
             self.assertIn(name, step["C0"])
             self.assertIn(name, step["C1"])
         self.assertIn("`MAC Address Override`, `MAC Address`", step["C0"])
-        self.assertIn("from C0's record with Set", step["C1"])
-        self.assertIn("Never type the old device's learned `MAC Address` into the override.", step["C1"])
+        self.assertIn("C0's record into the new device with Set", step["C1"])
+        # beta 4 (docs/projector-driver-design.md §12 H5): C1 types into the new device's labels
+        for old, new in (
+            ("`Input Switch Delay (s)`", "`Input Delay (s)`"),
+            ("`Find And Follow Address`", "`Follow Address`"),
+        ):
+            self.assertIn("%s into %s" % (old, new), step["C1"])
+        self.assertIn("Never type the old device's learned `MAC Address` into `MAC Override`.", step["C1"])
         # C4: the override only if C0 found one typed, never the learned MAC.
         self.assertIn(
-            "the MAC override only if C0 found one typed on the old device (never the learned MAC)", step["C4"]
+            "in its `MAC Override` the MAC override only if C0 found one typed on the old device "
+            "(never the learned MAC)",
+            step["C4"],
         )
         self.assertNotIn("the MAC override C0 recorded", step["C4"])
         self.assertIn("`MAC Address` equal to the old device's", step["C4"])
-        # C4 and C9 quote Control Ports in the driver's words (src/awol_ltv3500/projector/texts_address.lua's
-        # udp_text, beta 3's "UDP: " part), never 1.0's "UDP 4352: listening".
-        self.assertIn("`UDP: not listening`", step["C4"])
-        self.assertIn("`UDP: held (family?)`", step["C4"])
-        self.assertIn("`Control Ports` ends `UDP: listening`", step["C9"])
+        # C4 and C9 quote Control Ports in the driver's words (src/awol_ltv3500/projector/texts.lua's ports and
+        # texts_address.lua's udp_text, beta 4's short form, H4), never 1.0's "UDP 4352: listening" or beta 3's
+        # "UDP: listening".
+        self.assertIn('`Control Ports` starting "PJLink ok"', step["C4"])
+        self.assertIn("`UDP none`", step["C4"])
+        self.assertIn("`UDP held`", step["C4"])
+        self.assertIn("`Control Ports` ends `UDP listen`", step["C9"])
         self.assertNotIn("UDP 4352: ", brief)
+        self.assertNotIn("UDP: ", brief)
         # C8: the old device takes " (old)" first, and B3 is the owner's look.
         self.assertIn('Rename the old device first, adding " (old)", then give the new device the name', step["C8"])
         self.assertLess(step["C8"].find('" (old)"'), step["C8"].find('" (new)"'))

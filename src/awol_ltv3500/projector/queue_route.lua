@@ -130,7 +130,15 @@ function R:_beside()
 		if route_k01 and live and e.kind ~= "probe" and has(e, "k01") and not self.unsup[e.op .. ":k01"]
 			and not (e.job.changes_state and self:_held()) and self:_eligible(e) and self.tr:usable("k01", e.op) then
 			table.remove(self.lanes.user, i)
-			self.log.info("queue: PJLink is held by another client; %s goes to 4660 beside it", e.op)
+			-- H1 A4 (#55, §12): a connect still pending, or a greeting not yet due, blames nobody
+			local wait = type(self.tr.pjlink_wait) == "function" and self.tr:pjlink_wait() or nil
+			if wait == "connecting" then
+				self.log.info("queue: PJLink not connected yet; 4660 used meanwhile (%s)", e.op)
+			elseif wait == "greeting" then
+				self.log.info("queue: PJLink not greeted yet; 4660 used meanwhile (%s)", e.op)
+			else
+				self.log.info("queue: PJLink is held by another client; %s goes to 4660 beside it", e.op)
+			end
 			return self:_start(e, "side")
 		end
 	end

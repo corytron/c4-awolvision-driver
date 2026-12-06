@@ -485,6 +485,73 @@ describe("#55: the projector's one PJLink session after the driver's own exchang
 			w:check("an ON from standby")
 		end)
 	end)
+	-- §12 H1 (#55, beta 3 on the house): build 57 warned "1 connection(s) of the driver's own may still have been open"
+	-- every 120 s while the projector sat in standby, each "from 120 s ago", and a wake 35 s after an Off showed "PJLink
+	-- held by another client" for 36 s. The first comes back on build 57 only when the OnError that confirms a connect
+	-- cancelled at its deadline comes late or never (fake_c4's c4.tcp_cancel_error_ms; the house's OS 3.4.3, [inferred]);
+	-- the second with a PJLink port that listens before it serves (the fake's boot_silent, [assumed]).
+	describe("with the cancel of a pending connect confirmed late or never (§12 H1; OS 3.4.3, inferred)", function()
+		local function capture()
+			local lines = {}
+			log.set_debug(true)
+			log.sink = function(line) lines[#lines + 1] = line end
+			return lines
+		end
+
+		local function count(lines, text, level)
+			local n = 0
+			for _, line in ipairs(lines) do
+				if line:find(text, 1, true) and (level == nil or line:find("[" .. level .. "]", 1, true)) then n = n + 1 end
+			end
+			return n
+		end
+
+		for _, late in ipairs({ 127000, "never" }) do
+			it("20 min of standby, the cancel's OnError " .. (late == "never" and "never coming" or "127 s late")
+				.. ": no G2 warn, nothing blamed, every client closed", function()
+				local w = world()
+				w.c4.tcp_cancel_error_ms = late
+				w:run(60000)
+				w:proxy("OFF")
+				w:run(30000)
+				local lines = capture()
+				w:run(20 * 60000)
+				assert.equal(0, count(lines, "of the driver's own may still", "WARN"))
+				assert.equal(0, count(lines, "held by another client"))
+				assert.equal("Off", w:row("Power State"))
+				assert.is_nil(w:row("Attention"):find("another", 1, true), w:row("Attention"))
+				assert.is_nil(w:row("Status"):find("busy", 1, true), w:row("Status"))
+				w:check("standby")
+			end)
+		end
+
+		it("a wake 35 s after an Off whose PJLink port listens 10 s before it serves still lands HDMI 2, with at most one "
+			.. "rest in a run of busies (the rows raise the held Attention from the second) and no G2 warn", function()
+			local w = world()
+			w.c4.tcp_cancel_error_ms = 127000
+			w:run(60000)
+			w:proxy("OFF")
+			w:run(35000)
+			local lines = capture()
+			w.pj:fault("boot_silent", { server = "pjlink", params = { s = 10, ["then"] = "serve" } })
+			w:proxy("ON")
+			w:proxy("SET_INPUT", { INPUT = HDMI2 })
+			w:run(180000)
+			-- rests in a row: one more at each rest, back to 0 at an answer (health.lua's rests, H1 B)
+			local run, worst = 0, 0
+			for _, line in ipairs(lines) do
+				if line:find("transport: PJLink resting", 1, true) then run = run + 1 end
+				if line:find("transport: PJLink ok", 1, true) then run = 0 end
+				worst = math.max(worst, run)
+			end
+			assert.is_true(worst <= 1, worst .. " rests in a run")
+			assert.equal("On", w:row("Power State"))
+			assert.equal("On, HDMI 2", w:row("Status"))
+			assert.equal(0, count(lines, "of the driver's own may still", "WARN"))
+			w:check("the wake")
+		end)
+	end)
+
 	-- The model the second and third parts run on (fake_c4's c4.tcp_queue_writes and c4.tcp_close_keeps), against the
 	-- Lua fake projector with no driver: a Write is under way until its turn ends, so a Close(false) in that turn drops
 	-- it, a Close(true) sends it first [API 14_lua_tcp_client/_2-Close.md: flush; _1-Overview.md: a Write completes

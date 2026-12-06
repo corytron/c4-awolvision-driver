@@ -1,8 +1,9 @@
 -- The words every text module shares (docs/v1-design.md section 10.2, 10.6, 3.14): one plain phrase per
 -- reason key that ends a Last Action line, the key as the modules emit it, and the small formatting
 -- functions and the separator the other texts_*.lua files and texts.lua build on (hhmm, hhmmss, seconds,
--- elapsed, short_mac, firmware, address, phrase, paren, count; SEP) and the width every row text keeps (WIDTH,
--- FIELD, PHRASE_MAX, len, width, fits, clip, name, fit, join_fit: G3, docs/projector-driver-design.md §11). texts.lua
+-- elapsed, secs, short_mac, firmware, build_date, address, phrase, paren, count; SEP) and the width every row text
+-- keeps (WIDTH, FIELD, PHRASE_MAX, len, width, fits, clip, name, fit, join_fit: G3 and H4,
+-- docs/projector-driver-design.md §11 and §12). texts.lua
 -- requires this file and exposes the tables unchanged as texts.REASONS, texts.FAULTS and texts.GENERIC, and the
 -- functions under their own names.
 --
@@ -26,94 +27,102 @@ local M = {}
 
 M.SEP = " · "
 
--- G3 (docs/projector-driver-design.md §11, #55): Composer's read-only property field cuts its value at a fixed
--- width in pixels, in a proportional font. Measured on the owner's screenshot of 2026-12-04 (kept privately, Composer's
--- own font): 75 characters of Last Action and 74 of Attention show before the cut, and 69 of the Inputs row, whose
--- text is heavier in capitals and digits (input names and a receiver's model name). Two limits hold every row text,
--- with each variable part at its longest (a device id of 5 digits, an IPv4 address of 15 characters, times in the
--- hundreds of seconds, the longest input and reason words, names in capitals), and tests/spec/row_width_spec.lua
--- renders and checks both:
---   WIDTH  characters (not bytes: "·", "▸", "…" are one each): the narrowest count seen, 69, less a margin of 4. It
---          bounds a text of narrow letters, which a small screen font draws wider than their metrics say.
---   FIELD  the width the field shows, in hundredths of an em of an Arial-metric font (M.width; the beta 3 review's
---          calibration): the five cut-off rows of the screenshot measure 3305 to 3363 in it, so the field is about
---          3340; FIELD leaves about 4 % (two capitals) for the difference between those metrics and Composer's own
---          font. It bounds a text heavy in capitals, digits and wide letters, which 65 characters alone do not.
-M.WIDTH = 65
-M.FIELD = 3200
-M.PHRASE_MAX = 26
+-- G3 (docs/projector-driver-design.md §11, #55), narrowed by H4 (§12, the owner's decision D1 of 2026-12-05, #61):
+-- every property value fits a Composer window 1280 px wide, whose value field is 243 px, about 41 characters of its
+-- font. Three limits hold every row text, with each variable part at its longest (a device id of 5 digits, an IPv4
+-- address of 15 characters, times in the hundreds of seconds, the longest input and reason words, names in capitals),
+-- and tests/spec/row_width_spec.lua pins them and renders every text against them:
+--   WIDTH       characters (not bytes: "·", "▸", "…" are one each): 40, one under the field's 41.
+--   FIELD       the width the field shows, in hundredths of an em of an Arial-metric font (M.width): beta 3's field
+--               held about 72 characters of the cut rows in 3340 (46 a character), so 41 characters are about 1900,
+--               less about 3 % for the difference between those metrics and Composer's own font ([derived]; the
+--               beta 4 install's screenshot at 1280 px checks it). It bounds a text heavy in capitals, digits and
+--               wide letters, which 40 characters alone do not.
+--   PHRASE_MAX  the characters of a reason phrase: "HH:MM " (6) + a subject with its colon (at most 14) + a phrase
+--               fits WIDTH. The space after the colon is the 41st character, so the phrases in use keep to 19
+--               (row_width_spec renders each in the longest subject). PHRASE_UNITS bounds its width the same way,
+--               so a Last Action line of a subject up to SUBJECT_UNITS wide (its time included) and any phrase
+--               fits FIELD.
+-- What a short text means is the Documentation tab's table, and the full detail goes to the log (texts.lua's
+-- *_log functions); the last-resort cut (M.fit) stays, for values nobody foresaw.
+M.WIDTH = 40
+M.FIELD = 1850
+M.PHRASE_MAX = 20
+M.PHRASE_UNITS = 900
+M.SUBJECT_UNITS = M.FIELD - M.PHRASE_UNITS - 28
 
--- The outcome reasons as the phrase a Last Action line ends with (at most PHRASE_MAX characters each; the manual's
--- table of reasons says what each means and what to do).
+-- The outcome reasons as the phrase a Last Action line ends with (at most PHRASE_MAX characters and PHRASE_UNITS
+-- wide each; the codes do not change, only their phrases; the manual's table of reasons says what each means and
+-- what to do).
 M.REASONS = {
 	-- projector/queue.lua, projector/transport.lua
-	pjlink_held = "PJLink in use elsewhere", pjlink_off = "PJLink switched off",
-	pjlink_slow = "PJLink busy (no greeting)",
-	pjlink_password_required = "PJLink password needed", pjlink_password_rejected = "PJLink password refused",
-	not_pjlink = "not PJLink at the address", k01_mute = "port 4660 not responding",
-	refused = "connection refused", unreachable = "no answer on the network",
-	closed = "connection closed", no_reply = "projector did not reply",
-	bad_reply = "unreadable reply", error = "driver error (see Lua log)",
-	no_result = "no result (network layer)", address_unset = "no address",
-	in_flight = "another exchange under way", never_send = "never sent by this driver",
-	cancelled = "cancelled", stopped = "the driver was stopping",
-	identity_held = "a different device answers", unsupported = "not supported by projector",
-	superseded = "later command replaced it", expired = "not sent in time",
-	no_route = "no port can carry it now", bad_job = "driver error (see Lua log)",
-	key_in_flight = "another key in flight", not_contacted = "not contacted yet",
-	answered = "the projector answered",
-	unverified = "address not confirmed yet",
+	pjlink_held = "PJLink in use", pjlink_off = "PJLink switched off",
+	pjlink_slow = "PJLink no greeting",
+	pjlink_password_required = "password needed", pjlink_password_rejected = "password refused",
+	not_pjlink = "not PJLink there", k01_mute = "4660 not replying",
+	refused = "connection refused", unreachable = "no network answer",
+	closed = "connection closed", no_reply = "no reply",
+	bad_reply = "unreadable reply", error = "driver error (log)",
+	no_result = "no network result", address_unset = "no address",
+	in_flight = "busy with another", never_send = "driver never sends",
+	cancelled = "cancelled", stopped = "driver stopping",
+	identity_held = "other unit answers", unsupported = "projector can't",
+	superseded = "replaced by newer", expired = "not sent in time",
+	no_route = "no port free now", bad_job = "driver error (log)",
+	key_in_flight = "key still pending", not_contacted = "not contacted yet",
+	answered = "projector answered",
+	unverified = "not verified yet",
 	-- projector/power.lua and power_seq.lua
 	ready = "woke and ready", already_on = "already on",
-	input_not_confirmed = "input not confirmed", no_answer = "no answer to Wake-on-LAN",
-	input_failed = "the input failed", turned_off_again = "turned off before ready",
-	not_answering = "projector not answering", window = "its time ran out",
-	wake_not_sent = "Wake-on-LAN not sent", no_mac = "MAC not known yet",
-	no_address = "no address", startup_guard = "no power-on at a restart",
-	unknown_input = "no such input", projector_off = "the projector is off",
+	input_not_confirmed = "input unconfirmed", no_answer = "no answer to WOL",
+	input_failed = "input failed", turned_off_again = "off before ready",
+	not_answering = "not answering", window = "time ran out",
+	wake_not_sent = "WOL not sent", no_mac = "MAC not known yet",
+	no_address = "no address", startup_guard = "no On at a restart",
+	unknown_input = "no such input", projector_off = "projector is off",
 	dropped_at_start = "Director restarted", superseded_by_off = "cancelled by Off",
-	superseded_by_on = "cancelled by On", silence = "the projector went quiet",
-	already_off = "already off", stayed_off = "the projector stayed off",
-	still_answering = "still answering after off",
-	refusing = "refusing, not going quiet",
-	path_unusable = "off's port unusable now",
-	no_fresh_answer = "no fresh answer before off",
-	never_ready = "answered, never ready", not_sent = "nothing reached projector",
-	outside = "changed outside Control4", found_on = "found on at the start", found_off = "found off at the start",
-	input_reverted = "the input did not stay",
+	superseded_by_on = "cancelled by On", silence = "went quiet",
+	already_off = "already off", stayed_off = "stayed off",
+	still_answering = "still answers",
+	refusing = "refusing, not quiet",
+	path_unusable = "off's port unusable",
+	no_fresh_answer = "no fresh answer",
+	never_ready = "never ready", not_sent = "nothing reached it",
+	outside = "changed outside C4", found_on = "found on at start", found_off = "found off at start",
+	input_reverted = "input did not stay",
 	-- projector/inputs.lua, keys.lua, picture.lua, volume.lua, avmt.lua
-	projector_error = "the projector said error", no_input_given = "the command named no input",
-	not_read = "could not be read back", unknown_key = "not a key of the projector",
-	projector_starting = "the projector is starting", stored_other = "another value is stored",
-	bad_state = "not On, Off or Toggle", stored = "the projector stores it",
-	switch_off = "switched off in settings", not_blanked = "picture not blanked",
-	blank_unknown = "state unknown: pick On/Off",
+	projector_error = "projector error", no_input_given = "no input named",
+	not_read = "not read back", unknown_key = "not a projector key",
+	projector_starting = "projector starting", stored_other = "other value stored",
+	bad_state = "not On, Off, Toggle", stored = "projector stores it",
+	switch_off = "off in settings", not_blanked = "picture not blanked",
+	blank_unknown = "pick On or Off",
 	-- this driver's proxy.lua, actions.lua and actions_address.lua
-	no_input = "no such input", volume = "volume is the receiver's",
-	steps_only = "volume in steps only",
-	choose_input = "choose an input", testing = "a test is already running",
-	searching = "a search is running", not_listening = "UDP 4352 not listening",
-	search_failed = "the search was not sent", nothing_answers = "nothing answers there",
-	nothing_previous = "no previous projector",
-	other_line = "another AWOL line answers",
+	no_input = "no such input", volume = "volume: receiver's",
+	steps_only = "only volume steps",
+	choose_input = "choose an input", testing = "a test is running",
+	searching = "search running", not_listening = "no UDP listener",
+	search_failed = "search not sent", nothing_answers = "nothing answers",
+	nothing_previous = "no previous one",
+	other_line = "other AWOL line",
 	-- Use This Address and the Attention item `moved` (address-follow section 12.5, v1 section 3.14): the
 	-- clauses of a click that has nothing to take, and of the gates that hold a candidate back
-	nothing_to_use = "run Find Projector first",
-	offer_stale = "stale: run Find Projector",
-	other_mac = "another unit: type its IP",
-	claimed = "another device uses it",
-	address_switched_off = "Find And Follow is Off",
-	build_not_measured = "auto-follow off on this OS",
-	write_refused = "address could not be set",
+	nothing_to_use = "run Find Projector",
+	offer_stale = "stale: Find again",
+	other_mac = "other unit: type IP",
+	claimed = "another device's",
+	address_switched_off = "Follow Address Off",
+	build_not_measured = "no auto-follow here",
+	write_refused = "address not set",
 	-- the click's own cap (actions_address.lua): the address module gave no result in the longest it can take, a
 	-- reason of its own so it is not read as the network layer's `no_result`; the page may show the change
 	use_no_result = "no result in time",
 	-- 2.0, the proxy guard (docs/projector-driver-design.md L3): proxy.lua and actions.lua refuse every command
-	wrong_proxy = "wrong proxy: see Attention",
+	wrong_proxy = "wrong proxy",
 }
 
 -- A reason key no module above emits: shown with this phrase, never as the key.
-M.GENERIC = "unknown reason (see log)"
+M.GENERIC = "unknown reason"
 
 -- Refusals for a fault, not a rule (section 1.2): only these make a refused
 -- command fire Power On Failed, Power Off Failed or Command Failed.
@@ -270,6 +279,15 @@ function M.seconds(ms)
 	return string.format(tenths % 10 == 0 and "%d s" or "%.1f s", tenths / 10)
 end
 
+-- Whole seconds with no space, for the Power-On Timing row ("31s", "999s"): nil for a time that is not one.
+function M.secs(ms)
+	ms = num.finite(ms)
+	if ms == nil or ms < 0 then
+		return nil
+	end
+	return string.format("%ds", math.floor(ms / 1000 + 0.5))
+end
+
 -- Whole seconds of a state still running: "35 s".
 function M.elapsed(ms)
 	ms = num.finite(ms)
@@ -288,6 +306,17 @@ function M.firmware(sver)
 		end
 	end
 	return sver
+end
+
+-- The build date of a firmware version string, its 8-digit field ("20250506" of "V1.00.1A.20250506.1234"), or nil
+-- when it holds none (H4: the Projector row shows the date, the log the whole string).
+function M.build_date(sver)
+	for field in (tostring(sver or "") .. "."):gmatch("([^.]*)%.") do
+		if field:match("^%d%d%d%d%d%d%d%d$") then
+			return field
+		end
+	end
+	return nil
 end
 
 -- The phrase of a reason key; a key no module emits gets the generic phrase,

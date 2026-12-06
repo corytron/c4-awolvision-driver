@@ -11,9 +11,10 @@
 --   tr:k01(id, opts, done)        opts = { reply_ms, op }; opens the link if needed, sends one frame
 --   tr:probe(done)                opens the 4660 link if it is not open: "connected" or a failure
 --   tr:k01_close(why)             the projector went off, the address changed, or stop
---   tr:health(server) -> { state, since, rest_until, detail, reason, last, audio_noreply }
+--   tr:health(server) -> { state, since, rest_until, detail, reason, last, audio_noreply, rests }
 --   tr:host_health(host) -> { state = "busy" | "resting", busy, rest_until } | nil   -- one host's busy rest
 --   tr:usable(server, op) -> true | false, why, reason
+--   tr:pjlink_wait() -> "connecting" | "greeting" | "held" | nil   -- what the bound exchange waits for (H1 A4)
 --   tr:password_changed()  tr:stop()
 --   transport.evidence(result) -> "answer" | "up" | "refused" | "silent" | "none"
 --   result = { server, op, outcome, written, reply, at, t, code, msg, kept, reason, host }
@@ -120,6 +121,26 @@
 --    open with nothing on it holds the thread until the Lua is torn down, and the retry then ends busy. A path that
 --    closes nothing is beyond this check; a socket the controller keeps after a Close with a line on it needs none
 --    (the projector answers that line and closes it).
+--
+-- Amended 2026-12-05 (#55, #61; docs/projector-driver-design.md §12, H1). On the house (build 57, OS 3.4.3) the
+-- OnError that confirms a connect cancelled at its deadline did not reach the driver within 120 s, or never did
+-- ([inferred]), so every standby poll's connect stayed on G2's list and the next poll's usable() warned about it:
+--  * A1. While the bound exchange's own connect is still pending (its client exists, no OnConnect yet),
+--    usable("pjlink") is false with reason pjlink_slow, "PJLink: no connection yet after N ms": no own-connection
+--    check, no blame. The beside route to 4660 (AC3) is unchanged; every caller already had false there, only the
+--    reason was in_flight.
+--  * A2. Once connected, the hold counts slow_ms from OnConnect, not from the start; until then the verdict stays
+--    pjlink_slow with no blame, so a pump between OnConnect and a normal greeting runs no check.
+--  * A3. G2's own check logs at warn only when one of the clients it found had been established (a cancelled connect
+--    that connected late included); a list of connects cancelled before they connected logs the same text at debug.
+--    It still closes them again and retries once; its trigger is unchanged (busy, refused, greeting timeout and
+--    "another system"). This amends "logs once at warn" above.
+--  * C. OnConnect for a client the driver had closed at its connect deadline (the controller's Close did not stop the
+--    kernel's connect): one warn, "a connect cancelled at its deadline completed after all; tried a harmless read;
+--    kept on G2's list", one try of the harmless read and a Close with flush at once (_late_connect), without waiting
+--    for the next busy. A Write after Close may send nothing (_2-Close.md), so the client stays on G2's list.
+--  * tr:pjlink_wait() says what the bound exchange in flight waits for ("connecting", "greeting", "held" or nil),
+--    for the queue's info line (A4).
 --
 -- Beside every human text (a result's msg, usable's why, health.detail) goes a
 -- stable key from a closed list: result.reason on every result that is not
@@ -290,16 +311,38 @@ function T:usable(server, op)
 		-- our own exchange still waits for its greeting: another client holds the thread
 		local pj, now = self.pj, self:_now()
 		if pj and pj.started and not pj.greeted and now - pj.started > self.slow_ms then
+			-- H1 A1, A2 (#55, §12): a connect still pending is no hold, and neither is a connection greeted less than
+			-- slow_ms after its OnConnect: the exchange is slow (a command with a second route goes beside it, AC3),
+			-- blamed on nobody, and no own-connection check runs. Only a tx without a factory (a spec's double, which
+			-- has no connect step) counts from the start.
+			if self.own_ptx and not pj.connected_at then
+				return false, string.format("PJLink: no connection yet after %d ms", now - pj.started), "pjlink_slow"
+			end
+			if pj.connected_at and now - pj.connected_at <= self.slow_ms then
+				return false, string.format("PJLink: connected %d ms ago, no greeting yet", now - pj.connected_at),
+					"pjlink_slow"
+			end
 			-- G2: unless a connection of the driver's own, open with nothing on it, may be what holds it: that one is
 			-- lined and closed now, and the exchange in flight waits on, blamed on nobody
 			if not pj.at and self:_own_check(pj.host, pj) then
 				return false, "a PJLink connection of the driver's own may still have been open: closed", "in_flight"
 			end
-			return false, string.format("another system holds PJLink: no greeting in %d ms", now - pj.started),
-				"pjlink_slow"
+			return false, string.format("another system holds PJLink: no greeting in %d ms",
+				now - (pj.connected_at or pj.started)), "pjlink_slow"
 		end
 	end
 	return true
+end
+
+-- What the bound PJLink exchange in flight waits for, for the queue's log line (H1 A4): "connecting" (its connect
+-- is still pending), "greeting" (connected less than slow_ms ago, its greeting not due yet), "held" (no greeting
+-- slow_ms after OnConnect, or after the start without a factory) or nil (no exchange, or greeted).
+function T:pjlink_wait()
+	local pj = self.pj
+	if self.stopped or not pj or not pj.started or pj.greeted or pj.ended then return nil end
+	if self.own_ptx and not pj.connected_at then return "connecting" end
+	if pj.connected_at and self:_now() - pj.connected_at <= self.slow_ms then return "greeting" end
+	return "held"
 end
 
 function T:password_changed()
@@ -527,8 +570,35 @@ end
 -- OnConnect: the greeting's give-up starts now (G1). Not for a run that is over, or closed while it connected.
 function T:_sock_connected(req)
 	req.connected_at = self:_now()
+	if req.closed and not self.stopped then return self:_late_connect(req) end
 	if self.stopped or req.ended or req.tx_done or req.closed or req.sock_ended or req.give_up then return end
 	self:_arm_give_up(req)
+end
+
+-- H1 C (#55, §12): OnConnect for a client the driver already closed, a connect cancelled at its deadline whose
+-- connect the controller did not stop (K14 may show it on OS 3.4.3). The socket may be established and carry nothing
+-- of the driver's: it gets one try of the harmless read and a Close with flush at once, without waiting for the next
+-- busy. The try proves nothing: once a client is closed no data can be written on it (_2-Close.md documents no error
+-- for it, and the fake drops such a write silently), so a Write that returns may have sent nothing. The client stays
+-- on G2's list (connected_at is set, so the next check warns, A3) until Director ends its socket; late_lined only
+-- stops a second try. Not one that carries a line already, that Director ended, or that ended its session itself.
+-- The controller's own client (req.client), not the watch: this Close is listed nowhere. Write: API
+-- 14_lua_tcp_client/_1-Overview.md (its example); Close: _2-Close.md.
+function T:_late_connect(req)
+	if req.sock_ended or req.lined or req.handed or req.peer_done or req.late_lined then return end
+	local c = req.client
+	if c == nil or pjlink.allowed(HARMLESS) == nil then return end   -- the last check before Write (V23)
+	req.late_lined = true
+	self:_unlined_add(req)
+	local ok, err = pcall(c.Write, c, HARMLESS)
+	if ok then
+		self.log.warn("transport: PJLink at %s: a connect cancelled at its deadline completed after all; tried a "
+			.. "harmless read; kept on G2's list", tostring(req.host))
+	else
+		self.log.warn("transport: PJLink at %s: a connect cancelled at its deadline completed after all; the harmless "
+			.. "read could not be written (%s), closed it again; kept on G2's list", tostring(req.host), tostring(err))
+	end
+	pcall(c.Close, c, true)
 end
 
 -- OnError or OnDisconnect: the socket ended on Director's side (a failed or cancelled connect, a reset, the
@@ -673,7 +743,7 @@ end
 -- Close is the only call left (the SDK says nothing of what it does), a no-op on a socket that is gone. True when
 -- there was one: the caller retries once instead of blaming another system.
 function T:_own_check(host, except)
-	local found, oldest = 0, nil
+	local found, oldest, established = 0, nil, false
 	-- a drain with nothing on it (a tx without a factory) is closed first, and so listed below
 	local d = self.drains[host]
 	if d and d ~= except and not d.lined then self:_drain_close(host, "G2: closed before a verdict") end
@@ -683,13 +753,17 @@ function T:_own_check(host, except)
 			table.remove(self.unlined, i)
 			u.req.listed = nil
 			found = found + 1
+			if u.req.connected_at then established = true end
 			oldest = math.min(oldest or u.at, u.at)
 			local c = u.client   -- the controller's own client, not the watch: this Close is listed nowhere
 			if c ~= nil then pcall(c.Close, c, true) end   -- API 14_lua_tcp_client/_2-Close.md
 		end
 	end
 	if found == 0 then return false end
-	self.log.warn("transport: PJLink at %s: %d connection(s) of the driver's own may still have been open with "
+	-- H1 A3 (#55, §12): at warn only when one of them had been established (OnConnect seen, a cancelled connect that
+	-- connected late included); connects cancelled before they connected alone log the same text at debug
+	local say = established and self.log.warn or self.log.debug
+	say("transport: PJLink at %s: %d connection(s) of the driver's own may still have been open with "
 		.. "nothing sent (the oldest from %d s ago); closed again, trying once more before blaming another system",
 		tostring(host), found, math.floor((self:_now() - oldest) / 1000))
 	return true

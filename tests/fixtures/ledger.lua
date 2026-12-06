@@ -229,7 +229,10 @@ ledger.inputs = {
 -- Section 3.5, in this order. Writable rows are frozen in name, type and range
 -- (V60). A row may carry the columns the contract gives it and the XML is
 -- compared with: `default`, `min` and `max` (RANGED_INTEGER) and `tooltip`
--- (the contract's text, section 3.5). Rows 18 and 19 are marked PENDING PTK1
+-- (the contract's text, section 3.5). Rows 13, 17 and 19 carry beta 4's labels (section 12 H5); 21 to 23 are
+-- their hidden beta 3 rows. `v1_name` and `v1_default`: what docs/v1-design.md section 3.5 still says (H5 and H4
+-- amend it there; the contract checks map the rows back), `tooltip_h5`: a tooltip H5 added that section 3.5 lacks.
+-- Rows 18 and 19 are marked PENDING PTK1
 -- and PTK2 in the XML and in the contract's Writable cell (`status`).
 ledger.properties = {
 	{ n = 1, name = "Driver Version", type = "STRING", writable = false },
@@ -244,7 +247,9 @@ ledger.properties = {
 	{ n = 10, name = "Projector", type = "STRING", writable = false },
 	{ n = 11, name = "Projector Address", type = "STRING", writable = false },
 	{ n = 12, name = "MAC Address", type = "STRING", writable = false },
-	{ n = 13, name = "MAC Address Override", type = "STRING", writable = true },
+	{ n = 13, name = "MAC Override", type = "STRING", writable = true, v1_name = "MAC Address Override",
+		tooltip_h5 = "Empty, or the projector's wired MAC address (00:00:5e:00:53:01), used for Wake-on-LAN instead of "
+			.. "the learned one" },
 	{ n = 14, name = "PJLink Password", type = "STRING", writable = true, password = true },
 	{ n = 15, name = "Found Projectors", type = "STRING", writable = false },
 	{ n = 16, name = "Inputs", type = "STRING", writable = false },
@@ -252,8 +257,8 @@ ledger.properties = {
 	-- for it. V46 ships the address flags off until K3 (and K8, K16, AFK1) set them, so this tooltip
 	-- describes what the driver does only once they are on, and the XML says PENDING K3 here for the
 	-- settling pull request to find. Rows 18 and 19 are found through `status` instead.
-	{ n = 17, name = "Find And Follow Address", type = "LIST", writable = true, items = { "On", "Off" },
-		default = "On", marker = "K3",
+	{ n = 17, name = "Follow Address", type = "LIST", writable = true, items = { "On", "Off" },
+		default = "On", marker = "K3", v1_name = "Find And Follow Address",
 		tooltip = "On: the driver looks for the projector on the network when this device has no address, and "
 			.. "follows it to a new address. Off: no search, no check and no change of the address. An address "
 			.. "changed here under Connections is never overwritten." },
@@ -262,12 +267,23 @@ ledger.properties = {
 		tooltip = "Seconds after the projector first answers, in a power-on Control4 started, before Control4 is "
 			.. "told it is on. 0 tells Control4 at once. Raise it only if something in the room needs the "
 			.. "projector to count as on later. The Power State row and the Powered On event do not wait." },
-	{ n = 19, name = "Input Switch Delay (s)", type = "RANGED_INTEGER", writable = true, min = 0, max = 60,
-		default = 0, status = "pending PTK2",
+	{ n = 19, name = "Input Delay (s)", type = "RANGED_INTEGER", writable = true, min = 0, max = 60,
+		default = 0, status = "pending PTK2", v1_name = "Input Switch Delay (s)",
 		tooltip = "Extra seconds to wait, after the projector takes commands, before the driver switches its "
 			.. "input in a power-on. 0 switches as soon as a read shows the switch is needed." },
-	{ n = 20, name = "Power-On Timing", type = "STRING", writable = false,
-		default = "No power-on seen since the driver started" },
+	{ n = 20, name = "Power-On Timing", type = "STRING", writable = false, default = "No power-on seen yet",
+		v1_default = "No power-on seen since the driver started" },
+	-- Beta 4 (the 2.0 contract's section 12 H5): beta 3's three writable rows under their old labels, with beta 3's
+	-- type, items, range and default, declared after Power-On Timing so Director keeps each value across the update
+	-- in place; hidden by the driver at every late init (`hidden`), carried into rows 13, 17 and 19 and kept in step.
+	{ n = 21, name = "MAC Address Override", type = "STRING", writable = true, hidden = true,
+		replaced_by = "MAC Override", tooltip = "Replaced by MAC Override; hidden, kept in step with it" },
+	{ n = 22, name = "Find And Follow Address", type = "LIST", writable = true, items = { "On", "Off" },
+		default = "On", hidden = true, replaced_by = "Follow Address",
+		tooltip = "Replaced by Follow Address; hidden, kept in step with it" },
+	{ n = 23, name = "Input Switch Delay (s)", type = "RANGED_INTEGER", writable = true, min = 0, max = 60,
+		default = 0, hidden = true, replaced_by = "Input Delay (s)",
+		tooltip = "Replaced by Input Delay (s); hidden, kept in step with it" },
 }
 -- Only if H7 shows a wake from both offs (V24); dev builds only.
 ledger.properties_optional = {

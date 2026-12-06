@@ -171,7 +171,8 @@ end
 -- Close no data can be written, _2-Close.md); tries counts every Write call. opts.harmless_raises: a Write of the
 -- harmless read raises that many times on each client (true: always). A Write is still queued in the millisecond it
 -- was made (a Write completes later, with OnWrite: _1-Overview.md): a Close(false) in that millisecond drops it
--- (_2-Close.md: flush), and the client records dropped.
+-- (_2-Close.md: flush), and the client records dropped. opts.write_after_close_drops: a Write on a client the driver
+-- has closed returns normally and sends nothing, the way fake_c4 models it (H1 C: _2-Close.md documents no error).
 local function hand_clients(c4, list, opts)
 	opts = opts or {}
 	return function()
@@ -194,6 +195,10 @@ local function hand_clients(c4, list, opts)
 		function c.Write(self, data)
 			self.tries = self.tries + 1
 			if self.state ~= "connected" then error("Write on a client that is not connected") end
+			if opts.write_after_close_drops and self.closes > 0 then
+				self.silent = (self.silent or 0) + 1
+				return self
+			end
 			local limit = opts.harmless_raises == true and math.huge or tonumber(opts.harmless_raises) or 0
 			if data == transport.HARMLESS and self.harmless_failures < limit then
 				self.harmless_failures = self.harmless_failures + 1
@@ -824,6 +829,15 @@ describe("projector.transport", function()
 			return n
 		end
 
+		-- the levels of the lines that hold `text`, in order ("WARN", "DEBUG", ...)
+		local function levels(text)
+			local out = {}
+			for _, line in ipairs(lines) do
+				if line:find(text, 1, true) then out[#out + 1] = line:match("^%[(%u+)%]") end
+			end
+			return out
+		end
+
 		local function hand(opts)
 			opts = opts or {}
 			local list = {}
@@ -913,6 +927,8 @@ describe("projector.transport", function()
 			assert.equal(0, #(h.got.held or {}), "no verdict yet: tried once more")
 			assert.equal(3, #h.clients)
 			assert.equal(1, warns("of the driver's own may still"))
+			-- §12 H1 A3: a connect cancelled before it connected, alone, is logged at debug
+			assert.same({ "DEBUG" }, levels("of the driver's own may still"))
 			local c = h.clients[1]
 			assert.equal(2, c.closes, "closed again")
 			assert.equal(0, c.tries, "no Write on a closed client (_2-Close.md)")
@@ -1081,6 +1097,142 @@ describe("projector.transport", function()
 			h.clients[3].line("PJLINK ERRA\r")
 			h.c4.advance(2)
 			assert.same({}, h.tr.unlined, "nothing listed")
+		end)
+
+		-- §12 H1 (#55, beta 3 on the house): the OnError of a cancelled connect late or never, on OS 3.4.3 [inferred]
+		it("H1 A1: a pending connect past slow_ms, with a cancelled connect on G2's list, is pjlink_slow: no "
+			.. "connection yet, nothing blamed, the list untouched, no warn (build 57 checked, closed and warned)", function()
+			local h = hand({ confirm_cancel = false })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("standby"))
+			h.c4.advance(config.CONNECT_MS + 10)
+			assert.equal("connect_timeout", h.one("standby").outcome)
+			assert.equal(1, #h.tr.unlined, "the cancel Director never confirmed is listed")
+			h.c4.advance(120000 - config.CONNECT_MS - 10)
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("next"))
+			h.c4.advance(config.GREETING_SLOW_MS + 1)
+			local ok, why, reason = h.tr:usable("pjlink", "input_set")
+			assert.is_false(ok)
+			assert.equal("pjlink_slow", reason)
+			assert.truthy(why:find("no connection yet", 1, true), why)
+			assert.equal("connecting", h.tr:pjlink_wait())
+			assert.equal(1, #h.tr.unlined, "the list is untouched")
+			assert.equal(1, h.clients[1].closes, "not closed again")
+			assert.equal(0, warns("of the driver's own may still"))
+			assert.equal(0, warns("another system"))
+			-- the second connect fails the same way: still nothing blamed, and the next standby poll sees the same
+			h.c4.advance(config.CONNECT_MS)
+			assert.equal("connect_timeout", h.one("next").outcome)
+			assert.equal(0, #levels("of the driver's own may still"))
+		end)
+
+		it("H1 A2: once connected, the hold counts slow_ms from OnConnect: until then pjlink_slow with no check; past "
+			.. "it, G2's check runs (a listed cancel alone: at debug) and then another system is blamed", function()
+			local h = hand({ confirm_cancel = false })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("silent"))
+			h.c4.advance(config.CONNECT_MS + 10)
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("held"))
+			h.c4.advance(2000)
+			h.clients[2].connect()
+			h.c4.advance(config.GREETING_SLOW_MS)
+			local ok, why, reason = h.tr:usable("pjlink", "input_set")
+			assert.is_false(ok)
+			assert.equal("pjlink_slow", reason, why)
+			assert.equal("greeting", h.tr:pjlink_wait())
+			assert.equal(1, #h.tr.unlined, "no check before slow_ms from OnConnect")
+			h.c4.advance(1)
+			assert.equal("held", h.tr:pjlink_wait())
+			ok, why, reason = h.tr:usable("pjlink", "input_set")
+			assert.is_false(ok)
+			assert.equal("in_flight", reason, why)
+			assert.same({ "DEBUG" }, levels("of the driver's own may still"))
+			assert.same({}, h.tr.unlined)
+			ok, why, reason = h.tr:usable("pjlink", "input_set")
+			assert.is_false(ok)
+			assert.equal("pjlink_slow", reason)
+			assert.truthy(why:find("another system holds PJLink: no greeting in " .. (config.GREETING_SLOW_MS + 1), 1,
+				true), why)
+			h.clients[2].line("PJLINK 0 \r")
+			assert.is_nil(h.tr:pjlink_wait(), "greeted")
+		end)
+
+		it("H1 A3: G2's check warns when one of the clients it found had been established", function()
+			local h = hand({ harmless_raises = true })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("first"))
+			h.clients[1].connect()
+			h.c4.advance(cap_of(config.REPLY_MS) + 1)
+			assert.equal(1, #h.tr.unlined)
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("second"))
+			h.clients[2].connect()
+			h.c4.advance(config.GREETING_MS)
+			assert.same({ "WARN" }, levels("of the driver's own may still"))
+		end)
+
+		it("H1 C: a connect cancelled at its deadline that completes after all gets one try of the harmless read and a "
+			.. "Close with flush at once, one warn, and stays on G2's list: the next busy checks it and retries", function()
+			local h = hand({ confirm_cancel = false })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("standby"))
+			h.c4.advance(config.CONNECT_MS + 10)
+			assert.equal("connect_timeout", h.one("standby").outcome)
+			local c = h.clients[1]
+			assert.equal(1, c.closes)
+			assert.equal(1, #h.tr.unlined)
+			h.c4.advance(5000)
+			c.connect()   -- the controller's Close did not stop the kernel's connect
+			assert.same({ transport.HARMLESS }, c.writes)
+			assert.equal(2, c.closes)
+			assert.is_true(c.flush, "closed with flush")
+			assert.is_nil(c.dropped)
+			assert.equal(1, #h.tr.unlined, "a Write after Close proves nothing: it stays listed")
+			assert.same({ "WARN" }, levels("a connect cancelled at its deadline completed after all; tried a harmless "
+				.. "read; kept on G2's list"))
+			-- a second OnConnect (it cannot come, but late_lined guards it) tries nothing more
+			c.cb.OnConnect(c)
+			assert.equal(1, #c.writes)
+			-- the verdict was given already: nothing more for the caller
+			h.c4.advance(10)
+			assert.equal(1, #h.got.standby)
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("next"))
+			h.clients[2].connect()
+			h.c4.advance(config.GREETING_MS)
+			assert.same({ "WARN" }, levels("of the driver's own may still"), "established: at warn (A3)")
+			assert.same({}, h.tr.unlined)
+			assert.equal(3, #h.clients, "one retry instead of blaming another system")
+		end)
+
+		it("H1 C: when the late write is silently dropped (a closed client, _2-Close.md), the next busy still runs G2's "
+			.. "check and retries", function()
+			local h = hand({ confirm_cancel = false, write_after_close_drops = true })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("standby"))
+			h.c4.advance(config.CONNECT_MS + 10)
+			local c = h.clients[1]
+			h.c4.advance(5000)
+			c.connect()
+			assert.same({}, c.writes, "nothing reached the projector")
+			assert.equal(1, c.silent)
+			assert.equal(1, #h.tr.unlined)
+			assert.equal(0, warns("closed it with a harmless read"))
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("next"))
+			h.clients[2].connect()
+			h.c4.advance(config.GREETING_MS)
+			assert.same({ "WARN" }, levels("of the driver's own may still"))
+			assert.equal(3, #h.clients, "retried once")
+			assert.equal(0, #(h.got.next or {}), "no busy verdict yet: the retry is in flight")
+		end)
+
+		it("H1 C, A3: a late-connecting cancel whose harmless write raised stays listed as established, and the next "
+			.. "busy verdict warns about it", function()
+			local h = hand({ confirm_cancel = false, harmless_raises = true })
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("standby"))
+			h.c4.advance(config.CONNECT_MS + 10)
+			h.clients[1].connect()
+			assert.same({}, h.clients[1].writes)
+			assert.equal(1, #h.tr.unlined)
+			assert.equal(1, warns("completed after all; the harmless read could not be written"))
+			assert.equal(1, warns("closed it again; kept on G2's list"))
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("next"))
+			h.clients[2].connect()
+			h.c4.advance(config.GREETING_MS)
+			assert.same({ "WARN" }, levels("of the driver's own may still"))
 		end)
 
 		it("answers a PJLINK 1 greeting with no password set by the harmless read at once, not by the caller's line, and "

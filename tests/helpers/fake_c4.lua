@@ -879,7 +879,12 @@ end
 -- driver's globals in place, asynchronously (by c4.advance), and once the
 -- client is done or closed none fires again, but the OnError of a connect
 -- Close cancelled [API 14/_2-Close.md; verified: hardware, the Hue project's
--- bridge/sweep.lua on OS 3.4.2]. Error codes: c4.tcp_errors.
+-- bridge/sweep.lua on OS 3.4.2]. That OnError fires at once here; on the
+-- house's OS 3.4.3 it did not reach the driver within 120 s, or never did
+-- ([inferred] from build 57's G2 warns, #55, docs/projector-driver-design.md
+-- §12 H1): c4.tcp_cancel_error_ms delays or drops it, and
+-- c4.tcp_ignore_cancel lets the cancelled connect complete (below). Error
+-- codes: c4.tcp_errors.
 local new_tcp_client
 
 local function tcp_fire(client, name, ...)
@@ -969,6 +974,13 @@ end
 --     run): the peer sees no FIN, Lua hears nothing more of the client, and nothing more is written on it (after Close
 --     no data can be written, API 14/_2-Close.md), a second Close included. Only the peer's close or the runtime's
 --     teardown ends it.
+-- Two more, for the cancel of a pending connect (#55, docs/projector-driver-design.md §12 H1; [assumed] until K14):
+--   c4.tcp_cancel_error_ms = n | "never": the OnError of a connect cancelled by Close arrives n ms after the connect
+--     started (at once when that time has passed), or never. The house's build 57 log fits both: a warn every 120 s,
+--     each "from 120 s ago", on OS 3.4.3. Unset, it arrives at once (the OS 3.4.2 observation above).
+--   c4.tcp_ignore_cancel = true: a Close of a connecting client is ignored (the controller did not stop the kernel's
+--     connect): the client stays connecting, keeps its callbacks, and the connect completes later with OnConnect when
+--     the peer accepts it (or fails with OnError). The Close is still recorded (closed_at, close_state "connecting").
 new_tcp_client = function(c4, env, record)
 	local client = { c4 = c4, env = env, state = "idle", callbacks = {}, options = {}, buffer = "",
 		created_at = c4.now_ms, closes = 0, writes = 0, reads = 0, sent = 0, dropped = 0 }   -- the last six: tracking
@@ -1097,6 +1109,10 @@ new_tcp_client = function(c4, env, record)
 			self.close_flush = flush == true
 		end
 		if self.kept or (was ~= "connecting" and was ~= "connected") then return end
+		if was == "connecting" and c4.tcp_ignore_cancel then
+			self.cancel_ignored = true   -- tracking
+			return
+		end
 		if self.queue then
 			if flush then
 				send_queued(self)
@@ -1117,8 +1133,11 @@ new_tcp_client = function(c4, env, record)
 			net.conns[self.id] = nil
 			net_send("tcp_close", self.id)
 		end
-		if was == "connecting" then
-			net_later(env, c4.now_ms, function()
+		local late = c4.tcp_cancel_error_ms
+		if was == "connecting" and late ~= "never" then
+			local at = c4.now_ms
+			if type(late) == "number" then at = math.max(at, (self.connect_at or self.created_at or at) + late) end
+			net_later(env, at, function()
 				local e = c4.tcp_errors.canceled
 				local fn = self.callbacks.error
 				if type(fn) == "function" then as(env, fn, self, e[1], e[2]) end

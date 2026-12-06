@@ -61,6 +61,11 @@
 -- FIELD); the Attention row names several items by their titles, and refresh() logs each item's line at info when
 -- the set changes, and once more when Debug Mode is switched On (debug_mode), so the lines behind the titles already
 -- shown reach the log.
+--
+-- Beta 4 (the contract's §12): H2, a change of input counts as a missed %2INPT= datagram only while the projector is
+-- steadily On and only from one input to another (on_input); H5, three labels renamed (MAC Override, Follow Address,
+-- Input Delay (s)), the old properties kept hidden and in step, and a value typed into an old one carried across once
+-- (the section "Renamed properties" below).
 
 -- OnServerDataIn is a DriverWorks entry point [API 33_server_sockets/_5-OnServerDataIn.md] and
 -- AwolDevAddressFlags the one global a dev build adds (see "Dev loop" below); .luacheckrc lists both.
@@ -299,6 +304,161 @@ local function driver_version()
 		v = v .. "-dev"
 	end
 	return v
+end
+
+-- Renamed properties (beta 4, docs/projector-driver-design.md §12 H5) ------------------------------------------------
+--
+-- Composer's label column holds about 18 characters, so three labels became shorter ones. The new property takes the
+-- old one's place in driver.xml with the same type, items, range, default and meaning; the old one stays declared,
+-- after Power-On Timing, with its beta 3 type and default, so that Director keeps its value across the update in place
+-- ([assumed]: a property whose name and type stay keeps its value, as every in-place update of this project has shown).
+--
+-- * Hidden: C4:SetPropertyAttribs(old, 1) at every late init and again HIDE_AGAIN_MS later, since Composer drops an
+--   attribute change that arrives in the same burst as row updates (the Hue project's hardware finding of 2026-10-24)
+--   [API 24_properties/_4-SetPropertyAttribs.md: not during OnDriverInit]. A runtime without it is logged at debug.
+-- * One accessor (setting) reads the three settings. Until this start's copy has run (S.renamed_done) it applies the
+--   copy's rule: the new property, unless it is at its default while the old one is not and the old value is not the
+--   one awol.renamed records as stale; then the old value. So no module can read a setting before the copy (an old
+--   Follow switch set to Off never lets a first start search). Once the copy has run it reads the new property alone,
+--   so a value Director reports in a hidden old row later is ignored until the next start's copy.
+-- * The copy (carry_renamed), at every late init before any object reads a setting: a new property at its default and
+--   an old one that is not (and not stale) is written into the new property [API 24_properties/_5-UpdateProperty.md]
+--   and applied by the replay of the properties, as a dealer's change would be; logged at info. A new property not at
+--   its default wins and nothing is copied.
+-- * Kept in step (keep_in_step): whenever the new property changes, and once after the copy at each start, its value
+--   is written into the hidden old one and read back from Properties [API 24_properties/_1-Properties_table.md], so a
+--   downgrade to beta 3 shows what was set last; a read-back that differs is logged at warn and recorded as stale.
+-- * awol.renamed (v1-design §3.11), a record of what the driver did, never a desired state: per pair (mac, follow,
+--   input_delay) { at, build, copied, stale }, written for every pair at the first start of a build with the new
+--   labels, copied or not, and again whenever a copy runs or the stale value changes.
+-- * OnPropertyChanged for an old name changes nothing: logged at info ("ignored"), or at debug when it reports the
+--   value the driver itself just wrote there. Nothing is written under the proxy guard (L3).
+local HIDE_AGAIN_MS = { 400, 1500 }
+local RECORD_TEXT_MAX = 255   -- the longest value awol.renamed keeps (store.lua's check)
+
+local RENAMED = {
+	{ key = "mac", old = "MAC Address Override", new = "MAC Override",
+		-- empty after trimming
+		default = function(v) return tostring(v or ""):match("^%s*(.-)%s*$") == "" end },
+	{ key = "follow", old = "Find And Follow Address", new = "Follow Address",
+		-- anything but Off reads On (AF13: a fresh device's table is empty at its first init)
+		default = function(v) return v ~= "Off" end },
+	{ key = "input_delay", old = "Input Switch Delay (s)", new = "Input Delay (s)",
+		-- whatever delays.input_ms reads as 0
+		default = function(v) return M.delays.input_ms(v, config) == 0 end },
+}
+local RENAMED_BY = {}
+for _, p in ipairs(RENAMED) do
+	RENAMED_BY[p.key], RENAMED_BY[p.old], RENAMED_BY[p.new] = p, p, p
+end
+
+local function prop_text(v)
+	return v == nil and "" or tostring(v)
+end
+
+-- awol.renamed as stored, or an empty record; a store not built yet (before late init) is an empty one.
+local function renamed_record()
+	local st = O.store
+	local rec = st and st:get("awol.renamed") or nil
+	return type(rec) == "table" and rec or {}
+end
+
+-- The setting of a pair (its key, old or new name): see the section's comment.
+local function setting(name)
+	local p = RENAMED_BY[name]
+	local props = Properties or {}
+	local new = props[p.new]
+	if S.renamed_done or not p.default(new) then return new end
+	local old = props[p.old]
+	if old == nil or p.default(old) then return new end
+	local entry = renamed_record()[p.key]
+	if type(entry) == "table" and entry.stale ~= nil and entry.stale == prop_text(old):sub(1, RECORD_TEXT_MAX) then
+		return new
+	end
+	return old
+end
+
+-- A new entry of awol.renamed: now, and the build (Driver Version, looked up once per start: `memo` keeps it).
+local function renamed_entry(memo)
+	if memo.build == nil then memo.build = driver_version() end
+	return { at = epoch(), build = memo.build:sub(1, 64) }
+end
+
+-- The old property of `p` written with the new one's value and read back; `rec` (awol.renamed) gets the entry's stale
+-- value set or cleared. Returns true when the entry changed.
+local function keep_in_step(p, rec, memo)
+	local props = Properties or {}
+	local value = prop_text(props[p.new])
+	if prop_text(props[p.old]) ~= value then
+		S.step = S.step or {}
+		S.step[p.old] = value
+		local ok, err = pcall(C4.UpdateProperty, C4, p.old, value)
+		if not ok then log.debug("properties: UpdateProperty %s: %s", p.old, tostring(err)) end
+	end
+	local back = prop_text((Properties or {})[p.old])
+	local entry = type(rec[p.key]) == "table" and rec[p.key] or renamed_entry(memo)
+	local was = entry.stale
+	if back ~= value then
+		log.warn("properties: could not keep %s in step with %s; a downgrade to beta 3 would show %s", p.old, p.new, back)
+		entry.stale = back:sub(1, RECORD_TEXT_MAX)
+	else
+		entry.stale = nil
+	end
+	rec[p.key] = entry
+	return entry.stale ~= was
+end
+
+-- A change of a new property (its handler, the replay included): the old one kept in step, awol.renamed updated when
+-- its stale value changed. Nothing is written under the proxy guard.
+local function step_renamed(name)
+	local p = RENAMED_BY[name]
+	if blocked() or not O.store then return end
+	local rec = renamed_record()
+	if keep_in_step(p, rec, {}) then O.store:put("awol.renamed", rec) end
+end
+
+-- The copy, at every late init, after the store is built and before any object that reads a setting.
+local function carry_renamed()
+	if blocked() or not O.store then return end
+	local rec, changed, memo = renamed_record(), false, {}
+	for _, p in ipairs(RENAMED) do
+		local entry = type(rec[p.key]) == "table" and rec[p.key] or nil
+		local value = setting(p.key)
+		local props = Properties or {}
+		local copied = nil
+		if prop_text(value) ~= prop_text(props[p.new]) then
+			copied = prop_text(value)
+			prop(p.new, copied)
+			log.info("properties: carried %s to %s (%s)", p.old, p.new, copied)
+		end
+		local old_text = prop_text(props[p.old])
+		if copied == nil and props[p.old] ~= nil and old_text ~= prop_text(props[p.new])
+			and not (entry and entry.stale ~= nil and entry.stale == old_text:sub(1, RECORD_TEXT_MAX)) then
+			-- H5: the old row differs from the new one that wins (after a downgrade, if Director kept the new value):
+			-- said once, not lost silently, before keep_in_step writes over it
+			log.info("properties: kept %s (%s); its hidden old row read %s", p.new, prop_text(props[p.new]), old_text)
+		end
+		if entry == nil or copied ~= nil then
+			local fresh = renamed_entry(memo)
+			fresh.copied, fresh.stale = copied and copied:sub(1, RECORD_TEXT_MAX), entry and entry.stale or nil
+			rec[p.key] = fresh
+			changed = true
+		end
+		changed = keep_in_step(p, rec, memo) or changed
+	end
+	if changed then O.store:put("awol.renamed", rec) end
+	S.renamed_done = true
+end
+
+-- The old rows hidden in Composer, now and again HIDE_AGAIN_MS later.
+local function hide_renamed()
+	if type(C4.SetPropertyAttribs) ~= "function" then
+		return log.debug("properties: SetPropertyAttribs unavailable; the old rows stay shown")
+	end
+	for _, p in ipairs(RENAMED) do
+		local ok, err = pcall(C4.SetPropertyAttribs, C4, p.old, 1)
+		if not ok then log.debug("properties: SetPropertyAttribs %s: %s", p.old, tostring(err)) end
+	end
 end
 
 -- V3: the controller's version against the minimum [API
@@ -577,11 +737,29 @@ local function on_state(new, old, why)
 	refresh()
 end
 
+-- Beta 4 (§12 H2): whether the projector is steadily On: observed ON and no power intent running (an On still in its
+-- input step, an Off from its first step to its landing, a resume). An error of the module counts as "no".
+local function steady_on()
+	local pw = O.power
+	if pw == nil then return false end
+	local ok, st = pcall(pw.state, pw)
+	return ok and type(st) == "table" and st.observed == "ON" and st.intent == nil
+end
+
 -- inputs' on_input(current, outside, why): the row, the variable, the event,
 -- INPUT_CHANGED (only for an input of section 3.4), awol.seen; and S4's count
 -- of input changes a read saw with no %2INPT= datagram before it.
+--
+-- Beta 4 (§12 H2, amending v1-design S4): a change counts as a missed datagram only when all hold: the read came from
+-- outside an input sequence, the device can hear UDP 4352, the projector is steadily On, and both the previous and the
+-- new value are inputs of section 3.4 (rows, not "android" or "other"). The firmware sends %2INPT= only when its TV app
+-- announces a change of input, nothing for ERR3 and nothing at an off (research 08 R2.4): a Control4 Off's read for the
+-- power-off dialog (ERR3, "android"), a boot read that finds another row, and an excursion to Android while On are no
+-- misses. The count is not reset when the projector leaves On: only a datagram resets it (on_hint).
 local function on_input(_, outside)
 	local cur, since = O.inputs:current()
+	local prev = A.input_last
+	A.input_last = cur
 	if O.surface then O.surface:input(cur, since) end
 	call("proxy", "input", cur)
 	remember_seen("input", type(cur) == "table" and cur.pj or (cur == "android" and "ERR3") or (cur == "other" and "0")
@@ -591,7 +769,7 @@ local function on_input(_, outside)
 	local ls = O.listener:status()
 	local hears = ls.receiving
 	if hears == nil then hears = ls.bound end
-	if outside and A.input_seen and hears then
+	if outside and A.input_seen and hears and type(prev) == "table" and type(cur) == "table" and steady_on() then
 		local fresh = A.inpt_at ~= nil and now() - A.inpt_at <= config.POLL_ON_MS
 		A.missed = fresh and 0 or (A.missed or 0) + 1
 	end
@@ -752,7 +930,7 @@ end
 local function build_identity()
 	O.identity = M.identity.new(base_ctx({ store = O.store, address = address, on_change = on_identity,
 		arp = function() return C4:GetDeviceMAC(NET_BINDING) end,
-		override = function() return Properties["MAC Address Override"] end,
+		override = function() return setting("mac") end,
 		project = function() return Properties["MAC Address"] end,
 		search = function() return O.listener ~= nil and (O.listener:search("identity")) or false end,
 		listening = function() return O.listener ~= nil and O.listener:status().receiving == true end,
@@ -821,7 +999,7 @@ local function build_address()
 	O.finder = M.finder.new(base_ctx({ listener = late("listener"), transport = late("transport"), hub = late("hub"),
 		anchor = function() return (call("address", "anchor")) end,
 		mac = function() return (call("identity", "mac")) end,
-		override = function() return M.pjlink.mac(Properties["MAC Address Override"]) end,
+		override = function() return M.pjlink.mac(setting("mac")) end,
 		bound = function() return address() end,
 		id = function() return C4:GetDeviceID() end }))
 	O.follower = M.follower.new(base_ctx({
@@ -862,7 +1040,7 @@ local function build_address()
 		identity = late("identity"), finder = late("finder"), follower = late("follower"), queue = late("queue"),
 		power = late("power"), hub = late("hub"), transport = late("transport"), listener = late("listener"),
 		-- an empty property reads On (AF13): a fresh device's table is empty at its first init
-		switch = function() return Properties["Find And Follow Address"] ~= "Off" end,
+		switch = function() return setting("follow") ~= "Off" end,
 		measured = os_measured, controller = controller_address, devices = project_devices,
 		my_id = function() return C4:GetDeviceID() end,
 		on_edit = on_address_edit, on_change = on_address_change }))
@@ -876,7 +1054,7 @@ local function build_control()
 		on_outcome = on_outcome, on_timing = on_timing, address_object = late("address"),
 		delays = {
 			report_ms = function() return M.delays.report_ms((Properties or {})["Power On Delay (s)"], config) end,
-			input_ms = function() return M.delays.input_ms((Properties or {})["Input Switch Delay (s)"], config) end,
+			input_ms = function() return M.delays.input_ms(setting("input_delay"), config) end,
 		} }))
 	-- The proxy's kind (L5): this package's, projector, unless the guard found another; the guard itself (L3).
 	local g = type(S.guard) == "table" and S.guard or {}
@@ -911,7 +1089,7 @@ local function teardown()
 	O, A = {}, {}
 	S.debug_timer, S.start_info, S.row_timer, S.row_at, S.os_version = nil, nil, nil, nil, nil
 	S.guard, S.also, S.siblings, S.listening, S.listen_addr = nil, nil, nil, nil, nil
-	S.sibling_files, S.inputs_at, S.inputs_text = nil, nil, nil
+	S.sibling_files, S.inputs_at, S.inputs_text, S.renamed_done = nil, nil, nil, nil
 	unregister_pip()
 end
 
@@ -995,10 +1173,11 @@ dispatch.properties["Debug_Mode"] = function(value)
 	debug_mode(value == "On")
 end
 
--- MAC Address Override: the identity reads the property itself; the MAC
--- Address row shows the MAC in use, and power reads again (it only reads).
-dispatch.properties["MAC_Address_Override"] = function()
+-- MAC Override (beta 3's MAC Address Override, §12 H5): the identity reads the setting itself; the MAC
+-- Address row shows the MAC in use, and power reads again (it only reads). The hidden old row is kept in step.
+dispatch.properties["MAC_Override"] = function()
 	if not O.identity then return end
+	step_renamed("mac")
 	row("MAC Address", texts.mac(O.identity:info()))
 	call("power", "hint", "identity")
 	refresh()
@@ -1011,12 +1190,20 @@ dispatch.properties["PJLink_Password"] = function()
 	refresh()
 end
 
--- Find And Follow Address (V46, AF13): On (the default; an empty value reads On) or Off. The module reads the switch
--- itself wherever it matters; this tells it the property changed, so that it arms or stands off at once. The two
--- delay properties have no handler: they are read when an On is received (build_control).
-dispatch.properties["Find_And_Follow_Address"] = function()
+-- Follow Address (beta 3's Find And Follow Address, §12 H5; V46, AF13): On (the default; an empty value reads On) or
+-- Off. The module reads the switch itself wherever it matters; this tells it the property changed, so that it arms or
+-- stands off at once. The two delays are read when an On is received (build_control); Input Delay (s)'s handler only
+-- keeps its hidden old row in step.
+dispatch.properties["Follow_Address"] = function()
+	if not O.address then return end
+	step_renamed("follow")
 	call("address", "switched")
 	refresh()
+end
+
+dispatch.properties["Input_Delay_(s)"] = function()
+	if not O.store then return end
+	step_renamed("input_delay")
 end
 
 -- The seven messages the devices of this driver send each other (section 3.13, address-follow section 8.3) arrive in
@@ -1078,6 +1265,14 @@ local SECRET = { ["PJLink Password"] = true }
 
 local function property_changed(name)
 	local props = Properties or {}
+	-- §12 H5: an old, hidden name changes nothing; the driver's own keep-in-step write is no news
+	local renamed = RENAMED_BY[name]
+	if renamed ~= nil and renamed.old == name then
+		if S.step ~= nil and S.step[name] ~= nil and S.step[name] == prop_text(props[name]) then
+			return log.debug("properties: %s kept in step with %s", name, renamed.new)
+		end
+		return log.info("properties: %s is replaced by %s; ignored", name, renamed.new)
+	end
 	if not SECRET[name] then
 		return dispatch.property_changed(name, props[name])
 	end
@@ -1095,7 +1290,11 @@ end
 
 local function replay_properties()
 	local names = {}
-	for name in pairs(Properties or {}) do names[#names + 1] = name end
+	for name in pairs(Properties or {}) do
+		-- §12 H5: the old names are the copy's, not the replay's
+		local renamed = RENAMED_BY[name]
+		if renamed == nil or renamed.old ~= name then names[#names + 1] = name end
+	end
 	table.sort(names)
 	for _, name in ipairs(names) do property_changed(name) end
 end
@@ -1143,6 +1342,10 @@ function OnDriverLateInit(dit)
 	-- 2.0 (docs/projector-driver-design.md L1, L3): the family's lookups, and the proxy guard before anything is built
 	build_family()
 	build_core()
+	-- §12 H5: the renamed properties, before any object reads a setting; their old rows hidden, now and again later
+	carry_renamed()
+	hide_renamed()
+	for _, ms in ipairs(HIDE_AGAIN_MS) do timer(ms, hide_renamed) end
 	build_identity()
 	build_features()
 	build_address()

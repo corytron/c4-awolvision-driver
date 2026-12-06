@@ -493,7 +493,7 @@ describe("projector.family", function()
 			local text = texts.attention_item({ key = "wrong_proxy", proxy = g.proxy, way_back = g.way_back })
 			-- beta 3 (G3): the line fits Composer's field; it names the way back by its file, and the manual names the
 			-- release that carries it and this package by its identity
-			assert.equal("Wrong proxy (tv): update back to awol_projector.c4z", text)
+			assert.equal("Wrong proxy: use awol_projector.c4z", text)
 		end)
 
 		it("stops a device whose declared proxy is not the projector", function()

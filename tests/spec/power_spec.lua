@@ -393,8 +393,9 @@ local function harness(opts)
 	end
 
 	h.picture = { calls = 0 }
-	function h.picture.after_power_on(self, done)
+	function h.picture.after_power_on(self, done, still)
 		self.calls = self.calls + 1
+		self.still = still   -- §12 H3: the power sequence's still(), for a deferred unblank
 		clk.timer(40, function() done("unchanged", {}) end)
 	end
 
@@ -1208,6 +1209,71 @@ describe("projector.power", function()
 			assert.is_true(h.inputs.applies[1].at - T0 >= h.states[#h.states].at, "the input after ready")
 			assert.same({ 1 }, h.events)
 			assert.equal("AV In", h.last().what)
+		end)
+
+		it("§12 H3: gives the picture still(): nil while the power-on's input step runs, true once it ended, false "
+			.. "once a newer intent starts or the power state leaves On", function()
+			h = harness({ start = "standby" }).settled()
+			h.inputs.apply_ms = 5000
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.wait_for("ON", 60000)
+			assert.equal(1, h.picture.calls)
+			local still = h.picture.still
+			assert.equal("function", type(still))
+			h.run(100)   -- the picture's done (40 ms in the double), then the input step
+			assert.equal(1, #h.inputs.applies)
+			assert.is_nil(still(), "the input step runs: wait")
+			h.run(h.inputs.apply_ms + 100)
+			assert.is_true(h.inputs.applies[1].finished)
+			assert.is_true(still(), "the input step ended, the power state is On, no newer intent")
+			h.run(config.POLL_ON_MS)
+			assert.is_true(still(), "after the On's intent ended too")
+			h.pw:request_off({ from = "proxy" })
+			assert.is_false(still(), "a newer intent: an Off")
+			h.wait_for("OFF", 120000)
+			assert.is_false(still(), "the power state is no longer On")
+		end)
+
+		it("§12 H3: still() is false once a newer On starts while the projector is on", function()
+			h = harness({ start = "standby" }).settled()
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.wait_for("ON", 60000)
+			h.run(10000)
+			local still = h.picture.still
+			assert.is_true(still())
+			h.pw:request_on({ input = 1002, from = "proxy" })
+			assert.is_false(still(), "a newer On")
+		end)
+
+		it("§12 H3: still() stays false once a newer intent has started and already ended: an Off that failed "
+			.. "path_unusable, with the power state back at On", function()
+			h = harness({ start = "standby" }).settled()
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.wait_for("ON", 60000)
+			h.run(10000)
+			local still = h.picture.still
+			assert.is_true(still())
+			h.transport.unusable.k01 = "4660 not answering"
+			h.pw:request_off({ from = "proxy" })
+			assert.equal("path_unusable", h.last().reason)
+			assert.is_nil(h.pw.intent, "that Off has ended")
+			assert.equal("ON", h.obs())
+			assert.is_false(still(), "a newer intent started: the deferral is not the earlier On's any more")
+		end)
+
+		it("§12 H3: still() stays false after an On met by a projector already on, with no input asked", function()
+			h = harness({ start = "standby" }).settled()
+			h.pw:request_on({ input = 1001, from = "proxy" })
+			h.wait_for("ON", 60000)
+			h.run(10000)
+			local still = h.picture.still
+			assert.is_true(still())
+			local calls = h.picture.calls
+			h.pw:request_on({ from = "proxy" })
+			h.run(1000)
+			assert.equal(calls, h.picture.calls, "no new power-on step")
+			assert.equal("ON", h.obs())
+			assert.is_false(still())
 		end)
 
 		it("BOOTING | ready with no intent: Powered On and Turned On Outside Control4, nothing sent", function()

@@ -22,7 +22,7 @@
 --                               --      [, epoch] [, delays = { input_ms = fn() -> ms }]
 --   s:want(binding) -> row | nil, "no input <id> on this projector"
 --   s:apply(from, done [, opts])   -- done("landed" | "accepted" | "failed" | "refused" | "superseded", detail),
---                                  -- once; opts = { input_ms = <the dealer's Input Switch Delay, ms> }
+--                                  -- once; opts = { input_ms = <the dealer's Input Delay (s), ms> }
 --   s:note(result)              -- every input_read result; updates the current input
 --   s:current() -> row | "android" | "other" | nil, since (epoch), since_ms
 --   s:wanted() -> row | nil     s:cancel(why)    s:stop()
@@ -31,7 +31,7 @@
 -- phase does): "proxy" or "programming" (a lone SET_INPUT: V11's profile, an outcome record of its own,
 -- cmd "input"), or "power" / "resume" (the input step of a power-on: the power-on profile, no record
 -- here, the power sequence reports the whole On from done's detail). The profile of a power-on needs the
--- dealer's Input Switch Delay as read when the On was received: apply passes it in opts.input_ms (what
+-- dealer's Input Delay (s) as read when the On was received: apply passes it in opts.input_ms (what
 -- power's intent holds, `it.input_ms`); without it the object asks ctx.delays.input_ms() once, at the
 -- apply, and without that it is 0. want() with an unknown id returns nil and the reason and records
 -- nothing: its caller reports the refusal. A newer want() replaces the older and restarts a running
@@ -149,7 +149,7 @@ function Inputs:_protect(what, fn, ...)
 	if not ok then self:_log("error", "%s failed: %s", what, tostring(err)) end
 end
 
--- The dealer's Input Switch Delay in ms for a power-on's profile: what the caller read at receipt
+-- The dealer's Input Delay (s) in ms for a power-on's profile: what the caller read at receipt
 -- (opts.input_ms), else ctx.delays.input_ms() now, else 0. profile() makes it whole and clamps it.
 function Inputs:_input_ms(opts)
 	if type(opts) == "table" and opts.input_ms ~= nil then return opts.input_ms end

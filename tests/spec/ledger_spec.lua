@@ -337,11 +337,15 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 				optional[#optional + 1] = row
 			end
 		end
+		-- section 3.5 as v1 wrote it: beta 4's renamed rows under their v1 labels, H4's none text as v1's, and the
+		-- three hidden old rows (section 12 H5) left out, since they are those v1 rows
 		local want = {}
 		for _, p in ipairs(LEDGER.properties) do
-			want[#want + 1] = { n = p.n, name = p.name, type = p.type, writable = p.writable, password = p.password,
-				items = p.items and { p.items[1], p.items[2] } or nil, min = p.min, max = p.max, default = p.default,
-				pending = p.status and p.status:match("^pending (%u+%d)") or nil }
+			if not p.hidden then
+				want[#want + 1] = { n = p.n, name = p.v1_name or p.name, type = p.type, writable = p.writable,
+					password = p.password, items = p.items and { p.items[1], p.items[2] } or nil, min = p.min, max = p.max,
+					default = p.v1_default or p.default, pending = p.status and p.status:match("^pending (%u+%d)") or nil }
+			end
 		end
 		for _, row in ipairs(rows) do
 			if row.items then row.items = { row.items[1], row.items[2] } end
@@ -354,7 +358,7 @@ describe("the ledger against the contract (docs/v1-design.md section 3)", functi
 		local flat = CONTRACT:gsub("%s+", " ")
 		local checked = 0
 		for _, p in ipairs(LEDGER.properties) do
-			if p.tooltip then
+			if p.tooltip and not p.hidden then
 				checked = checked + 1
 				assert.truthy(flat:find(p.tooltip, 1, true), p.name .. ": the tooltip is not in docs/v1-design.md")
 			end
@@ -968,7 +972,7 @@ describe("the ledger against driver.xml", function()
 			assert.equal(field(caps, "has_audio") == "True", config.AUDIO_FRAME, "AUDIO_FRAME mirrors has_audio")
 		end
 		for constant, property in pairs({ REPORT_DELAY_MAX_S = "Power On Delay (s)",
-			INPUT_DELAY_MAX_S = "Input Switch Delay (s)" }) do
+			INPUT_DELAY_MAX_S = "Input Delay (s)" }) do
 			if config[constant] == nil then
 				absent[#absent + 1] = constant
 			else
@@ -1009,6 +1013,7 @@ describe("the ledger against driver.xml", function()
 			if p.max then assert.equal(tostring(p.max), field(body, "maximum"), p.name .. ": maximum") end
 			if p.default ~= nil then assert.equal(tostring(p.default), field(body, "default"), p.name .. ": default") end
 			if p.tooltip then assert.equal(p.tooltip, field(body, "tooltip"), p.name .. ": tooltip") end
+			if p.tooltip_h5 then assert.equal(p.tooltip_h5, field(body, "tooltip"), p.name .. ": tooltip") end
 			if p.type == "RANGED_INTEGER" then
 				assert.truthy(p.min and p.max and p.default ~= nil, p.name .. ": a ranged row has min, max and default")
 				assert.is_true(p.min <= p.default and p.default <= p.max, p.name .. ": default inside the range")

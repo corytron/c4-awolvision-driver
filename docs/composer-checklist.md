@@ -56,6 +56,15 @@ steps still quote the texts of the day they were written, and where they differ 
 (`src/awol_ltv3500/projector/texts*.lua`) and the manual's tables are right. The new **section L** (step 69) runs
 K14's variant on the controller, which #55 waits on (G1).
 
+**Amended 2026-12-05 for 2.0 beta 4** ([`projector-driver-design.md`](projector-driver-design.md) §12, #61, #55).
+Beta 4 shortens every property value to 40 characters, to fit a Composer window 1280 px wide (H4), and renames
+three properties of the 2.0 device: `MAC Address Override` is `MAC Override`, `Find And Follow Address` is `Follow
+Address`, `Input Switch Delay (s)` is `Input Delay (s)` (H5; a 1.0 device keeps its own labels, so step 50 records
+those). Steps 51, 54, 56 and 59 now quote beta 4's texts and labels, with beta 3's beside them; the other steps
+still quote the texts of the day they were written, and the driver's texts and the manual's tables are right. The
+new **section M** (steps 70 to 73) is beta 4's update in place: the rows at 1280 px, the carried values and the log
+lines.
+
 ## Before you start
 
 - **Release builds.** A release reaches the house from GitHub
@@ -587,7 +596,7 @@ candidate: it answers a search too.
     address on the Network tab to another by hand while the fake sits
     elsewhere: `Last Action` `<hh:mm> Address changed to <typed> (not moved
     automatically until the projector answers there)`, `Projector Address`
-    `<typed> (not moved automatically)`; when the fake announces itself, the
+    `<typed> (not followed)`; when the fake announces itself, the
     address stays the typed one and `Attention` reads `The projector
     announced itself at <address>, not at <typed>: the address was changed to
     <typed> at <hh:mm>. Click Use This Address, or type it in Connections ▸
@@ -695,18 +704,22 @@ names its way back.
     unchanged). Read B1 (step 60). Add the device to the projector's room,
     named "AWOL LTV-3500 Pro (new)", **its address left empty**. Read the
     room's end points at once; if adding moved them, set them back (K6 for
-    this proxy). Copy `Power On Delay (s)`, `Input Switch Delay (s)` and
-    `Find And Follow Address` from step 50 with Set; never type the 1.0
-    device's learned MAC into the override. Expect `Status` to say it has no
-    address and does not pick the projector by itself (the 1.0 device counts
-    as a device of the same driver, L1, and holds UDP 4352, L2). From beta
-    3, with `Find And Follow Address` On: `Status` `No address: type it in
-    Connections ▸ Network (see Attention)`, `Control Ports` ending `UDP:
-    held (family?)` and `Attention` `UDP 4352 held by 1.0 device <id> or
-    another driver; retrying`; where Director reports the 1.0 device's
-    address, `Status` `No address: UDP 4352 left to 1.0 device <id>; type
-    the address` and `Control Ports` ending `UDP: left to <id>` instead, and
-    `Attention` says nothing of the port: report which. (Beta 2 read `No
+    this proxy). Copy step 50's record with Set into the new device's labels
+    (beta 4, contract §12 H5): `Power On Delay (s)` into `Power On Delay
+    (s)`, `Input Switch Delay (s)` into `Input Delay (s)`, `Find And Follow
+    Address` into `Follow Address`; never type the 1.0 device's learned MAC
+    into `MAC Override`. Expect `Status` to say it has no address and does
+    not pick the projector by itself (the 1.0 device counts as a device of
+    the same driver, L1, and holds UDP 4352, L2). From beta 4, with `Follow
+    Address` On: `Status` `No address: type it (see Attention)`, `Control
+    Ports` ending `UDP held` and `Attention` `UDP 4352 held by 1.0 device
+    <id>?`; where Director reports the 1.0 device's address, `Status` `UDP
+    left to 1.0 device <id>: type IP` and `Control Ports` ending `UDP left`
+    instead, and `Attention` says nothing of the port: report which. (Beta 3
+    read `No address: type it in Connections ▸ Network (see Attention)`,
+    `UDP: held (family?)` and `UDP 4352 held by 1.0 device <id> or another
+    driver; retrying`, or `No address: UDP 4352 left to 1.0 device <id>;
+    type the address` and `UDP: left to <id>`. Beta 2 read `No
     address: type this projector's address under Connections ▸ Network
     (another device of this driver family, or another driver, holds UDP
     4352; …)` or `… (UDP 4352 is left to the 1.0 device <id>
@@ -726,22 +739,24 @@ names its way back.
     has no address. The gap starts. Way back: the address and the override
     back, the lines enabled.
     - **Open.**
-54. **C4, the new device armed.** Type the address (and the override, only
-    if step 50 found one typed) on the new device. Expect within seconds
-    `Status` `On, HDMI 2`, `Control Ports` `PJLink: answering · 4660: …`,
-    and `MAC Address` equal to the 1.0 device's (report "match" only);
-    `Control Ports` may end `UDP: held (family?)` and `Attention` read `UDP
-    4352 held by 1.0 device <id> or another driver; retrying` until step 59
-    (the 1.0 device keeps the port, L2; beta 2 read `UDP 4352: held by
+54. **C4, the new device armed.** Type the address (and, in `MAC
+    Override`, the override, only if step 50 found one typed) on the new
+    device. Expect within seconds `Status` `On, HDMI 2`, `Control Ports`
+    `PJLink ok, 4660 …`, and `MAC Address` equal to the 1.0 device's (report
+    "match" only); `Control Ports` may end `UDP held` and `Attention` read
+    `UDP 4352 held by 1.0 device <id>?` until step 59 (the 1.0 device keeps
+    the port, L2; beta 3 read `UDP: held (family?)` and `UDP 4352 held by
+    1.0 device <id> or another driver; retrying`; beta 2 read `UDP 4352: held by
     another device of this driver family or another driver` and `Instant
     updates and automatic address finding are off until UDP 4352 is free: …`,
     beta 1 `held by another driver`). Run Test Connection. `Attention` must
-    not read `Also run by 1.0 device <id> …` (L4; beta 2 read `Also
-    controlled by the 1.0 device …`): if it does, the 1.0 device still has
+    not read `1.0 device <id> runs it too: clear one` (L4; beta 3 read `Also
+    run by 1.0 device <id> …`, beta 2 `Also controlled by the 1.0 device
+    …`): if it does, the 1.0 device still has
     the address (a 1.0 device is matched by its Network tab address only; it
     answers no message of this driver, so no MAC is compared); go back to
-    step 53. On a MAC mismatch or
-    `PJLink: switched off`, stop and undo steps 54 and 53. Way back: clear
+    step 53. On a MAC mismatch or `Control Ports` starting `PJLink off`,
+    stop and undo steps 54 and 53. Way back: clear
     the address (the new device stops).
     - **Open.**
 55. **C5, the connections and the end point.** Disconnect the receiver's
@@ -755,10 +770,12 @@ names its way back.
 56. **C6, the test.** The owner picks a source, Room Off, picks another,
     Room Off. After each the session reads `Power-On Timing`, `Last Action`
     and `Power State`: every command lands on the first press (`<hh:mm> On:
-    landed in <n> s (HDMI 2 confirmed)`, with `; told after <n> s` inside
-    the parenthesis when `Power On Delay (s)` is set, and `<hh:mm> Off:
-    landed in <n> s (power-off screen: OK pressed)`; beta 2 read `(OK
-    pressed on the projector's power-off screen)`). The gap ends. Way back:
+    landed in <n> s, HDMI 2`, and `Power-On Timing` `<hh:mm> C4 up <n>s
+    ready <n>s HDMI 2 <n>s`, with `told <n>s` in place of `ready` when
+    `Power On Delay (s)` is set; `<hh:mm> Off: landed in <n> s, OK pressed`;
+    beta 3 read `On: landed in <n> s (HDMI 2 confirmed)` and `Off: landed in
+    <n> s (power-off screen: OK pressed)`, beta 2 `(OK pressed on the
+    projector's power-off screen)`). The gap ends. Way back:
     steps 55 to 53 in reverse.
     - **Open.**
 57. **C7, programming.** For each line disabled at step 53, drag the same
@@ -777,8 +794,8 @@ names its way back.
 59. **C9, the 1.0 device deleted.** Delete the 1.0 device (the prompt names
     it) and its disabled lines, script by script, then File » Refresh
     Navigators and back up again. Within about a minute the new device's
-    `Control Ports` ends `UDP: listening` (or `UDP: listening, <hh:mm>`
-    once a message has come; beta 2 read `UDP 4352: listening`; L2: retries
+    `Control Ports` ends `UDP listen` (the Lua log has the time of the last
+    message; beta 3 read `UDP: listening`, beta 2 `UDP 4352: listening`; L2: retries
     at 2, 10 and 60 s, then every 60 s). AWOL's device is not touched. `python3
     tools/deploy.py done --devices 1` records the install. Way back: load
     step 50's backup, or add a 1.0 device from the v1.0 release and run
@@ -912,6 +929,61 @@ run. Standing approval covers it and goes in the brief.
     build 50's leak went through another path, and #55 stays open to find
     it. Either way the harmless read and G2's net stay. Delete the probe
     device afterwards, as the runbook's "Deleting everything" says.
+    - **Open.**
+
+## M. 2.0 beta 4: rows that fit 1280 px, and three labels renamed (added 2026-12-05)
+
+Beta 4 ([`projector-driver-design.md`](projector-driver-design.md) §12, H1 to H6, #61) changes no part of the frame,
+so its install is an update in place like step 64, with no "Restart Director?" and no reboot. Standing approval
+covers every step and goes in the brief. None of these steps switches the projector.
+
+70. **The install.** Driver » "Add or Update Driver or Agent…" with
+    `awol_ltv3500.c4z` of `v2.0-beta.4`: reported as updated, no "Restart
+    Director?", `Driver Version` the new build. `Last Action` reads
+    `<hh:mm> Build <n>; <power state>` (or `; On resumes`).
+    - **Open.**
+71. **The rows at 1280 px (H4, D1).** Set the Composer window to 1280 px
+    wide (Composer's own maximized size on a 1280 × 800 or 1280 × 1024
+    display, or the window resized to it) and take one screenshot of the
+    device's Properties, every row in view (scroll for a second one if
+    needed). Every value shows whole, with no cut at the field's edge,
+    including `Control Ports` (`PJLink ok, 4660 ok, UDP listen` or the
+    like), `Projector` (`LTV-3500Pro · fw 20250506 …`), `MAC Address`
+    (`<mac> <source> <date>`), `Inputs` (`HDMI 2: <receiver> · 3 free`),
+    `Last Action` and `Power-On Timing`; and every label shows whole in the
+    122 px label column. Report any row whose value or label is cut, with
+    its text. The screenshot goes to `local/refs` (it shows the house's
+    names): it checks `texts_reasons.FIELD` (1850, [derived]).
+    - **Open.**
+72. **The carried values, the old rows hidden (H5, D2).** Read the
+    Properties: the rows `MAC Override`, `Follow Address` and `Input Delay
+    (s)` are where `MAC Address Override`, `Find And Follow Address` and
+    `Input Switch Delay (s)` were, and hold the values the device had in
+    beta 3 (the house's typed MAC override, if one was typed, reported as
+    "carried" or "empty", never the MAC; the switch and the delay as they
+    were). The three old rows do not show (the driver hides them at every
+    start, again 400 ms and 1.5 s later); report any that does, with when
+    it showed. Way back: none needed (the old rows still hold the values).
+    - **Open.**
+73. **The log lines (H5).** `Debug Mode` On, then copy the Lua tab of the
+    install's first start (from step 70; if the tab was cleared, the
+    device's log as it stands). Expect, for each value carried, one info
+    line `properties: carried <old> to <new> (<value>)` (report the label
+    pairs, with the MAC replaced by the placeholder), and no warn line
+    `properties: could not keep <old> in step with <new>; a downgrade to
+    beta 3 would show <value>`; report any such line whole. Then set
+    `Input Delay (s)` to `1` and back to its value: no warn line appears.
+    `Debug Mode` Off again.
+    - **Open.**
+74. **Back to beta 4 after a downgrade (H5, [assumed]).** Only on a spare
+    device or the test project, never the house's projector: with
+    `MAC Override` set to `00:00:5e:00:53:01`, update in place to
+    `v2.0-beta.3`, change `MAC Address Override` to `00:00:5e:00:53:02`,
+    then update in place to `v2.0-beta.4` again. Report what
+    `MAC Override` reads after that start (`…:53:02`, carried, is what
+    the contract assumes; `…:53:01` means Director kept the dropped
+    property) and the start's `properties:` log lines whole, the MACs as
+    placeholders. Way back: set the row as it was.
     - **Open.**
 
 ## What to paste back

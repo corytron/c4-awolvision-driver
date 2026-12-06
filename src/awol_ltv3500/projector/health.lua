@@ -6,7 +6,7 @@
 --   local hl = health.new(ctx)
 --   -- ctx: now, timer, log, config, on_health = fn(server, health, why),
 --   --      link_open = fn() -> bool (the kept 4660 link is open)
---   hl:copy(server) -> { state, since, rest_until, detail, reason, last } | nil
+--   hl:copy(server) -> { state, since, rest_until, detail, reason, last, audio_noreply, rests } | nil
 --   hl:has(server) -> bool   hl:state(server) -> state | nil
 --   hl:note(server, result, opts)   -- one outcome of that server's exchange (§6.2); opts.audio: the
 --                             -- frame is a volume step or the mute key (ARA4, below)
@@ -30,6 +30,13 @@
 --  * A host that is not the bound address (a candidate being verified, tr:pjlink_at) has its own small
 --    table of busy rests, §6.2's rules per host, cleared VERIFY_MS after its last use (and not before a
 --    rest in progress ends), so a candidate that holds the PJLink thread is not asked again and again.
+--
+-- Amended 2026-12-05 (#55, #61; docs/projector-driver-design.md §12, H1 B): the copy of PJLink carries `rests`, the
+-- number of rests in the current run of busies: one more each time a rest starts, back to 0 at any reply, refusal or
+-- silent connect (PJLink is not up: standby or a boot; the backed-off rest starts again too, #61) and at an address
+-- change. The rows raise the "PJLink held" Attention only from the second rest on (the try after the first
+-- rest was busy too), so a projector that is still starting, whose first greetings come late, raises none. It changes
+-- no rest, no readiness and no reason: Status keeps "(PJLink busy)" and results keep pjlink_held.
 --
 -- Beside every health text goes a stable key of the closed list
 -- (projector/queue.lua M.REASONS): STATE_REASON below, one per state.
@@ -127,7 +134,7 @@ function H:copy(server)
 	local h = self.hs[server]
 	if not h then return nil end
 	return { state = h.state, since = h.since, rest_until = h.rest_until, detail = h.text, reason = h.key,
-		last = h.last, audio_noreply = h.audio_noreply }
+		last = h.last, audio_noreply = h.audio_noreply, rests = h.rests or 0 }
 end
 
 function H:_set(server, state, why)
@@ -156,6 +163,7 @@ function H:_rest()
 	local h, cfg = self.hs.pjlink, self.cfg
 	local ms = h.rest_ms or cfg.PJLINK_REST_MS
 	h.rest_ms = math.min(ms * 2, cfg.PJLINK_REST_MAX_MS)
+	h.rests = (h.rests or 0) + 1   -- H1 B: before _set, so on_health's copy has it
 	h.busy = 0
 	h.rest_until = self:_now() + ms
 	self:_cancel(self.rest_timer)
@@ -186,8 +194,11 @@ function H:_note_pjlink(r)
 	local h, cfg, now, o = self.hs.pjlink, self.cfg, self:_now(), r.outcome
 	h.last = detail_of(r)
 	if o ~= "refused" then h.refused_since = nil end
+	-- H1 B (#61): a refusal or a silent connect is evidence that PJLink is not up (standby, a boot): it breaks the run
+	-- of busies, so its rests and backed-off rest start again (before _set, so on_health's copy has it)
+	if o == "refused" or o == "connect_timeout" or o == "unreachable" then h.rests, h.rest_ms = 0, nil end
 	if o == "replied" then
-		h.busy, h.rest_ms = 0, nil
+		h.busy, h.rest_ms, h.rests = 0, nil, 0
 		self:_set("pjlink", "ok", "answered")
 	elseif o == "busy" then
 		h.busy = (h.state == "busy") and (h.busy + 1) or 1
@@ -254,7 +265,7 @@ function H:reset(why)
 	for _, server in ipairs({ "pjlink", "k01" }) do
 		local h = self.hs[server]
 		h.busy, h.noreply, h.first, h.rest_ms, h.refused_since, h.retry_at, h.last = 0, 0, nil, nil, nil, nil, nil
-		h.audio_noreply = nil
+		h.audio_noreply, h.rests = nil, 0
 		self:_set(server, "unknown", why)
 	end
 end

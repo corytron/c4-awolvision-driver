@@ -45,6 +45,10 @@
 --   a read and refused on a write. `ever` is `true` or absent (never `false`); `follows` holds at most
 --   FOLLOWS_MAX epochs. Unknown top-level fields are kept and carried over by every put, as for the other
 --   keys; the nested records are the address module's to rewrite whole.
+-- * `awol.renamed` (docs/projector-driver-design.md §12 H5, beta 4) records what the driver did with the three
+--   renamed properties, never a desired state: one entry per pair, under `mac`, `follow` and `input_delay`,
+--   `{ at = <epoch>, build = <text>, copied = <the value copied, or absent>, stale = <text, or absent> }`. An
+--   entry without its `at` is dropped on a read and refused on a write, as the nested records of awol.address.
 --
 -- Persists nothing of its own but the schema version.
 
@@ -56,7 +60,7 @@ M.SCHEMA = 1
 M.SCHEMA_KEY = "awol.schema"
 M.KEYS = {
 	"awol.schema", "awol.identity", "awol.seen", "awol.controller", "awol.intent",
-	"awol.unsupported", "awol.debug_until", "awol.wake_seen", "awol.address",
+	"awol.unsupported", "awol.debug_until", "awol.wake_seen", "awol.address", "awol.renamed",
 }
 
 -- The longest an update resume may last after the command was received (seconds). V20's
@@ -69,6 +73,7 @@ local EPOCH_MAX = 1e10     -- seconds; far beyond any controller clock
 local HISTORY_MAX = 3      -- awol.identity's history (§3.11)
 local ADDRESS_MAX = 255    -- the longest address or host name accepted in awol.address
 local FOLLOWS_MAX = 100    -- awol.address's follows: the caps hold a handful (FOLLOW_MAX_PER_DAY), this bounds a bug
+local RENAMED_MAX = 255    -- the longest property value awol.renamed keeps (driver.lua cuts it there)
 
 -- Field checks: value -> cleaned value | nil (malformed) ------------------------------
 
@@ -225,6 +230,13 @@ local SPECS = {
 		follows = follows,
 	} },
 }
+
+-- awol.renamed's entry for one pair of renamed properties (§12 H5).
+local RENAMED_ENTRY = record({ at = epoch, build = text(64), copied = text(RENAMED_MAX), stale = text(RENAMED_MAX) },
+	{ "at" })
+SPECS["awol.renamed"] = { kind = "table", fields = {
+	mac = RENAMED_ENTRY, follow = RENAMED_ENTRY, input_delay = RENAMED_ENTRY,
+} }
 
 local function is_key(key)
 	return type(key) == "string" and SPECS[key] ~= nil

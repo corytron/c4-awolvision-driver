@@ -775,3 +775,87 @@ describe("#47: the power-state bounce (E1)", function()
 		end
 	end)
 end)
+
+-- §12 H3 (#55, #61): on the house the unblank at ready met a PJLink resting behind a held session ("picture: blank
+-- Off failed: pjlink_held", 18:47:55), an Off came a second later, and nothing ever tried the unblank again. Now the
+-- unblank waits for PJLink, at most BOOT_WINDOW_MS, after the input step, and runs once while the power-on stands.
+describe("§12 H3: the unblank deferred while PJLink is held at ready", function()
+	-- An On from standby with the picture blanked (the projector stores 11); another client holds the PJLink thread
+	-- for hold_s from the moment PJLink serves, so ready comes through 4660 (readiness rule (c)) while PJLink rests.
+	local function held_boot(hold_s)
+		local s = standby_stack({ set = { ["switches.pjlink.avmt_initial"] = "11" } })
+		s.pw:start("DIT_ADDING")
+		s.wait_for("OFF", 30000)
+		s.on_at = s.t()
+		s.on(1001)
+		local t = 0
+		while s.pj:get("ports.pjlink") ~= "serve" and t < 120000 do
+			s.run(500)
+			t = t + 500
+		end
+		assert.equal("serve", s.pj:get("ports.pjlink"), "set-up: PJLink serves")
+		s.pj:fault("holder", { server = "pjlink", count = 1, params = { hold_s = hold_s } })
+		s.wait_for("ON", 120000)
+		s.ready_at = s.t()
+		assert.equal("resting", s.tr:health("pjlink").state, "set-up: ready while PJLink rests behind the holder")
+		return s
+	end
+
+	local function avmt(s, cmd) return s.pj:count({ kind = "rx", server = "pjlink", cmd = cmd }) end
+
+	it("PJLink free within 120 s: the input lands over 4660 first, then one AVMT ? and one AVMT 10 with its read-back",
+		function()
+		local s = held_boot(30)
+		assert.equal(0, avmt(s, "AVMT ?"), "nothing read at ready: PJLink rests")
+		s.run(150000)
+		assert.equal(1, avmt(s, "AVMT 10"), "one unblank")
+		assert.equal(2, avmt(s, "AVMT ?"), "its read, and the set's read-back")
+		assert.equal("10", s.pj:get("avmt_stored"), "the picture is shown again")
+		local on = s.outcomes("on")[1]
+		assert.is_truthy(on, "the On has its record")
+		-- the deferred pair comes after the input step and within BOOT_WINDOW_MS of ready (PTA5, as amended by H3)
+		local first_avmt, last_input
+		for _, e in ipairs(s.pj:log({ kind = "rx" })) do
+			if e.server == "pjlink" and tostring(e.cmd):find("^AVMT") then
+				first_avmt = first_avmt or e
+			elseif e.server == "k01" and tostring(e.cmd):find("^input") then
+				last_input = e
+			end
+		end
+		assert.is_truthy(first_avmt)
+		assert.is_truthy(last_input, "the input went over 4660")
+		assert.is_true(first_avmt.seq > last_input.seq, "the unblank after the input step")
+		s.check()
+	end)
+
+	it("the house at 18:47: ready while held, an Off 1 s later: no AVMT set ever, the Off lands", function()
+		local s = held_boot(30)
+		s.run(1000)
+		s.off()
+		s.until_records("off", 1, 200000)
+		assert.equal("landed", s.outcomes("off")[1].result)
+		s.run(200000)
+		assert.equal(0, avmt(s, "AVMT 10"), "no unblank after the Off")
+		assert.equal("11", s.pj:get("avmt_stored"))
+		check_e1(s)
+		s.check()
+	end)
+
+	it("an Off outside Control4 during the deferral: no AVMT set ever", function()
+		local s = held_boot(30)
+		s.run(5000)
+		s.pj:set("power", "standby")
+		s.run(200000)
+		assert.equal("OFF", s.obs())
+		assert.equal(0, avmt(s, "AVMT 10"))
+		s.check()
+	end)
+
+	it("PJLink held past 120 s: the deferral is dropped, and nothing is set when PJLink answers later", function()
+		local s = held_boot(150)
+		s.run(400000)
+		assert.equal("ok", s.tr:health("pjlink").state, "PJLink answers in the end")
+		assert.equal(0, avmt(s, "AVMT 10"), "an unblank hours later could undo another client's AVMT 11")
+		s.check()
+	end)
+end)

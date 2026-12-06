@@ -1,7 +1,8 @@
--- G3 (docs/projector-driver-design.md §11, #55): every read-only property text the Lua can produce fits Composer's
--- field. The owner's screenshot of 2026-12-04 showed Last Action, Attention, Control Ports, Inputs and Power-On Timing
--- cut off; texts_reasons.lua says how both limits were measured (WIDTH, 65 characters, and FIELD, the width in an
--- Arial-metric font, which a row heavy in capitals reaches first). Each row's text is rendered here with every
+-- G3 (docs/projector-driver-design.md §11, #55) and H4 (§12, #61, the owner's decision D1 of 2026-12-05): every
+-- read-only property text the Lua can produce fits Composer's field in a window 1280 px wide (243 px, about 41
+-- characters). texts_reasons.lua says how the limits were derived (WIDTH, 40 characters; FIELD, 1850, the width in an
+-- Arial-metric font, which a row heavy in capitals reaches first; PHRASE_MAX, 20, a reason phrase), and this spec pins
+-- the three numbers. Each row's text is rendered here with every
 -- variable part at its longest (an IPv4 address of 15 characters, a device id of 5 digits, times in the hundreds of
 -- seconds, the longest input, reason, room and model words, every state and class), and every free-form name both
 -- long in mixed case and in wide capitals, through texts.raw, the functions without the last-resort cut, so a text
@@ -70,8 +71,16 @@ local function checker()
 end
 
 describe("the read-only rows fit Composer's field (G3)", function()
+	it("pins the three limits of H4: 40 characters, 1850 units, phrases of 20", function()
+		assert.equal(40, WIDTH, "D1: 41 characters show in the 243 px field, less one")
+		assert.equal(1850, FIELD, "D1: about 1900 for 41 characters, less 3 % for Composer's font")
+		assert.equal(20, texts.PHRASE_MAX)
+		assert.equal(40, words.WIDTH)
+		assert.equal(1850, words.FIELD)
+		assert.equal(20, words.PHRASE_MAX)
+	end)
+
 	it("measures characters, not bytes, and cuts only what is over", function()
-		assert.equal(65, WIDTH, "the width measured from the screenshot, less the margin")
 		assert.equal(5, texts.len("a·b▸…"))
 		assert.equal("Example…", texts.clip("Example Room Name", 8))
 		assert.equal("short", texts.clip("short", 8))
@@ -81,7 +90,6 @@ describe("the read-only rows fit Composer's field (G3)", function()
 	end)
 
 	it("measures the width as the field draws it: capitals and wide letters take more of it", function()
-		assert.equal(3200, FIELD, "the width measured from the screenshot, less the margin")
 		-- Arial metrics in hundredths of an em: `i` 22, `a` 56, `W` 94; "·" 33 and "…" 100; anything else wide
 		assert.equal(22 + 56 + 94, texts.width("iaW"))
 		assert.equal(56 + 33 + 56 + 100 + 100, texts.width("a·b▸…"))
@@ -96,22 +104,70 @@ describe("the read-only rows fit Composer's field (G3)", function()
 		local caps = words.name("AV RECEIVER WMX-9900", 14)
 		assert.equal("…", caps:sub(-3))
 		assert.is_true(texts.len(caps) < 14 and texts.width(caps) <= 14 * words.NAME_UNITS, caps)
-		assert.is_true(words.fits(string.rep("a", 57)))
-		assert.is_false(words.fits(string.rep("W", 40)))
+		assert.is_true(words.fits(string.rep("a", 33)))
+		assert.is_false(words.fits(string.rep("a", 34)))
+		assert.is_false(words.fits(string.rep("W", 20)))
 		-- the Inputs row shares the field by width: device names in capitals are cut, and the row still fits
 		local row = texts.inputs({ { name = "HDMI 1", bound = "MEDIA STREAMER WMW" },
 			{ name = "HDMI 2", bound = "AV RECEIVER WMX-9900" }, { name = "HDMI 3", bound = "GAME CONSOLE MWX" },
 			{ name = "AV In", bound = "DISC PLAYER UDP-9" } })
 		assert.is_true(words.fits(row), row)
-		assert.truthy(row:find("^HDMI 1: MEDI"), row)
-		assert.truthy(row:find("AV In: DISC", 1, true), row)
+		assert.truthy(row:find("^H1: M"), row)
+		assert.truthy(row:find("AV: D", 1, true), row)
 	end)
 
 	it("every reason phrase fits the room each frame leaves for it", function()
 		for key, text in pairs(texts.REASONS) do
 			assert.is_true(words.len(text) <= texts.PHRASE_MAX, key .. ": " .. text)
+			assert.is_true(words.width(text) <= words.PHRASE_UNITS, key .. ": " .. text)
 		end
 		assert.is_true(words.len(texts.GENERIC) <= texts.PHRASE_MAX, texts.GENERIC)
+		assert.is_true(words.width(texts.GENERIC) <= words.PHRASE_UNITS, texts.GENERIC)
+	end)
+
+	-- H4's table (docs/projector-driver-design.md §12): the beta 4 form of each row the house saw cut
+	it("each row of H4's table in its short form", function()
+		local t = at(23, 59)
+		assert.equal("PJLink ok, 4660 ok, UDP hub", texts.ports({ pjlink = { state = "ok" }, k01 = { state = "ok" },
+			udp = { bound = true, role = "hub" }, devices = 2 }))
+		assert.equal("PJLink silent, 4660 silent, UDP left", texts.ports({ pjlink = { state = "silent" },
+			k01 = { state = "silent" }, udp = { bound = false, yielded = 1201 } }))
+		assert.equal("LTV-3500Pro · fw 20250506", texts.projector({ model = "LTV-3500Pro", sver = "V1.00.1A.20250506.1.2" }))
+		assert.equal("LTV-3500Pro · fw 20250506 · Example…", texts.projector({ model = "LTV-3500Pro",
+			sver = "V1.00.1A.20250506", name = "Example Room Projector" }))
+		assert.equal("00:00:5e:00:53:01 ARP 2026-12-03", texts.mac({ mac = MAC1, how = "arp", at = t }))
+		assert.equal("00:00:5e:00:53:01 accepted 2026-12-03", texts.mac({ mac = MAC1, how = "accepted", at = t }))
+		assert.equal("00:00:5e:00:53:01 typed", texts.mac({ mac = MAC1, how = "override" }))
+		assert.equal("…:53:01 vs ARP …:53:02, own …:53:02", texts.mac({ verdict = "mismatch", stored = MAC1, arp = MAC2,
+			reported = MAC2 }))
+		assert.equal("HDMI 2: Example AV Receiver · 3 free", texts.inputs({ { name = "HDMI 1" },
+			{ name = "HDMI 2", bound = "Example AV Receiver" }, { name = "HDMI 3" }, { name = "AV In" } }))
+		assert.equal("H1: Apple TV · H2: AV Rec… · H3: Xbox", texts.inputs({ { name = "HDMI 1", bound = "Apple TV" },
+			{ name = "HDMI 2", bound = "AV Receiver" }, { name = "HDMI 3", bound = "Xbox" } }))
+		assert.equal("Nothing bound (4 free)", texts.inputs({ { name = "HDMI 1" }, { name = "HDMI 2" }, { name = "HDMI 3" },
+			{ name = "AV In" } }))
+		assert.equal("23:59 Test: PJLink pw set, MAC no ARP", texts.last_action({ cmd = "action", what = "Test Connection",
+			result = "failed", at = t, detail = { pjlink = { seen = "auth_required" }, k01 = { seen = "answer" }, mac = MAC1,
+				verdict = "unverified" } }))
+		assert.equal("23:59 Vol down: replaced by newer", texts.last_action({ cmd = "volume", what = "down",
+			result = "superseded", at = t, detail = {} }))
+		assert.equal("23:59 Build 99999-dev; On resumes", texts.last_action({ cmd = "start", what = "DIT_UPDATING",
+			at = t, detail = { build = "99999-dev", resumed = true, power = "on" } }))
+		local list = { { name = "wake", ms = 0 }, { name = "up", ms = 31000 }, { name = "ready", ms = 41000 },
+			{ name = "told", ms = 41000 }, { name = "input_landed", ms = 42000 } }
+		assert.equal("23:59 C4 up 31s ready 41s HDMI 2 42s", texts.timing_row(list, "wake", t, { input = "HDMI 2",
+			input_result = "landed" }))
+		assert.equal("23:59 ext up 31s told 61s HDMI 2 42s", texts.timing_row({ { name = "up", ms = 31000 },
+			{ name = "ready", ms = 41000 }, { name = "told", ms = 61000 }, { name = "input_landed", ms = 42000 } },
+			"first_answer", t, { input = "HDMI 2", input_result = "landed" }))
+		assert.equal("On, Android home (PJLink password)", texts.status({ address = "10.0.2.160", power = "ON",
+			input = "android", pjlink = "auth_required" }))
+		assert.equal("Set PJLink remote IP to 10.0.2.10", texts.attention_item({ key = "notifications",
+			controller = "10.0.2.10" }))
+		assert.equal("10.0.2.160 (not followed)", texts.address_row({ address = "10.0.2.160", pending = true }))
+		assert.equal("Blanked by projector (last known)", texts.picture({ blanked = true, how = "stored",
+			last_known = true }))
+		assert.equal("99999-dev: needs OS 3.3.0.12345+", texts.driver_version("99999-dev", false, "3.3.0.12345"))
 	end)
 
 	it("Status, every case, with the address, the input and the suffixes at their longest", function()
@@ -333,11 +389,13 @@ describe("the read-only rows fit Composer's field (G3)", function()
 			end
 		end
 		c.add("timing none", texts.TIMING_NONE)
-		-- a busy row keeps the first answer, ready, the input and the moment Control4 was told
+		-- at the longest times the row keeps `up` and `ready` first, and the input when it fits
 		local row = raw.timing_row(all, "wake", EPOCH, { input = "HDMI 2" })
-		for _, part in ipairs({ "answer 999 s", "ready 999 s", "HDMI 2 999 s", "told 999 s" }) do
+		for _, part in ipairs({ "C4 up 999s", "ready 999s" }) do
 			assert.truthy(row:find(part, 1, true), part .. " in " .. row)
 		end
+		assert.truthy(raw.timing_row({ { name = "up", ms = 99000 }, { name = "ready", ms = 99000 },
+			{ name = "input_landed", ms = 99000 } }, "wake", EPOCH, { input = "HDMI 3" }):find("HDMI 3 99s", 1, true))
 		c.assert()
 	end)
 
