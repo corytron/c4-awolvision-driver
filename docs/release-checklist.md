@@ -120,6 +120,11 @@ that adds to the frame:
    contract's F1 to F4 (the owner's decisions, not K12 and K17), in its
    first build, and the beta's checks B1 to B4 read them
    ([`composer-checklist.md`](composer-checklist.md) steps 60 to 63).
+   2.0's frame was fixed by beta 1's install with some of these checks
+   not run (PTK1, PTK2, G1, K13, K20, K3, K16, AFK1): for the release
+   (#75) those rows ship as built, their `PENDING` comments stay in
+   `driver.xml`, the manual and the changelog's Known limits say what was
+   not measured, and [`status.md`](status.md) records the decision.
 2. The Documentation tab carries no stale `PENDING` marker: `grep -n
    'PENDING' src/awol_ltv3500/www/documentation.html` lists only markers
    whose check is still open, and a release (not a beta) has none. Each
@@ -127,7 +132,11 @@ that adds to the frame:
    the `## Unreleased` lines of [`CHANGELOG.md`](../CHANGELOG.md) that
    depend on it (the off path, the 30-second guard after a Director
    start, the two delays and the Sequencing paragraph of the manual, the
-   address features, and a line for audio if the gate passed).
+   address features, and a line for audio if the gate passed). A check
+   that will not run before the release is settled too: its marker's text
+   describes the behaviour as built and says plainly what was not
+   measured, and the changelog's Known limits say the same (2.0, #75,
+   where most of part A never ran).
 3. A build that changes `<capabilities>` is deployed with `tools/deploy.py
    start --note` naming the reboot, and the changelog says so for dealers.
 

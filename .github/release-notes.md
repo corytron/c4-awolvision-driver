@@ -14,14 +14,14 @@ Install every `.c4z` file of the release through Driver ▸ "Add or Update Drive
 
 ### What you get
 
-- **AWOL Vision LTV-3500 Pro Projector (community)** driver: the AWOL Vision LTV-3500 Pro ultra-short-throw laser projector as a Control4 projector device over the local network, every command confirmed by the projector's own answer. What it does in detail, its properties and its actions are in the owner's manual on its Documentation tab, which also says how to replace AWOL's own Control4 driver by hand and how to move a 1.0 device to it.
+- **AWOL Vision LTV-3500 Pro Projector (community)** driver: the AWOL Vision LTV-3500 Pro ultra-short-throw laser projector as a Control4 projector device over the local network. Power on by Wake-on-LAN and off by the projector's standby, inputs read back from the projector, its menu keys and the picture blank; **Last Action** says whether each command landed, was only accepted (a key, or an input while PJLink is unavailable), failed or was refused. What it does in detail, its properties and its actions are in the owner's manual on its Documentation tab, which also says how to replace AWOL's own Control4 driver by hand and how to move a 1.0 device to it.
 
 The driver's Documentation tab ends with the full list of releases.
 
 ### Requirements
 
-- A Control4 controller on OS 3.3.0 or newer, managed with Composer Pro; tested on OS 3.4.3, and OS 4.x has not been tried.
-- An AWOL Vision LTV-3500 Pro on the controller's network segment, preferably on wired Ethernet with a DHCP reservation; the projector settings the driver needs are listed on its Documentation tab. The driver talks to the projector directly: no internet access and no AWOL account are needed.
+- A Control4 controller on OS 3.3.0 or newer, the minimum the driver declares (on an older controller its Driver Version and Status say so), managed with Composer Pro. Run so far on OS 3.4.3 only, managed with Composer Pro 3.4.2; OS 4.x and the newer date-versioned Composer Pro releases have not been tried.
+- An AWOL Vision LTV-3500 Pro on the controller's network segment, preferably on wired Ethernet with a DHCP reservation; the projector settings the driver needs are listed on its Documentation tab. Run so far with the projector's firmware build 20250506. The driver talks to the projector directly: no internet access and no AWOL account are needed.
 
 ### Verify a download
 

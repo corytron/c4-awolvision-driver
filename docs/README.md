@@ -14,7 +14,7 @@ in Composer:
 [`src/awol_ltv3500/www/documentation.html`](../src/awol_ltv3500/www/documentation.html)
 (the v1 manual, rewritten for the 2026-12-03 amendments and set to what the hardware
 session of that day measured, then made the manual of 2.0, the projector driver, with its chapter
-"Moving from 1.0"; PENDING markers name the Composer checks that have not run). What each
+"Moving from 1.0"; its section 13, "Not yet checked", names what was not measured). What each
 release changed is in [`CHANGELOG.md`](../CHANGELOG.md); the working rules
 of the AI sessions that build the driver are in [`CLAUDE.md`](../CLAUDE.md).
 
