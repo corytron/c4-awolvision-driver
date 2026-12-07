@@ -278,12 +278,12 @@ ledger.properties = {
 	{ n = 14, name = "PJLink Password", type = "STRING", writable = true, password = true },
 	{ n = 15, name = "Found Projectors", type = "STRING", writable = false },
 	{ n = 16, name = "Inputs", type = "STRING", writable = false },
-	-- `marker`: a check the XML marks beside the row though the contract's table has no pending cell
-	-- for it. V46 ships the address flags off until K3 (and K8, K16, AFK1) set them, so this tooltip
-	-- describes what the driver does only once they are on, and the XML says PENDING K3 here for the
-	-- settling pull request to find. Rows 18 and 19 are found through `status` instead.
+	-- `marker` (no row has one now): a check the XML marks beside the row though the contract's table
+	-- has no pending cell for it. Row 17 carried PENDING K3 (V46) until Round 1 settled it (#77,
+	-- follow-enable-design.md section 4.2 row 1): the address flags ship on, and this tooltip says what
+	-- the driver does. Rows 18 and 19 are found through `status` instead.
 	{ n = 17, name = "Follow Address", type = "LIST", writable = true, items = { "On", "Off" },
-		default = "On", marker = "K3", v1_name = "Find And Follow Address",
+		default = "On", v1_name = "Find And Follow Address",
 		tooltip = "On: the driver looks for the projector on the network when this device has no address, and "
 			.. "follows it to a new address. Off: no search, no check and no change of the address. An address "
 			.. "changed here under Connections is never overwritten." },

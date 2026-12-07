@@ -108,9 +108,19 @@
 > should ship with the automatic writes still switched off: "Turn it on, then
 > ship." (1) **The switches.** Beta 6 ships `ADDRESS_FOLLOW` and
 > `ADDRESS_ADOPT` true and `MEASURED_OS = { "3.4.3" }`, set by Round 1's K3b
-> on both probe shapes, K3d, K8 route 1 and K16 on the house controller
-> (pending Round 1), with `ARP_LAG_MS` and the other values of §12.4 from the
-> same checks; `SHARE_UDP` stays false. AF24 and every other guard of AF1 to
+> on both probe shapes, K3d, K8 route 1 and K16 on the house controller, with
+> `ARP_LAG_MS` and the other values of §12.4 from the same checks; `SHARE_UDP`
+> stays false. **Round 1 ran on 2026-12-06 and every check passed** (that
+> file's §4.2 row 1; Director `3.4.3.727848-res`; Discussion #80): at every
+> write `GetBindingAddress` read the written address and `GetDeviceMAC` the
+> new host's MAC from the first read at 0.0 s, and nil at an address with no
+> host, on both shapes, so `ARP_LAG_MS` stays 1000 and `WRITE_READBACK_MS`
+> 2000; a page edit's false and true came 3 to 5 ms apart, so
+> `EDIT_SETTLE_MS` stays 2000; no revert (`REVERT_MS` 0); the write survived
+> an update in place (`WRITE_SURVIVES` true); the cycle write, clear, write
+> worked (`ADOPT_UNDO_CLEARS` true). K3g: a one-shot `NetConnect` read
+> `ONLINE` 7 ms later, but K3b passed without it, so departure AF-D1 (§10)
+> stands as written. AF24 and every other guard of AF1 to
 > AF28 stand: "on" means on measured software only. (2) **The checks on this
 > house** (that file's §3): K3's second shape is `awol_probe_projector`, not
 > `awol_probe_tv` (R-a, since 2.0 ships the `projector` proxy); K9, K9a, K9b

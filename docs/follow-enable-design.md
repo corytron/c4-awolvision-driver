@@ -1,7 +1,8 @@
 # Automatic finding and following on: the beta 6 contract
 
-> **Contract, 2026-12-06, issue #77 (it holds release 2.0, #75). Nothing in it
-> has run yet.** The design of the feature is
+> **Contract, 2026-12-06, issue #77 (it holds release 2.0, #75).** Round 1
+> (§3) ran on 2026-12-06 and every check passed: §4.2 row 1 (Discussion #80);
+> Rounds 2 and 3 have not run yet. The design of the feature is
 > [`address-follow-design.md`](address-follow-design.md) (AF1 to AF28, its
 > cases DS, FW, CT, MD and FM, its checks in §13), folded into
 > [`v1-design.md`](v1-design.md) as V46 to V50. This file does not redesign

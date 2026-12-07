@@ -401,11 +401,13 @@
 			     places of MAC Address Override, Find And Follow Address and
 			     Input Switch Delay (s), whose rows stay declared, hidden,
 			     after Power-On Timing. -->
-			<!-- PENDING K3 (and K16, AFK1; V46): the tooltip below says what the
-			     driver does only once the address flags (ADDRESS_ADOPT,
-			     ADDRESS_FOLLOW, MEASURED_OS) are on, and they ship off until K3,
-			     K16 and AFK1 set them. The settling pull request rewords it if
-			     1.0 ships the search and the click without an automatic move. -->
+			<!-- Settled 2026-12-06 (#77; docs/follow-enable-design.md section 4.2
+			     row 1): Round 1 on the house controller passed K3b on both probe
+			     shapes, K3d, K8 route 1 and K16, so the address flags ship on
+			     (ADDRESS_ADOPT and ADDRESS_FOLLOW true, MEASURED_OS { "3.4.3" })
+			     and the tooltip below says what the driver does. On controller
+			     software not measured it searches, checks and offers instead
+			     (AF24); SHARE_UDP stays off until AFK1, K8 and K9a. -->
 			<property>
 				<name>Follow Address</name>
 				<type>LIST</type>
@@ -594,11 +596,15 @@
 		     32_serial_network_device/_25-NetPortOptions.md) and there is no
 		     delimiter. PENDING K1: if K1 shows Director connects a static port
 		     whose flags are False, this connection declares TCP 4660 only.
-		     PENDING K3: whether the driver's own write of this binding's
-		     address (address-follow-design.md, AF10) sticks and which
-		     controller software it was measured on; the connection as declared
-		     here does not change with the answer, only how far the address
-		     feature goes. -->
+		     Settled K3 (Round 1, 2026-12-06, #77; follow-enable-design.md
+		     section 4.2 row 1): the driver's own write of this binding's
+		     address (address-follow-design.md, AF10) sticks on OS 3.4.3, the
+		     software it was measured on (K3b on both probe shapes, K3c and K3e
+		     on awol_probe_net); K3r (a Director restart or a boot) is parked
+		     until the owner's next controller reboot. A write into a binding
+		     Composer removed on the page is live but missing from Back Up As
+		     files. The connection as declared here does not change with the
+		     answer, only how far the address feature goes. -->
 		<connection>
 			<id>6001</id>
 			<facing>6</facing>

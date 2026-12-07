@@ -78,8 +78,9 @@ from the Discussions that reported them (#49, #67, #69, #73, #74), in their word
 read stays **Open**. No step number moved.
 
 **Amended 2026-12-06 for 2.0 beta 6** ([`follow-enable-design.md`](follow-enable-design.md), #77, the owner's "Turn it
-on, then ship"). Beta 6 switches automatic address finding and following on, on controller OS 3.4.3
-(pending Round 1), with no frame change: an update in place and no reboot. The new **section O** (steps 78 to 85) is its
+on, then ship"). Beta 6 switches automatic address finding and following on, on controller OS 3.4.3, which
+Round 1's probe checks measured on 2026-12-06 (every check passed: the contract's §4.2 row 1, Discussion #80), with
+no frame change: an update in place and no reboot. The new **section O** (steps 78 to 85) is its
 install (Round 2) and the owner's test of a real address change (Round 3), as the contract's §5 writes them. Steps
 43 to 47 (the dev-loop check) **cannot run on this house** (the contract's R-d): Round 3 on the house device stands
 in for them. No step number moved.
@@ -513,7 +514,7 @@ of this driver (so it never adopts), and its ARP check would read the VM's MAC, 
 these steps is measured by the probes of Round 1 (the contract's §3), and the driver's half by Round 3 on the house
 device itself (section O, steps 82 to 85). Adoption is not shown live on this controller: its evidence is K3d, K8,
 K16, the specs and the e2e. The steps stay as written for a controller with no device of this driver on it. Since
-beta 6 the address flags are on in `config.lua` (pending Round 1), so a `--dev` build of beta 6 or later carries
+beta 6 the address flags are on in `config.lua` (set by Round 1, 2026-12-06), so a `--dev` build of beta 6 or later carries
 them on too, not off as the paragraph above says.
 
 38. **The first update that adds a property (PE3).** Moot before the first
@@ -1140,7 +1141,7 @@ the projector, so the room is free for it.
 
 The contract is [`follow-enable-design.md`](follow-enable-design.md) (#77). The owner, asked whether 2.0 should ship
 with automatic address finding and following still switched off in its code: "Turn it on, then ship." Beta 6 ships
-`ADDRESS_FOLLOW` and `ADDRESS_ADOPT` true and `MEASURED_OS = { "3.4.3" }` (pending Round 1), and adds the code of
+`ADDRESS_FOLLOW` and `ADDRESS_ADOPT` true and `MEASURED_OS = { "3.4.3" }`, as Round 1 decided, and adds the code of
 the contract's §2.4: reads at a booting candidate retried (G-1), clearing an address the driver is still checking
 stops the device (G-9), automatic following stopped for the run after two unconfirmed follows (G-10, the
 Attention reason `ARP failed`) and one start line in the log. No capability, connection, property, event,
@@ -1149,14 +1150,24 @@ variable or command changes, so the install is an update in place with **no cont
 - **Round 1**, the probe checks on the controller (the contract's §3; the runbook
   [`tools/probes/README.md`](../tools/probes/README.md)), runs before the release. Its steps are not in this list,
   since the probes are not this driver, and its results decide what beta 6 ships (the contract's §4.2). Rounds 2
-  and 3 run only if it ends in a row with following on: rows 1, 2, 3, 5 and 6, not row 4 (pending Round 1).
+  and 3 run only if it ends in a row with following on: rows 1, 2, 3, 5 and 6, not row 4.
+  - **Done** 2026-12-06, 21:56 to 22:43 (Discussion #80, and a comment on #77): the Windows session ran it on
+    `awol_probe_net` and `awol_probe_projector` in a scratch room, the house device untouched, and the project
+    compared identical to its backup afterwards. Director read `3.4.3.727848-res`. Every check passed: K3b on both
+    shapes (`GetBindingAddress` read each written address, and `GetDeviceMAC` the new host's MAC, from the first
+    read at 0.0 s; nil at an address with no host, never the old host's; the Network page showed the written
+    address), K3c (the write survived an update in place), K3d on both shapes, K3e (no revert), K8 route 1 (one
+    entry, keyed by the device's own id) and K16 (the VM logged the controller's `%2SRCH` on UDP 4352). K3g: a
+    one-shot `NetConnect` read `ONLINE` 7 ms later, but K3b passed without it, so departure AF-D1 stands. So Round 1
+    ended in **row 1**: following and finding on, `ARP_LAG_MS` 1000 and `WRITE_READBACK_MS` 2000 unchanged, and
+    Rounds 2 and 3 run.
 - **Round 2** (steps 78 to 81): the install, the Windows session alone, about 15 minutes, no owner, no reboot.
 - **Round 3** (steps 82 to 85): a real address change of the house projector, the owner and the Windows session,
   the room free, about 30 minutes.
 
 Standing approval covers every step and goes in each brief. The owner's hands are asked for **one step at a
-time**: one ask, then wait for his "done". The expectations below are row 1's (following and finding on); in row
-2 or 3 the start line reads `adopt off`, and steps 81 and 83 say what else differs in row 3. In the report, the projector's
+time**: one ask, then wait for his "done". The expectations below are row 1's (following and finding on), the row
+Round 1 ended in. In the report, the projector's
 address before the test is `10.0.2.160` and the new one `10.0.2.161`.
 
 78. **The install (Round 2).** From the `BRIEF.md` that `tools/deploy.py start` writes: fetch, check the hashes,
@@ -1172,15 +1183,16 @@ address before the test is `10.0.2.160` and the new one `10.0.2.161`.
     - **Open.**
 80. **The start line.** Set `Debug Mode` `On` (it turns itself off after 8 hours) and open the Lua tab. Set
     `Follow Address` `Off`, then `On`, each with its Set. After `On`, expect the line `address: automatic
-    writes: follow on, adopt on, controller OS <version> measured` (pending Round 1); copy it whole, with the
-    version. `not measured` means the controller's version string does not match `MEASURED_OS`: stop, and the
+    writes: follow on, adopt on, controller OS <version> measured`; copy it whole, with the version (Round 1 read
+    Director's as `3.4.3.727848-res` on this controller). `not measured` means the controller's version string does not match `MEASURED_OS`: stop, and the
     coordinator corrects the list before anything else runs.
     - **Open.**
 81. **Find Projector, end to end.** Only if the projector is already on; otherwise this step moves to step 82.
     Actions » **Find Projector**. Expect within 5 s `Found Projectors` `10.0.2.160 00:00:5e:00:53:01 this`
     (this device's projector, with its MAC), `Last Action` `<hh:mm> Find: 1 answer`, and the address on the
-    Network tab unchanged (step 6). This is K16 end to end: the search left the controller and the answer came
-    back (pending Round 1). In row 3, where K16 failed, expect `No answers in 5 s` and report it. Then the coordinator records the install with `python3 tools/deploy.py done --devices 1`.
+    Network tab unchanged (step 6). This is K16 end to end: Round 1 saw the search leave the controller (the VM
+    logged its `%2SRCH` on UDP 4352), and this step sees the projector's answer come back. Then the coordinator
+    records the install with `python3 tools/deploy.py done --devices 1`.
     - **Open.**
 
 **Round 3, the set-up.** The house device is the only test subject. Before the round the coordinator picks the new
@@ -1202,8 +1214,7 @@ only live lines show), reads `Last Action`, `Status`, `Attention`, `Power State`
     (AF27), and `Attention` stays `None`. Then Actions » **Test Connection** (a read): `Last Action` `<hh:mm>
     Test: all ok, PJLink <n> s` (nothing named, so the MAC answering is the stored one). Copy the lines that say
     what triggered the follow: a `%2LKUP` from the new address (T1; the open question F12 of AFH1) or the search
-    after the driver's next look (T3, at most 30 s after the move; not in row 3, where the searches send nothing)
-    (pending Round 1).
+    after the driver's next look (T3, at most 30 s after the move).
     - **Open.**
 84. **F2, back to automatic with following Off.** (a) The Windows session sets `Follow Address` `Off`: the log writes
     the start line of step 80 again; copy it. (b) The owner, ask 3: "Set the projector's IP setting back to automatic, as it was,

@@ -188,11 +188,11 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 		it("marks every row a check must still settle with PENDING and the check's name", function()
 			-- Section 3.14: the checks the frame waits for; the Q11 marker went with the "no icons" comment.
 			-- A check is named as a whole token: "PENDING K1" is not "PENDING K13" or "PENDING K19", so
-			-- deleting the real K1 marker on connection 6001 fails this case. K3 is marked twice, on
-			-- connection 6001 (the driver's own write of the address) and on Follow Address (its
-			-- tooltip describes what the driver does only once the address flags are on, V46). K12 (the proxy)
-			-- and K17 (Navigator's icons) are settled by the 2.0 contract (O1, F4), so their markers may go.
-			for _, row in ipairs({ { "K1" }, { "K3", 2 }, { "K13" }, { "K19" }, { "K20" },
+			-- deleting the real K1 marker on connection 6001 fails this case. K12 (the proxy) and K17
+			-- (Navigator's icons) are settled by the 2.0 contract (O1, F4), so their markers may go. K3 is
+			-- settled by Round 1 (#77, follow-enable-design.md section 4.2 row 1): its two markers, on
+			-- connection 6001 (the driver's own write of the address) and on Follow Address (V46), are gone.
+			for _, row in ipairs({ { "K1" }, { "K13" }, { "K19" }, { "K20" },
 				{ "G1" }, { "H7" }, { "PTK1" }, { "PTK2" } }) do
 				local check, least = row[1], row[2] or 1
 				local count = 0
@@ -200,6 +200,7 @@ describe("AWOL Vision LTV-3500 Pro driver", function()
 				assert.is_true(count >= least, check .. ": " .. count .. " marker(s), " .. least .. " wanted")
 			end
 			assert.is_nil(xml:find("PENDING Q11", 1, true), "the Q11 marker is removed")
+			assert.is_nil(xml:find("PENDING K3[^%w]"), "K3 is settled (#77)")
 		end)
 
 		it("declares the 20 rows of section 3.5 in order, beta 3's three old rows after them, and Dev Server in"
