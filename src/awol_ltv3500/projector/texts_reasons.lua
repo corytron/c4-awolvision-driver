@@ -114,6 +114,8 @@ M.REASONS = {
 	address_switched_off = "Follow Address Off",
 	build_not_measured = "no auto-follow here",
 	write_refused = "address not set",
+	-- docs/follow-enable-design.md §2.4 G-10: two follows in a row that ARP did not confirm stop them for the run
+	arp_unconfirmed = "auto-follow stopped",
 	-- the click's own cap (actions_address.lua): the address module gave no result in the longest it can take, a
 	-- reason of its own so it is not read as the network layer's `no_result`; the page may show the change
 	use_no_result = "no result in time",

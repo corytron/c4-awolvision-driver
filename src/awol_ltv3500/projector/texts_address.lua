@@ -38,8 +38,9 @@
 --   claimed         device, room                 the only one found belongs to another device of this driver
 --   not_picked      address, model, why, version one eligible, but not taken by itself: why is "other_devices" |
 --                                                "devices_unknown" | "password" | "unresolved" | "adopt_off" |
---                                                "build_not_measured" | "write_refused" (the finder's and the
---                                                address module's keys); version is the controller software
+--                                                "build_not_measured" | "write_refused" | "arp_unconfirmed" (the
+--                                                finder's and the address module's keys); version is the controller
+--                                                software
 --   not_eligible    address, class, model        class "outside" | "other_model" | "not_ltv" | "other_unit" (the
 --                                                last: another unit than the one this device used)
 --   no_listener     family                       nothing can be heard: another driver holds UDP 4352; with family
@@ -116,6 +117,9 @@ M.WHY = {
 	address_switched_off = "Follow is Off",
 	build_not_measured = "not measured",
 	write_refused = "write refused",
+	-- docs/follow-enable-design.md §2.4 G-10 (AF10 (d) at run time): two follows in a row ARP did not confirm stopped the
+	-- automatic writes for the run; the click still works
+	arp_unconfirmed = "ARP failed",
 }
 M.WHY_UNKNOWN = "held back"
 
@@ -135,13 +139,15 @@ local UNCHECKED = { busy = "busy", unreachable = "silent", not_pjlink = "not PJL
 
 -- Why one eligible projector is not taken by itself (14 characters at most): section 10.6's other_devices, password
 -- and automatic finding off on this controller software (adopt_off and build_not_measured), and this file's
--- devices_unknown, unresolved and write_refused; the manual's Status table says what each means.
+-- devices_unknown, unresolved, write_refused and arp_unconfirmed (follow-enable G-10: ARP failed twice this run); the
+-- manual's Status table says what each means.
 local NOT_PICKED = {
 	other_devices = "other devices",
 	devices_unknown = "devices unread",
 	password = "password seen",
 	unresolved = "unchecked",
 	write_refused = "write refused",
+	arp_unconfirmed = "ARP failed",
 }
 
 function M.not_picked_why(f)

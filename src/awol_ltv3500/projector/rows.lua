@@ -44,7 +44,7 @@
 --                           The fields are named for the placeholders of the section 10.6 templates: address,
 --                           was, typed, seen, stored (as they are), n (a count), time (an epoch) and why (the
 --                           address module's key: pending, outside, flapping, address_switched_off,
---                           build_not_measured or write_refused)
+--                           build_not_measured, write_refused or arp_unconfirmed)
 --   rows.ports(ctx)      -> the Control Ports text; the UDP part says "hub for N devices" and "via device N"
 --   rows.found(ctx)      -> the Found Projectors text from the finder's list in address:info(), for sf:found(text);
 --                           nil (sf:found leaves the row as it is) until a search has run to its end: with an empty
@@ -326,8 +326,8 @@ end
 -- The reasons the address module holds a candidate back that `moved` names (section 10.6). The clause is
 -- texts_address's, from the key; `found` (a Find Projector click's one eligible candidate), `wifi` (its own item)
 -- and the rest raise no `moved`.
-local MOVED_WHY = { address_switched_off = true, build_not_measured = true, write_refused = true, pending = true,
-	outside = true, flapping = true }
+local MOVED_WHY = { address_switched_off = true, build_not_measured = true, write_refused = true,
+	arp_unconfirmed = true, pending = true, outside = true, flapping = true }
 
 -- The items the address module's state decides (section 10.6), in the order of the table there.
 local function address_items(ctx, add)

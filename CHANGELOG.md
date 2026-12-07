@@ -31,6 +31,12 @@ listed; what a prerelease brought is in the release that follows it.
 - A device made by another file, such as a 1.0 device updated with the new
   file by mistake, sends nothing to the projector, and Attention names the
   file it was made with and the way back (#42).
+- At every start, and each time Follow Address changes, the Lua log says
+  which of the driver's automatic address changes are on and whether this
+  controller's software is one they were checked on, for example
+  `address: automatic writes: follow on, adopt on, controller OS <version> measured`
+  (`off` and `not measured` where that is so): the line to read when a move
+  of the projector was not followed (#77).
 
 ### Changed
 - The driver is now a projector in Control4: a new file, `awol_ltv3500.c4z`,
@@ -48,6 +54,44 @@ listed; what a prerelease brought is in the release that follows it.
   so make the device the room's video end point in the room's properties, as
   the chapter says; and Navigators, the Control4 app and Halo remotes list
   the projector in the room's Watch list with its own picture (#42, #40).
+- The driver now sets and follows the projector's address by itself on
+  controller OS 3.4.3, the first controller software checked for it (1.0
+  only searched and offered). Checks on a controller of that version, with
+  test drivers, showed that Control4 keeps an address a driver writes on the
+  Network tab and that the controller's network table (ARP) shows the
+  device at the new address from its first reading. A device added with no
+  address that is the project's only device of this driver takes the
+  address of the one LTV-3500 Pro that answers its search; a projector that
+  moves is followed, usually within about a minute while it is on, or
+  during the next Control4 power-on when it moved in standby. Before each
+  change the driver reads the projector at the new address, and after it
+  checks in the network table that the projector's MAC is there; if not, it
+  puts the old address back (a new device's is taken off again) and
+  Attention reads `Not followed to 10.0.2.161: no ARP`. An address you
+  type is never overwritten, clearing it stops the device, a projector is
+  followed at most 3 times an hour and 6 times a day, and Follow Address Off
+  turns it all off. On other controller software (OS 4.x, another 3.x) the
+  driver searches and offers: click Use This Address, or type the address
+  under Connections ▸ Network (#77).
+- A projector that moved to a new address while in standby is followed
+  during the next Control4 power-on without waiting for the driver's
+  search: when it announces itself at its new address while it boots, the
+  driver tries it there again after 10, 30 and 90 seconds instead of giving
+  up while its control port is not yet open, so in the driver's tests the
+  power-on lands about a minute after the press instead of close to its
+  2-minute limit (#77).
+- After two follows in a row that the controller's network table could not
+  confirm, the driver stops changing the address by itself until it
+  restarts (a Director restart, a controller reboot or a driver update), so
+  that it never keeps writing an address it cannot check. When the
+  projector then shows up at another address, Attention reads
+  `Now at 10.0.2.161? ARP failed`, and Use This Address still works (#77).
+- Clearing the address on the Network tab stops the device in every case,
+  also right after the driver has set a new device's address and is still
+  checking it: Projector Address reads `none (stopped)` until you type an
+  address. Type it rather than running Find Projector and clicking Use This
+  Address: an address the driver writes after a clear works, but is missing
+  from project backups made afterwards (#77).
 - A held key is one press on the projector device, never a repeat:
   Control4's projector type documents how a hold starts but not how it
   ends. On the house, Navigators and Halo remotes offered no arrow keys for
@@ -203,14 +247,38 @@ listed; what a prerelease brought is in the release that follows it.
   up to about five minutes while it is not answering (#48, #52).
 
 ### Known limits
-- The driver does not set or follow the projector's address by itself:
-  that waits for checks on the controller that have not run. It searches
-  the local network and offers what it finds, and a projector that moves to
-  a new address is offered, not followed: click Use This Address, or type
-  the address under Connections ▸ Network. The search and Use This Address
-  have not been tried on a controller either: if nothing is offered while
-  the projector is on, type the address. A DHCP reservation for the
-  projector keeps its address (#25).
+- The driver sets and follows the projector's address by itself only on
+  controller OS 3.4.3, the software the checks ran on; on OS 4.x or another
+  3.x it searches and offers, and you click Use This Address or type the
+  address under Connections ▸ Network. The search reaches only the
+  controller's own network segment, and finds a projector only while it is
+  on with PJLink switched on. A DHCP reservation for the projector is still
+  recommended: it spares the minute or so in which Control4 cannot reach a
+  moved projector, and the cases the driver does not follow by itself
+  (#25, #77).
+- So far the controller's side of finding and following was checked with
+  test drivers only. Following a real move of the projector, Find Projector
+  and Use This Address with the projector answering have run in the
+  driver's tests and not yet on a controller, and a new device setting its
+  address by itself has been shown only by the test drivers and the
+  driver's own tests (#77).
+- Not yet checked: whether an address the driver wrote stays through a
+  Director restart or a controller reboot, and whether a project backup
+  keeps an address the driver wrote into a new device's connection that
+  never had one. Seen with test drivers: an address a driver writes into a
+  connection whose address was cleared on the Network tab works at once but
+  is missing from project backups made afterwards, while one written over a
+  typed address is kept. Use This Address writes the address the same way,
+  so after clearing an address, type the new one on the Network tab rather
+  than clicking Use This Address (#77).
+- With two projectors on one controller, only the device that listens on
+  UDP port 4352 searches for its projector and follows it: type each
+  device's address, or its projector's wired MAC in MAC Override, and
+  reserve both addresses in the router (#77).
+- After the projector is replaced, a MAC typed in MAC Override still names
+  the old unit: change it to the new unit's wired MAC, or clear it, as well
+  as running Use This Projector, which otherwise says it landed while the
+  driver goes on waking and checking the old unit (#77).
 - No volume or mute in Control4: the projector's volume steps stay switched
   off, since the Composer checks of its audio paths have not run. AV In's
   audio input, Optical Out and HDMI 2 eARC Out are in Connections but have

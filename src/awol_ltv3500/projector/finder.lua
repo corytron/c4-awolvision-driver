@@ -19,11 +19,19 @@
 --                                returns true | false, why (false: nothing was sent; done is still called, 1 ms later)
 --   fd:heard(item)               a datagram item { cmd, mac, ip, port, at }: only ACKN and LKUP enter, deduplicated by
 --                                address and MAC, at most LISTED_MAX (the rest counted in fd:more())
---   fd:evaluate(done)            classify every heard entry that has no class yet, then done(list)
---   fd:classify(candidate, done) one entry: done(class, strings, entry)
+--   fd:evaluate(done, opts)      classify every heard entry that has no class yet, then done(list)
+--                                opts = { click = bool }; without it, a call made while a click's window is open, or
+--                                from inside the done of a window that a click joined, is that click's (Find
+--                                Projector, actions_address.lua; the passive path of an armed device that hears the
+--                                click's answers)
+--   fd:classify(candidate, done, opts)   one entry: done(class, strings, entry); opts = { click = bool }
 --   fd:read(host, opts, done)    the three standard reads (CLSS ?, SVER ?, INF2 ?), one line a connection, after a
 --                                "PJLINK 0" greeting only, never a digest (AF21): done(status, strings, meta);
 --                                status = "ok" | "password" | "busy" | "unreachable" | "not_pjlink" | "capped"
+--                                opts = { force = bool (past VERIFY_PER_HOUR), click = bool (G-1: refused and
+--                                connect_timeout end at once instead of being read again) }; returns a handle for
+--                                fd:read_cancel once the reads have started (nil when done is called without a read)
+--   fd:read_cancel(handle) -> bool   the reads stop now, retries and deadline with them; done is not called
 --   fd:decide(list, ctl) -> "adopt", entry [, "override"] | "offer", entry, why | "offers", { entry... }
 --                                | "none", why, entry
 --                                ctl = { can_adopt = bool, why = key, alone = true | false | nil }       (§6.3)
@@ -49,6 +57,18 @@
 --   an hour for one address (a click is exempt), the busy retries at VERIFY_RETRY_MS counted from the start of
 --   the window, the whole window ended at VERIFY_MS. A stranger costs one read: `CLSS ?` other than CLASS2 ends
 --   the reads. No digest, no key, no 4660 byte, no write to the projector ever goes through this module.
+-- * A candidate still booting (G-1, docs/follow-enable-design.md §2.4; DS7): its `%2LKUP` comes 25.6 s into the
+--   boot and PJLink accepts about 17 s later (v1 §11, C12), so a read that ends `refused` or `connect_timeout` is
+--   read again at VERIFY_RETRY_MS like a busy one, and after the last try the status is `unreachable`. This holds
+--   for the reads of a follow, a re-apply and an adoption, and for every classification that is not a click's
+--   (the ladder, the passive path). A click's reads are not retried: the dealer is waiting (Find Projector's
+--   classification, Use This Address). Which classification is a click's: a window a click opened or joined (the
+--   window's entries are the click's answers, whoever opened it, so a click that joins the ladder's window makes
+--   that window's reads a click's), a pass started while a click's window is open (the passive path of an armed
+--   device hears the click's answers too), and an fd:evaluate made from inside the done of a window a click
+--   joined; a click that waits on a pass already under way makes the entries that pass has not yet started a
+--   click's, and the read already under way keeps its retries. Any other connect error (`unreachable`: no route to
+--   the host) ends the reads at once, as before. The retries are timers; nothing waits in a loop (A70).
 -- * A candidate outside the anchor's /24 (or not private) is never read (§6.2 step 2); a candidate a sibling
 --   holds (an AWOL_IAM whose verdict is not "mismatch": AF3, MD8) is not read either; nor is the bound address,
 --   which is the transport's (transport:pjlink_at refuses it): an entry there is `this` (or `other_unit` when the
@@ -193,6 +213,8 @@ function M.new(ctx)
 		window_ = nil,
 		evaluating = false,
 		eval_q = {},
+		eval_click = false, -- the pass under way classifies for a click (G-1: no retry of refused reads)
+		click_scope = false, -- true while the dones of a window a click opened or joined run
 		claims_ = nil,
 		last_ = nil,
 		ladder = nil,
@@ -408,11 +430,13 @@ function F:read(host, opts, done)
 			if h ~= host and (l[#l] == nil or now - l[#l] >= M.HOUR_MS) then self.windows[h] = nil end
 		end
 	end
-	local run = { host = host, started = now, strings = {}, step = 1, try = 0, done = done, gen = self.gen, ended = false }
+	local run = { host = host, started = now, strings = {}, step = 1, try = 0, done = done, gen = self.gen, ended = false,
+		click = opts.click == true }
 	run.deadline = self:after(self:cfg("VERIFY_MS", 120000), function()
 		self:read_end(run, "busy", { deadline = true })
 	end)
 	self:read_step(run)
+	return run
 end
 
 function F:read_step(run)
@@ -449,22 +473,41 @@ function F:read_result(run, spec, r)
 	elseif o == "auth_required" then
 		return self:read_end(run, "password")
 	elseif o == "refused" or o == "connect_timeout" or o == "unreachable" then
-		return self:read_end(run, "unreachable", { outcome = o })
+		-- G-1: refused and connect_timeout are a candidate still booting, read again below, unless a click asked
+		if run.click or o == "unreachable" then return self:read_end(run, "unreachable", { outcome = o }) end
 	elseif o == "not_pjlink" or o == "auth_rejected" then
 		return self:read_end(run, "not_pjlink", { outcome = o })
 	end
-	-- busy, resting, unusable, greeting_closed, no_reply, reply_timeout, reply_closed, overflow, error, cancelled:
-	-- unresolved. Retry at VERIFY_RETRY_MS after the start of the window, while it lasts (FW11).
+	-- busy, resting, unusable, greeting_closed, no_reply, reply_timeout, reply_closed, overflow, error, cancelled,
+	-- and (G-1, not a click) refused and connect_timeout: unresolved. Retry at VERIFY_RETRY_MS after the start of the
+	-- window, while it lasts (FW11, DS7). After the last try the status is the last answer's: unreachable for a
+	-- connection that was not accepted, busy for the rest.
+	local closed = o == "refused" or o == "connect_timeout"
 	run.try = run.try + 1
 	local waits = self:cfg("VERIFY_RETRY_MS", { 10000, 30000, 90000 })
 	local at = waits[run.try]
 	local limit = self:cfg("VERIFY_MS", 120000)
-	if not at or at >= limit then return self:read_end(run, "busy", { outcome = o }) end
+	if not at or at >= limit then
+		return self:read_end(run, closed and "unreachable" or "busy", { outcome = o })
+	end
 	local delay = run.started + at - self:now()
 	run.retry_at = run.started + at
-	self.log.debug("finder: %s answered %s: reading again in %d s", run.host, tostring(o),
-		math.floor(math.max(delay, 0) / 1000))
+	local say = closed and self.log.info or self.log.debug
+	say("finder: %s answered %s: reading again in %d s%s", run.host, tostring(o), math.floor(math.max(delay, 0) / 1000),
+		closed and " (a projector still booting accepts later)" or "")
 	run.retry = self:after(delay, function() self:read_step(run) end)
+end
+
+-- A read its caller no longer wants (the follower's, when Follow Address goes Off or the dealer edits or clears the
+-- address while the read waits for a candidate still booting: AF13, CT10, G-1): its retry and its deadline end now,
+-- and a late answer to the try in flight is dropped. done is not called: the caller has already moved on.
+function F:read_cancel(run)
+	if type(run) ~= "table" or run.ended then return false end
+	run.ended = true
+	self:cancel(run.deadline)
+	self:cancel(run.retry)
+	self.log.debug("finder: the reads at %s were cancelled", tostring(run.host))
+	return true
 end
 
 function F:read_end(run, status, meta)
@@ -500,9 +543,10 @@ function F:finish_class(e, done)
 	guard(self, done, e.class, e.strings or {}, e)
 end
 
-function F:classify(cand, done)
+function F:classify(cand, done, opts)
 	if self.stopped or type(cand) ~= "table" then return end
 	done = type(done) == "function" and done or function() end
+	local click = type(opts) == "table" and opts.click == true
 	local e = self:entry(cand)
 	self:after(1, function()
 		if e.class then return guard(self, done, e.class, e.strings or {}, e) end
@@ -529,7 +573,7 @@ function F:classify(cand, done)
 				e.class, e.claimed_by, e.claimed_name = "claimed", who.from or who.id, who.room
 				return self:finish_class(e, done)
 			end
-			self:read(e.address, { force = cand.force }, function(status, strings, meta)
+			self:read(e.address, { force = cand.force, click = click }, function(status, strings, meta)
 				e.strings, e.model = strings, strings.model
 				if status == "password" then
 					e.class = "password"
@@ -556,10 +600,19 @@ function F:classify(cand, done)
 	end)
 end
 
--- Every heard entry without a class, one at a time, then done(list).
-function F:evaluate(done)
+-- Every heard entry without a class, one at a time, then done(list). A click's pass reads no refused candidate
+-- again (G-1); a click that waits on a pass already under way makes the entries it has not started a click's.
+function F:evaluate(done, opts)
 	if self.stopped then return end
+	local click
+	if type(opts) == "table" and opts.click ~= nil then
+		click = opts.click == true
+	else
+		-- the passive path while a click's window is open classifies that click's answers (G-1)
+		click = self.click_scope == true or (self.window_ ~= nil and self.window_.click == true)
+	end
 	if type(done) == "function" then self.eval_q[#self.eval_q + 1] = done end
+	if click then self.eval_click = true end
 	if self.evaluating then return end
 	self.evaluating = true
 	local gen = self.gen
@@ -573,7 +626,7 @@ function F:evaluate(done)
 			end
 		end
 		if not pending then
-			self.evaluating = false
+			self.evaluating, self.eval_click = false, false
 			self:settle_offer()
 			local waiting = self.eval_q
 			self.eval_q = {}
@@ -581,7 +634,7 @@ function F:evaluate(done)
 			for _, fn in ipairs(waiting) do guard(self, fn, list) end
 			return
 		end
-		self:classify(pending, nextone)
+		self:classify(pending, nextone, { click = self.eval_click })
 	end
 	nextone()
 end
@@ -736,6 +789,13 @@ function F:window(done, opts)
 	local w = self.window_
 	if w then
 		if type(done) == "function" then w.dones[#w.dones + 1] = done end
+		-- the window's answers are now a click's too (G-1): a window that classifies reads them as a click's (a pass
+		-- already under way from its next entry on), and in one that classifies nothing the click classifies the list
+		-- itself, from inside this window's done
+		if opts.owner == "click" then
+			w.click = true
+			if self.evaluating then self.eval_click = true end
+		end
 		return true, "joined"
 	end
 	local lst = self:obj("listener")
@@ -747,7 +807,8 @@ function F:window(done, opts)
 	end
 	if sent ~= true then return self:refused(done, why or "refused") end
 	self.entries, self.overflow, self.overflow_keys, self.offer_ = {}, 0, {}, nil
-	w = { dones = { done }, started = self:now(), classify = opts.classify ~= false, owner = opts.owner }
+	w = { dones = { done }, started = self:now(), classify = opts.classify ~= false, owner = opts.owner,
+		click = opts.owner == "click" }
 	self.window_ = w
 	if w.classify then self:claims(function() end) end
 	self.log.debug("finder: search window open (%s)", tostring(opts.owner))
@@ -761,12 +822,15 @@ function F:window_end(w)
 		self.last_ = { at = w.started, ended = self:now(), sent = true, found = #self.entries }
 		local meta = { sent = true, more = self.overflow }
 		list = list or self:list(true)
+		self.click_scope = w.click == true
 		for _, fn in ipairs(w.dones) do
 			if type(fn) == "function" then guard(self, fn, list, meta) end
 		end
+		self.click_scope = false
 	end
 	if w.classify then
-		self:evaluate(finish)
+		-- a window a click opened or joined reads as a click's: not retried (G-1)
+		self:evaluate(finish, { click = w.click == true })
 	else
 		finish(self:list(true))
 	end

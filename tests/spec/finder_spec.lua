@@ -35,6 +35,18 @@ local function with(overrides)
 	return setmetatable(overrides or {}, { __index = config })
 end
 
+-- The values beta 6 ships (docs/follow-enable-design.md §4.2 row 1). The finder reads none of these flags (the address
+-- module's gates do); the cases of G-1 run with them so that they hold as shipped.
+local function shipped(extra)
+	local t = { ADDRESS_FOLLOW = true, ADDRESS_ADOPT = true, MEASURED_OS = { "3.4.3" } }
+	for k, v in pairs(extra or {}) do t[k] = v end
+	return t
+end
+
+-- The measured boot (v1-design.md §11, C8 to C12; tests/fixtures/fake_projector.json, timing): the `%2LKUP` 25.6 s
+-- after the Wake-on-LAN, PJLink accepting at about 42 s.
+local LKUP_MS, ACCEPT_MS = 25600, 42000
+
 local function new_clock()
 	local clock = { ms = 1764720000000, timers = {} }
 	function clock.now() return clock.ms end
@@ -79,7 +91,8 @@ local function new_world(opts)
 		pjlink_at = function(_, host, line, o, done)
 			local key = LINE_KEY[line]
 			assert(key, "the finder sent a line that is not one of the three standard queries: " .. tostring(line))
-			w.calls[#w.calls + 1] = { host = host, line = line, key = key, opts = o }
+			local call = { host = host, line = line, key = key, opts = o, at = w.clock.ms }
+			w.calls[#w.calls + 1] = call
 			if w.bound ~= nil and host == w.bound then
 				-- transport.lua: pjlink_at is for hosts other than the bound address (outcome error, nothing sent)
 				w.clock.timer(1, function() done({ server = "pjlink", outcome = "error", host = host }) end)
@@ -89,7 +102,14 @@ local function new_world(opts)
 			w.hosts[host] = spec
 			spec.seen = (spec.seen or 0) + 1
 			local result = { server = "pjlink", outcome = spec.outcome or "replied", host = host, written = true }
-			if spec.busy and spec.seen <= spec.busy then
+			-- a connection that is not accepted: one scripted outcome a try (past the list the host answers), or a
+			-- projector still booting whose PJLink port accepts nothing before closed_until (G-1)
+			local closed = spec.script and spec.script[spec.seen]
+			if not closed and spec.closed_until and w.clock.ms < spec.closed_until then closed = spec.closed_as or "refused" end
+			if closed or spec.script or spec.closed_until then result.outcome = closed or "replied" end
+			if closed then
+				result.written = false
+			elseif spec.busy and spec.seen <= spec.busy then
 				result.outcome = "busy"
 			elseif spec.refuse then
 				result.outcome = "refused"
@@ -102,6 +122,7 @@ local function new_world(opts)
 				if value == nil then value = ({ clss = "CLASS2", sver = "V1.00.1A.20250506", model = "LTV-3500Pro" })[key] end
 				result.reply = { class = "2", cmd = CMD[key], value = value }
 			end
+			call.outcome = result.outcome
 			w.clock.timer(1, function() done(result) end)
 		end,
 	}
@@ -363,11 +384,12 @@ describe("projector.finder", function()
 			assert.equal(1, #w.calls)
 		end)
 
-		it("calls a refused or silent TCP connection unreachable, and a non-PJLink greeting not an LTV", function()
+		it("calls a refused or silent TCP connection unreachable at a click, and a non-PJLink greeting not an LTV", function()
 			local w = new_world({ hosts = { [HOST] = { refuse = true }, [HOST2] = { outcome = "connect_timeout" },
 				[HOST3] = { not_pjlink = true } } })
-			local got = run_window(w, { ackn(HOST, MAC), ackn(HOST2, MAC2), ackn(HOST3, MAC3) })
+			local got = run_window(w, { ackn(HOST, MAC), ackn(HOST2, MAC2), ackn(HOST3, MAC3) }, { owner = "click" })
 			assert.same({ [HOST] = "unreachable", [HOST2] = "unreachable", [HOST3] = "not_ltv" }, classes(got.list))
+			assert.equal(3, #w.calls, "one try each: a click's reads are not retried (G-1)")
 		end)
 
 		it("allows VERIFY_PER_HOUR windows of one address an hour, then says when the next try is (AF11)", function()
@@ -395,6 +417,249 @@ describe("projector.finder", function()
 				w.clock.advance(1000)
 			end
 			assert.equal("ok", last)
+		end)
+	end)
+
+	describe("a candidate still booting (G-1, docs/follow-enable-design.md §2.4)", function()
+		-- { offset from start, outcome } of every try at host
+		local function tries(w, host, start)
+			local out = {}
+			for _, c in ipairs(w.calls) do
+				if c.host == host then out[#out + 1] = { c.at - start, c.outcome } end
+			end
+			return out
+		end
+
+		local function read(w, host, opts)
+			local out = {}
+			w.fd:read(host, opts or {}, function(status, strings, meta)
+				out.status, out.strings, out.meta, out.at = status, strings, meta, w.clock.ms
+			end)
+			return out
+		end
+
+		it("reads a refused candidate again at +10 and +30 s, and reads it once PJLink accepts at 42 s", function()
+			local w = new_world({ config = shipped() })
+			local wake = w.clock.ms
+			w.hosts[HOST] = { closed_until = wake + ACCEPT_MS }
+			w.clock.advance(LKUP_MS)   -- the `%2LKUP`: the reads start here
+			local start = w.clock.ms
+			local out = read(w, HOST)
+			w.clock.advance(60000)
+			assert.equal("ok", out.status)
+			assert.same({ clss = "CLASS2", sver = "V1.00.1A.20250506", model = "LTV-3500Pro" }, out.strings)
+			assert.same({ { 0, "refused" }, { 10000, "refused" }, { 30000, "replied" }, { 30001, "replied" },
+				{ 30002, "replied" } }, tries(w, HOST, start))
+			assert.is_true(out.at - wake > ACCEPT_MS and out.at - wake < ACCEPT_MS + 15000, tostring(out.at - wake))
+			assert.is_true(w.log.has("info: finder: " .. HOST .. " answered refused: reading again in"),
+				"the retry of a refused read is logged where a dealer with Debug Mode on reads it")
+		end)
+
+		it("reads a connection that is not answered (connect_timeout) again the same way", function()
+			local w = new_world({ config = shipped() })
+			local start = w.clock.ms
+			w.hosts[HOST] = { closed_until = start + 20000, closed_as = "connect_timeout" }
+			local out = read(w, HOST)
+			w.clock.advance(60000)
+			assert.equal("ok", out.status)
+			assert.same({ { 0, "connect_timeout" }, { 10000, "connect_timeout" }, { 30000, "replied" } },
+				{ tries(w, HOST, start)[1], tries(w, HOST, start)[2], tries(w, HOST, start)[3] })
+		end)
+
+		it("says unreachable after the last try when the port never accepts: four tries, at 0, 10, 30 and 90 s", function()
+			local w = new_world({ config = shipped() })
+			local start = w.clock.ms
+			w.hosts[HOST] = { refuse = true }
+			local out = read(w, HOST)
+			w.clock.advance(89000)
+			assert.is_nil(out.status, "still waiting for the +90 s try")
+			w.clock.advance(w.config.VERIFY_MS)
+			assert.equal("unreachable", out.status)
+			assert.equal("refused", out.meta.outcome)
+			assert.same({ { 0, "refused" }, { 10000, "refused" }, { 30000, "refused" }, { 90000, "refused" } },
+				tries(w, HOST, start))
+			assert.equal(90001, out.at - start, "it ends at the last try's answer, inside VERIFY_MS")
+		end)
+
+		it("does not retry a click's reads: one try, unreachable at once (Find Projector, Use This Address)", function()
+			for _, how in ipairs({ "refused", "connect_timeout" }) do
+				local w = new_world({ config = shipped() })
+				w.hosts[HOST] = { closed_until = w.clock.ms + 20000, closed_as = how }
+				local out = read(w, HOST, { click = true })
+				w.clock.advance(1000)
+				assert.equal("unreachable", out.status, how)
+				assert.equal(how, out.meta.outcome)
+				w.clock.advance(w.config.VERIFY_MS)
+				assert.equal(1, #w.calls, how)
+			end
+		end)
+
+		it("ends at once for any other connect error (no route to the host), as before", function()
+			local w = new_world({ config = shipped(), hosts = { [HOST] = { outcome = "unreachable" } } })
+			local out = read(w, HOST)
+			w.clock.advance(1000)
+			assert.same({ "unreachable", "unreachable" }, { out.status, out.meta.outcome })
+			w.clock.advance(w.config.VERIFY_MS)
+			assert.equal(1, #w.calls)
+		end)
+
+		it("goes by the last try: unreachable when it was not accepted, busy when it was busy", function()
+			local w = new_world({ config = shipped(), hosts = { [HOST] = { script = { "busy", "busy", "busy", "refused" } } } })
+			local out = read(w, HOST)
+			w.clock.advance(w.config.VERIFY_MS + 1000)
+			assert.same({ "unreachable", 4 }, { out.status, #w.calls })
+			w = new_world({ config = shipped(), hosts = { [HOST] = { script = { "refused", "refused", "refused", "busy" } } } })
+			out = read(w, HOST)
+			w.clock.advance(w.config.VERIFY_MS + 1000)
+			assert.same({ "busy", 4 }, { out.status, #w.calls })
+			w = new_world({ config = shipped(), hosts = { [HOST] = { script = { "refused", "busy" } } } })
+			out = read(w, HOST)
+			w.clock.advance(w.config.VERIFY_MS + 1000)
+			assert.same({ "ok", 5 }, { out.status, #w.calls }, "refused, busy, then the three reads")
+		end)
+
+		it("ends with the last answer when the next retry would fall past VERIFY_MS", function()
+			local w = new_world({ config = shipped({ VERIFY_RETRY_MS = { 10000, 30000, 200000 } }) })
+			local start = w.clock.ms
+			w.hosts[HOST] = { refuse = true }
+			local out = read(w, HOST)
+			w.clock.advance(w.config.VERIFY_MS + 1000)
+			assert.equal("unreachable", out.status)
+			assert.equal(3, #w.calls)
+			assert.equal(30001, out.at - start)
+		end)
+
+		it("counts one read window for VERIFY_PER_HOUR, however many tries the boot took", function()
+			local w = new_world({ config = shipped() })
+			w.hosts[HOST] = { closed_until = w.clock.ms + 20000 }
+			read(w, HOST)
+			w.clock.advance(60000)
+			assert.equal(1, #w.fd.windows[HOST])
+		end)
+
+		it("classifies a candidate still booting in a ladder window: eligible once PJLink accepts (DS2)", function()
+			local w = new_world({ config = shipped() })
+			w.hosts[HOST] = { closed_until = w.clock.ms + 20000 }
+			local got = run_window(w, { ackn(HOST, MAC) }, { owner = "ladder" })
+			assert.same({ [HOST] = "eligible" }, classes(got.list))
+			assert.same({ "refused", "refused", "replied", "replied", "replied" },
+				{ w.calls[1].outcome, w.calls[2].outcome, w.calls[3].outcome, w.calls[4].outcome, w.calls[5].outcome })
+			assert.equal("adopt", (w.fd:decide(got.list, { can_adopt = true, alone = true })))
+		end)
+
+		it("calls the same candidate unreachable at once in a click's window (Find Projector)", function()
+			local w = new_world({ config = shipped() })
+			w.hosts[HOST] = { closed_until = w.clock.ms + 20000 }
+			local got = run_window(w, { ackn(HOST, MAC) }, { owner = "click" })
+			assert.same({ [HOST] = "unreachable" }, classes(got.list))
+			assert.equal(1, #w.calls)
+		end)
+
+		it("reads again on the passive path: fd:evaluate without options, an armed device's `%2LKUP` (DS2)", function()
+			local w = new_world({ config = shipped() })
+			w.hosts[HOST] = { closed_until = w.clock.ms + LKUP_MS + 16400 }   -- the `%2LKUP` at 25.6 s, PJLink at 42 s
+			w.clock.advance(LKUP_MS)
+			w.fd:heard({ cmd = "LKUP", mac = MAC, ip = HOST, port = 4352 })
+			local list
+			w.fd:evaluate(function(l) list = l end)
+			w.clock.advance(60000)
+			assert.same({ [HOST] = "eligible" }, classes(list))
+			assert.equal(5, #w.calls, "refused at 0 and 10 s, then the three reads at 30 s")
+		end)
+
+		it("lets a click that joined a window that classifies nothing classify it as a click: no retry", function()
+			local w = new_world({ config = shipped(), hosts = { [HOST] = { refuse = true }, [HOST2] = { refuse = true } } })
+			local theirs, mine
+			w.fd:window(function(list) theirs = list end, { owner = "wake", classify = false })
+			assert.same({ true, "joined" }, { w.fd:window(function()
+				-- actions_address.lua: the click classifies the answers itself, from inside this done
+				w.fd:evaluate(function(list) mine = list end)
+			end, { owner = "click", classify = true }) })
+			w.clock.advance(100)
+			w.fd:heard(ackn(HOST, MAC))
+			w.clock.advance(w.config.SEARCH_WINDOW_MS + 1000)
+			assert.is_nil(theirs[1].class, "the wake's search classifies nothing")
+			assert.same({ [HOST] = "unreachable" }, classes(mine))
+			w.clock.advance(w.config.VERIFY_MS)
+			assert.equal(1, #w.calls, "one try: the click's")
+			-- outside that done the same call is the passive path's again, and its reads are retried
+			w.fd:heard(ackn(HOST2, MAC2))
+			w.fd:evaluate(function() end)
+			w.clock.advance(w.config.VERIFY_MS)
+			assert.equal(4, #tries(w, HOST2, 0))
+		end)
+
+		it("makes the reads of a window that classifies (the ladder's) a click's when a click joins it: no retry", function()
+			local w = new_world({ config = shipped() })
+			w.hosts[HOST] = { closed_until = w.clock.ms + 20000 }
+			local ladder, click
+			w.fd:window(function(list) ladder = list end, { owner = "ladder" })
+			w.fd:window(function(list) click = list end, { owner = "click" })
+			w.clock.advance(100)
+			w.fd:heard(ackn(HOST, MAC))
+			w.clock.advance(w.config.SEARCH_WINDOW_MS + 1000)
+			assert.same({ [HOST] = "unreachable" }, classes(click), "the dealer is not kept waiting for the boot")
+			assert.same(classes(click), classes(ladder), "the ladder's next step reads it again")
+			w.clock.advance(w.config.VERIFY_MS)
+			assert.equal(1, #w.calls, "one try")
+			assert.same({ "ladder" }, w.searches, "one search")
+		end)
+
+		it("makes a pass the passive path starts while a click's window is open the click's (an armed device)", function()
+			-- address.lua: an armed device hands every ACKN of the click's search to fd:heard and, 500 ms later, calls
+			-- fd:evaluate with no options (passive_round); those are the click's answers
+			local w = new_world({ config = shipped() })
+			w.hosts[HOST] = { closed_until = w.clock.ms + 20000 }
+			local passive, click
+			w.fd:window(function(list) click = list end, { owner = "click" })
+			w.clock.advance(100)
+			w.fd:heard(ackn(HOST, MAC))
+			w.clock.advance(500)
+			w.fd:evaluate(function(list) passive = list end)
+			w.clock.advance(w.config.SEARCH_WINDOW_MS + 1000)
+			assert.same({ [HOST] = "unreachable" }, classes(click))
+			assert.same(classes(click), classes(passive))
+			w.clock.advance(w.config.VERIFY_MS)
+			assert.equal(1, #w.calls, "one try")
+		end)
+
+		it("makes the rest of a pass under way a click's as soon as a click joins the window it classifies", function()
+			-- a long window, so that the pass starts its next entry after the click joined and before the window ends
+			local w = new_world({ config = shipped({ SEARCH_WINDOW_MS = 20000 }),
+				hosts = { [HOST] = { busy = 1 }, [HOST2] = { refuse = true } } })
+			w.fd:window(function() end, { owner = "ladder" })
+			w.clock.advance(100)
+			w.fd:heard(ackn(HOST, MAC))
+			w.fd:heard(ackn(HOST2, MAC2))
+			w.fd:evaluate(function() end)   -- the passive path, during the ladder's window: patient
+			w.clock.advance(1000)
+			w.fd:window(function() end, { owner = "click" })
+			w.clock.advance(12000)   -- HOST answers at its +10 s retry; HOST2's reads start inside the window
+			assert.is_not_nil(w.fd.window_, "the window is still open")
+			w.clock.advance(w.config.VERIFY_MS + 30000)
+			assert.equal(4, #tries(w, HOST, 0), "busy once, then the three reads")
+			assert.equal(1, #tries(w, HOST2, 0), "the click's: one try")
+		end)
+
+		it("makes the entries a pass has not started a click's when a click waits on that pass", function()
+			local w = new_world({ config = shipped(), hosts = { [HOST] = { refuse = true }, [HOST2] = { refuse = true } } })
+			w.fd:heard(ackn(HOST, MAC))
+			w.fd:heard(ackn(HOST2, MAC2))
+			local passive, click
+			w.fd:evaluate(function(list) passive = list end)
+			w.clock.advance(5000)   -- HOST was refused once; its retry waits
+			w.fd:evaluate(function(list) click = list end, { click = true })
+			w.clock.advance(w.config.VERIFY_MS + 10000)
+			assert.equal(4, #tries(w, HOST, 0), "the read under way keeps its retries")
+			assert.equal(1, #tries(w, HOST2, 0), "the click's: one try")
+			assert.same({ [HOST] = "unreachable", [HOST2] = "unreachable" }, classes(passive))
+			assert.same(classes(passive), classes(click))
+			-- the pass is over: the next one is patient again
+			w.hosts[HOST3] = { refuse = true }
+			w.fd:heard(ackn(HOST3, MAC3))
+			w.fd:evaluate(function() end)
+			w.clock.advance(w.config.VERIFY_MS)
+			assert.equal(4, #tries(w, HOST3, 0))
 		end)
 	end)
 

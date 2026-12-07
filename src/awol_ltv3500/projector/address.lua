@@ -10,6 +10,9 @@
 --   --                                        fn() -> object (LATE-BOUND: the build order has cycles)
 --   --      switch = fn() -> bool             the property Find And Follow Address (an empty property reads On)
 --   --      measured = fn() -> bool           C4:GetVersionInfo().version is in MEASURED_OS (AF24)
+--   --      os_version = text | fn() -> text  the controller's version as driver.lua's os_ok() read it (API
+--   --                                        5_director_command/_2-GetVersionInfo.md), for the start line only
+--   --                                        (optional: nil, an empty text or a call that raises reads "unknown")
 --   --      controller = fn() -> host | nil   C4:GetControllerNetworkAddress()
 --   --      devices = fn() -> table | nil     C4:GetDevices({ C4iNames = <the family's file names> }) through
 --   --                                        projector/family.lua (2.0: both packages, docs/projector-driver-design.md
@@ -56,9 +59,10 @@
 -- more, discovery = { kind = "adopt" | "offer" | "offers" | "none", why, value, count, at (epoch) } of the last
 -- decision, searched_at and next_search_at (epoch), follow_failed = { address, seen, until_epoch }, refused = {
 -- address, device }, candidate = { address, status } of the last read that could not decide, alone, other_unit = {
--- address, mac }. `offer.why` is the clause of the gate that held the candidate: "address_switched_off",
--- "build_not_measured", "pending" (with typed and at), "outside", "flapping" (with n), "write_refused", "wifi", or
--- "found" for the one eligible candidate of Find Projector; `offer.class` is the finder's class.
+-- address, mac }, arp_stopped (G-10 below) and arp_undos (the unconfirmed follows in a row). `offer.why` is the clause
+-- of the gate that held the candidate: "address_switched_off", "build_not_measured", "pending" (with typed and at),
+-- "outside", "flapping" (with n), "write_refused", "arp_unconfirmed", "wifi", or "found" for the one eligible
+-- candidate of Find Projector; `offer.class` is the finder's class.
 --
 -- The rules (the table of §5.2 is first-match; the record is §5.1):
 -- * The dealer's typed address always wins (AF2): any change of the binding the driver did not make is found by
@@ -66,11 +70,22 @@
 --   persisted and mirrored in the row, ended only by the stored projector answering there (identity verdict same or
 --   learned), a click or a clear, never by time, a restart or the old address typed back.
 -- * Clearing the address is the stop switch (AF4): `ever` plus an empty binding is stopped, and nothing searches or
---   writes. An unconfirmed write never sets `ever`.
+--   writes. An unconfirmed write never sets `ever`, but the dealer's clear of an address the driver wrote and that is
+--   not confirmed (`wrote` in the record: an adoption being confirmed, or one whose address was kept) sets it and
+--   stops the device too (AF4 (c), docs/follow-enable-design.md §2.4 G-9): only a device nobody ever addressed, the
+--   driver included, stays armed when its page is cleared.
 -- * Nothing is written while pending, stopped, switched Off or for a hostname; nothing to an address a sibling holds
 --   (AF3, G7); no automatic write unless the runtime flags (config.ADDRESS_ADOPT, ADDRESS_FOLLOW; module state that
 --   can only go false, AF10) are true, the controller software is measured (AF24) and ARP_LAG_MS is at most 4000
---   (outcome (d)). All default off: searches, reads and offers work, nothing is written by itself.
+--   (outcome (d)). config.lua says which ship on (docs/follow-enable-design.md §4.2); with them off, searches, reads
+--   and offers work and nothing is written by itself.
+-- * AF10 (d) at run time (follow-enable §2.4 G-10): two follows (or re-applies) in a row that ARP did not confirm, so
+--   that the follower undid them, stop the automatic writes for the run with the block reason `arp_unconfirmed`:
+--   candidates become offers, and Use This Address still works. An ARP-confirmed write in between starts the count
+--   again; a restart, an update (a new module) or the dev window's flags() clear it.
+-- * The start line (follow-enable §2.4): at late init and at every change of the switch, one line at log.always says
+--   whether automatic follows and adoptions may run (the switch, the flags, ARP_LAG_MS, AF10 (c) and G-10) and the
+--   controller's version, measured or not (AF24): the line a dealer reads when a move was not followed.
 -- * Every write goes through the follower's write_binding after prepare_write has compared the binding with `known`;
 --   no NetConnect (AF-D1); the driver never uses an address the Network page does not show.
 -- * A follow is the same projector (AF27): the power machine is told only after the confirmation or the undo, with
@@ -110,6 +125,7 @@ M.PASSIVE_DEBOUNCE_MS = 500
 M.WRITE_FAILS_LIMIT = 2
 M.UNCONFIRMED_POLL_MS = 5000   -- how often ARP is read while a write waits for its confirmation (restart, no entry)
 M.WIFI_MAX = 16                -- candidates remembered as answering from another interface (DS18), bounded
+M.ARP_UNDO_LIMIT = 2           -- follows in a row that ARP did not confirm before the automatic writes stop (G-10)
 
 local KNOWN = { ever = true, pending = true, wrote = true, adopted = true, last_seen = true, follows = true }
 
@@ -180,6 +196,8 @@ function M.new(ctx)
 		adopt_on = config.ADDRESS_ADOPT == true,
 		follow_on = config.ADDRESS_FOLLOW == true,
 		write_ok = true, fails = {}, reverts = 0, alone_at = nil, alone_v = nil,
+		arp_undos = 0,       -- follows in a row that ARP did not confirm (G-10)
+		arp_stop = false,    -- AF10 (d) found at run time: the automatic writes are off for the run (G-10)
 		unverified = false,
 		kept = false,        -- the unconfirmed write is an address known to answer with another MAC (AF12)
 		unc_t = nil,         -- the timer that reads ARP while a write waits for its confirmation
@@ -417,21 +435,57 @@ function A:flags(adopt, follow, measured)
 	if adopt ~= nil then self.adopt_on = adopt == true end
 	if follow ~= nil then self.follow_on = follow == true end
 	if measured ~= nil then self.measured_on = measured == true end
-	if self.adopt_on or self.follow_on then self.write_ok, self.fails = true, {} end
+	if self.adopt_on or self.follow_on then
+		-- the window starts the run's outcomes again: AF10 (c)'s and G-10's
+		self.write_ok, self.fails = true, {}
+		self.arp_stop, self.arp_undos = false, 0
+	end
 	self.log.always("address: runtime flags adopt=%s follow=%s measured=%s", tostring(self.adopt_on),
 		tostring(self.follow_on), tostring(self.measured_on))
 	self:rearm()
 	self:notify()
 end
 
--- nil when an automatic write of this kind may run, else the clause that holds it (an offer's `why`).
+-- nil when an automatic write of this kind may run, else the clause that holds it (an offer's `why`). G-10's
+-- `arp_unconfirmed` holds both kinds, as AF10 (d) turns both flags off: the confirmation of AF7 is the same ARP read
+-- for an adoption and a follow.
 function A:block(kind)
 	if not self:switch_on() then return "address_switched_off" end
 	local on = self.follow_on
 	if kind == "adopt" then on = self.adopt_on end
 	if not (on and self:measured() and self:arp_ok()) then return "build_not_measured" end
 	if not self.write_ok then return "write_refused" end
+	if self.arp_stop then return "arp_unconfirmed" end
 	return nil
+end
+
+-- Whether the automatic writes of this kind are on, the controller's software aside (the start line names that
+-- apart): the switch, the runtime flag, ARP_LAG_MS, AF10 (c) and G-10.
+function A:writes_on(kind)
+	local on = self.follow_on
+	if kind == "adopt" then on = self.adopt_on end
+	return self:switch_on() and on == true and self:arp_ok() and self.write_ok == true and not self.arp_stop
+end
+
+-- The controller's version for the start line: ctx.os_version, a text or a function that returns one; anything else
+-- (nil before driver.lua passes it, an empty text, a call that raises) reads "unknown".
+function A:os_version()
+	local v = self.ctx.os_version
+	if type(v) == "function" then
+		local ok, r = pcall(v)
+		v = ok and r or nil
+	end
+	if type(v) == "number" then v = tostring(v) end
+	if type(v) ~= "string" then return "unknown" end
+	v = v:match("^%s*(.-)%s*$")
+	return v ~= "" and v or "unknown"
+end
+
+-- The start line (docs/follow-enable-design.md §2.4): at late init and at every change of Follow Address.
+function A:start_line()
+	self.log.always("address: automatic writes: follow %s, adopt %s, controller OS %s %s",
+		self:writes_on("follow") and "on" or "off", self:writes_on("adopt") and "on" or "off", self:os_version(),
+		self:measured() and "measured" or "not measured")
 end
 
 -- A device that cannot hear UDP 4352 (its own socket or the hub's forwards) cannot search (DS15, FW24, N8).
@@ -584,18 +638,18 @@ function A:sync()
 	if self.window_until and self:now() < self.window_until and (bound == self.prev_known or bound == nil) then return end
 	if bound == nil then
 		if self.rec.ever then return self:dealer_cleared() end
-		-- a device never addressed stays armed; an adoption that was never confirmed and was cleared by hand is over
-		-- (no unverified address, no record of it, no tentative MAC left in identity)
+		-- the address the driver wrote, not confirmed (an adoption being confirmed, or one whose address was kept), cleared
+		-- by hand: the clear is the stop switch here too (AF4 (c), follow-enable G-9). Its tentative MAC goes with it.
+		if self.rec.wrote then
+			self.log.warn("address: the address the driver wrote (%s, not confirmed) was cleared", tostring(self.known))
+			self:drop_tentative()
+			self.rec.ever = true
+			return self:dealer_cleared()
+		end
+		-- a device nobody ever addressed, the driver included, stays armed (no unverified address, no tentative MAC)
 		self.known = nil
 		self:abort_unverified()
-		if self.rec.wrote then
-			self.rec.wrote = nil
-			self:persist()
-		end
-		if self.tentative then
-			self:call("identity", "drop_adopted", self.tentative.mac)
-			self.tentative = nil
-		end
+		self:drop_tentative()
 		self:set_chosen(true)
 		self:rearm()
 		return self:notify()
@@ -632,12 +686,30 @@ function A:reapply_revert(w)
 	end)
 end
 
+-- The tentative MAC of an adoption that is not confirmed, dropped from identity.
+function A:drop_tentative()
+	if not self.tentative then return end
+	self:call("identity", "drop_adopted", self.tentative.mac)
+	self.tentative = nil
+end
+
 function A:abort_unverified()
 	self.unverified, self.kept = false, false
 	self.window_until = nil
 	self:cancel(self.unc_t)
 	self.unc_t = nil
 	self:settle_set("confirm", false)
+end
+
+-- Follow Address Off, or the dealer edited or cleared the address: the follower's reads at a candidate stop now (AF13,
+-- CT10), so a candidate still booting (G-1) is not read again for up to 90 s, and the pipeline, the follower and the
+-- settle flag are free at once (Use This Address works, parked commands go on). The bump of `act` that comes with each
+-- of these already refuses the write (prepare_write); a run past its reads is left to that and to the confirmation.
+-- The run's done comes back through run_candidate or adopt, which free the pipeline; the `not followed` status it
+-- leaves is dropped, since the run was stopped, not refused.
+function A:abandon_reads(why)
+	local ok, dropped = self:call("follower", "abandon", why)
+	if ok and dropped then self.cand_status = nil end
 end
 
 function A:dealer_edit(bound, quiet)
@@ -660,6 +732,7 @@ function A:dealer_edit(bound, quiet)
 	self.known = bound
 	self.held_offer, self.follow_failed, self.refused, self.cand_status = nil, nil, nil, nil
 	self.queue = {}
+	self:abandon_reads("edited")
 	self:abort_unverified()
 	self:set_chosen(true)
 	self:persist()
@@ -678,6 +751,7 @@ function A:dealer_cleared()
 	self.known = nil
 	self.held_offer, self.follow_failed, self.refused, self.cand_status = nil, nil, nil, nil
 	self.queue = {}
+	self:abandon_reads("cleared")
 	self:abort_unverified()
 	self:set_chosen(true)
 	self:persist()
@@ -722,6 +796,7 @@ function A:start(dit)
 	self.started = true
 	self.gen = self.gen + 1
 	self.start_dit = dit
+	self:start_line()
 	local had = self:load()
 	if not had then self:from_row() end
 	local bound, ok = self:read_bound()
@@ -844,10 +919,14 @@ function A:arm_sync()
 	end)
 end
 
+-- Follow Address changed. Before late init (the replay of the properties) the module has not started: start() logs the
+-- start line then.
 function A:switched()
 	if self.stopped or not self.started then return end
+	self:start_line()
 	self.act = self.act + 1
 	self.queue = {}
+	self:abandon_reads(self:switch_on() and "switched" or "address_switched_off")
 	self:rearm()
 	self:notify()
 end
@@ -865,6 +944,11 @@ function A:prepare_write(value, why, meta)
 		if b then return false, b end
 		if (why == "follow" or why == "reapply") and self:state() ~= "idle" then return false, self:state() end
 		if why == "adopt" and self:state() ~= "armed" then return false, self:state() end
+	elseif why == "undo" or why == "clear" then
+		-- the follower's undo of a write ARP did not confirm: the dealer cleared the address (stopped, AF4) or typed
+		-- another (pending, AF2) since the last read of the confirmation, so there is nothing of the driver's to undo
+		local st = self:state()
+		if st == "stopped" or st == "pending" then return false, st end
 	end
 	local bound = self:read_bound()
 	if bound ~= self.known then
@@ -973,6 +1057,8 @@ function A:wrote_confirmed(info)
 	r.pending = nil
 	self.kept = false
 	self.fails = {}
+	-- an ARP-confirmed write shows the table tracks a write on this controller: G-10 counts again from none
+	if how ~= "click" then self.arp_undos = 0 end
 	self.follow_failed, self.held_offer, self.refused = nil, nil, nil
 	if how == "follow" then
 		r.follows = r.follows or {}
@@ -1043,6 +1129,7 @@ function A:wrote_undone(info)
 		r.wrote = { address = info.address, from = info.from, mac = info.mac, at = self:epoch(), how = info.how,
 			confirmed = false }
 	end
+	if info.how == "follow" or info.how == "reapply" then self:arp_undone(info.address) end
 	self:persist()
 	self:end_confirm(kept)
 	if kept then
@@ -1052,6 +1139,18 @@ function A:wrote_undone(info)
 		self:unconfirmed_arm()
 	end
 	self:notify(rec)
+end
+
+-- G-10 (AF10 (d) at run time): one more follow in a row that ARP did not confirm; at ARP_UNDO_LIMIT the automatic
+-- writes stop for the run (block: `arp_unconfirmed`). Whatever ARP showed counts (nothing, or another MAC): either
+-- way no confirmation could be had, and the next candidate would be written and undone again.
+function A:arp_undone(address)
+	self.arp_undos = self.arp_undos + 1
+	if self.arp_stop or self.arp_undos < M.ARP_UNDO_LIMIT then return end
+	self.arp_stop = true
+	self.log.always("address: %d follows in a row were not confirmed by ARP (the last to %s): automatic address "
+		.. "changes are off until the driver starts again; Use This Address still works (AF10 (d))", self.arp_undos,
+		tostring(address))
 end
 
 function A:wrote_aborted(info)
@@ -1595,6 +1694,7 @@ function A:info()
 		verified = self:verified(), found = list, more = more, discovery = deep(self.disc),
 		searched_at = self.searched_at, next_search_at = next_at, follow_failed = deep(self.follow_failed),
 		refused = deep(self.refused), candidate = deep(self.cand_status), alone = self:alone_cached(), other_unit = other,
+		arp_stopped = self.arp_stop == true, arp_undos = self.arp_undos,
 	}
 end
 

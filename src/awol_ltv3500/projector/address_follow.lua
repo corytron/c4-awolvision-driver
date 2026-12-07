@@ -22,6 +22,10 @@
 --                               done(ok, reason, { t_write }) once the binding has read back (step 7).
 --   fl:resume(wrote, done)      a restart in the middle of a write (§5.3 row 1): the confirmation only, from now on
 --   fl:confirming() -> bool     fl:busy() -> bool
+--   fl:abandon(why) -> bool     the reads of the run in progress stop at once, before anything is written: Follow
+--                               Address Off, or the dealer edited or cleared the address (AF13, CT10). done(false, why)
+--                               is called; a click's run and a run past its reads are left as they are (the write's
+--                               prepare_write and the confirmation decide those)
 --   fl:stop()
 --
 -- What it asks of the address object (address.lua; the bookkeeping, identity and the power machine stay there):
@@ -35,6 +39,13 @@
 -- The rules:
 -- * Reads at a candidate are the three standard queries and nothing else (AF21). A follow may rest on its MAC
 --   sources alone when the candidate asks for a password; an adoption may not (FM9).
+-- * A candidate still booting (G-1, docs/follow-enable-design.md §2.4): its `%2LKUP` comes about 17 s before PJLink
+--   accepts, so for a follow, a re-apply and an adoption a read that ends `refused` or `connect_timeout` is read again
+--   at VERIFY_RETRY_MS (10, 30 and 90 s from the start of the reads), like a busy one, and the candidate is written
+--   once the reads answer; after the last try it is `unreachable` and nothing is written. A click's reads (Use This
+--   Address) are not retried: the dealer is waiting. The retries are the finder's timers (A70). Follow Address Off,
+--   or an address the dealer edits or clears, ends a run that is still reading at once (fl:abandon, from address.lua:
+--   AF13, CT10), so no read goes to the candidate after it and the follower is free again.
 -- * The write waits for a quiet point (queue:quiet(), polled every 250 ms, at most QUIET_MAX_MS), re-reads the binding
 --   and gives way to an edit made meanwhile (prepare_write), closes the kept 4660 link at once, and reads the binding
 --   back within WRITE_READBACK_MS. No NetConnect follows it (departure AF-D1).
@@ -207,8 +218,14 @@ function F:run(cand, how, done)
 	if type(cand) ~= "table" or type(cand.address) ~= "string" or cand.address == "" then return false, "no candidate" end
 	local r = { cand = cand, how = how or "follow", done = type(done) == "function" and done or nil, gen = self.gen }
 	self.cur = r
-	self:finder():read(cand.address, { force = r.how == "click" }, function(status, strings, meta)
+	-- G-1: a follow, a re-apply or an adoption waits for a candidate still booting (refused or connect_timeout read again
+	-- at VERIFY_RETRY_MS); a click's reads end at once, and only a click reads past the hourly cap
+	local click = r.how == "click"
+	local fd = self:finder()
+	r.fd, r.reading = fd, true
+	local handle = fd:read(cand.address, { force = click, click = click }, function(status, strings, meta)
 		if stale(self, r) then return end
+		r.reading = false
 		local why = self:judge(r, status, strings or {})
 		if why then
 			self.log.info("follower: %s is not written (%s)", cand.address, why)
@@ -226,6 +243,26 @@ function F:run(cand, how, done)
 			self:confirm(r, detail and detail.t_write or self:now())
 		end)
 	end)
+	if r.reading then r.read = handle end
+	return true
+end
+
+-- Follow Address Off, or the dealer edited or cleared the address (address.lua: switched, dealer_edit, dealer_cleared):
+-- a run still reading at its candidate ends now (AF13: Off means no verification read; CT10: Off cancels a verification
+-- not yet written). G-1 made those reads last up to 90 s at a candidate that does not accept. A click's reads are one
+-- try, and a run that has read is decided by prepare_write (it refuses an automatic write after any of these) and by
+-- the confirmation (AF12).
+function F:abandon(why)
+	local r = self.cur
+	if self.stopped or not r or not r.reading or r.how == "click" then return false end
+	r.reading = false
+	if r.fd and type(r.fd.read_cancel) == "function" then
+		local ok, err = pcall(r.fd.read_cancel, r.fd, r.read)
+		if not ok then self.log.warn("follower: finder:read_cancel failed: %s", tostring(err)) end
+	end
+	why = why or "abandoned"
+	self.log.info("follower: the reads at %s stop (%s): nothing is written", r.cand.address, tostring(why))
+	self:finish(r, false, why, { status = "abandoned" })
 	return true
 end
 

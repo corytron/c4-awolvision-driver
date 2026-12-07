@@ -27,6 +27,13 @@
 -- defect named; setting P18_PENDING=1 in the environment runs its body, which
 -- fails until the defect is fixed.
 --
+-- Amended 2026-12-06 (#77, docs/follow-enable-design.md §2.4 G-1 and §8 row
+-- P3): beta 6 ships ADDRESS_ADOPT and ADDRESS_FOLLOW on and MEASURED_OS =
+-- { "3.4.3" } (§4.2 row 1); the cases still set them (H.ARMED), so they hold
+-- whichever row Round 1 ends in. FW2's wake gets a timing bound: on the
+-- measured boot timeline the ON lands within 75 s, the follow coming from the
+-- unit's own %2LKUP (T1) or the wake's first search, never the 100 s one.
+--
 -- Placeholders only: projector 10.0.2.160 (moved 10.0.2.161), controller
 -- 10.0.2.10, MAC 00:00:5e:00:53:01.
 
@@ -369,7 +376,8 @@ function Session:call(name, ...)
 	if type(fn) == "function" then return fake.as(self.env, fn, ...) end
 end
 
--- Setup that lasts the session (every start of it): what ships dormant is switched on here and only here.
+-- Setup that lasts the session (every start of it): what ships dormant is switched on here and only here, and so
+-- are the address flags that beta 6 ships on (H.ARMED, H.UNMEASURED), so no case leans on config.lua's values.
 -- opts.config overrides projector.config on the tables each runtime loads (AUDIO_FRAME, ADDRESS_ADOPT,
 -- ADDRESS_FOLLOW, MEASURED_OS, TVAPP_EVIDENCE, REVERT_MS ...), opts.c4 sets switches of the fake runtime
 -- (arp_mode, binding_write, binding_write_callback ...), opts.os the controller's software version. Call it
@@ -923,10 +931,17 @@ function Session:installed(opts)
 	self:settle("On")
 end
 
--- The address feature switched on, as it would be on a controller whose software K3 measured (AF24), the
--- controller's ARP table following the bound address (K3b's good answer): what the dormant flags are for.
+-- The address feature switched on as beta 6 ships it (docs/follow-enable-design.md §4.2 row 1: ADDRESS_ADOPT and
+-- ADDRESS_FOLLOW true, MEASURED_OS { "3.4.3" }) on a controller whose software K3b measured (AF24), its version in
+-- the four numbers Director gives (3.4.3.<build>), the controller's ARP table following the bound address (K3b's good
+-- answer). Set here rather than read from config.lua, so a case holds whichever row of §4.2 Round 1 ends in.
 H.ARMED = { config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true, MEASURED_OS = { "3.4.3" } },
-	c4 = { arp_mode = "tracks" }, os = "3.4.3" }
+	c4 = { arp_mode = "tracks" }, os = "3.4.3.12345" }
+
+-- A controller the checks did not measure (AF24, CT15), whatever version the fake runtime gives (3.4.2.746094 unless
+-- a case sets one): searches, reads and offers, never an automatic write. A case that means this pins it, rather
+-- than leaning on the fake runtime's default version.
+H.UNMEASURED = { config = { MEASURED_OS = {} } }
 
 function Session:installed_armed(opts)
 	self:configure(H.ARMED)
@@ -1914,7 +1929,7 @@ end)
 -- The amendments end to end (docs/v1-design.md §12.2, row P18): AC2 once more with the delay at 15 s, PTA1 to
 -- PTA7, AFA2 and AFA4 to AFA6, ARA1 to ARA4 and the late TV app with lost sets. What ships dormant is switched
 -- on only inside the case that tests it (Session:configure; the flags are the table config.lua holds, which
--- every runtime loads afresh).
+-- every runtime loads afresh), and the address flags beta 6 ships on are set by each case too (H.ARMED; #77).
 
 local DELAY = "Power On Delay (s)"
 local INPUT_DELAY = "Input Delay (s)"
@@ -2933,8 +2948,18 @@ describe("P18: finding and following the address, end to end (AFA2, AFA4 to AFA6
 			s:expect_key(key, "up", s:wait_outcome(key, "Key Up", H.WINDOW.key))
 		end)
 
+		-- Amended 2026-12-06 (#77, docs/follow-enable-design.md §2.4 G-1, §6.1 FW2, §8 row P3): on the measured boot
+		-- timeline (tests/fixtures/fake_projector.json, resume: the unit's %2LKUP at 25.6 s, PJLink's first answer at
+		-- 42 s) the reads at the new address are refused until PJLink opens and are retried at VERIFY_RETRY_MS (10, 30
+		-- and 90 s from the start of the window), so the follow comes from that %2LKUP (T1) or the wake's first search,
+		-- never from its 100 s search, and the ON lands within FW2_ON_MS of the press. Beta 5 waited for the 100 s
+		-- search: the ON landed at about 117 s, against WAKE_WINDOW_MS (120 s).
+		local FW2_ON_MS = 75000
+
 		case("the wake of FW2: moved in standby, a Control4 ON wakes it at its new address, follows inside the sequence",
 			function(s)
+				local boot = H.fixture_resume()
+				assert.same({ 25.6, 42 }, { boot.notify_s, boot.accept_s }, "set-up: the fake boots on the measured timeline")
 				s:installed_armed()
 				s:standby_by_remote()
 				s:advance(40000)
@@ -2945,6 +2970,7 @@ describe("P18: finding and following the address, end to end (AFA2, AFA4 to AFA6
 				s:proxy("ON")
 				s:proxy("SET_INPUT", { INPUT = "1001" })
 				local text = s:wait_outcome(press, "On", H.WINDOW.on)
+				local landed = s:wrote_last_action(text, press)
 				s:advance(H.SETTLE)
 				-- (the wake keeps sending until the bound address answers as the projector: what the new address says is no
 				-- evidence for the power machine until the ARP table has confirmed the write, AF26)
@@ -2956,6 +2982,15 @@ describe("P18: finding and following the address, end to end (AFA2, AFA4 to AFA6
 				assert.equal(1, s:fired(m, H.EVENT.powered_on), "Powered On once")
 				assert.equal(0, s:fired(m, H.EVENT.on_failed), "Power On Failed")
 				assert.equal(1, #s:notified(press, "ON"), "the proxy ON once")
+				-- G-1: the ON lands within 75 s of the press ...
+				assert(landed and landed - press.t <= FW2_ON_MS, "the ON landed " .. tostring(landed and landed - press.t)
+					.. " ms after the press, over " .. FW2_ON_MS .. " (" .. text .. ")")
+				-- ... because the follow came from the boot's %2LKUP or the wake's first search: it was written before the
+				-- second search was due (FOLLOW_WAKE_SEARCH_MS[2] after the wake began, which is the press or later)
+				assert(lkup_at(s, press), "set-up: the unit never announced itself from its new address while booting")
+				local wrote = s:writes(m)[1].t
+				assert(wrote - press.t < config.FOLLOW_WAKE_SEARCH_MS[2], "the follow was written " .. (wrote - press.t)
+					.. " ms after the press, at or after the wake's second search")
 			end)
 	end)
 

@@ -17,6 +17,27 @@ local HOST, HOST2, HOST3, HOST4 = "10.0.2.160", "10.0.2.161", "10.0.2.162", "10.
 local MAC, MAC2, MAC_WIFI = "00:00:5e:00:53:01", "00:00:5e:00:53:02", "00:00:5e:00:53:99"
 local T0 = 1764720000
 
+-- The values beta 6 ships when Round 1 passes everything (docs/follow-enable-design.md §4.2 row 1). They are set
+-- here, over config.lua, which the coordinator settles from Round 1's results.
+local SHIPPED = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true, MEASURED_OS = { "3.4.3" } }
+
+-- The values Round 1 measures into config.lua (§4.1: K3a to K3e), at the defaults the cases are written for, pinned
+-- here so that a measured value in config.lua (ADOPT_UNDO_CLEARS true, a longer ARP_LAG_MS or EDIT_SETTLE_MS) does
+-- not change what a case means; only "config.lua ships §4.2 row 1" reads config.lua as it is.
+local MEASURED = { ARP_LAG_MS = 1000, WRITE_READBACK_MS = 2000, EDIT_SETTLE_MS = 2000, REVERT_MS = 0,
+	WRITE_SURVIVES = true, ADOPT_UNDO_CLEARS = false }
+
+-- driver.lua's os_measured (AF24): the controller's version, whole or its first three numbers, is in MEASURED_OS. The
+-- driver's own spec checks the driver's copy; this one feeds the module's `measured` closure the same answer.
+local function os_measured(version, list)
+	if type(version) ~= "string" then return false end
+	local triple = version:match("^(%d+%.%d+%.%d+)")
+	for _, m in ipairs(list or {}) do
+		if m == version or m == triple then return true end
+	end
+	return false
+end
+
 local function new_log()
 	local log = { lines = {} }
 	for _, level in ipairs({ "error", "warn", "info", "debug" }) do
@@ -113,8 +134,12 @@ local function new_world(opts)
 		iams_complete = true,
 		devices = opts.devices == nil and { [1201] = {} } or opts.devices, override = opts.override, pj = opts.pj or {},
 		vouched = {}, reads = {}, k01_closes = 0, probes = 0, project = opts.project, dropped = 0,
+		os_version = opts.os_version,
 	}
+	-- the flags on, and the values Round 1 measures (docs/follow-enable-design.md §4.1) at today's defaults: the cases
+	-- are written against these, whatever config.lua ships; a case that means another value sets it
 	local overrides = { ADDRESS_ADOPT = opts.auto ~= false, ADDRESS_FOLLOW = opts.auto ~= false }
+	for k, v in pairs(MEASURED) do overrides[k] = v end
 	for k, v in pairs(opts.config or {}) do overrides[k] = v end
 	w.config = setmetatable(overrides, { __index = config })
 	if opts.raw_config then w.config = config end
@@ -256,6 +281,15 @@ local function new_world(opts)
 		end,
 		k01_close = function() w.k01_closes = w.k01_closes + 1 end,
 	}
+	-- the controller's software (AF24): with `by_version`, measured as driver.lua measures it, from os_version against
+	-- the world's MEASURED_OS; otherwise the `measured` switch. ctx.os_version (the start line) is a function of the
+	-- world's version, or `os_version_ctx` as given (a text, a function, false for none)
+	local function measured()
+		if opts.by_version then return os_measured(w.os_version, w.config.MEASURED_OS) end
+		return w.measured
+	end
+	local os_version = function() return w.os_version end
+	if opts.os_version_ctx ~= nil then os_version = opts.os_version_ctx or nil end
 	-- the three modules under test
 	w.fd = finder.new({
 		log = w.log, now = w.clock.now, timer = w.clock.timer, config = w.config,
@@ -276,7 +310,7 @@ local function new_world(opts)
 		end,
 		identity = function() return idn end, finder = function() return w.fd end,
 		follower = function() return w.fl end, queue = w.queue, power = w.power, hub = w.hub, transport = w.transport,
-		listener = w.listener, switch = function() return w.switch end, measured = function() return w.measured end,
+		listener = w.listener, switch = function() return w.switch end, measured = measured, os_version = os_version,
 		controller = function() return CONTROLLER end, devices = function() return w.devices end,
 		row = function(text) w.rows[#w.rows + 1] = text end,
 		on_edit = function(kind) w.edits[#w.edits + 1] = kind end,
@@ -357,27 +391,98 @@ local function followed(w, ms)
 	run(w, ms or 5000)
 end
 
+-- The options of a world with the values beta 6 ships (SHIPPED above), the controller measured as driver.lua does.
+local function shipped(opts)
+	opts = opts or {}
+	local cfg = {}
+	for k, v in pairs(SHIPPED) do cfg[k] = v end
+	for k, v in pairs(opts.config or {}) do cfg[k] = v end
+	opts.config, opts.by_version = cfg, true
+	return opts
+end
+
 describe("projector.address", function()
-	describe("every flag defaults off (V46)", function()
-		it("searches, reads and offers, and writes nothing by itself, with the shipped config", function()
-			local w = new_world({ raw_config = true, devices = { [1201] = {} } })
-			w.pj[HOST] = {}
-			run(w, 8000)
-			assert.equal("searching", (#w.searches >= 1 and "searching") or "silent")
-			w.fd:heard({ cmd = "ACKN", mac = MAC, ip = HOST })
-			run(w, 200000)
-			assert.equal(0, #w.c4.sets)
-			assert.is_false(w.ad:info().adopt_on)
-			assert.is_false(w.ad:info().follow_on)
+	-- docs/follow-enable-design.md §4.2 row 1 (the owner's "Turn it on, then ship", #77): both flags on, MEASURED_OS
+	-- { "3.4.3" }. The automatic writes run on the measured software only (AF24, V46); everything else searches, reads
+	-- and offers.
+	describe("the shipped values: following and finding on, on OS 3.4.3 only (V46, AF24)", function()
+		it("follows a moved projector by itself on OS 3.4.3, a version with a build number included", function()
+			for _, version in ipairs({ "3.4.3", "3.4.3.12345-res" }) do
+				local w = moved_world(shipped({ os_version = version }))
+				followed(w)
+				assert.equal(HOST2, w.c4.get(), version)
+				assert.same({ HOST2 }, { w.c4.sets[1].value }, version)
+				assert.is_true(stored(w).wrote.confirmed, version)
+				assert.equal("followed", w.records[#w.records].what, version)
+				assert.is_true(w.ad:info().measured, version)
+			end
 		end)
 
-		it("does not follow a moved projector by itself with the shipped config: it offers (G1)", function()
-			local w = moved_world({ raw_config = true })
+		it("offers a moved projector on OS 3.4.2, and writes nothing by itself (G1)", function()
+			local w = moved_world(shipped({ os_version = "3.4.2" }))
 			candidate(w)
-			run(w, 5000)
+			run(w, 20000)
 			assert.equal(0, #w.c4.sets)
+			assert.equal(HOST, w.c4.get())
 			assert.equal("build_not_measured", offered(w).why)
 			assert.equal(HOST2, offered(w).address)
+			assert.is_false(w.ad:info().measured)
+			assert.is_true(w.ad:info().follow_on, "the flag is on: the controller's software holds it")
+			-- the dealer's click is not gated by the software (AF14)
+			assert.is_true(w.ad:use_this(function() end))
+			run(w, 6000)
+			assert.equal(HOST2, w.c4.get())
+		end)
+
+		it("offers on a controller whose version could not be read, or one that only starts like 3.4.3", function()
+			-- 3.4.30.1 is the contract's example (§8); .gitleaks.toml allows it as a version string
+			for _, version in ipairs({ false, "3.4.30", "3.4.30.1", "3.4.31-res", "4.0.1" }) do
+				local w = moved_world(shipped({ os_version = version or nil }))
+				candidate(w)
+				run(w, 20000)
+				assert.equal(0, #w.c4.sets, tostring(version))
+				assert.equal("build_not_measured", offered(w).why, tostring(version))
+			end
+		end)
+
+		it("adopts the one projector that answers on OS 3.4.3, and only offers it on OS 3.4.2 (AF5)", function()
+			local w = new_world(shipped({ os_version = "3.4.3", pj = {}, hosts = { [HOST] = MAC } }))
+			run(w, 8000)
+			assert.same({ "ladder" }, w.searches)
+			w.fd:heard({ cmd = "ACKN", mac = MAC, ip = HOST })
+			run(w, 16000)
+			assert.equal(HOST, w.c4.get())
+			assert.equal("adopted", w.records[#w.records].what)
+			local o = new_world(shipped({ os_version = "3.4.2", pj = {}, hosts = { [HOST] = MAC } }))
+			run(o, 8000)
+			o.fd:heard({ cmd = "ACKN", mac = MAC, ip = HOST })
+			run(o, 16000)
+			assert.equal(0, #o.c4.sets)
+			assert.equal("build_not_measured", o.ad:info().discovery.why)
+			assert.equal(HOST, o.ad:info().offer.address)
+		end)
+
+		-- The one case that reads config.lua as it is (every other one sets the values it means): what Round 1 writes
+		-- there for row 1 (§4.1, §4.2). It fails until config.lua carries row 1; if Round 1 ends in another row, the
+		-- coordinator changes this case with config.lua (§8).
+		it("config.lua ships §4.2 row 1: both flags on, OS 3.4.3 measured, the hub off, and a move is followed", function()
+			assert.is_true(config.ADDRESS_FOLLOW)
+			assert.is_true(config.ADDRESS_ADOPT)
+			assert.same({ "3.4.3" }, config.MEASURED_OS)
+			assert.is_false(config.SHARE_UDP)
+			assert.is_true(config.ARP_LAG_MS <= 4000, "above 4000 no automatic move runs (AF10 (d))")
+			local w = moved_world({ raw_config = true, by_version = true, os_version = "3.4.3.12345-res" })
+			followed(w, 15000)
+			assert.equal(HOST2, w.c4.get())
+			assert.is_true(stored(w).wrote.confirmed, "confirmed by ARP with the measured lag")
+		end)
+
+		it("leaves the adoption flag idle on a device with an address: adoption runs only while armed (AF4)", function()
+			local w = moved_world(shipped({ os_version = "3.4.3", hosts = { [HOST2] = MAC } }))
+			run(w, 200000)
+			assert.equal(0, #w.searches, "an addressed device runs no ladder")
+			assert.equal("idle", w.ad:info().state)
+			assert.is_true(w.ad:info().adopt_on)
 		end)
 	end)
 
@@ -494,7 +599,7 @@ describe("projector.address", function()
 				local w = unread_world(pending_record)
 				w.get_throws = false
 				w.ad:edited()
-				run(w, config.EDIT_SETTLE_MS + 10)
+				run(w, w.config.EDIT_SETTLE_MS + 10)
 				assert.equal("pending", w.ad:state())
 				assert.same({}, w.edits)
 			end)
@@ -601,18 +706,78 @@ describe("projector.address", function()
 			assert.equal("pending", w.ad:info().state)
 		end)
 
-		it("goes back to armed when the dealer clears an address the driver never confirmed (`ever` unset)", function()
+		-- follow-enable G-9 (AF4 (c)): before beta 6 this went back to armed, and the ladder adopted again
+		it("stops the device when the dealer clears a kept adoption the driver never confirmed (G-9, AF4 (c))", function()
 			local w = new_world({ hosts = { [HOST] = MAC_WIFI }, verdict = "mismatch" })
 			run(w, 8000)
 			w.fd:heard({ cmd = "ACKN", mac = MAC, ip = HOST })
 			run(w, 30000)
 			assert.equal(HOST, w.c4.get())
+			assert.is_nil(stored(w).ever, "an unconfirmed write never sets `ever`")
+			assert.is_false(stored(w).wrote.confirmed)
 			w.c4.addr = nil
 			w.ad:edited()
 			run(w, 2500)
-			assert.equal("armed", w.ad:info().state)
-			assert.same({}, w.edits)
-			assert.is_true(w.fd:ladder_active())
+			assert.equal("stopped", w.ad:info().state)
+			assert.same({ "cleared" }, w.edits)
+			assert.same({ "none (stopped)" }, { w.rows[#w.rows] })
+			assert.same({ true }, { stored(w).ever })
+			assert.is_nil(stored(w).wrote)
+			assert.same({ "drop_adopted", MAC }, w.idn.calls[#w.idn.calls], "the tentative MAC goes with it")
+			assert.is_true(w.ad:verified())
+			assert.is_false(w.fd:ladder_active())
+			local sets = #w.c4.sets
+			w.fd:heard({ cmd = "ACKN", mac = MAC, ip = HOST })
+			w.ad:candidate({ address = HOST, mac = MAC, source = "lkup" })
+			run(w, 3600000)
+			assert.equal(sets, #w.c4.sets, "a stopped device never writes")
+			assert.equal(1, #w.searches, "nor searches")
+			-- and it stays stopped across a restart: the record says so
+			local again = new_world({ store = { ["awol.address"] = deep(stored(w)) } })
+			assert.equal("stopped", again.ad:info().state)
+		end)
+
+		it("stops the device when the dealer clears an adoption during its confirmation (G-9)", function()
+			local w = new_world({ hosts = { [HOST] = MAC }, pj = {} })
+			w.c4.mode = "nil"   -- no ARP entry yet: the confirmation waits
+			run(w, 8000)
+			w.fd:heard({ cmd = "ACKN", mac = MAC, ip = HOST })
+			for _ = 1, 400 do
+				run(w, 50)
+				if #w.c4.sets == 1 then break end
+			end
+			assert.equal(HOST, w.c4.get())
+			run(w, 3000)   -- past the write's window, inside the confirmation
+			assert.is_true(w.ad:settling())
+			w.c4.addr = nil
+			w.ad:edited()
+			run(w, 2500)
+			assert.equal("stopped", w.ad:info().state)
+			assert.same({ "cleared" }, w.edits)
+			run(w, 30000)
+			assert.equal(1, #w.c4.sets, "nothing is written after the clear: no undo, no other adoption")
+			assert.is_nil(w.c4.get())
+			assert.is_false(w.ad:settling())
+			assert.is_true(stored(w).ever)
+		end)
+
+		it("never undoes a follow over the dealer's clear or edit made late in the confirmation (AF4, AF2)", function()
+			for _, typed in ipairs({ false, HOST3 }) do
+				local w = moved_world({ hosts = {} })
+				w.c4.mode = "nil"   -- ARP never shows the candidate: the follow is undone at CONFIRM_MS
+				candidate(w)
+				for _ = 1, 400 do
+					run(w, 50)
+					if #w.c4.sets == 1 then break end
+				end
+				run(w, w.config.ARP_LAG_MS + 6500)   -- after the last ARP read, before the end of the confirmation
+				w.c4.addr = typed or nil
+				w.ad:edited()
+				run(w, 20000)
+				assert.equal(1, #w.c4.sets, "the undo is not written: " .. tostring(typed))
+				assert.equal(typed or nil, w.c4.get())
+				assert.equal(typed and "pending" or "stopped", w.ad:info().state)
+			end
 		end)
 
 		it("ends the pre-write steps in flight: a typed address abandons a candidate's write (AF2)", function()
@@ -1512,6 +1677,77 @@ describe("projector.address", function()
 		end)
 	end)
 
+	describe("a candidate still booting, and the stop switch (G-1, AF13, CT10)", function()
+		local function reads_at(w, host)
+			local n = 0
+			for _, r in ipairs(w.reads) do
+				if r.host == host then n = n + 1 end
+			end
+			return n
+		end
+
+		-- A follow whose candidate refuses (G-1 reads it again at +10, +30 and +90 s), 5 s into its reads.
+		local function reading()
+			local w = moved_world(shipped({ os_version = "3.4.3", pj = { [HOST2] = { refuse = true } } }))
+			candidate(w)
+			run(w, 5000)
+			assert.equal(1, reads_at(w, HOST2), "refused once; the next try waits for +10 s")
+			assert.is_true(w.fl:busy())
+			assert.is_truthy(w.ad:settling(), "the candidate holds state-changing commands (AF26)")
+			w.pj[HOST2] = {}   -- it would answer from now on
+			return w
+		end
+
+		it("stops reading at once when Follow Address goes Off, and frees the pipeline and the click", function()
+			local w = reading()
+			w.switch = false
+			w.ad:switched()
+			assert.is_false(w.fl:busy())
+			assert.is_falsy(w.ad:settling(), "parked commands go on")
+			run(w, w.config.VERIFY_MS + 10000)
+			assert.equal(1, reads_at(w, HOST2), "no read at the candidate after Off")
+			assert.equal(0, #w.c4.sets)
+			assert.is_nil(w.ad:info().candidate, "stopped, not refused: no notice")
+			-- an announcement while Off is an offer, and Use This Address takes it (it said nothing_to_use while the
+			-- abandoned reads still held the pipeline)
+			candidate(w)
+			assert.equal("address_switched_off", offered(w).why)
+			local got
+			assert.is_true(w.ad:use_this(function(ok, why) got = { ok = ok, why = why } end))
+			run(w, 5000)
+			assert.same({ true, HOST2 }, { got.ok, w.c4.get() })
+		end)
+
+		it("stops reading at once when the dealer types another address, which stands (AF2, CT10)", function()
+			local w = reading()
+			w.c4.addr = HOST3
+			w.ad:sync()
+			assert.is_false(w.fl:busy())
+			assert.equal("pending", w.ad:info().state)
+			run(w, w.config.VERIFY_MS + 10000)
+			assert.equal(1, reads_at(w, HOST2))
+			assert.same({ HOST3, 0 }, { w.c4.get(), #w.c4.sets })
+		end)
+
+		it("stops reading at once when the dealer clears the address: stopped (AF4, CT10)", function()
+			local w = reading()
+			w.c4.addr = nil
+			w.ad:sync()
+			assert.is_false(w.fl:busy())
+			assert.equal("stopped", w.ad:info().state)
+			run(w, w.config.VERIFY_MS + 10000)
+			assert.equal(1, reads_at(w, HOST2))
+			assert.same({ nil, 0 }, { w.c4.get(), #w.c4.sets })
+		end)
+
+		it("with nothing in its way, follows the candidate once it answers (G-1)", function()
+			local w = reading()
+			run(w, 10000)
+			assert.equal(HOST2, w.c4.get())
+			assert.equal(4, reads_at(w, HOST2), "refused once, then the three reads at the +10 s try")
+		end)
+	end)
+
 	describe("adoption (§6.4, AF4, AF5)", function()
 		local function armed(opts)
 			opts = opts or {}
@@ -1739,6 +1975,7 @@ describe("projector.address", function()
 			c.ad:edited()
 			run(c, 2500)
 			assert.is_true(c.ad:verified())
+			assert.equal("stopped", c.ad:info().state, "the clear is the stop switch (G-9)")
 		end)
 
 		it("keeps the tentative MAC when the clear of a failed adoption does not take either (AF12)", function()
@@ -2330,6 +2567,221 @@ describe("projector.address", function()
 			run(w, 2500)
 			assert.equal("forgotten", w.records[2].what)
 			assert.equal(2, #w.records)
+		end)
+	end)
+
+	-- docs/follow-enable-design.md §2.4 G-10 (amends AF10): before beta 6 an unconfirmable candidate was written and
+	-- undone again every REJECT_MS
+	describe("two follows in a row that ARP did not confirm (G-10, AF10 (d) at run time)", function()
+		-- An idle device at HOST whose controller's ARP table never shows the candidates: every follow is undone.
+		local function no_arp_world(opts)
+			local w = moved_world(opts or { hosts = {} })
+			w.c4.mode = "nil"
+			return w
+		end
+
+		local function undone_follow(w, addr)
+			candidate(w, addr)
+			run(w, 20000)
+		end
+
+		local function count(w, what)
+			local n = 0
+			for _, r in ipairs(w.records) do if r.what == what then n = n + 1 end end
+			return n
+		end
+
+		it("stops the automatic writes for the run after the second: candidates are offered `arp_unconfirmed`", function()
+			local w = no_arp_world()
+			undone_follow(w, HOST2)
+			assert.equal(HOST, w.c4.get())
+			assert.equal(1, w.ad:info().arp_undos)
+			assert.is_false(w.ad:info().arp_stopped, "one is not enough")
+			assert.is_nil(w.ad:block("follow"))
+			undone_follow(w, HOST3)
+			assert.equal(HOST, w.c4.get())
+			assert.equal(4, #w.c4.sets, "two writes, two undos")
+			assert.equal(2, count(w, "undone"))
+			assert.is_true(w.ad:info().arp_stopped)
+			assert.is_true(w.log.has("2 follows in a row were not confirmed by ARP"))
+			assert.equal("arp_unconfirmed", w.ad:block("follow"))
+			assert.equal("arp_unconfirmed", w.ad:block("adopt"), "AF10 (d): the same ARP read confirms an adoption")
+			-- the next candidate is only offered, and nothing is read or written for it
+			local reads = #w.reads
+			candidate(w, HOST4)
+			run(w, 300000)
+			assert.equal(4, #w.c4.sets)
+			assert.equal(reads, #w.reads)
+			assert.same({ HOST4, "arp_unconfirmed" }, { offered(w).address, offered(w).why })
+			-- the flags themselves are untouched: this is the run's outcome, not the controller's (AF10 (c))
+			assert.is_true(w.ad:info().follow_on)
+			assert.is_true(w.ad:info().write_ok)
+		end)
+
+		it("still takes the dealer's click (AF14)", function()
+			local w = no_arp_world()
+			undone_follow(w, HOST2)
+			undone_follow(w, HOST3)
+			candidate(w, HOST4)
+			run(w, 100)
+			assert.equal("arp_unconfirmed", offered(w).why)
+			local result
+			assert.is_true(w.ad:use_this(function(ok, reason) result = { ok, reason } end))
+			run(w, 10000)
+			assert.same({ true }, { result[1] })
+			assert.equal(HOST4, w.c4.get())
+			assert.equal(5, #w.c4.sets, "the click is written, with no ARP confirmation and no undo")
+			assert.is_true(w.ad:info().arp_stopped, "and following stays off for the run")
+		end)
+
+		it("counts again from none after a follow ARP confirmed: only two in a row stop it", function()
+			local w = no_arp_world({ hosts = { [HOST3] = MAC } })
+			undone_follow(w, HOST2)
+			assert.equal(1, w.ad:info().arp_undos)
+			w.c4.mode = "tracks"   -- ARP shows the projector at HOST3: the follow is confirmed
+			candidate(w, HOST3)
+			run(w, 20000)
+			assert.equal(HOST3, w.c4.get())
+			assert.is_true(stored(w).wrote.confirmed)
+			assert.equal(0, w.ad:info().arp_undos)
+			w.c4.mode = "nil"
+			undone_follow(w, HOST4)
+			assert.equal(HOST3, w.c4.get())
+			assert.equal(1, w.ad:info().arp_undos)
+			assert.is_false(w.ad:info().arp_stopped)
+			assert.is_nil(w.ad:block("follow"))
+		end)
+
+		it("counts a follow whose ARP showed another MAC too: no confirmation could be had either way", function()
+			local w = moved_world({ hosts = { [HOST2] = MAC_WIFI, [HOST3] = MAC_WIFI } })
+			undone_follow(w, HOST2)
+			undone_follow(w, HOST3)
+			assert.is_true(w.ad:info().arp_stopped)
+		end)
+
+		it("is cleared by a restart, an update (a new module) or the dev window, and by nothing else", function()
+			local w = no_arp_world()
+			undone_follow(w, HOST2)
+			undone_follow(w, HOST3)
+			assert.is_true(w.ad:info().arp_stopped)
+			run(w, 24 * 3600000)
+			assert.is_true(w.ad:info().arp_stopped, "not by time")
+			w.switch = false
+			w.ad:switched()
+			w.switch = true
+			w.ad:switched()
+			assert.equal("arp_unconfirmed", w.ad:block("follow"), "not by the switch")
+			local again = new_world({ address = HOST, mac = MAC, store = { ["awol.address"] = deep(stored(w)) } })
+			assert.is_false(again.ad:info().arp_stopped)
+			assert.is_nil(again.ad:block("follow"))
+			w.ad:flags(true, true)
+			assert.is_false(w.ad:info().arp_stopped)
+			assert.equal(0, w.ad:info().arp_undos)
+			assert.is_nil(w.ad:block("follow"))
+		end)
+
+		it("leaves the switch Off and the unmeasured software their own clauses, which come first", function()
+			local w = no_arp_world()
+			undone_follow(w, HOST2)
+			undone_follow(w, HOST3)
+			w.switch = false
+			assert.equal("address_switched_off", w.ad:block("follow"))
+			w.switch = true
+			w.measured = false
+			assert.equal("build_not_measured", w.ad:block("follow"))
+		end)
+	end)
+
+	-- docs/follow-enable-design.md §2.4: the log line a dealer reads when a move was not followed
+	describe("the start line (follow-enable §2.4)", function()
+		local function lines(w)
+			local out = {}
+			for _, line in ipairs(w.log.lines) do
+				if line:find("address: automatic writes: ", 1, true) then out[#out + 1] = line end
+			end
+			return out
+		end
+
+		it("says at late init what the automatic writes are and whether the controller's software is measured", function()
+			local w = moved_world(shipped({ os_version = "3.4.3.12345-res" }))
+			assert.same({ "info: address: automatic writes: follow on, adopt on, controller OS 3.4.3.12345-res measured" },
+				lines(w))
+			local o = moved_world(shipped({ os_version = "3.4.2" }))
+			assert.same({ "info: address: automatic writes: follow on, adopt on, controller OS 3.4.2 not measured" },
+				lines(o))
+			local f = moved_world(shipped({ os_version = "3.4.3", config = { ADDRESS_ADOPT = false } }))
+			assert.same({ "info: address: automatic writes: follow on, adopt off, controller OS 3.4.3 measured" }, lines(f))
+		end)
+
+		it("logs at log.always, the level no threshold hides", function()
+			local w = moved_world(shipped({ os_version = "3.4.3", start = false }))
+			local always = {}
+			w.ad.log = setmetatable({ always = function(fmt, ...) always[#always + 1] = string.format(fmt, ...) end },
+				{ __index = w.log })
+			w.ad:start("DIT_UPDATING")
+			assert.same({ "address: automatic writes: follow on, adopt on, controller OS 3.4.3 measured" },
+				{ always[1] })
+		end)
+
+		it("logs again at every change of Follow Address, with what the switch makes of the writes", function()
+			local w = moved_world(shipped({ os_version = "3.4.3" }))
+			w.switch = false
+			w.ad:switched()
+			w.switch = true
+			w.ad:switched()
+			assert.same({
+				"info: address: automatic writes: follow on, adopt on, controller OS 3.4.3 measured",
+				"info: address: automatic writes: follow off, adopt off, controller OS 3.4.3 measured",
+				"info: address: automatic writes: follow on, adopt on, controller OS 3.4.3 measured",
+			}, lines(w))
+		end)
+
+		it("does not log for the replay of the properties before late init: the start logs it once", function()
+			local w = moved_world(shipped({ os_version = "3.4.3", start = false }))
+			w.ad:switched()
+			assert.same({}, lines(w))
+			w.ad:start("DIT_STARTUP")
+			assert.equal(1, #lines(w))
+		end)
+
+		it("says `off` once the run has turned the writes off: two writes that did nothing, or ARP twice (G-10)", function()
+			local w = moved_world(shipped({ os_version = "3.4.3" }))
+			w.c4.set_throws = true
+			candidate(w)
+			run(w, 8000)
+			w.fd.rejects = {}
+			candidate(w)
+			run(w, 8000)
+			w.ad:switched()
+			assert.equal("info: address: automatic writes: follow off, adopt off, controller OS 3.4.3 measured",
+				lines(w)[#lines(w)])
+			local a = moved_world(shipped({ os_version = "3.4.3", hosts = {} }))
+			a.c4.mode = "nil"
+			candidate(a, HOST2)
+			run(a, 20000)
+			candidate(a, HOST3)
+			run(a, 20000)
+			a.ad:switched()
+			assert.equal("info: address: automatic writes: follow off, adopt off, controller OS 3.4.3 measured",
+				lines(a)[#lines(a)])
+		end)
+
+		it("reads the version defensively: a text, a function, nothing, an empty text or a call that raises", function()
+			local cases = {
+				{ "3.4.3", "3.4.3" },
+				{ function() return " 3.4.3.12345 " end, "3.4.3.12345" },
+				{ false, "unknown" },
+				{ "", "unknown" },
+				{ function() error("GetVersionInfo: boom") end, "unknown" },
+				{ function() return { version = "3.4.3" } end, "unknown" },
+				{ 3.4, "3.4" },
+			}
+			for i, case in ipairs(cases) do
+				local w = moved_world({ os_version_ctx = case[1] })
+				local line = lines(w)[1]
+				assert.truthy(line and line:find("controller OS " .. case[2] .. " measured", 1, true),
+					i .. ": " .. tostring(line))
+			end
 		end)
 	end)
 

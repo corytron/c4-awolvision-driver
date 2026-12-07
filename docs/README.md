@@ -58,8 +58,8 @@ chose the icon (Q15); v1 decision V68 and section 13.1a record all of it, and
 ## Start here
 
 - [`status.md`](status.md) (current): what runs on the author's house
-  (release 1.0, build 40, since 2026-12-03), what this repository has built
-  (2.0, the projector driver, in progress), what is open (with the GitHub
+  (the 2.0 prereleases since 2026-12-04; release 1.0 before), what this
+  repository has built (2.0, the projector driver, in progress), what is open (with the GitHub
   issues) and what is decided.
 - [`design.md`](design.md) (method current, sections a record): the
   engineering notebook. The method (every claim marked verified, verified
@@ -99,7 +99,9 @@ How the work is done; each is kept in step with the tools.
   section J (2026-12-04) the house cutover from the 1.0 device to 2.0 and the
   beta's checks B1 to B4; sections K to N the updates in place of betas 2
   to 5, section N (2026-12-06, #68) with the Connections read before and
-  after the HDMI audio inputs go; no step has run, every one is Open.
+  after the HDMI audio inputs go; section O (2026-12-06, #77) the install
+  of beta 6 and the owner's test of a real address change; each step has a
+  Done line once the house's rounds have read it, and Open until then.
 
 ## Process and tooling
 
@@ -198,6 +200,20 @@ follow them, and each says where its numbers are cited.
   guidelines rows and the install round's Connections read (HK1, checklist
   section N). It amends the contracts, the checklist and the review in place
   with dated notes.
+- [`follow-enable-design.md`](follow-enable-design.md) (contract,
+  2026-12-06, #77): 2.0 beta 6 switches automatic address finding and
+  following on, as the owner asked ("Turn it on, then ship"): which switches
+  of `config.lua` go on and which stay off, the probe checks on the house
+  controller that gate them (Round 1: K3a to K3e, K3g, K8 route 1 and K16,
+  with this house's departures from the runbooks) and what each result
+  writes, the install and the owner's test of a real address change (Rounds
+  2 and 3, checklist section O), the gaps found since the betas (G-1 to G-17)
+  and the beta 6 code for G-1, G-9 and G-10, the lifecycle table as beta 6
+  ships it, and the Control4 guidelines. It wins over
+  [`address-follow-design.md`](address-follow-design.md) and
+  [`v1-design.md`](v1-design.md) for which check gates which switch, and
+  both carry dated notes. Round 1 ran on 2026-12-06 and every check passed
+  (its §4.2 row 1).
 
 The Composer probe packages for that session, throwaway drivers that answer
 questions about Director and are never part of the real driver, have their

@@ -1097,10 +1097,10 @@ describe("the ledger against driver.xml", function()
 				assert.is_true(p.min <= p.default and p.default <= p.max, p.name .. ": default inside the range")
 			end
 		end
-		-- Rows 18 and 19 are marked PENDING PTK1 and PTK2 where they are declared (V59), and row 17
-		-- PENDING K3 (V46: its tooltip tells what the driver does once the address flags are on). The
-		-- comment is the one right before the row's <property>, and names the check as a whole token
-		-- ("PENDING K3" is not "PENDING K3a").
+		-- Rows 18 and 19 are marked PENDING PTK1 and PTK2 where they are declared (V59), and a row with a
+		-- `marker` by the check it names (row 17's K3 was settled by Round 1, #77). The comment is the one
+		-- right before the row's <property>, and names the check as a whole token ("PENDING PTK1" is not
+		-- "PENDING PTK12").
 		local raw = read("src/awol_ltv3500/driver.xml")
 		for _, p in ipairs(LEDGER.properties) do
 			local check = p.marker or (p.status and p.status:match("^pending (%u+%d)"))

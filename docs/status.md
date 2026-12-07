@@ -4,8 +4,10 @@ The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this
 page disagree about the present, this page and the code win.
 
-**The house runs prerelease 2.0-beta.5 "Rachael", build 65, since 2026-12-06 (deploy issue #72); 2.0 is being
-released from it as a stable release (#75).**
+**The house runs prerelease 2.0-beta.5 "Rachael", build 65, since 2026-12-06 (deploy issue #72). Release 2.0
+(#75) now waits for beta 6 (#77), which switches automatic address finding and following on: its controller
+checks (Round 1) passed on 2026-12-06, and beta 6 is being built; its install (Round 2) and the owner's test of a
+real address change (Round 3) come next.**
 **2.0** makes the driver a projector in Control4: the `projector` proxy (#42), Composer's IP tag (#43) and the
 driver's own picture on Navigators, the app and Halo remotes (#40), all in a new package, `awol_ltv3500.c4z`,
 "AWOL Vision LTV-3500 Pro Projector (community)". The contract is
@@ -18,6 +20,46 @@ room moved to it, the 1.0 device deleted). Before 2.0, the house ran release 1.0
 2026-12-03: `awol_projector.c4z`, a TV-type device (the `tv` proxy), which went to the house as `1.0-beta.1`,
 build 36 (deploy issue #35), and was updated in place to build 40 the same evening (issue #38, Discussion #41).
 
+**Beta 6, in progress** (2026-12-06, issue #77, branch `feat/follow-77`; contract
+[`follow-enable-design.md`](follow-enable-design.md)). The owner, asked whether 2.0 should ship with automatic
+address finding and following still switched off in its code (so `Follow Address = On` only offered a moved
+projector's address): "Turn it on, then ship." So 2.0 waits for a beta 6 that has them on and has been tested on
+the controller.
+
+- **Round 1 passed** (2026-12-06, 21:56 to 22:43; Discussion #80 and a comment on #77): the Windows session ran the
+  probe checks of the contract's §3 on two throwaway probe drivers, `awol_probe_net` and `awol_probe_projector`, in
+  a scratch room; the house device was not touched, and the project compared identical to its backup afterwards.
+  Director read `3.4.3.727848-res`. K3b, the gate, passed on both shapes: at each write of a series
+  `GetBindingAddress` read the written address and `GetDeviceMAC` the new host's MAC from the first read at 0.0 s,
+  nil (never the old host's) at an address with no host, and the Network page showed the written address after
+  re-selecting, reopening and Refresh; no callback reached the driver on its own writes. K3a (a page edit's false
+  and true 3 to 5 ms apart), K3c (the write survived an update in place), K3d on both shapes (an empty binding takes
+  a write, `""` clears it, the cycle write, clear, write works), K3e (no revert at the Network page's Cancel or at
+  Back Up As 1 and 3 minutes after the write), K8 route 1 (one entry, keyed by the device's own id) and K16 (the
+  VM's listener logged the controller's `%2SRCH` on UDP 4352) passed too. K3g: a one-shot `NetConnect` read
+  `ONLINE` 7 ms later; not needed, so departure AF-D1 stands. Noted: an address a driver wrote into a binding that
+  Composer had removed on the page is live in Director but missing from Back Up As files; one written over a typed
+  address is stored, so the manual and the changelog advise typing an address after a clear rather than clicking
+  Use This Address (whether a new device's adoption into a never-added binding is kept is not checked). The outcome
+  is the contract's §4.2 **row 1**.
+- **Beta 6 as built:** `config.lua` sets `ADDRESS_FOLLOW` and `ADDRESS_ADOPT` true, `MEASURED_OS = { "3.4.3" }`
+  and `ADOPT_UNDO_CLEARS` true; `ARP_LAG_MS` 1000, `WRITE_READBACK_MS` 2000 and `EDIT_SETTLE_MS` 2000 stay as they
+  were, `REVERT_MS` 0 and `WRITE_SURVIVES` true; `SHARE_UDP` stays off (AFK1, K8 with two devices and K9a cannot
+  run on this house). The code adds the contract's §2.4: reads at a booting candidate retried at 10, 30 and 90 s
+  (G-1), automatic following stopped for the run after two follows in a row that ARP did not confirm (G-10, the
+  reason `ARP failed`), clearing an address the driver is still checking stops the device (G-9), and one start
+  line in the log. No capability, connection, property, event, variable or command changes (`driver.xml`'s
+  `<capabilities>` equal `main`'s), so the install is an update in place with no controller reboot.
+- **Next:** the integration (`tools/check.sh`, `tools/e2e_projector.sh`, `tools/build.sh`), the pull request that
+  closes #77, `v2.0-beta.6`, then **Round 2** (the install, the Windows session alone; checklist steps 78 to 81)
+  and **Round 3** (a real address change of the house projector, the owner and the Windows session, the room
+  free; steps 82 to 85). Then 2.0 (#75) is released from beta 6.
+- **Found while building it,** both open and neither blocking beta 6: **#78** (with `ARP_LAG_MS` at 3 s or more,
+  Composer putting an address back during a follow can send a proxy `OFF` before silence is confirmed; Round 1
+  measured no ARP lag, so beta 6 ships 1000 ms and the case does not arise with it) and **#79** (a discovery pass
+  running at an Off keeps retrying a refusing candidate for up to about 90 s; its results are discarded; low
+  impact).
+
 **Release 2.0, in progress** (2026-12-06, issue #75, branch `release/2.0-75`). The owner, after beta 5's power
 check (Discussion #74): "lets drop #55 and 66 and ship it". **#55** (the PJLink session build 50 held; its cause is
 still assumed, and the K14 variant that would measure it, checklist step 69, never ran) and **#66** (the e2e case
@@ -28,7 +70,9 @@ result, and one that did not run is written as the behaviour as built, saying pl
 (the audio gate, PTK1 and PTK2, the address checks K3, K8, K16 and AFK1, K10, K14, and the rest of G1 and H23). The
 changelog's `Unreleased` entry is the stable release's list since 1.0. Then: the Release workflow with version 2.0,
 the desired-state pull request with `changelog.py stamp`, and an update in place over beta 5 (no `<capabilities>`
-change since beta 5, so no reboot).
+change since beta 5, so no reboot). *(2026-12-06, later: the release-prep pull request #76 merged, and then the
+owner's "Turn it on, then ship" put beta 6 first (#77, above): 2.0 is released from beta 6, not from beta 5, and the
+`PENDING` markers settled for it are settled again for automatic finding and following.)*
 
 **Beta 5 on the house** (2026-12-06, build 65; deploy issue #72, Discussions #69, #73 and #74). Read before the
 install (#69): nothing was bound to the three HDMI audio inputs, the audio inputs and outputs were all unbound, and
@@ -335,7 +379,8 @@ the dev loop and the Windows session's Composer automation. There is no release,
   the cutover of [`projector-driver-design.md`](projector-driver-design.md)
   §7 (deploy issue #46, Discussion #49): the new device is the room's Video
   End Point, fed by the receiver into its HDMI 2, and the 1.0 device is
-  deleted. Release 2.0 goes on as an update in place over it (#75).
+  deleted. Beta 6 (#77) and then release 2.0 (#75) go on as updates in
+  place over it, with no reboot.
 - **Until 2026-12-04: release 1.0 "Deckard", build 40**, one device of
   `awol_projector.c4z` (the `tv` proxy), since 2026-12-03 (deploy issue #38).
   It came as `1.0-beta.1`, build
@@ -375,14 +420,17 @@ the dev loop and the Windows session's Composer automation. There is no release,
 
 - **Releases:** `v1.0-beta.1` (build 36, a prerelease), `v1.0` "Deckard"
   (build 40, Latest), and the prereleases `v2.0-beta.1` to `v2.0-beta.5`
-  "Rachael" (builds 45, 50, 57, 61 and 65). 2.0 itself is next (#75).
+  "Rachael" (builds 45, 50, 57, 61 and 65). `v2.0-beta.6` is next (#77),
+  then 2.0 itself (#75).
   The environment `house` records every install.
-- **Discussions** hold every report so far (#6 to #74: the scaffold, the
+- **Discussions** hold every report so far (#6 to #80: the scaffold, the
   research, version 1, the hardware session, the 1.0 release and its install
-  round, the 2.0-beta.1 cutover round, and the reports and install rounds of
-  betas 3 to 5 with the owner's power check on beta 5).
-- **`main`** holds 2.0-beta.5 (pull request #70) and its desired-state
-  commit (#71); the release's documents are on `release/2.0-75`.
+  round, the 2.0-beta.1 cutover round, the reports and install rounds of
+  betas 3 to 5 with the owner's power check on beta 5, and beta 6's Round 1,
+  #80).
+- **`main`** holds 2.0-beta.5 (pull request #70), its desired-state
+  commit (#71) and the 2.0 release's documents (#76); beta 6 is on
+  `feat/follow-77`.
 
 The settings below were read on 2026-12-02:
 
@@ -405,13 +453,28 @@ The settings below were read on 2026-12-02:
 ## Open
 
 Every open item is an issue (`gh issue list --state open`); this list says
-where each stands on 2026-12-05, and #75, #72, #68, #66 and #55 on 2026-12-06.
+where each stands on 2026-12-05, and #75 to #79, #72, #68, #66 and #55 on 2026-12-06.
 
-- **#75** Release 2.0 "Rachael", from what beta 5 is (the first section of
-  this page): the Documentation tab's `PENDING` markers settled, the
-  changelog's `Unreleased` entry and the release notes' "What you get" and
-  "Requirements" written for the stable release, this page; then the
-  Release workflow, the desired-state pull request and the update in place.
+- **#77** Beta 6: automatic address finding and following on (contract
+  [`follow-enable-design.md`](follow-enable-design.md)). Round 1 passed
+  (Discussion #80), `config.lua` is set for its row 1, and the code of
+  G-1, G-9, G-10 and the start line is written; open: the integration, the
+  pull request, `v2.0-beta.6`, Round 2 (checklist steps 78 to 81) and
+  Round 3 (steps 82 to 85).
+- **#78** Follow: an `ARP_LAG_MS` of 3 s or more can send a false proxy
+  `OFF` before silence is confirmed (lifecycle case CT13). Beta 6 ships
+  1000 ms, since Round 1 measured no ARP lag, so it does not arise there;
+  open for a fix in a later release.
+- **#79** Follow: a discovery pass keeps retrying a refusing candidate for
+  up to about 90 s after an Off; the results are discarded and nothing is
+  written. Low impact; a clean cancel needs a pass-level abort in the
+  finder. Open.
+- **#75** Release 2.0 "Rachael": the Documentation tab's `PENDING` markers,
+  the changelog's `Unreleased` entry and the release notes' "What you get"
+  and "Requirements" written for the stable release (pull request #76,
+  merged); it now waits for beta 6 (#77) and its Rounds 2 and 3, and is
+  released from beta 6; then the Release workflow, the desired-state pull
+  request and the update in place.
 - **#68, #72** 2.0 beta 5: the three HDMI audio inputs removed (contract
   [`hdmi-audio-design.md`](hdmi-audio-design.md), departure D7), merged in
   pull request #70, released as `v2.0-beta.5` and installed in place with
@@ -480,7 +543,10 @@ where each stands on 2026-12-05, and #75, #72, #68, #66 and #55 on 2026-12-06.
   off until their checks have run. *(2026-12-06: 2.0 ships them that way: the
   driver searches and offers but never sets or follows the address by
   itself, no volume or mute, and `Power On Delay (s)` as built, with the
-  manual and the changelog saying what was not measured, #75.)*
+  manual and the changelog saying what was not measured, #75.)* *(2026-12-06,
+  later: the owner's "Turn it on, then ship" (#77) reverses that for #25:
+  Round 1 measured the controller's side on OS 3.4.3, and beta 6 sets and
+  follows the address by itself there.)*
 - **#30** The settling pull request: the confirming OK on the power-off, the
   measured constants and the documents of the hardware session (v1 decision
   V68).
@@ -521,7 +587,8 @@ The answers changed nothing in the build: each confirms what is built (v1 V38, V
   (hold the chain's next item until the projector is completely online) is read in v1 V38 as the held
   proxy `ON`. *(2026-12-06: still not run. Release 2.0 ships `Power On Delay (s)` as built and says that
   whether Control4 waits for the held `ON` is not measured; the other part A rows ship at their defaults,
-  #75.)*
+  #75.)* *(2026-12-06, later: Round 1 of #77 ran K3a to K3e, K3g, K8 route 1 and K16 on probe drivers, all passed;
+  the rest of part A stays open.)*
 - **Two things the session's findings do not record:** whether the remote IP was set back to the controller
   after C12, and whether the stock device was re-armed at C-end (B2 had cleared its address). *(2026-12-04:
   AWOL's device is recorded as switched off and unchanged at the 1.0 install, Discussion #41; the remote IP
@@ -547,12 +614,14 @@ Decided, not open:
   (the unblank stays on as recommended and built); the question was explained at
   06:22 and put again in plain words at 10:41 UTC, and at about 09:25 EST he answered
   Q3: yes, unblank.
-- The checklist's totals are counted from the row statuses: 50 designed, 25
-  pending, 9 departures and 8 not applicable, 92 rows, since the 2.0 contract
-  added departures D5 (A11, the d-pad hold) and D6 (A23, the TV capability
-  names under the projector proxy) on 2026-12-04; A13 and A29 are counted
-  with the audio gate, one reading only
-  ([`c4-av-guidelines.md`](c4-av-guidelines.md) sections 3.9 and 9).
+- The checklist's totals are counted from the row statuses: 50 designed, 23
+  pending, 11 departures and 8 not applicable, 92 rows, since beta 6's
+  Round 1 (2026-12-06: K16 passed, so A76 is Designed). Before it, the 2.0
+  contract added departures D5 (A11, the d-pad hold) and D6 (A23, the TV
+  capability names under the projector proxy) on 2026-12-04, and beta 5's
+  D7 (A24, A78) followed on 2026-12-06; A13 and A29 are counted with the
+  audio gate, one reading only
+  ([`c4-av-guidelines.md`](c4-av-guidelines.md) sections 3.9, 9, 12 and 13).
 - The `Use This Address` row of Last Action is an ordinary action record,
   counted by criteria AC1 and AC10 (v1 sections 1.2 and 10.6, which win by
   their precedence block); `address-follow-design.md` section 12.5, which
