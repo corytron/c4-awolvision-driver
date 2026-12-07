@@ -25,13 +25,38 @@ the probes are new drivers, so installing them needs no controller reboot; a
 reboot is needed only if an installed package's capabilities change, and no
 step of this page changes one.
 
+**Amended 2026-12-06 for 2.0 beta 6's Round 1**
+([`follow-enable-design.md`](../../docs/follow-enable-design.md) §3, #77). Two
+rules hold for every round on a controller where a device of the real driver
+runs, as the house's has since 2.0 beta 1:
+
+- **No K9 bind while a device of the real driver holds UDP 4352.** On such a
+  controller never click **K9 Bind UDP 4352** or **K9b Release And Rebind**:
+  that device listens on the port for the projector's status messages and a
+  moved projector's announcement, and a second bind that succeeded would take
+  its datagrams. So K9 (a to c) and AFK1 do not run there (R-b); K16's search
+  runs with no probe bound, and its answer reaches the device's own socket,
+  which takes an `%2ACKN` from its own projector's address as the projector's
+  report, never as a candidate; K3c is an update in place of the net probe of
+  its own, not K9's step 5; K8 runs as route 1 on one device (R-c); and the
+  live fake does not run (the listener refuses to start beside it anyway).
+  Read **Control Ports** on the real device before the round: it ends `UDP
+  listen` while it holds the port.
+- **K3's second shape is `awol_probe_projector` (R-a).** V48 named
+  `awol_probe_tv`; 2.0 ships the `projector` proxy, and the projector probe's
+  6001 and connections are the shipped driver's (`build.sh` refuses any drift).
+  It runs the base `driver.lua`, so it carries the same K3 and K8 actions. It
+  has no refused-port action: warm the controller's ARP entries for A and B from
+  the net probe right before (K3's set-up), and if a write to A or B reads `nil`
+  throughout its series, warm again and repeat that write once.
+
 ## The seven packages
 
 | Package | Composer name (device) | Proxy | Checks | What makes it different |
 | --- | --- | --- | --- | --- |
 | `awol_probe_net.c4z` | AWOL probe: network (AWOL Probe Network) | none: a combo driver | K1, K2, K3 a to g (and the parked f), K8 (connection list), K9 a to c, K14, K15, K16 | its own `driver.xml` and `driver.lua`; declares the static connection 6001 of [§3.3](../../docs/v1-design.md#33-connections): TCP 4352 and 4660, `auto_connect`, `monitor_connection`, `keep_connection` and `keep_alive` False, `suppress_connection_events` True, no delimiter |
 | `awol_probe_tv.c4z` | AWOL probe: tv proxy (AWOL Probe TV) | `tv` on 5001 | K3 b and d, K4, K5, K6, K8, K12, K13, K19, AFK1, PTK1 | **the base display probe**: the audio frame of [§3.12](../../docs/v1-design.md#312-the-audio-frames-v51-to-v53) (`has_audio`, up/down volume and both mutes True, no level), §3.3's connections (5001, 6001, video 1000 to 1003, audio 3003 (AV In; HDMI 1 to 3 have no audio input since 2.0 beta 5, [#68](../../docs/hdmi-audio-design.md)), Optical Out 4000, room 7000) plus HDMI 2 eARC Out 4001 (class `HDMI`), no icon; the only `driver.lua` of the display probes |
-| `awol_probe_projector.c4z` | AWOL probe: projector proxy (AWOL Probe Projector) | `projector` on 5001 | K12, and K3 to K6, K13, K19 if K12 favours it | the base with the `<proxy>` text `projector` |
+| `awol_probe_projector.c4z` | AWOL probe: projector proxy (AWOL Probe Projector) | `projector` on 5001 | K12, and K3 to K6, K13, K19 if K12 favours it; since 2.0, K3 b and d and K8 route 1 (R-a, above) | the base with the `<proxy>` text `projector` |
 | `awol_probe_fallback.c4z` | AWOL probe: fallback frame (AWOL Probe Fallback) | `tv` on 5001 | K13, K19 | the base with `has_audio`, `has_up_down_volume_control`, `has_discrete_mute_control` and `has_toggle_mute_control` False: the fallback frame of §3.12, beside the audio frame |
 | `awol_probe_icons.c4z` | AWOL probe: icons (AWOL Probe Icons) | `tv` on 5001 | K17 | the base with the icon pair declared (header and proxy) and `www/` holding the pair and the Navigator group; no `navigator_display_option` |
 | `awol_probe_powerdelay.c4z` | AWOL probe: power delay (AWOL Probe Power Delay) | `tv` on 5001 | PTK2 | the base with `<power_command_delay>` and `<power_delay>` 10 in `<config>` |
@@ -541,7 +566,7 @@ entry is what is wanted.) Click **Clear Log** before each lettered step.
 | --- | --- | --- |
 | **K3a** what an edit sends, and whether it always sends one | Connections ▸ Network: edit 6001 from A to B, back to A, then to C, then clear it. Wait 3 s after each edit, noting the time | each `OnNetworkBindingChanged` (none, one, or `false` then `true`) with its `GetBindingAddress` read and the read 2 s later |
 | **K3b** a write on an addressed binding, and whether `GetDeviceMAC` tracks it | Set 6001 to A. Then **K3 New Address** = A, B, A, B, then C, then A, each with Set and a click of **K3 Set Address**, waiting for the Last Result series (6 s) each time. After the sequence, reselect the device and read Connections ▸ Network; close and reopen the page and read it again | the series after each write. **The tracking condition**: at about 1.5 s after the write (the `ARP_LAG_MS` to be measured, so also at 0.5, 1, 2, 3 and 6 s) the MAC read equals the new host's MAC at every write to A or B, and is `nil` after the write to C; a stale answer shows the old host's MAC. What Connections ▸ Network shows, after a refresh |
-| **K3c** survival of an update | The update in place that K9 asks for (step 5) is this step's | the address afterwards, and the `OnDriverLateInit DIT_UPDATING` line's `6001 address` |
+| **K3c** survival of an update | The update in place that K9 asks for (step 5) is this step's; where K9 does not run (the rule at the top), an update in place of its own: a new `tools/probes/build.sh net` at least a minute after the last, served alone, then re-select the device and **Print Log (in 5 s)** | the address afterwards, and the `OnDriverLateInit DIT_UPDATING` line's `6001 address` |
 | **K3d** a write on an unaddressed binding, clearing, and the cycle | Clear 6001 on Connections ▸ Network. **K3 Set Address** (A) into the empty binding; read the series and the page. **K3 Clear Address**; read the series (`nil` or empty) and the page. Then the **cycle**: write A, **K3 Clear Address**, write B, **K3 Clear Address**, write A, each with its series and the page | whether the empty binding takes a write, whether `""` clears it, and whether a write after a clear works or inherits the old address, its MAC or its connection (the Hue project saw a cleared dynamic id, addressed again, inherit or ignore, EC F10) |
 | **K3e** Composer's stale copy | After a driver write (A, say), set **another property** of the probe (K3 New Address is the only writable one: Set it to another value) and save the project (File ▸ Save only, no project load); open and close the Network page with Cancel; **K3 Read Address** after each. Added: a Composer session opened before the write saves 1, 5 and 30 minutes later (the 5 and 30 minute saves ride with K3r; do the 1 minute one) | whether the address reverts, and how long after the save |
 | **K3f** (parked, blocks nothing) a dynamic binding for ARP before the write | **K3 New Address** = A, **K3f Create Dynamic Binding** (`CreateNetworkConnection(6900, A)`; no connection is made); then **K3f Set Dynamic Address** with B, A, C in turn. Never cleared. At the end **K3f Remove Dynamic Binding** | `GetDeviceMAC(6900)` at 0, 1 and 3 s after each |
@@ -580,6 +605,10 @@ device first (EC M2). The strengthened K8 (which devices of one driver a
 driver can list) is the tv probe's, in part A3.
 
 ### K9: can a driver listen on UDP 4352, and what does a second device meet? (a to c)
+
+**Not on a controller where a device of the real driver holds UDP 4352** (the
+house, since 2.0 beta 1): the rule at the top of this page. There no step of
+this section runs.
 
 1. **Clear Log**; **K9 Bind UDP 4352**. Read Last Result (`PortInUse(4352)`
    before, `CreateServer`'s answer, `PortInUse` after) and the UDP 4352
@@ -639,7 +668,11 @@ lower-cases the digest (PJLink wants lower case), which it does in any case.
 
 ### K16: Wake-on-LAN and the search broadcast leave the controller
 
-UDP 4352 is still bound from K9 (bind it again if not).
+UDP 4352 is still bound from K9 (bind it again if not), except on a
+controller where a device of the real driver holds the port (the rule at the
+top): there no probe binds the port, before or for this check. The VM's
+listener sees the search all the same; an answer goes to that device's socket,
+not to the probe, so step 2's probe log stays empty, and step 3 is skipped.
 
 1. **K16 Wake-on-LAN to port 8096**: two magic packets for
    `00:00:5e:00:53:01`, with and without colons, 500 ms apart. On the VM: two
@@ -1162,7 +1195,8 @@ proxy id: the hub stays dormant (`SHARE_UDP` false) and each device does its
 own thing.
 
 **K3 on the tv probe's 6001** (V48: K3b and K3d run on **both** probe shapes; `MEASURED_OS` is set only if the net
-probe and this one agree): on device 1 repeat K3b's sequence (**K3 Set
+probe and this one agree; **since 2.0 the second shape is `awol_probe_projector`'s 6001, R-a at the top**, run on one
+device of it in the net probe's room, with the warm-up and the one repeat that rule names): on device 1 repeat K3b's sequence (**K3 Set
 Address** with A, B, A, B, C, A, the series after each) and K3d's (clear, write,
 clear, the cycle) with **K3 Set Address**, **K3 Clear Address** and **K3 Read
 Address**; the ARP warm-up is not available here (no refused-port action), so

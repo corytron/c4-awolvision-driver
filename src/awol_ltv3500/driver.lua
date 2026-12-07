@@ -1042,6 +1042,8 @@ local function build_address()
 		-- an empty property reads On (AF13): a fresh device's table is empty at its first init
 		switch = function() return setting("follow") ~= "Off" end,
 		measured = os_measured, controller = controller_address, devices = project_devices,
+		-- #77: the start line names the controller's software (os_ok keeps it in S.os_version)
+		os_version = function() return S.os_version end,
 		my_id = function() return C4:GetDeviceID() end,
 		on_edit = on_address_edit, on_change = on_address_change }))
 end

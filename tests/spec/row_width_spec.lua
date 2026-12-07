@@ -196,7 +196,7 @@ describe("the read-only rows fit Composer's field (G3)", function()
 		for _, kind in ipairs({ "looking", "none_found", "unchecked", "capped", "password", "several", "claimed",
 			"not_picked", "not_eligible", "no_listener", "yielded", "override_missing", "stopped", "other" }) do
 			for _, why in ipairs({ "other_devices", "devices_unknown", "password", "unresolved", "write_refused",
-				"adopt_off", "build_not_measured", "a_gate_nobody_names" }) do
+				"adopt_off", "build_not_measured", "arp_unconfirmed", "a_gate_nobody_names" }) do
 				for _, class in ipairs({ "outside", "other_model", "not_ltv", "other_unit", nil }) do
 					for _, status in ipairs({ "busy", "unreachable", "not_pjlink", "odd" }) do
 						for _, package in ipairs({ "awol_projector.c4z", "awol_ltv3500.c4z" }) do
@@ -304,7 +304,8 @@ describe("the read-only rows fit Composer's field (G3)", function()
 	it("Attention: each item with its fields at their longest, and any number of items together", function()
 		local c = checker()
 		local whys = { "address_switched_off", "build_not_measured", "pending", "outside", "flapping", "write_refused",
-			"a_why_nobody_names", "a clause already worded by the caller, longer than the row", "WMW " .. W }
+			"arp_unconfirmed", "a_why_nobody_names", "a clause already worded by the caller, longer than the row",
+			"WMW " .. W }
 		local items = {}
 		for key in pairs(texts.ATTENTION_KEYS) do
 			for _, why in ipairs(whys) do
@@ -338,6 +339,24 @@ describe("the read-only rows fit Composer's field (G3)", function()
 			end
 		end
 		c.assert()
+	end)
+
+	-- docs/follow-enable-design.md §7 (A51): every new reason has a text that fits the field
+	it("the texts of beta 6's `arp_unconfirmed` fit at their longest (follow-enable G-10)", function()
+		local item = raw.attention_item({ key = "moved", address = IP, was = IP, why = "arp_unconfirmed" })
+		assert.equal("Now at 255.255.255.255? ARP failed", item)
+		assert.is_true(words.fits(item), item)
+		local phrase = texts.REASONS.arp_unconfirmed
+		assert.equal("auto-follow stopped", phrase)
+		assert.is_true(words.len(phrase) <= texts.PHRASE_MAX and words.width(phrase) <= words.PHRASE_UNITS, phrase)
+		for _, what in ipairs({ "Use This Address", LONGEST_INPUT, W }) do
+			local line = raw.last_action({ cmd = "action", what = what, result = "refused", reason = "arp_unconfirmed",
+				at = EPOCH })
+			assert.is_true(words.fits(line), line)
+		end
+		local find = raw.status({ address = nil, find = { kind = "not_picked", address = IP, why = "arp_unconfirmed",
+			model = MODEL } })
+		assert.is_true(words.fits(find), find)
 	end)
 
 	it("Control Ports, every state of each port, with the hub, a device id and a long busy", function()

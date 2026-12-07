@@ -11,11 +11,16 @@
 -- follower (not the stand-ins of bridge_selftest.lua, which stays the bridge's
 -- proof) doing an adoption (a broadcast search, the three reads, the write of the
 -- Network page) and a follow after the fake's `address` event (its %2LKUP from the
--- new address, the reads, the write, the ARP confirmation). The flags that ship
--- dormant (ADDRESS_ADOPT, ADDRESS_FOLLOW, MEASURED_OS) are switched on only in the
--- worlds that test them. Amended 2026-12-05 (#55, G1): a greeting later than
+-- new address, the reads, the write, the ARP confirmation). The address flags
+-- (ADDRESS_ADOPT, ADDRESS_FOLLOW, MEASURED_OS) are switched on in the worlds that
+-- test them; every other world runs on the fake runtime's controller version
+-- (3.4.2), which no list names. Amended 2026-12-05 (#55, G1): a greeting later than
 -- GREETING_MS, with the controller's Close that #55 suspects ([assumed]), must
--- leave PJLink answering (the last check). Run by tools/e2e_projector.sh (never by busted or CI):
+-- leave PJLink answering (the last check). Amended 2026-12-06 (#77,
+-- docs/follow-enable-design.md §2.4 G-1 and §8 row P3): beta 6 ships the address
+-- flags on (§4.2 row 1); the armed worlds still set them, as row 1, on a version
+-- of four numbers, and FW2's follow must come from the boot's %2LKUP or the wake's
+-- first search, not its 100 s one. Run by tools/e2e_projector.sh (never by busted or CI):
 -- loopback only, fake time at the fake's --time-scale.
 --
 -- Settings, read by tools/e2e_projector.sh (see its header): the fake is one
@@ -118,13 +123,15 @@ local real_time, real_date = os.time, os.date
 local World = {}
 World.__index = World
 
--- opts.armed: the address feature on, as on a controller whose software K3 measured (AF24), the controller's
--- ARP table following the bound address; opts.no_address: the device is added with no address on its page (the
--- adoption's start); opts.before(w): called once the transport is installed and before the device's init (the
--- project it starts in: a 1.0 device, say); opts.standby_at_start is not needed: power does that.
+-- opts.armed: the address feature on as beta 6 ships it (docs/follow-enable-design.md §4.2 row 1), set here rather
+-- than read from config.lua, on a controller whose software K3b measured (AF24; its version in the four numbers
+-- Director gives), the controller's ARP table following the bound address; opts.no_address: the device is added
+-- with no address on its page (the adoption's start); opts.before(w): called once the transport is installed and
+-- before the device's init (the project it starts in: a 1.0 device, say); opts.standby_at_start is not needed: power
+-- does that.
 local function world(power, opts)
 	opts = opts or {}
-	local w = setmetatable({ actions = {}, proxy = {}, writes = {}, power = {} }, World)
+	local w = setmetatable({ actions = {}, proxy = {}, writes = {}, power = {}, reads = {} }, World)
 	log.sink = function() end
 	w.env, w.c4 = fake.load_driver(DRIVER, {})
 	local c4 = w.c4
@@ -137,10 +144,27 @@ local function world(power, opts)
 		w.sf = sf
 		return sf
 	end
+	-- the finder's reads at a candidate (fd:read, projector/finder.lua): when each run of the three reads began and how
+	-- it ended, on the runtime's clock; the driver calls finder.new at late init through this table
+	local fm = package.loaded["projector.finder"]
+	local finder_new = fm.new
+	fm.new = function(ctx)
+		local fd = finder_new(ctx)
+		local read = fd.read
+		fd.read = function(me, host, ropts, done)
+			local run = { host = host, at = c4.now_ms }
+			w.reads[#w.reads + 1] = run
+			return read(me, host, ropts, function(status, ...)
+				run.status, run.ended = status, c4.now_ms
+				if type(done) == "function" then return done(status, ...) end
+			end)
+		end
+		return fd
+	end
 	if opts.armed then
 		local frame = require("projector.config")   -- the table the driver just loaded
 		frame.ADDRESS_ADOPT, frame.ADDRESS_FOLLOW, frame.MEASURED_OS = true, true, { "3.4.3" }
-		c4.os_version = "3.4.3"
+		c4.os_version = "3.4.3.12345"
 		c4.arp_mode = "tracks"
 	end
 	local t0 = c4.now_ms
@@ -668,15 +692,22 @@ check("a follow after the fake's address event: its %2LKUP, three reads, the wri
 		if not ok then error(err, 0) end
 	end)
 
--- #52 item 7 (beta 3): the margin of FW2. The follow comes from the wake's second search, FOLLOW_WAKE_SEARCH_MS[2]
--- (100 s) on the runtime's clock, and the On fails if the projector has not answered at the new address within
--- WAKE_WINDOW_MS (120 s). The fake's boot runs on the session's clock (real time times the scale, 20), and under load
--- the runtime lags it (tests/helpers/real_net.lua, T:wait): measured 2026-12-05, eight of these at once beside
--- tools/check.sh, the second search reached the fake 139 to 150 s after its Wake-on-LAN, and every run failed "no
--- answer 120 s after Wake-on-LAN"; alone, 99 s and a pass. The flake predates beta 3 (#52). So this world widens the
--- wake window, on the runtime's clock only, by FW2_MARGIN_MS: the check is about the follow inside the sequence,
--- not the window's length, which tests/spec/power_spec.lua holds.
-local FW2_MARGIN_MS = 120000
+-- #52 item 7 (beta 3), amended 2026-12-06 (#77, docs/follow-enable-design.md §2.4 G-1): FW2 over the real sockets.
+-- Beta 5's follow came from the wake's second search, FOLLOW_WAKE_SEARCH_MS[2] (100 s on the runtime's clock), and
+-- the On fails if the projector has not answered at the new address within WAKE_WINDOW_MS (120 s): measured
+-- 2026-12-05, eight of these at once beside tools/check.sh, that search reached the fake 139 to 150 s after its
+-- Wake-on-LAN and every run failed; alone, 99 s and a pass (#52). With G-1 the reads at the new address that the
+-- boot's own %2LKUP (T1, 25.6 s into the fake's boot) or the wake's first search starts are retried at
+-- VERIFY_RETRY_MS until PJLink answers (42 s), so the follow is written about 60 s after the press and the On
+-- lands about 10 s later. This check fails if the follow waited for the second search: the run of reads that ended
+-- in the write must have begun before that search was due. The fake's boot runs on the session's clock (real time
+-- times the scale) and the runtime lags it under load (tests/helpers/real_net.lua, T:wait), so the world still
+-- widens the wake window, on the runtime's clock only, by FW2_MARGIN_MS, now for that lag alone (measured
+-- 2026-12-06 at scale 10 with G-1 built: the reads began at the %2LKUP 28 s after the press; alone they ended at
+-- 59 s, the write 63 s, the On 74 s; beside a loop of the busted run on every core 63, 68 and 85 s): the check is
+-- about the follow inside the sequence, not the window's length (tests/spec/power_spec.lua) or the 75 s bound
+-- (tests/spec/complaint_spec.lua, in fake time, where the On lands at 66 s).
+local FW2_MARGIN_MS = 60000
 
 check("the wake of FW2: moved in standby, a Control4 ON wakes it at its new address and follows inside the sequence",
 	function()
@@ -691,12 +722,22 @@ check("the wake of FW2: moved in standby, a Control4 ON wakes it at its new addr
 			w.T:move_projector(w.pj_id, MOVED, {})   -- instant and silent: it moved in standby
 			fake.arp(HOST, nil)
 			local seq, from = w:mark("press"), #w.actions
+			local pressed = w.c4.now_ms
 			w:send("ON")
 			w:send("SET_INPUT", { INPUT = "1001" })
 			local text = w:outcome(from, "On", ON_WINDOW + FW2_MARGIN_MS)
 			w:run(function() return false end, SETTLE)
 			w:on_landed(text, "HDMI 2")
 			expect(#w.writes == 1 and w.writes[1].address == MOVED, "the write: ", #w.writes, " write(s)")
+			-- G-1: the reads that ended in the write began with the boot's %2LKUP or the wake's first search, before the
+			-- second search was due, and were retried until PJLink answered
+			local run
+			for _, r in ipairs(w.reads) do
+				if r.host == MOVED and r.status == "ok" and r.ended <= w.writes[1].at then run = r end
+			end
+			expect(run, "no run of reads at ", MOVED, " ended ok before the write")
+			expect(run.at - pressed < config.FOLLOW_WAKE_SEARCH_MS[2], "the reads that ended in the write began ",
+				run.at - pressed, " ms after the press, at or after the wake's second search")
 			local boots = w:count({ kind = "exec", action = "power:resume", since = seq })
 			expect(boots == 1, boots, " boots")
 			expect(w:state("power") == "on" and w:state("source") == "hdmi2", "the projector is not on HDMI 2")

@@ -29,9 +29,31 @@ local function new_log()
 	return log
 end
 
+-- The values Round 1 measures into config.lua (docs/follow-enable-design.md §4.1: K3a to K3e), at the defaults the
+-- cases are written for: a measured value in config.lua (ADOPT_UNDO_CLEARS true, a longer ARP_LAG_MS or
+-- WRITE_READBACK_MS) does not change what a case means; a case that means another value sets it.
+local MEASURED = { ARP_LAG_MS = 1000, WRITE_READBACK_MS = 2000, EDIT_SETTLE_MS = 2000, REVERT_MS = 0,
+	WRITE_SURVIVES = true, ADOPT_UNDO_CLEARS = false }
+
 local function with(overrides)
-	return setmetatable(overrides or {}, { __index = config })
+	overrides = overrides or {}
+	for k, v in pairs(MEASURED) do
+		if overrides[k] == nil then overrides[k] = v end
+	end
+	return setmetatable(overrides, { __index = config })
 end
+
+-- The values beta 6 ships (docs/follow-enable-design.md §4.2 row 1). The follower reads none of these flags (the
+-- address module's gates do); the cases of G-1 run with them so that they hold as shipped.
+local function shipped(extra)
+	local t = { ADDRESS_FOLLOW = true, ADDRESS_ADOPT = true, MEASURED_OS = { "3.4.3" } }
+	for k, v in pairs(extra or {}) do t[k] = v end
+	return t
+end
+
+-- The measured boot (v1-design.md §11, C8 to C12; tests/fixtures/fake_projector.json, timing): the `%2LKUP` 25.6 s
+-- after the Wake-on-LAN, PJLink accepting at about 42 s.
+local LKUP_MS, ACCEPT_MS = 25600, 42000
 
 local function new_clock()
 	local clock = { ms = 1764720000000, timers = {} }
@@ -132,12 +154,16 @@ local function new_world(opts)
 			local key = LINE_KEY[line]
 			assert(key, "not one of the three standard queries: " .. tostring(line))
 			assert.is_nil(o.password)
-			w.reads[#w.reads + 1] = { host = host, key = key }
+			local read = { host = host, key = key, at = w.clock.ms }
+			w.reads[#w.reads + 1] = read
 			local spec = w.hosts[host] or {}
 			w.hosts[host] = spec
 			spec.seen = (spec.seen or 0) + 1
 			local result = { server = "pjlink", outcome = "replied", host = host }
-			if spec.busy then
+			if spec.closed_until and w.clock.ms < spec.closed_until then
+				-- a projector still booting: its PJLink port accepts no connection before closed_until (G-1)
+				result.outcome = spec.closed_as or "refused"
+			elseif spec.busy then
 				result.outcome = "busy"
 			elseif spec.refuse then
 				result.outcome = "refused"
@@ -148,6 +174,7 @@ local function new_world(opts)
 				if value == nil then value = ({ clss = "CLASS2", sver = "V1.00.1A.20250506", model = "LTV-3500Pro" })[key] end
 				result.reply = { class = "2", cmd = CMD[key], value = value }
 			end
+			read.outcome = result.outcome
 			w.clock.timer(1, function() done(result) end)
 		end,
 		k01_close = function() w.k01_closes = w.k01_closes + 1 end,
@@ -378,6 +405,145 @@ describe("projector.address_follow", function()
 			assert.same({ false, "busy" }, { w.fl:run({ address = HOST3, mac = MAC }, "follow", function() end) })
 			assert.is_true(w.fl:busy())
 			assert.same({ false, "no candidate" }, { new_world().fl:run({}, "follow", function() end) })
+		end)
+	end)
+
+	describe("a candidate still booting (G-1, docs/follow-enable-design.md §2.4)", function()
+		-- { offset from start, outcome } of every read
+		local function tries(w, start)
+			local out = {}
+			for _, r in ipairs(w.reads) do out[#out + 1] = { r.at - start, r.outcome } end
+			return out
+		end
+
+		-- Runs a candidate and notes when done ran.
+		local function go(w, cand, how, ms)
+			local out = {}
+			w.fl:run(cand, how, function(ok, reason, detail)
+				out.ok, out.why, out.detail, out.done, out.at = ok, reason, detail, true, w.clock.ms
+			end)
+			w.clock.advance(ms)
+			return out
+		end
+
+		it("follows a candidate refused until 42 s: read again at +10 and +30 s, written after the +30 s retry (FW2)",
+			function()
+				-- FW2: moved in standby, then a Control4 ON. The Wake-on-LAN at `wake`, the `%2LKUP` from the new address at
+				-- 25.6 s, G11's read of the old address (address.lua), then the reads at the candidate; PJLink accepts at 42 s
+				local w = new_world({ config = shipped() })
+				local wake = w.clock.ms
+				w.hosts[HOST2] = { closed_until = wake + ACCEPT_MS }
+				w.clock.advance(LKUP_MS + 400)
+				local start = w.clock.ms
+				local out = go(w, { address = HOST2, mac = MAC }, "follow", 60000)
+				assert.is_true(out.done and out.ok, tostring(out.why))
+				assert.same({ { 0, "refused" }, { 10000, "refused" }, { 30000, "replied" }, { 30001, "replied" },
+					{ 30002, "replied" } }, tries(w, start))
+				assert.equal(1, #w.c4.sets)
+				assert.equal(HOST2, w.c4.sets[1].value)
+				local written = w.c4.sets[1].at - start
+				assert.is_true(written >= 30000 and written < 31000, "written after the +30 s retry: " .. written)
+				assert.is_true(w.c4.sets[1].at - wake > ACCEPT_MS, "never before PJLink accepts")
+				assert.same({ "prepare_write", "write_applied", "wrote_confirmed" }, names(w))
+				assert.same({ "follow", HOST2, HOST, MAC }, { last_call(w, "wrote_confirmed").how,
+					last_call(w, "wrote_confirmed").address, last_call(w, "wrote_confirmed").from,
+					last_call(w, "wrote_confirmed").mac })
+				-- confirmed by the two ARP reads after the write, long before T2's second search (100 s) that beta 5
+				-- waited for, which left the ON about 3 s inside its 120 s window
+				assert.is_true(out.at - w.c4.sets[1].at <= w.config.ARP_LAG_MS + 1000 + 300, tostring(out.at))
+				assert.is_true(out.at - wake < w.config.FOLLOW_WAKE_SEARCH_MS[2], "followed at " .. (out.at - wake) .. " ms")
+			end)
+
+		it("waits the same way for a re-apply and an adoption", function()
+			for _, how in ipairs({ "reapply", "adopt" }) do
+				local w = new_world({ config = shipped() })
+				if how == "adopt" then w.c4.addr, w.ad.known = nil, nil end   -- an armed device: the binding is empty
+				local start = w.clock.ms
+				w.hosts[HOST2] = { closed_until = start + 20000 }
+				local out = go(w, { address = HOST2, mac = MAC }, how, 60000)
+				assert.is_true(out.ok, how .. ": " .. tostring(out.why))
+				assert.same({ { 0, "refused" }, { 10000, "refused" }, { 30000, "replied" } },
+					{ tries(w, start)[1], tries(w, start)[2], tries(w, start)[3] }, how)
+				assert.equal(5, #w.reads, how)
+				assert.same({ HOST2 }, { w.c4.sets[1].value }, how)
+				assert.equal(how, last_call(w, "wrote_confirmed").how)
+			end
+		end)
+
+		it("reads a connection that is not answered (connect_timeout) again too", function()
+			local w = new_world({ config = shipped() })
+			local start = w.clock.ms
+			w.hosts[HOST2] = { closed_until = start + 20000, closed_as = "connect_timeout" }
+			local out = go(w, { address = HOST2, mac = MAC }, "follow", 60000)
+			assert.is_true(out.ok)
+			assert.same({ 0, "connect_timeout" }, tries(w, start)[1])
+			assert.same({ 30000, "replied" }, tries(w, start)[3])
+		end)
+
+		it("does not retry a click's reads: unreachable at once, one read, nothing written (Use This Address)", function()
+			for _, how in ipairs({ "refused", "connect_timeout" }) do
+				local w = new_world({ config = shipped() })
+				w.hosts[HOST2] = { closed_until = w.clock.ms + 20000, closed_as = how }
+				local out = go(w, { address = HOST2, mac = MAC }, "click", 3000)
+				assert.same({ false, "unreachable" }, { out.ok, out.why }, how)
+				assert.is_false(w.fl:busy())
+				w.clock.advance(60000)
+				assert.equal(1, #w.reads, how)
+				assert.equal(0, #w.c4.sets, how)
+				assert.same({}, names(w), how)
+			end
+		end)
+
+		it("gives up after the last try at +90 s: unreachable, nothing written, the follower free again", function()
+			local w = new_world({ config = shipped() })
+			local start = w.clock.ms
+			w.hosts[HOST2] = { refuse = true }
+			local out = go(w, { address = HOST2, mac = MAC }, "follow", 89000)
+			assert.is_nil(out.done, "still waiting for the +90 s try")
+			assert.is_true(w.fl:busy())
+			w.clock.advance(2000)
+			assert.same({ false, "unreachable" }, { out.ok, out.why })
+			assert.same({ { 0, "refused" }, { 10000, "refused" }, { 30000, "refused" }, { 90000, "refused" } },
+				tries(w, start))
+			assert.equal(0, #w.c4.sets)
+			assert.same({}, names(w), "the address object is not told of a write")
+			assert.is_false(w.fl:busy())
+		end)
+
+		it("stops the reads at once when the address module abandons the run (Off, an edit, a clear: AF13, CT10)",
+			function()
+				for _, how in ipairs({ "follow", "reapply", "adopt" }) do
+					local w = new_world({ config = shipped() })
+					if how == "adopt" then w.c4.addr, w.ad.known = nil, nil end
+					local start = w.clock.ms
+					w.hosts[HOST2] = { closed_until = start + 20000 }
+					local out = go(w, { address = HOST2, mac = MAC }, how, 5000)
+					assert.is_nil(out.done, how)
+					assert.is_true(w.fl:abandon("address_switched_off"), how)
+					assert.same({ false, "address_switched_off", "abandoned" }, { out.ok, out.why, out.detail.status }, how)
+					assert.is_false(w.fl:busy(), how .. ": the follower is free at once")
+					assert.is_false(w.fl:abandon("address_switched_off"), how .. ": nothing left to abandon")
+					w.clock.advance(w.config.VERIFY_MS + 10000)
+					assert.same({ { 0, "refused" } }, tries(w, start), how .. ": no read after it, though it accepts at 20 s")
+					assert.equal(0, #w.c4.sets, how)
+					assert.same({}, names(w), how)
+					assert.is_true(w.log.has("follower: the reads at " .. HOST2 .. " stop (address_switched_off)"), how)
+				end
+			end)
+
+		it("leaves a click's run, and a run past its reads, to the write and the confirmation", function()
+			local w = new_world({ config = shipped() })
+			local out = go(w, { address = HOST2, mac = MAC }, "click", 0)
+			assert.is_false(w.fl:abandon("address_switched_off"), "a click's reads are one try")
+			w.clock.advance(3000)
+			assert.same({ true, HOST2 }, { out.ok, w.c4.get() })
+			w = new_world({ config = shipped() })
+			out = go(w, { address = HOST2, mac = MAC }, "follow", 100)
+			assert.equal(1, #w.c4.sets, "written: the confirmation is under way")
+			assert.is_false(w.fl:abandon("edited"))
+			assert.is_true(w.fl:busy())
+			w.clock.advance(15000)
+			assert.is_true(out.ok, "the confirmation decides it (AF12)")
 		end)
 	end)
 

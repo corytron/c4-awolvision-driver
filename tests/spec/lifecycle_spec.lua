@@ -19,6 +19,14 @@
 -- (Session:configure). A case that meets a defect of the driver is written as
 -- pending with the defect named; P18_PENDING=1 in the environment runs its body,
 -- which fails until the defect is fixed.
+-- Amended 2026-12-06 (#77, docs/follow-enable-design.md §8 row P3): beta 6 ships
+-- ADDRESS_ADOPT and ADDRESS_FOLLOW on and MEASURED_OS = { "3.4.3" } (§4.2 row 1).
+-- The cases still set what they test (H.ARMED: row 1, on a version of four
+-- numbers); a case that means a controller the checks did not measure pins
+-- MEASURED_OS = {} (H.UNMEASURED: AC6's first add, CT1's empty table, CT3's
+-- search, CT15) instead of leaning on the fake runtime's default version; CT15
+-- also checks the version strings (3.4.3.12345 matches; 3.4.30 with a fourth
+-- number, written with table.concat as an OS version, does not).
 -- Placeholders only: projector 10.0.2.160 (moved 10.0.2.161), controller
 -- 10.0.2.10, MACs 00:00:5e:00:53:01 and :02.
 
@@ -361,7 +369,8 @@ function Session:call(name, ...)
 	if type(fn) == "function" then return fake.as(self.env, fn, ...) end
 end
 
--- Setup that lasts the session (every start of it): what ships dormant is switched on here and only here.
+-- Setup that lasts the session (every start of it): what ships dormant is switched on here and only here, and so
+-- are the address flags that beta 6 ships on (H.ARMED, H.UNMEASURED), so no case leans on config.lua's values.
 -- opts.config overrides projector.config on the tables each runtime loads (AUDIO_FRAME, ADDRESS_ADOPT,
 -- ADDRESS_FOLLOW, MEASURED_OS, TVAPP_EVIDENCE, REVERT_MS ...), opts.c4 sets switches of the fake runtime
 -- (arp_mode, binding_write, binding_write_callback ...), opts.os the controller's software version. Call it
@@ -915,10 +924,17 @@ function Session:installed(opts)
 	self:settle("On")
 end
 
--- The address feature switched on, as it would be on a controller whose software K3 measured (AF24), the
--- controller's ARP table following the bound address (K3b's good answer): what the dormant flags are for.
+-- The address feature switched on as beta 6 ships it (docs/follow-enable-design.md §4.2 row 1: ADDRESS_ADOPT and
+-- ADDRESS_FOLLOW true, MEASURED_OS { "3.4.3" }) on a controller whose software K3b measured (AF24), its version in
+-- the four numbers Director gives (3.4.3.<build>), the controller's ARP table following the bound address (K3b's good
+-- answer). Set here rather than read from config.lua, so a case holds whichever row of §4.2 Round 1 ends in.
 H.ARMED = { config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true, MEASURED_OS = { "3.4.3" } },
-	c4 = { arp_mode = "tracks" }, os = "3.4.3" }
+	c4 = { arp_mode = "tracks" }, os = "3.4.3.12345" }
+
+-- A controller the checks did not measure (AF24, CT15), whatever version the fake runtime gives (3.4.2.746094 unless
+-- a case sets one): searches, reads and offers, never an automatic write. A case that means this pins it, rather
+-- than leaning on the fake runtime's default version.
+H.UNMEASURED = { config = { MEASURED_OS = {} } }
 
 function Session:installed_armed(opts)
 	self:configure(H.ARMED)
@@ -1618,34 +1634,62 @@ describe("the driver over its life (docs/v1-design.md §1.3)", function()
 	end)
 
 	describe("AC6: nothing commands the projector unbidden", function()
-		case("the first add, no address yet: it searches and reads, and offers what answered (EC L1)", function(s)
-			s:projector()
-			s:start({ dit = "DIT_ADDING" })
-			watch_status(s)
-			s:advance(600000)
-			-- Amended 2026-12-03 (EC section 14, L1; V46): a device with no address that has never held one searches
-			-- (the ladder's broadcast, one `%2SRCH`) and reads what answers, with the three standard queries and no
-			-- digest (AFA4); it sends no Wake-on-LAN and no other line to the projector, whatever the flags say, and
-			-- changes nothing on it (checked below by what the fake executed).
-			local function standard_read(line)
-				return tostring(line):match("^%%[12](%u%u%u[%u%d]) %?\r?$") ~= nil
-					and (line:find("CLSS", 1, true) or line:find("SVER", 1, true) or line:find("INF2", 1, true)) ~= nil
-			end
-			for _, r in ipairs(fake.net_record()) do
+		-- Amended 2026-12-03 (EC section 14, L1; V46): a device with no address that has never held one searches (the
+		-- ladder's broadcast, one `%2SRCH`) and reads what answers, with the three standard queries and no digest
+		-- (AFA4); it sends no Wake-on-LAN and no other line to the projector, whatever the flags say, and changes
+		-- nothing on it (checked below by what the fake executed).
+		local function standard_read(line)
+			return tostring(line):match("^%%[12](%u%u%u[%u%d]) %?\r?$") ~= nil
+				and (line:find("CLSS", 1, true) or line:find("SVER", 1, true) or line:find("INF2", 1, true)) ~= nil
+		end
+		local function searched_and_read(records)
+			for _, r in ipairs(records) do
 				if r.op == "udp_send" then
 					assert.equal("%2SRCH\r", r.args[3], "only the search goes out by UDP: " .. tostring(r.args[3]))
 				elseif r.op == "tcp_send" then
 					assert.truthy(standard_read(r.args[2]), "only the standard reads go out by TCP: " .. tostring(r.args[2]))
 				end
 			end
-			-- the one projector that answered is offered, not picked: ADDRESS_ADOPT is off until K3 has run. H4: Status
-			-- offers the click, the status log says why; the model it answered as is on Found Projectors (an eligible
-			-- entry shows its model, and its MAC's last two octets when the whole MAC and the model do not fit)
+		end
+
+		-- Amended 2026-12-06 (#77): pinned to a controller the checks did not measure (H.UNMEASURED), where beta 6
+		-- still offers on the first add; the measured controller's adoption is the next case.
+		case("the first add, no address yet: it searches and reads, and offers what answered (EC L1)", function(s)
+			s:projector()
+			s:configure(H.UNMEASURED)
+			s:start({ dit = "DIT_ADDING" })
+			watch_status(s)
+			s:advance(600000)
+			searched_and_read(fake.net_record())
+			-- the one projector that answered is offered, not picked: AF24 holds the adoption on a controller the checks
+			-- did not measure (beta 5: ADDRESS_ADOPT was off until K3 had run). H4: Status offers the click, the status
+			-- log says why; the model it answered as is on Found Projectors (an eligible entry shows its model, and its
+			-- MAC's last two octets when the whole MAC and the model do not fit)
 			assert.equal(H.HOST .. ": Use This Address", s:row("Status"))
 			assert.truthy(status_log(s):find("not taken by itself: not on this OS", 1, true), status_log(s))
 			assert.equal(H.HOST .. " …:53:01 LTV-3500Pro", s:row("Found Projectors"))
 			assert.same({}, s:changes(nil))
 		end)
+
+		-- Beta 6 (#77, docs/follow-enable-design.md §4.2 row 1 and §7 A72): with the flags as it ships them, on the
+		-- controller K3b measured, the first add of the project's only device adopts the one projector that answered
+		-- (AF5). Start-up still sends the projector nothing but the search and the three reads before its one write of
+		-- the Network page, and nothing that changes it at all.
+		case("the first add on a measured controller: it adopts what answered, with one write and nothing commanded (A72)",
+			function(s)
+				s:projector()
+				s:configure(H.ARMED)
+				s:start({ dit = "DIT_ADDING" })
+				local wrote = s:wait(function() return #s:writes(nil) > 0 end, 600000, 50)
+				assert(wrote, "never adopted; Status reads " .. tostring(s:row("Status")))
+				searched_and_read(fake.net_record())
+				s:advance(600000)
+				assert.equal(1, #s:writes(nil), "one write of the Network page")
+				assert.equal(H.HOST, s.c4.network[H.NET].address)
+				assert.same({}, s:stamped("SendWOL", nil), "no Wake-on-LAN")
+				assert.same({}, s.c4.calls_to("NetConnect"), "AF-D1: no NetConnect after the write")
+				assert.same({}, s:changes(nil))
+			end)
 
 		case("the address typed with the projector on: reads only, the MAC learned (EC N1, EP A8)", function(s)
 			s:projector()
@@ -2108,7 +2152,8 @@ end)
 -- ================================================================== P18's cases of 2026-12-03
 -- The amendments over the driver's life (docs/v1-design.md §12.2, row P18): AC1's table once more with the audio
 -- frame declared (V52), CT1 to CT17 of docs/address-follow-design.md §4.3, AFA1 and AFA3. What ships dormant is
--- switched on only inside the case that tests it (Session:configure; each runtime loads config.lua afresh).
+-- switched on only inside the case that tests it (Session:configure; each runtime loads config.lua afresh), and the
+-- address flags beta 6 ships on are set by each case too (H.ARMED, H.UNMEASURED; #77).
 
 local AUDIO = { config = { AUDIO_FRAME = true } }
 local EMPTY_TABLE = { ["Follow Address"] = "", ["Power On Delay (s)"] = "", ["Input Delay (s)"] = "" }
@@ -2252,7 +2297,10 @@ describe("P18: CT1 to CT17, Control4's side of the address (address-follow-desig
 	describe("CT1: a device is added (EC L1)", function()
 		case("with the property table empty (EC F28) the switch reads On: it searches once and reads, changes nothing",
 			function(s)
+				-- (beta 6, #77: on a controller the checks did not measure, so the answer is offered and the Status
+				-- below shows it; AFA1 next is the measured controller's adoption)
 				s:projector()
+				s:configure(H.UNMEASURED)
 				s:start({ dit = "DIT_ADDING", properties = EMPTY_TABLE })
 				watch_status(s)
 				local m = s:mark("added")
@@ -2260,7 +2308,7 @@ describe("P18: CT1 to CT17, Control4's side of the address (address-follow-desig
 				assert.equal(1, searches(m), "one broadcast by the end of the ladder's first step (5 s and its jitter)")
 				s:advance(300000)
 				assert.same({}, s:changes(m), "an add sends nothing that changes the projector")
-				assert.is_nil(next(s:writes(m)), "an address was written with the flags off")
+				assert.is_nil(next(s:writes(m)), "an address was written on a controller the checks did not measure")
 				assert.equal(H.HOST .. ": Use This Address", s:row("Status"))
 				assert.truthy(status_log(s):find("not taken by itself: ", 1, true), status_log(s))
 				assert.equal("none", s:row("Projector Address"))
@@ -2408,7 +2456,10 @@ describe("P18: CT1 to CT17, Control4's side of the address (address-follow-desig
 
 	describe("CT3: a Director restart or a controller boot (EC L12, L13)", function()
 		case("a device still searching starts its ladder again from the first step", function(s)
+			-- (still searching after 200 s: it offers and never adopts, on a controller the checks did not measure; on
+			-- the measured one, the project's only device adopts at its first step, as in AFA1)
 			s:projector()
+			s:configure(H.UNMEASURED)
 			s:start({ dit = "DIT_ADDING" })
 			s:advance(200000)
 			local first = s:mark("restart")
@@ -2845,11 +2896,23 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 	end)
 
 	describe("CT15: OS 4.x, or any build K3 did not measure (AF24)", function()
+		-- Amended 2026-12-06 (#77, docs/follow-enable-design.md §8 row P3): every shape is written against what beta 6
+		-- ships (§4.2 row 1: both flags on, MEASURED_OS { "3.4.3" }), set here and never read from config.lua; the first
+		-- one empties the list. AF24 takes the version Director gives whole, or its first three numbers
+		-- (driver.lua os_measured): 3.4.3 with a fourth number, and with a suffix after it, is the measured build;
+		-- 3.4.30 with a fourth number (OS_3_4_30, built with table.concat: a four-part version string reads as an
+		-- address to the secrets check), 3.4.2 and 4.0.0 are not.
+		local function shipped(version, measured)
+			return { config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true, MEASURED_OS = measured or { "3.4.3" } },
+				c4 = { arp_mode = "tracks" }, os = version }
+		end
+		local OS_3_4_30 = table.concat({ 3, 4, 30, 1 }, ".")   -- an OS version, not an address
+
 		for _, shape in ipairs({
-			{ "a build the checks did not measure (MEASURED_OS empty)",
-				{ config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true }, c4 = { arp_mode = "tracks" }, os = "3.4.3" } },
-			{ "OS 4.0.0, with only 3.4.3 measured", { config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true,
-				MEASURED_OS = { "3.4.3" } }, c4 = { arp_mode = "tracks" }, os = "4.0.0" } },
+			{ "a build the checks did not measure (MEASURED_OS empty)", shipped("3.4.3.12345", {}) },
+			{ "OS 4.0.0, with only 3.4.3 measured", shipped("4.0.0") },
+			{ "OS " .. OS_3_4_30 .. ", with only 3.4.3 measured (its first three numbers are 3.4.30)", shipped(OS_3_4_30) },
+			{ "OS 3.4.2.746094, the build before the measured one", shipped("3.4.2.746094") },
 		}) do
 			case(shape[1] .. ": it searches, reads and offers, and writes nothing by itself; the click works", function(s)
 				s:projector()
@@ -2874,7 +2937,7 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 
 		case("a move on such a build is announced, not followed; Use This Address follows it", function(s)
 			s:projector()
-			s:configure({ config = { ADDRESS_ADOPT = true, ADDRESS_FOLLOW = true }, c4 = { arp_mode = "tracks" }, os = "4.0.0" })
+			s:configure(shipped("4.0.0"))
 			s:start({ dit = "DIT_ADDING" })
 			s:identify(H.HOST, H.MAC)
 			s:settle("On")
@@ -2892,6 +2955,34 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 			assert.truthy(tostring(s:row("Last Action")):find("Use Address: " .. H.MOVED, 1, true)
 				or s:wrote_last_action("Use Address: " .. H.MOVED, m), tostring(s:row("Last Action")))
 		end)
+
+		-- The measured build, in the shapes a version string takes: three numbers, the four Director gives
+		-- (3.4.3.<build>), and that with Director's suffix (the Hue project read 3.4.3.<build>-res on this house's
+		-- controller). Each passes AF24: the project's only device adopts by itself, then follows a move (FW1).
+		for _, version in ipairs({ "3.4.3", "3.4.3.12345", "3.4.3.12345-res" }) do
+			case("OS " .. version .. ", with 3.4.3 measured: the only device adopts by itself, then follows a move",
+				function(s)
+					s:projector()
+					s:configure(shipped(version))
+					s:start({ dit = "DIT_ADDING" })
+					local m = s:mark("added")
+					wait_write(s, m)
+					s:advance(120000)
+					assert.equal(1, #s:writes(m), "one write: the adoption")
+					assert.equal(H.HOST, s:writes(m)[1].address)
+					assert.equal(H.HOST, s.c4.network[H.NET].address)
+					assert.equal("On, HDMI 1", s:row("Status"))
+					local moved = s:mark("move")
+					s:move(H.MOVED, { down_s = 3 })
+					followed(s, moved)
+					s:advance(30000)
+					assert.equal(1, #s:writes(moved), "one write: the follow")
+					assert.equal(H.MOVED, s.c4.network[H.NET].address)
+					assert.equal(H.MOVED, s:row("Projector Address"))
+					assert.equal("None", s:row("Attention"))
+					assert.same({}, s:changes(m), "an adoption and a follow send the projector nothing that changes it")
+				end)
+		end
 	end)
 
 	describe("CT16: stale callbacks after an update (EC T2)", function()

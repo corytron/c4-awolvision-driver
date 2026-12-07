@@ -101,6 +101,38 @@
 > of §8.2's `LISTEN_RETRY_MS` after the hub's steps). A 1.0 device (build 40)
 > never releases the port while it exists, so a new device takes it within a
 > minute of the 1.0 device's deletion.
+>
+> **Amended 2026-12-06 by [`follow-enable-design.md`](follow-enable-design.md)
+> (#77, 2.0 beta 6), which wins over this file for which check gates which
+> switch and how a check is run on this house.** The owner, asked whether 2.0
+> should ship with the automatic writes still switched off: "Turn it on, then
+> ship." (1) **The switches.** Beta 6 ships `ADDRESS_FOLLOW` and
+> `ADDRESS_ADOPT` true and `MEASURED_OS = { "3.4.3" }`, set by Round 1's K3b
+> on both probe shapes, K3d, K8 route 1 and K16 on the house controller
+> (pending Round 1), with `ARP_LAG_MS` and the other values of §12.4 from the
+> same checks; `SHARE_UDP` stays false. AF24 and every other guard of AF1 to
+> AF28 stand: "on" means on measured software only. (2) **The checks on this
+> house** (that file's §3): K3's second shape is `awol_probe_projector`, not
+> `awol_probe_tv` (R-a, since 2.0 ships the `projector` proxy); K9, K9a, K9b
+> and AFK1 are not run, because the house device holds UDP 4352 and a second
+> bind could take its datagrams (R-b); K8 runs as route 1 on one device
+> (R-c); the dev-loop check of §13.7 cannot run on this house, and the
+> owner's test of a real address change on the house device stands in for it
+> (R-d). (3) **The code beta 6 adds** (that file's §2.4): reads at a
+> candidate that end `refused` or `connect_timeout` are retried at
+> `VERIFY_RETRY_MS`, as DS7 already said, for a follow, a re-apply or an
+> adoption, never for a click (G-1); **AF10 (d) at run time**: after two
+> follows in a row undone because ARP did not confirm them, automatic
+> following stops for the run, under the new block reason `arp_unconfirmed`
+> (the `moved` clause `ARP failed`), the click still works, and a restart, an
+> update or the dev window clears it (G-10); **AF4 gains a rule (c)**:
+> clearing an address the driver wrote and has not confirmed (`wrote` set: an
+> adoption under confirmation, or one whose address was kept) sets `ever` and
+> stops the device instead of re-arming it (G-9); and one log line, at late
+> init and at every change of the switch, names the automatic writes that are
+> on and whether the controller software is measured. (4) The gaps found
+> after the betas (G-1 to G-17) and how each is closed are that file's §6.2;
+> its §6.1 is the lifecycle table as beta 6 ships it.
 
 The two rules that this file replaces, in the words of v1 (§1.4): "No
 automatic move of the address in v1 (V17; owner question Q2)" and "No sharing

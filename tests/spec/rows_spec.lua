@@ -539,7 +539,7 @@ describe("projector.rows", function()
 		it("moved: the projector announced itself and was held back, with the key of the gate", function()
 			assert.same({ key = "moved", address = "10.0.2.161", was = "10.0.2.160", why = "address_switched_off" },
 				moved({ address = "10.0.2.161", mac = MAC, why = "address_switched_off" }))
-			for _, why in ipairs({ "build_not_measured", "write_refused", "outside" }) do
+			for _, why in ipairs({ "build_not_measured", "write_refused", "arp_unconfirmed", "outside" }) do
 				assert.equal(why, moved({ address = "10.0.2.161", mac = MAC, why = why }).why, why)
 			end
 			local flapping = moved({ address = "10.0.2.161", mac = MAC, why = "flapping", n = 3, until_epoch = at(22, 5) })
@@ -559,6 +559,8 @@ describe("projector.rows", function()
 			assert.equal(head .. "Follow is Off", said({ address = "10.0.2.161", why = "address_switched_off" }))
 			assert.equal(head .. "not measured", said({ address = "10.0.2.161", why = "build_not_measured" }))
 			assert.equal(head .. "outside /24", said({ address = "10.0.2.161", why = "outside" }))
+			-- G-10 (#77): two follows in a row that ARP did not confirm stop following for the run
+			assert.equal(head .. "ARP failed", said({ address = "10.0.2.161", why = "arp_unconfirmed" }))
 			assert.equal(head .. "flapping", said({ address = "10.0.2.161", why = "flapping", n = 3 }))
 			assert.equal(head .. "changed 21:02",
 				said({ address = "10.0.2.161", why = "pending", typed = "10.0.2.162", time = at(21, 2) }))

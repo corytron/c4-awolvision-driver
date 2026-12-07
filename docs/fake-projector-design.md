@@ -49,6 +49,14 @@
 > `round_timing` (§1.8, §8.5 says which and why). The Lua side is
 > `tests/helpers/fake_projector.lua`, the Python side `tools/fakepj/model.py` and
 > `profiles.py`.
+>
+> **Amended 2026-12-06 ([`follow-enable-design.md`](follow-enable-design.md) §6.2
+> G-17, #77).** From 2.0 beta 6 the house device follows its projector by itself:
+> a datagram that carries the projector's MAC from another address is a move to
+> it (trigger T1). A live fake that announced the house projector's MAC would be a
+> forged move. §7.2 gains the rule: **a live fake never carries the house
+> projector's MAC** while a build with following on is installed on the
+> controller. Nothing in the fake changes; the rule binds whoever starts it.
 
 The projector serves the house while the driver is written, and most of the
 time no packet may reach it. So the project has **a fake LTV-3500 Pro on the
@@ -1432,6 +1440,23 @@ tools/fakepj.py serve --live --bind 192.0.2.7 --notify 10.0.2.10:4352 --wol-port
   Use Previous Projector (or the override cleared) and the address cleared,
   as the Hue project's ends with Forget Pairing, before the release build
   goes back (`V1` §11.4).
+- **The house projector's MAC never goes live** (2026-12-06,
+  [`follow-enable-design.md`](follow-enable-design.md) §6.2 G-17). While a
+  build with following on (2.0 beta 6 or later) is installed on the
+  controller, a live run never carries the house projector's real MAC: not in
+  a `--pj` SPEC's `mac=`, not in a `replace_unit` event, not in the data of an
+  `inject` (PU8). Each would reach the controller's UDP 4352 as the house
+  projector announcing itself at the VM's address, a forged T1
+  (`address-follow-design.md` §7.1, FW14). While the house projector is silent
+  (in standby) such a datagram passes the gates and the three reads, so the
+  house device writes the VM's address on its Network tab; the controller's ARP
+  table then shows the VM's MAC, so the write is undone within `CONFIRM_MS`
+  (AF7, AF12), and two such undos in a row stop its automatic following until
+  it restarts (G-10). Only the documentation MACs (`00:00:5e:00:53:xx`, ID1)
+  go live. The fake cannot enforce this, since the house projector's MAC lives
+  only in `local/`: whoever starts a live run does. The probe listener never
+  runs beside the live fake anyway (`tools/probes/README.md`, "The VM
+  listener").
 
 ### 7.3 Time
 

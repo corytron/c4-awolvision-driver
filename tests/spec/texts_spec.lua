@@ -423,9 +423,36 @@ describe("projector.texts", function()
 			assert.equal(head .. "outside /24", why("outside"))
 			assert.equal(head .. "flapping", why("flapping", { n = 3 }))
 			assert.equal(head .. "write refused", why("write_refused"))
+			-- docs/follow-enable-design.md §2.4 G-10: two follows in a row ARP did not confirm stopped them for the run
+			assert.equal(head .. "ARP failed", why("arp_unconfirmed"))
 			-- a clause nobody describes, or none, is a plain one, never the key
 			assert.equal(head .. "held back", why("some_new_why"))
 			assert.equal(head .. "held back", texts.attention_item({ key = "moved", address = "10.0.2.161" }))
+		end)
+
+		it("has a `moved` clause for every clause the address module holds a candidate back with", function()
+			-- the literals of address.lua: what A:block returns, what A:offer is given and what a held offer is set to.
+			-- `wifi` has an item of its own (wifi_offer); a clause with no text would read "held back"
+			local text = source("address.lua")
+			local body = assert(text:match("function A:block%(kind%)(.-)\nend\n"), "A:block in address.lua")
+			local gates, clauses = {}, {}
+			for key in body:gmatch('return "([a-z_]+)"') do gates[#gates + 1] = key end
+			for key in text:gmatch('self:offer%(c, "([a-z_]+)"') do clauses[#clauses + 1] = key end
+			for key in text:gmatch('held_offer = {[^}]-why = "([a-z_]+)"') do clauses[#clauses + 1] = key end
+			assert.same({ "address_switched_off", "build_not_measured", "write_refused", "arp_unconfirmed" }, gates)
+			for _, key in ipairs(gates) do
+				clauses[#clauses + 1] = key
+				-- a gate's key is also a reason (Use This Address passes address_switched_off and write_refused on)
+				assert.is_string(texts.REASONS[key], key)
+			end
+			assert.is_true(#clauses >= 8, "found " .. #clauses)
+			for _, key in ipairs(clauses) do
+				if key ~= "wifi" then
+					assert.not_equal("held back", texts.attention_item({ key = "moved", address = "10.0.2.161", why = key,
+						n = 3 }):match("%? (.*)$"), key)
+				end
+			end
+			assert.equal("auto-follow stopped", texts.REASONS.arp_unconfirmed)
 		end)
 
 		-- beta 3 (G3): one item is its line; several are named by their titles, a repeat once, as many as fit, then
@@ -646,7 +673,7 @@ describe("projector.texts", function()
 				return { kind = "not_picked", address = ip, model = "LTV-3500Pro", why = key, version = "4.0.1" }
 			end
 			for _, key in ipairs({ "other_devices", "build_not_measured", "adopt_off", "password", "devices_unknown",
-				"unresolved", "write_refused", "some_new_gate" }) do
+				"unresolved", "write_refused", "arp_unconfirmed", "some_new_gate" }) do
 				assert.equal("10.0.2.160: Use This Address", find(find_of(key)), key)
 			end
 			local function why(key)
@@ -660,6 +687,8 @@ describe("projector.texts", function()
 			assert.equal("devices unread", why("devices_unknown"))
 			assert.equal("unchecked", why("unresolved"))
 			assert.equal("write refused", why("write_refused"))
+			-- follow-enable G-10: two follows in a row ARP did not confirm, not the controller's software
+			assert.equal("ARP failed", why("arp_unconfirmed"))
 			-- no key, a key nobody describes: the gate that is off, never the key
 			assert.equal("not on this OS", why(nil))
 			assert.equal("not on this OS", why("some_new_gate"))

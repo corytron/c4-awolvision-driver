@@ -77,6 +77,13 @@ until someone runs it. The steps of sections J, M and N that the house's rounds 
 from the Discussions that reported them (#49, #67, #69, #73, #74), in their words; a step those rounds did not
 read stays **Open**. No step number moved.
 
+**Amended 2026-12-06 for 2.0 beta 6** ([`follow-enable-design.md`](follow-enable-design.md), #77, the owner's "Turn it
+on, then ship"). Beta 6 switches automatic address finding and following on, on controller OS 3.4.3
+(pending Round 1), with no frame change: an update in place and no reboot. The new **section O** (steps 78 to 85) is its
+install (Round 2) and the owner's test of a real address change (Round 3), as the contract's §5 writes them. Steps
+43 to 47 (the dev-loop check) **cannot run on this house** (the contract's R-d): Round 3 on the house device stands
+in for them. No step number moved.
+
 ## Before you start
 
 - **Release builds.** A release reaches the house from GitHub
@@ -499,6 +506,16 @@ fake's MAC first and then turns them on through the Lua command window
 (v1 §11.4). Never run them with the house's projector as the only
 candidate: it answers a search too.
 
+**Steps 43 to 47 cannot run on this house** (2026-12-06,
+[`follow-enable-design.md`](follow-enable-design.md) §3 R-d and §6.2 G-2). The house device holds UDP 4352, so a
+scratch device beside it cannot hear a search answer or the fake's announcement, is never the project's only device
+of this driver (so it never adopts), and its ARP check would read the VM's MAC, not the fake's. Director's half of
+these steps is measured by the probes of Round 1 (the contract's §3), and the driver's half by Round 3 on the house
+device itself (section O, steps 82 to 85). Adoption is not shown live on this controller: its evidence is K3d, K8,
+K16, the specs and the e2e. The steps stay as written for a controller with no device of this driver on it. Since
+beta 6 the address flags are on in `config.lua` (pending Round 1), so a `--dev` build of beta 6 or later carries
+them on too, not off as the paragraph above says.
+
 38. **The first update that adds a property (PE3).** Moot before the first
     install. After it, the first update that adds a property to an installed
     device (a later release adding a row, say): read the new row in
@@ -586,7 +603,7 @@ candidate: it answers a search too.
     Address Override` naming another unit, a second fake or a PJLink
     password: the device does not pick, and `Status` is the matching row of
     v1 §10.6 (paste each text).
-    - **Open.**
+    - **Cannot run on this house** (R-d, the note above section I's steps; 2026-12-06).
 44. **A follow** (the fake and an alias address on the VM; the device
     addressed to the fake and verified, steps 4 and 5; **pending K3**). The
     fake's `address` event moves it to the alias: `Status` `Moving to
@@ -603,7 +620,8 @@ candidate: it answers a search too.
     fourth: `Attention` `The projector moved 3 times in an hour: not
     following until <hh:mm>. Reserve an address for it in the router, or
     click Use This Address`.
-    - **Open.**
+    - **Cannot run on this house** (R-d; 2026-12-06): steps 83 and 85 stand in
+      for the follow on the house device.
 45. **A typed address, clearing and the switch** (the fake). (a) Change the
     address on the Network tab to another by hand while the fake sits
     elsewhere: `Last Action` `<hh:mm> Address changed to <typed> (not moved
@@ -621,7 +639,8 @@ candidate: it answers a search too.
     Action` `<hh:mm> Address changed to <address>: the projector found earlier
     (MAC …:53:01) had not been used yet, so it was forgotten`, and no hold to
     click away.
-    - **Open.**
+    - **Cannot run on this house** (R-d; 2026-12-06): step 84 stands in for
+      (c), the switch Off while the projector moves.
 46. **Use This Address** (the fake). With the offer left by step 45 (c), or
     the one eligible answer of a Find Projector less than 10 minutes old:
     click it. Expect `Last Action` `<hh:mm> Use This Address: now <new> (was
@@ -632,7 +651,8 @@ candidate: it answers a search too.
     Projector)`, `… (device <id> uses that address)`, `… (that answer is
     older than 10 min: run Find Projector again)`. Each click is an action's
     record and counts in the history like every action's.
-    - **Open.**
+    - **Cannot run on this house** (R-d; 2026-12-06), as written. The click
+      itself is part of section O's undo ("At any surprise", after step 85).
 47. **Two devices of this driver** (the fake and a second fake at another
     address, in a scratch room). With a second device in the project the
     first no longer adopts: `Status` `No address: Use This Address for
@@ -647,7 +667,8 @@ candidate: it answers a search too.
     ends `UDP: hub of 2, <hh:mm>` on one and `UDP: via <id>, <hh:mm>` on the
     other, a datagram heard by one reaches both, and deleting the device that
     listens hands the port to the other within about a minute.
-    - **Open.**
+    - **Cannot run on this house** (R-d; 2026-12-06): the house has one
+      projector, and the hub stays off in beta 6 (`SHARE_UDP` false).
 48. **Volume steps and mute (only if the audio frame ships; pending H30,
     H31, K19, K13).** Not run until the gate passes. Then: after adding the
     device read the room's Audio End Point and set it back to the soundbar
@@ -1114,6 +1135,113 @@ the projector, so the room is free for it.
       End Point intact. The owner's picks in the room (#74) landed `HDMI
       2` in 43 s and 42 s; the input binding id of the `SET_INPUT` in the
       Lua tab was not reported.
+
+## O. 2.0 beta 6: automatic finding and following on (added 2026-12-06)
+
+The contract is [`follow-enable-design.md`](follow-enable-design.md) (#77). The owner, asked whether 2.0 should ship
+with automatic address finding and following still switched off in its code: "Turn it on, then ship." Beta 6 ships
+`ADDRESS_FOLLOW` and `ADDRESS_ADOPT` true and `MEASURED_OS = { "3.4.3" }` (pending Round 1), and adds the code of
+the contract's §2.4: reads at a booting candidate retried (G-1), clearing an address the driver is still checking
+stops the device (G-9), automatic following stopped for the run after two unconfirmed follows (G-10, the
+Attention reason `ARP failed`) and one start line in the log. No capability, connection, property, event,
+variable or command changes, so the install is an update in place with **no controller reboot**. Three rounds:
+
+- **Round 1**, the probe checks on the controller (the contract's §3; the runbook
+  [`tools/probes/README.md`](../tools/probes/README.md)), runs before the release. Its steps are not in this list,
+  since the probes are not this driver, and its results decide what beta 6 ships (the contract's §4.2). Rounds 2
+  and 3 run only if it ends in a row with following on: rows 1, 2, 3, 5 and 6, not row 4 (pending Round 1).
+- **Round 2** (steps 78 to 81): the install, the Windows session alone, about 15 minutes, no owner, no reboot.
+- **Round 3** (steps 82 to 85): a real address change of the house projector, the owner and the Windows session,
+  the room free, about 30 minutes.
+
+Standing approval covers every step and goes in each brief. The owner's hands are asked for **one step at a
+time**: one ask, then wait for his "done". The expectations below are row 1's (following and finding on); in row
+2 or 3 the start line reads `adopt off`, and steps 81 and 83 say what else differs in row 3. In the report, the projector's
+address before the test is `10.0.2.160` and the new one `10.0.2.161`.
+
+78. **The install (Round 2).** From the `BRIEF.md` that `tools/deploy.py start` writes: fetch, check the hashes,
+    then Driver » "Add or Update Driver or Agent…" with `awol_ltv3500.c4z` of `v2.0-beta.6`, **an update in
+    place**. No `<capabilities>` change, so "Restart Director?" is not expected; if Composer asks, answer Yes and
+    report it: nothing waits on a reboot.
+    - **Open.**
+79. **The rows after the install.** Re-select the device and the Properties header. Read `Driver Version` (beta
+    6's build), `Status`, `Attention` (`None`), `Control Ports` (ends `UDP listen`), `Follow Address` (`On`),
+    `MAC Override` (unchanged; report its last two octets only) and `Projector Address`. `Projector Address` must
+    be the bare address (`10.0.2.160`). If it ends in ` (not followed)`, stop and report: an address that waits for
+    the projector to answer blocks every follow (the contract's G3, AF2).
+    - **Open.**
+80. **The start line.** Set `Debug Mode` `On` (it turns itself off after 8 hours) and open the Lua tab. Set
+    `Follow Address` `Off`, then `On`, each with its Set. After `On`, expect the line `address: automatic
+    writes: follow on, adopt on, controller OS <version> measured` (pending Round 1); copy it whole, with the
+    version. `not measured` means the controller's version string does not match `MEASURED_OS`: stop, and the
+    coordinator corrects the list before anything else runs.
+    - **Open.**
+81. **Find Projector, end to end.** Only if the projector is already on; otherwise this step moves to step 82.
+    Actions » **Find Projector**. Expect within 5 s `Found Projectors` `10.0.2.160 00:00:5e:00:53:01 this`
+    (this device's projector, with its MAC), `Last Action` `<hh:mm> Find: 1 answer`, and the address on the
+    Network tab unchanged (step 6). This is K16 end to end: the search left the controller and the answer came
+    back (pending Round 1). In row 3, where K16 failed, expect `No answers in 5 s` and report it. Then the coordinator records the install with `python3 tools/deploy.py done --devices 1`.
+    - **Open.**
+
+**Round 3, the set-up.** The house device is the only test subject. Before the round the coordinator picks the new
+address: in the projector's /24 (gate G6), outside the router's DHCP pool (from the owner's notes in `local/`),
+and with no answer to one ping from the VM (one address, not a scan; the no-scan rule binds the driver). The
+projector's PJLink remote IP stays the controller. The Windows session keeps the Lua tab open (`Debug Mode` On;
+only live lines show), reads `Last Action`, `Status`, `Attention`, `Power State` and `Projector Address` every
+10 s, and copies every `address:`, `follower:`, `finder:` and `listener:` line with its time. No reboot.
+
+82. **F0, the room free and the projector on (the owner, ask 1).** "Is the room free for about 30 minutes? If the
+    projector is off, pick its source on a Navigator so that it comes on." Expect `Power State` `On`. If step 81
+    did not run, run it now (F0b), with its expectation.
+    - **Open.**
+83. **F1, a move while on (the owner, ask 2).** "In the projector's network settings, change the IP setting from
+    automatic to manual: address `<the new address>`. Keep the mask, gateway and DNS as shown. Save, and tell me
+    the time." Expect within about 60 s: `Last Action` `<hh:mm> Followed to 10.0.2.161`; `Projector Address`
+    `10.0.2.161`; Connections » Network showing `10.0.2.161` after re-selecting the device, and again after
+    closing and reopening the page (AF1 on the shape that ships). `Power State` stays `On` throughout, never `Off`
+    (AF27), and `Attention` stays `None`. Then Actions » **Test Connection** (a read): `Last Action` `<hh:mm>
+    Test: all ok, PJLink <n> s` (nothing named, so the MAC answering is the stored one). Copy the lines that say
+    what triggered the follow: a `%2LKUP` from the new address (T1; the open question F12 of AFH1) or the search
+    after the driver's next look (T3, at most 30 s after the move; not in row 3, where the searches send nothing)
+    (pending Round 1).
+    - **Open.**
+84. **F2, back to automatic with following Off.** (a) The Windows session sets `Follow Address` `Off`: the log writes
+    the start line of step 80 again; copy it. (b) The owner, ask 3: "Set the projector's IP setting back to automatic, as it was,
+    and save. Then put it in standby with the remote's power key, and tell me when it is off." Expect the
+    projector back at its own address (`10.0.2.160`); an address it announces may show as an offer, `Attention`
+    `Now at 10.0.2.160? Follow is Off` (unverified: nothing was read there); `Power State` `Off`, reported as
+    turned off outside Control4 (true: the remote did it). Nothing is written: `Projector Address` stays
+    `10.0.2.161`. (c) After `Power State` has read `Off` for a minute, the session sets `Follow Address` `On`:
+    nothing is written, since the projector is silent.
+    - **Open.**
+85. **F3, a Control4 power-on of a projector that moved while in standby (the owner, ask 4).** "Pick the
+    projector's source on a Navigator or the Halo, and tell me when the picture shows." Expect Wake-on-LAN by MAC,
+    a `%2LKUP` from `10.0.2.160` about 26 s after the press, the reads there retried until PJLink answers (about
+    42 s; G-1), then the write and the ARP confirmation: `Last Action` `<hh:mm> Followed to 10.0.2.160`, then the
+    power-on landing with HDMI 2 about 55 to 75 s after the press (`<hh:mm> On: landed in <n> s, HDMI 2`; a
+    projector that had not moved landed in 42 and 43 s in beta 5). No Power On Failed. `Projector Address`
+    `10.0.2.160`, and Connections » Network shows it.
+    - **Open.**
+
+**What Round 3 shows.** Steps 83 and 85 passing means the two cases that matter most work on the house: a move while
+on (FW1) and a move while in standby followed by a Control4 power-on (FW2). The round makes two follows, inside the
+cap of 3 an hour. It ends where it started: the projector on its own DHCP setting at its own address, and the
+binding there, so nothing needs putting back. The findings go to #77 and to Discussions with the placeholders: the
+time of each follow, which trigger moved it, and whether the projector sent `%2LKUP` at an IP change with its link
+up (AFH1's question, which sets the default of the fakes' `udp.lkup_on_address_change`).
+
+**At any surprise, in this order** (the contract's §5.4):
+
+1. The Windows session sets `Follow Address` `Off`. Searches, reads and writes stop at once (AF13), and a follow
+   still waiting for its ARP confirmation undoes itself within 10 s (AF12).
+2. The owner, one ask: "Set the projector's IP setting back to automatic, as it was." If it is in standby, he turns
+   it on with its remote first.
+3. If Connections » Network does not hold the projector's address, the session types it there (the address comes
+   from Find Projector or from the coordinator). It waits until the projector answers there, then `Projector
+   Address` reads it bare. If the follow caps hold (`flapping`), **Use This Address** bypasses them (AF11).
+4. Beta 6 itself: leave `Follow Address` `Off` on the device until a fix, or go back to beta 5 by a desired-state
+   pull request naming `v2.0-beta.5` build 65 and `deploy.py start`: an update in place, with no capability change
+   since beta 5 and no reboot.
 
 ## What to paste back
 
