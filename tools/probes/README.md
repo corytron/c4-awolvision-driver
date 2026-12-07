@@ -440,6 +440,10 @@ the listener's reply. The Network Tools row after each `SetBindingStatus`.
 
 ### K14: the TCP client on OS 3.4.3
 
+*(2026-12-06: the owner dropped #55, closed as not planned before steps 7 to 9 ran. Those steps, checklist step
+69, are optional from then on: they stay here for anyone who wants to measure whether a `Close(false)` from a
+timer keeps the socket, and no release waits on them. #55's cause stays assumed until they run.)*
+
 1. **Clear Log**.
 2. **K14 Close inside OnRead (ReadUntil with a function)**: `nodelay` set
    before `Connect` and again after `OnConnect`, each line read through
@@ -452,7 +456,8 @@ the listener's reply. The Network Tools row after each `SetBindingStatus`.
 6. **K14 Silent Port (4362), wait 45 s**: the same, cancelled only after
    45 s, to see whether the stack gives up first.
 7. **K14 Late Port (4363), Close(false) at 3 s** (#55, the leading
-   hypothesis of the held PJLink session): a connection the VM listener
+   hypothesis of the held PJLink session; optional since 2026-12-06,
+   above): a connection the VM listener
    accepts and leaves silent; `ReadUntil` with a function pending and nothing
    read, the client is closed with `Close(false)` from a timer 3000 ms after
    `OnConnect`, as build 50's greeting deadline closed it. Nothing is written.
@@ -497,7 +502,8 @@ the accept, about 3000 ms if the Close took effect) or none, then
 - Steps 7 and 8, the late port (#55, [`projector-driver-design.md` §11](../../docs/projector-driver-design.md#11-beta-3-2026-12-05-55-then-52)
   G1): a `fin` about 3000 ms after the accept, then `late greeting reset`:
   that `Close` releases the socket, the assumed cause of #55 is ruled out and
-  the path that held the session is still unknown (#55 stays open for it). No
+  the path that held the session is still unknown (#55 stayed open for it
+  until the owner dropped it on 2026-12-06). No
   `fin`, then `late greeting acked`: the controller kept the socket, the
   hypothesis holds for that `Close`, and the beta 3 transport (which never
   closes a PJLink connection with nothing on it, and closes a lined one with

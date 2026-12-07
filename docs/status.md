@@ -4,7 +4,8 @@ The single page that says what is built, what runs on the house, and what is
 open. Contracts and design notes keep their history; where they and this
 page disagree about the present, this page and the code win.
 
-**The house runs prerelease 2.0-beta.4 "Rachael", build 61, since 2026-12-06; beta 5 is in progress (#68).**
+**The house runs prerelease 2.0-beta.5 "Rachael", build 65, since 2026-12-06 (deploy issue #72); 2.0 is being
+released from it as a stable release (#75).**
 **2.0** makes the driver a projector in Control4: the `projector` proxy (#42), Composer's IP tag (#43) and the
 driver's own picture on Navigators, the app and Halo remotes (#40), all in a new package, `awol_ltv3500.c4z`,
 "AWOL Vision LTV-3500 Pro Projector (community)". The contract is
@@ -16,6 +17,33 @@ never change its proxy, so the house moved by a **cutover** (contract §7: a new
 room moved to it, the 1.0 device deleted). Before 2.0, the house ran release 1.0 "Deckard", build 40, since
 2026-12-03: `awol_projector.c4z`, a TV-type device (the `tv` proxy), which went to the house as `1.0-beta.1`,
 build 36 (deploy issue #35), and was updated in place to build 40 the same evening (issue #38, Discussion #41).
+
+**Release 2.0, in progress** (2026-12-06, issue #75, branch `release/2.0-75`). The owner, after beta 5's power
+check (Discussion #74): "lets drop #55 and 66 and ship it". **#55** (the PJLink session build 50 held; its cause is
+still assumed, and the K14 variant that would measure it, checklist step 69, never ran) and **#66** (the e2e case
+AC3, which fails about one run in three on the VM; CI does not run e2e) are closed as not planned. 2.0 "Rachael" is
+released from what beta 5 is: no code change, docs only. The Documentation tab's 23 `PENDING` markers are settled
+for the release ([`release-checklist.md`](release-checklist.md) "The frame", item 2): a check that ran gives its
+result, and one that did not run is written as the behaviour as built, saying plainly what was not measured
+(the audio gate, PTK1 and PTK2, the address checks K3, K8, K16 and AFK1, K10, K14, and the rest of G1 and H23). The
+changelog's `Unreleased` entry is the stable release's list since 1.0. Then: the Release workflow with version 2.0,
+the desired-state pull request with `changelog.py stamp`, and an update in place over beta 5 (no `<capabilities>`
+change since beta 5, so no reboot).
+
+**Beta 5 on the house** (2026-12-06, build 65; deploy issue #72, Discussions #69, #73 and #74). Read before the
+install (#69): nothing was bound to the three HDMI audio inputs, the audio inputs and outputs were all unbound, and
+the room's audio end points and volume went to the receiver. The install (#73): Composer asked "Restart
+Director?", the session answered Yes and Director did not restart; Composer kept listing all 12 connections until
+the owner rebooted the controller from System Manager, after which the device has 9: 3000 to 3002 gone, AV In's
+3003 the only audio input, the receiver still on video HDMI 2, the driver-proxy link and the room's Video End-Point
+intact, no binding event, error or warning; Driver Version 65, `MAC Override`, `Follow Address` and `Input Delay
+(s)` unchanged. AV In's audio input 3003, Optical Out 4000 and HDMI 2 eARC Out 4001 stay unbound. The owner's
+power check (#74, which also covers beta 4's fixes): on in 43 s and 42 s (the second 44 s after an off landed),
+HDMI 2 read back each time, off in 17 s with the power-off dialog confirmed ("OK pressed"); Attention None
+throughout, Control Ports never "held", no "Instant updates off" after the off, no picture-blank warning, 0 errors
+and 0 warnings; Control Ports read "UDP listen", and instant updates over UDP 4352 work: Current Input followed an
+input change at once (read in the same round; #74's report does not record it); every value fits its field (the
+longest, Projector, 36 characters).
 
 **Beta 1 on the house** (2026-12-04, deploy issue #46, Discussion #49). Pull request #44 merged the 2.0 work,
 `v2.0-beta.1` "Rachael" (build 45) was released, and the Windows session and the owner made the cutover in one
@@ -30,7 +58,8 @@ to L5: the family of file names, UDP 4352 following the device that needs it, th
 by", the d-pad's single press), the five native Navigator renders (N1 to N4) and the cutover brief of
 `tools/deploy.py` (T2). The sitting left three issues.
 
-**Beta 5, in progress** (contract [`hdmi-audio-design.md`](hdmi-audio-design.md); issue #68, branch `feat/hdmi-audio-68`). The owner,
+**Beta 5, the plan** (contract [`hdmi-audio-design.md`](hdmi-audio-design.md); issue #68, branch `feat/hdmi-audio-68`,
+pull request #70; on the house since 2026-12-06, above). The owner,
 2026-12-06: Composer shows three HDMI video inputs and three HDMI audio inputs on the projector; "eliminate the 3
 hdmi audio inputs, it is not usual to have that. hdmi is assumed to be both video and audio". Beta 5 removes the
 audio inputs 3000 to 3002 and keeps AV In's stereo input 3003; `audio_consumer_count` goes from 4 to 1; a
@@ -44,7 +73,10 @@ Connections before and after (checklist section N, steps 75 to 77).
 #65). The evidence was #55's last comment (build 57 on the house, 2026-12-05: Composer's log with Debug Mode Off and
 three property readings) and the owner's decisions D1 and D2 of 2026-12-05 in #61. No `<capabilities>` or
 connection changes, so an update in place with no reboot, recorded as deployed. #61 is closed; #55 stays open for
-K14 (H6).
+K14 (H6). The install round (Discussion #67): one "Update Succeeded" dialog, Driver Version 61, no driver error or
+warning in the 20 minutes after it; on a 1280 × 800 screen, Composer maximized, every value and label fit its field
+(the longest, Projector, 36 characters); `MAC Override` held the value typed under the old name, and the three old
+rows were hidden. *(2026-12-06: #55 was closed as not planned without K14, above.)*
 
 - **H1, the boot "held by another client" and the 17 G2 warns (#55).** In standby the OFF poll's PJLink connect
   never completes, and the house's controller (OS 3.4.3) delivers the cancel's `OnError` late or never
@@ -91,7 +123,9 @@ with no reboot, like beta 2. Where its texts are quoted below, beta 4 shortened 
   the Close the SDK describes has been found. So G1's "find the path" stays open until the K14 variant of
   [`tools/probes/README.md`](../tools/probes/README.md) (a Close from a timer, a `ReadUntil` pending, on an
   established connection that has read nothing) has run on the controller (checklist step 69), and #55 stays open
-  for it: pull request #56 refers to #55 and does not close it. **Beta 3 no longer depends on such a Close:** a
+  for it: pull request #56 refers to #55 and does not close it. *(2026-12-06: the owner dropped #55, closed as not
+  planned; step 69 never ran and is optional, so the cause stays assumed. Betas 3 to 5 showed no lasting hold on
+  the house.)* **Beta 3 no longer depends on such a Close:** a
   connection given up at its greeting gets a harmless `%1CLSS ?` written before anything can close it, so the
   projector answers and closes it itself (assumed from FW 08 R2.1 and true of both fakes; not yet seen on the
   unit). Every PJLink connection the transport closes once it is established carries a line first (the
@@ -286,18 +320,22 @@ the dev loop and the Windows session's Composer automation. There is no release,
 
 ## What runs on the house
 
-- **Prerelease 2.0-beta.4 "Rachael", build 61**, one device of
-  `awol_ltv3500.c4z` (the `projector` proxy), updated in place on 2026-12-06:
-  `deploy/house.yaml` reads `release: v2.0-beta.4`, `build: 61`, `drivers:
-  awol_ltv3500`, and the environment `house` records it as deployed (deploy
-  issue #65). Beta 3 (build 57, deploy issue #59) and beta 2 (build 50,
-  deploy issue #54) came the same way. Its connections still include the
-  three HDMI audio inputs, with nothing bound to them (the owner's word);
-  beta 5 removes them (#68). Before it, `v2.0-beta.1` (build 45) replaced the 1.0 device by
+- **Prerelease 2.0-beta.5 "Rachael", build 65**, one device of
+  `awol_ltv3500.c4z` (the `projector` proxy), updated in place on 2026-12-06
+  and then loaded by the owner's reboot of the controller from System
+  Manager: `deploy/house.yaml` reads `release: v2.0-beta.5`, `build: 65`,
+  `drivers: awol_ltv3500`, and the environment `house` records it as
+  deployed (deploy issue #72, Discussion #73). Beta 4 (build 61, deploy
+  issue #65), beta 3 (build 57, #59) and beta 2 (build 50, #54) came as
+  updates in place with no reboot. The device's connections no longer
+  include the three HDMI audio inputs (#68); AV In's audio input 3003,
+  Optical Out 4000 and HDMI 2 eARC Out 4001 are unbound, and the room's
+  audio goes to the receiver. `Follow Address` is On and `MAC Override` is
+  set. Before beta 2, `v2.0-beta.1` (build 45) replaced the 1.0 device by
   the cutover of [`projector-driver-design.md`](projector-driver-design.md)
   §7 (deploy issue #46, Discussion #49): the new device is the room's Video
   End Point, fed by the receiver into its HDMI 2, and the 1.0 device is
-  deleted. Beta 3 will be an update in place.
+  deleted. Release 2.0 goes on as an update in place over it (#75).
 - **Until 2026-12-04: release 1.0 "Deckard", build 40**, one device of
   `awol_projector.c4z` (the `tv` proxy), since 2026-12-03 (deploy issue #38).
   It came as `1.0-beta.1`, build
@@ -322,7 +360,8 @@ the dev loop and the Windows session's Composer automation. There is no release,
   (H18, [`edge-cases-projector.md`](edge-cases-projector.md)). The hardware
   session of 2026-12-03 settled most of it: Wake-on-LAN works, the menu reads
   Default Source HDMI 2, CEC off, HDMI Auto Detect off, no sleep timer. It
-  runs on this project's 1.0 since 2026-12-03; before that it ran on AWOL's
+  runs on this project's 2.0 betas since 2026-12-04 and on its 1.0 from
+  2026-12-03; before that it ran on AWOL's
   own Control4 driver, whose commands often land only on the second press,
   power on and off included: the reason for this project (`CLAUDE.md`).
 - **Its place in the system:** an AV receiver switches the sources and
@@ -332,17 +371,18 @@ the dev loop and the Windows session's Composer automation. There is no release,
   projector's settings; the driver never changes another device (the 2.0
   contract's L7).
 
-## On GitHub (read 2026-12-04)
+## On GitHub (read 2026-12-06)
 
 - **Releases:** `v1.0-beta.1` (build 36, a prerelease), `v1.0` "Deckard"
-  (build 40, Latest), `v2.0-beta.1` "Rachael" (build 45, a prerelease) and
-  `v2.0-beta.2` "Rachael" (build 50, a prerelease).
+  (build 40, Latest), and the prereleases `v2.0-beta.1` to `v2.0-beta.5`
+  "Rachael" (builds 45, 50, 57, 61 and 65). 2.0 itself is next (#75).
   The environment `house` records every install.
-- **Discussions** hold every report so far (#6 to #49: the scaffold, the
+- **Discussions** hold every report so far (#6 to #74: the scaffold, the
   research, version 1, the hardware session, the 1.0 release and its install
-  round, and the 2.0-beta.1 cutover round).
-- **`main`** holds 2.0-beta.2 (pull request #51) and its desired-state
-  commit (#53); beta 3 is on `fix/beta3-55`, pull request #56.
+  round, the 2.0-beta.1 cutover round, and the reports and install rounds of
+  betas 3 to 5 with the owner's power check on beta 5).
+- **`main`** holds 2.0-beta.5 (pull request #70) and its desired-state
+  commit (#71); the release's documents are on `release/2.0-75`.
 
 The settings below were read on 2026-12-02:
 
@@ -365,17 +405,27 @@ The settings below were read on 2026-12-02:
 ## Open
 
 Every open item is an issue (`gh issue list --state open`); this list says
-where each stands on 2026-12-05, and #68 and #66 on 2026-12-06.
+where each stands on 2026-12-05, and #75, #72, #68, #66 and #55 on 2026-12-06.
 
-- **#68** 2.0 beta 5: the three HDMI audio inputs removed (contract
-  [`hdmi-audio-design.md`](hdmi-audio-design.md), departure D7). One branch (`feat/hdmi-audio-68`) and
-  one pull request. Open: the integration, `v2.0-beta.5` and its install in
-  place with the owner's reboot and the Connections read before and after
-  (checklist steps 75 to 77).
+- **#75** Release 2.0 "Rachael", from what beta 5 is (the first section of
+  this page): the Documentation tab's `PENDING` markers settled, the
+  changelog's `Unreleased` entry and the release notes' "What you get" and
+  "Requirements" written for the stable release, this page; then the
+  Release workflow, the desired-state pull request and the update in place.
+- **#68, #72** 2.0 beta 5: the three HDMI audio inputs removed (contract
+  [`hdmi-audio-design.md`](hdmi-audio-design.md), departure D7), merged in
+  pull request #70, released as `v2.0-beta.5` and installed in place with
+  the owner's reboot (deploy issue #72, Discussions #69 and #73): closed.
 - **#66** The e2e check's AC3 (PJLink held, the input through 4660 within
   5 s) fails about one run in three on the development machine (run alone it
   passes). CI does not run e2e, so nothing is blocked, but `tools/check.sh`
-  is not reliably green on the VM until it is fixed.
+  is not reliably green on the VM. Closed as not planned on 2026-12-06 (the
+  owner: "lets drop #55 and 66 and ship it"); to be reopened if it starts
+  hiding real failures.
+- **#55** Closed as not planned on 2026-12-06, the same decision, without
+  the K14 variant (checklist step 69, now optional): betas 3 to 5 showed no
+  lasting PJLink hold on the house, and the cause stays assumed. The
+  entry below keeps its history.
 
 - **#55, #52** 2.0 beta 3: the PJLink session build 50 held, the harmless
   read that no longer leaves it to the controller's Close, and the safety
@@ -389,7 +439,7 @@ where each stands on 2026-12-05, and #68 and #66 on 2026-12-06.
 - **#47, #48, #50** 2.0 beta 2: closed, merged in #51 and on the house as
   `v2.0-beta.2` (build 50, deploy issue #54). Checklist steps 65 and 66 (an
   Off during a power-on, the Inputs row after a connection change) wait for
-  a sitting.
+  a sitting. *(2026-12-06: neither ran as a step before 2.0.)*
 - **#42, #43, #40** Version 2.0, the projector driver: the `projector` proxy
   in the new package `awol_ltv3500.c4z`, Composer's IP tag and the
   Navigator, app and Halo pictures (contract
@@ -399,9 +449,13 @@ where each stands on 2026-12-05, and #68 and #66 on 2026-12-06.
   the house as `v2.0-beta.1` since the cutover of 2026-12-04 (#46, Discussion
   #49). The 2.0 codename and its blurb are in `.github/codenames.json` and
   `.github/codename-notes.json`.
-- **#35, #38, #46, #54** The installs of `1.0-beta.1` (build 36), 1.0 (build
-  40), `2.0-beta.1` (build 45, the cutover) and `2.0-beta.2` (build 50, in
-  place): closed, recorded as deployed.
+- **#61** 2.0 beta 4 (rows in 40 characters, three short property names,
+  beta 3's findings): closed, merged in #62 and on the house as
+  `v2.0-beta.4` (build 61, deploy issue #65, Discussion #67).
+- **#35, #38, #46, #54, #59, #65, #72** The installs of `1.0-beta.1` (build
+  36), 1.0 (build 40), `2.0-beta.1` (build 45, the cutover), `2.0-beta.2`
+  to `2.0-beta.4` (builds 50, 57 and 61, in place) and `2.0-beta.5` (build
+  65, in place with the owner's reboot): closed, recorded as deployed.
 
 - **#1** The scaffold: closed, merged in #3. Left from it: the first triage
   of the code scanning alerts and the first Discussion.
@@ -423,7 +477,10 @@ where each stands on 2026-12-05, and #68 and #66 on 2026-12-06.
   delay property).
 - **#24, #25, #26, #27** The power-on timing, the address finding and
   following, the audio frame (dormant) and the icon: merged. #25 and #26 stay
-  off until their checks have run.
+  off until their checks have run. *(2026-12-06: 2.0 ships them that way: the
+  driver searches and offers but never sets or follows the address by
+  itself, no volume or mute, and `Power On Delay (s)` as built, with the
+  manual and the changelog saying what was not measured, #75.)*
 - **#30** The settling pull request: the confirming OK on the power-off, the
   measured constants and the documents of the hardware session (v1 decision
   V68).
@@ -462,11 +519,16 @@ The answers changed nothing in the build: each confirms what is built (v1 V38, V
 - **Part A has not run.** Every row of the contract that names a Composer check stays pending; PTK1 alone
   decides whether `Power On Delay (s)` ships, and `Power On Delay (s)`'s meaning against his Q14 answer
   (hold the chain's next item until the projector is completely online) is read in v1 V38 as the held
-  proxy `ON`.
+  proxy `ON`. *(2026-12-06: still not run. Release 2.0 ships `Power On Delay (s)` as built and says that
+  whether Control4 waits for the held `ON` is not measured; the other part A rows ship at their defaults,
+  #75.)*
 - **Two things the session's findings do not record:** whether the remote IP was set back to the controller
   after C12, and whether the stock device was re-armed at C-end (B2 had cleared its address). *(2026-12-04:
   AWOL's device is recorded as switched off and unchanged at the 1.0 install, Discussion #41; the remote IP
-  is still to confirm, at step C0 of the 2.0 cutover.)*
+  is still to confirm, at step C0 of the 2.0 cutover.)* *(2026-12-06: the menu was not read, at C0 or since.
+  In beta 5's power check Control Ports read "UDP listen" (Discussion #74) and Current Input followed an input
+  change at once (read in the same round; #74's report does not record it), so the projector's status messages
+  reach the controller and its remote IP is the controller [inferred].)*
 - **For the code and text owners:** the `no_answer` text still lists "it was shut down fully" among the
   causes although a full shutdown wakes by Wake-on-LAN too (the manual's example repeats the driver's text);
   the `Send Key` list in `driver.xml` keeps all nine keys while G1 has seen four of them (Settings, Back,

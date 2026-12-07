@@ -71,6 +71,12 @@ device's three HDMI audio inputs (3000 to 3002: an HDMI input carries the pictur
 the owner's reboot from System Manager. The new **section N** (steps 75 to 77) reads the device's Connections
 before and after it.
 
+**Amended 2026-12-06 for release 2.0** (#75). The owner: "lets drop #55 and 66 and ship it". #55 is closed as
+not planned, so **step 69 (K14's variant) is optional**: no release waits on it, and #55's cause stays assumed
+until someone runs it. The steps of sections J, M and N that the house's rounds read now carry **Done** lines,
+from the Discussions that reported them (#49, #67, #69, #73, #74), in their words; a step those rounds did not
+read stays **Open**. No step number moved.
+
 ## Before you start
 
 - **Release builds.** A release reaches the house from GitHub
@@ -703,7 +709,10 @@ names its way back.
     pages. Read whether the projector's PJLink remote IP points at the
     controller (status.md's open item). If the end points or the
     Connections differ from what status.md says, stop: the plan is redone.
-    - **Open.**
+    - **Done in part** 2026-12-04 (beta 1, build 45; Discussion #49): the
+      project backed up first; no programming named the 1.0 device. The
+      projector's PJLink remote IP was not read (`status.md` infers it from
+      beta 5's instant updates).
 51. **C1, the new device.** Driver » "Add or Update Driver or Agent…" with
     `awol_ltv3500.c4z` of the release (expect it reported as added, not
     updated, and no "Restart Director?"; the 1.0 device's Driver Version
@@ -733,18 +742,25 @@ names its way back.
     UDP 4352, which another driver holds)`, #48.) Nothing is bound to its
     inputs, and no `[ERROR]` shows in its Lua tab. Way back: delete the new
     device.
-    - **Open.**
+    - **Done** 2026-12-04 (beta 1, build 45; Discussion #49): the package
+      added with no "Restart Director?". Adding the device to the room
+      moved no end point (K6 for this device: Composer did not make it the
+      room's video end point by itself). `Status` read beta 1's `…
+      (searching needs UDP 4352, which another driver holds)`: Director
+      did not report the 1.0 device's address (#48).
 52. **C2, the projector on.** With the 1.0 device, pick a source in the
     room: the 1.0 device reads `Power State` `On` and `Current Input` `HDMI
     2`. The new device learns the MAC from the projector's first answer at
     step 54. Way back: Room Off.
-    - **Open.**
+    - **Skipped** 2026-12-04: the projector was off, and Composer cannot
+      send On; step 56 woke it through the new device.
 53. **C3, the 1.0 device disarmed.** Disable its programming lines (Copy All
     before and after), then clear its Network tab address and its `MAC
     Address Override` if one was typed (Set). Expect its `Status` to say it
     has no address. The gap starts. Way back: the address and the override
     back, the lines enabled.
-    - **Open.**
+    - **Done** 2026-12-04 (beta 1, build 45; Discussion #49): the 1.0
+      device's address and MAC override cleared.
 54. **C4, the new device armed.** Type the address (and, in `MAC
     Override`, the override, only if step 50 found one typed) on the new
     device. Expect within seconds `Status` `On, HDMI 2`, `Control Ports`
@@ -764,7 +780,9 @@ names its way back.
     step 53. On a MAC mismatch or `Control Ports` starting `PJLink off`,
     stop and undo steps 54 and 53. Way back: clear
     the address (the new device stops).
-    - **Open.**
+    - **Done** 2026-12-04 (beta 1, build 45; Discussion #49): the new
+      device given the 1.0 device's address and MAC override; its MAC
+      matched.
 55. **C5, the connections and the end point.** Disconnect the receiver's
     HDMI output from the 1.0 device's HDMI 2 and drag it onto the new
     device's HDMI 2; move any other row step 50 recorded the same way. Set
@@ -772,7 +790,9 @@ names its way back.
     step 50 recorded them; bind the room connection by hand only if it did
     not bind itself (B2). Read the Watch list against step 50's. Way back:
     the reverse.
-    - **Open.**
+    - **Done** 2026-12-04 (beta 1, build 45; Discussion #49): the
+      receiver's HDMI output moved to the new device's HDMI 2 and the
+      room's Video End Point to the new device.
 56. **C6, the test.** The owner picks a source, Room Off, picks another,
     Room Off. After each the session reads `Power-On Timing`, `Last Action`
     and `Power State`: every command lands on the first press (`<hh:mm> On:
@@ -783,20 +803,26 @@ names its way back.
     <n> s (power-off screen: OK pressed)`, beta 2 `(OK pressed on the
     projector's power-off screen)`). The gap ends. Way back:
     steps 55 to 53 in reverse.
-    - **Open.**
+    - **Done** 2026-12-04 (beta 1, build 45; Discussion #49): each of the
+      owner's presses landed the first time: from fully off by Wake-on-LAN
+      in 42 to 45 s, a clean off reported 18 s after Room Off. An Off sent
+      during or just after a power-on made `Power State` bounce (#47,
+      fixed in beta 2).
 57. **C7, programming.** For each line disabled at step 53, drag the same
     item from the new device (the driver's own events, commands,
     conditionals and variables have the same names in both packages); agents
     too. A line on a `tv` proxy item with no counterpart on the projector
     device goes on a list for the owner. Copy All of each script: every old
     line disabled, every new one enabled. Way back: delete the new lines.
-    - **Open.**
+    - **Done** 2026-12-04 (beta 1, build 45; Discussion #49): no
+      programming named the 1.0 device, so there was nothing to move.
 58. **C8, names and screens.** Rename the new device "AWOL LTV-3500 Pro"
     (the 1.0 device first takes "(old)"). Hide the 1.0 device on the
     Navigators, then File » Refresh Navigators. The owner looks at a
     Navigator, the app and a Halo (B3, step 62) and remakes any favourite
     that named the 1.0 device. Way back: names and visibility back.
-    - **Open.**
+    - **Done** 2026-12-04 (beta 1, build 45; Discussion #49): the devices
+      renamed and the Navigators refreshed; the owner's look is step 62.
 59. **C9, the 1.0 device deleted.** Delete the 1.0 device (the prompt names
     it) and its disabled lines, script by script, then File » Refresh
     Navigators and back up again. Within about a minute the new device's
@@ -806,12 +832,16 @@ names its way back.
     tools/deploy.py done --devices 1` records the install. Way back: load
     step 50's backup, or add a 1.0 device from the v1.0 release and run
     this section in reverse.
-    - **Open.**
+    - **Done** 2026-12-04 (beta 1, build 45; Discussion #49): the 1.0
+      device deleted; within 9 s the new device held UDP 4352, and
+      `Attention` read None. Recorded as deployed (#46).
 60. **B1, the search.** At step 51: Composer's Items ▸ Search for `AWOL`
     lists the new package as a projector and tags it IP (#43), apart from
     1.0's "AWOL Vision LTV-3500 Pro (community)" and AWOL's "AWOL Projector".
     Record the exact words and a screenshot.
-    - **Open.**
+    - **Done** 2026-12-04 (beta 1, build 45; Discussion #49): Composer's
+      search lists `awol_ltv3500.c4z` as **Projector | IP** (1.0 showed
+      Television with no control tag).
 61. **B2, the frame.** Steps 51 to 55: the new device's Properties,
     Connections and Programming events match the 1.0 device's (the same
     names and order), Composer accepts the TV capability names under the
@@ -819,19 +849,30 @@ names its way back.
     connection binds (or is bound by hand), and the room's end point can be
     set to it. Record what Composer lists as the `projector` proxy's own
     programming (for the manual's section 11).
-    - **Open.**
+    - **Done in part** 2026-12-04 (beta 1, build 45; Discussion #49): the
+      room's Video End Point was set to the new device by hand (step 55),
+      and the room connection is bound (Discussion #69 reads
+      `VIDEO_SELECTION` to the room's Video End Point). Not recorded: the
+      comparison of the Properties, Connections and events with the 1.0
+      device's, and what Composer lists as the `projector` proxy's own
+      programming.
 62. **B3, the pictures.** At step 58, the owner: the Navigator, the app and
     the Halo show the driver's own art for the projector, at the quality of
     the stock art beside it in the Watch list (smooth edges, soft shadow,
     transparent background, the device filling the frame), and whether the
     projector still appears in Watch (it may not: it is not a source).
     Screenshots kept in `local/` only.
-    - **Open.**
+    - **Done** 2026-12-04 (beta 1, build 45; Discussion #49): the owner
+      saw the new picture in the Watch list on a Navigator, in the app and
+      on a Halo; the projector stays in Watch, third, at the owner's
+      request (beta 1's art; beta 2 redrew it, step 68).
 63. **B4, the d-pad hold.** After step 56, `Debug Mode` On: the owner holds
     a direction on a remote or a Navigator once; the session reads the Lua
     log for a `STOP_<direction>` line (L5) and checks that the hold moved
     the menu one step. `Debug Mode` Off again.
-    - **Open.**
+    - **Could not run** 2026-12-04 (beta 1, build 45; Discussion #49):
+      Navigators and Halo remotes offered no d-pad for the projector
+      device, so no hold could be sent; departure D5 stays.
 
 ## K. 2.0 beta 2: an update in place (added 2026-12-04)
 
@@ -910,7 +951,9 @@ its install is an update in place like step 64, with no "Restart Director?" and 
 50 held the projector's only PJLink session) is [assumed]: a controller `Close(false)`, made from a timer on a
 connection that has read nothing, may keep the socket. Beta 3 no longer depends on that Close (it writes a harmless
 `%1CLSS ?` on a connection it gives up on), but G1's "find the path" and #55 stay open until the step below has
-run. Standing approval covers it and goes in the brief.
+run. Standing approval covers it and goes in the brief. *(2026-12-06: the owner dropped #55, closed as not planned
+before this step ran; the step is optional from then on, kept for anyone who wants to measure the `Close(false)`
+question, and no release waits on it.)*
 
 69. **K14's variant: a Close from a timer on a connection that has read
     nothing (G1, #55).** Not the projector: the probe talks only to the VM's
@@ -935,7 +978,8 @@ run. Standing approval covers it and goes in the brief.
     build 50's leak went through another path, and #55 stays open to find
     it. Either way the harmless read and G2's net stay. Delete the probe
     device afterwards, as the runbook's "Deleting everything" says.
-    - **Open.**
+    - **Optional, not run** (2026-12-06: #55 dropped by the owner and
+      closed as not planned; no release waits on this step).
 
 ## M. 2.0 beta 4: rows that fit 1280 px, and three labels renamed (added 2026-12-05)
 
@@ -947,7 +991,12 @@ covers every step and goes in the brief. None of these steps switches the projec
     `awol_ltv3500.c4z` of `v2.0-beta.4`: reported as updated, no "Restart
     Director?", `Driver Version` the new build. `Last Action` reads
     `<hh:mm> Build <n>; <power state>` (or `; On resumes`).
-    - **Open.**
+    - **Done** 2026-12-05 (beta 4, build 61; Discussion #67): one dialog,
+      "Update Succeeded", no "Overwrite" and no "Restart Director?";
+      `<capabilities>`, `<connections>` and `<proxies>` the same as build
+      57's; `Driver Version` 61, `Debug Mode` Off, no Dev Server row; no
+      driver error or warning in the 20 minutes after the install. `Last
+      Action` was not reported.
 71. **The rows at 1280 px (H4, D1).** Set the Composer window to 1280 px
     wide (Composer's own maximized size on a 1280 × 800 or 1280 × 1024
     display, or the window resized to it) and take one screenshot of the
@@ -960,7 +1009,13 @@ covers every step and goes in the brief. None of these steps switches the projec
     122 px label column. Report any row whose value or label is cut, with
     its text. The screenshot goes to `local/refs` (it shows the house's
     names): it checks `texts_reasons.FIELD` (1850, [derived]).
-    - **Open.**
+    - **Done** 2026-12-05 (beta 4, build 61; Discussion #67): Composer
+      maximized on a 1280 × 800 screen, value fields 243 px wide: every
+      value and label fits. The longest: `Projector` 36 characters (ends
+      at about 227 of 243 px), `Control Ports` 35, `Inputs` 27. No
+      power-on text was on screen; beta 5's power check read `Power-On
+      Timing` and `Control Ports` at 35 characters on a wider desktop
+      (Discussion #74, the fit at 1280 px estimated).
 72. **The carried values, the old rows hidden (H5, D2).** Read the
     Properties: the rows `MAC Override`, `Follow Address` and `Input Delay
     (s)` are where `MAC Address Override`, `Find And Follow Address` and
@@ -970,7 +1025,13 @@ covers every step and goes in the brief. None of these steps switches the projec
     were). The three old rows do not show (the driver hides them at every
     start, again 400 ms and 1.5 s later); report any that does, with when
     it showed. Way back: none needed (the old rows still hold the values).
-    - **Open.**
+    - **Done in part** 2026-12-05 (beta 4, build 61; Discussion #67): `MAC
+      Override` holds exactly the value typed under the old name (carried:
+      the driver wrote it at start). `Follow Address` (On) and `Input
+      Delay (s)` (0) match the old rows, but both are the defaults, so
+      their copy is not shown (step 74 would show it). The three old rows
+      are hidden (Director lists them with attribs 1, holding the new
+      rows' values).
 73. **The log lines (H5).** `Debug Mode` On, then copy the Lua tab of the
     install's first start (from step 70; if the tab was cleared, the
     device's log as it stands). Expect, for each value carried, one info
@@ -1014,7 +1075,14 @@ the projector, so the room is free for it.
     for the owner. Paste the list with the device names replaced by the
     placeholders (a source as `<source>`, the receiver as `<receiver>`, the
     room as Example Room).
-    - **Open.**
+    - **Done** 2026-12-06 (Discussion #69, read only): bound: video `HDMI
+      2` (1001) from the receiver's output, the room connection to the
+      room's Video End Point, the driver and its proxy (5001) and the
+      network connection (6001). Unbound: video `HDMI 1`, `HDMI 3` and `AV
+      In`, all four audio inputs (3000 to 3003), both audio outputs (4000,
+      4001), and the room's audio selection and volume. The room's audio
+      end points and volume go to the receiver. Nothing was bound to the
+      HDMI audio inputs, so step 76 went ahead.
 76. **The install, and the reboot.** Driver » "Add or Update Driver or
     Agent…" with `awol_ltv3500.c4z` of `v2.0-beta.5`: reported as updated.
     Composer is expected to ask "Restart Director?": answer Yes, and report
@@ -1023,7 +1091,12 @@ the projector, so the room is free for it.
     Navigators, and read `Driver Version` (the new build) and the Lua tab
     (no `[ERROR]`). Way back: update in place to `v2.0-beta.4`, which adds
     the three inputs again, empty, and needs the same reboot.
-    - **Open.**
+    - **Done** 2026-12-06 (beta 5, build 65; Discussion #73): the sha256
+      matched; Composer asked "Restart Director?", the session answered
+      Yes, Composer reported the update as successful and Director did not
+      restart; then the owner rebooted the controller from System Manager.
+      `Driver Version` 65; `MAC Override`, `Follow Address` and `Input
+      Delay (s)` unchanged; no binding event, error or warning.
 77. **Connections after the update, and the room.** Read the same list as
     step 75. Expect the audio inputs `HDMI 1`, `HDMI 2` and `HDMI 3`
     **gone**, the audio input `AV In` **present**, and every other
@@ -1034,7 +1107,13 @@ the projector, so the room is free for it.
     and the Lua tab shows the `SET_INPUT` with its input binding id (1001
     expected; report it whole, and say so if it is 3001, the alias). Room
     Off if the room was off before, and `Debug Mode` Off again.
-    - **Open.**
+    - **Done in part** 2026-12-06 (Discussions #73 and #74): before the
+      reboot Composer still listed all 12 connections; after it, 9: 3000
+      to 3002 gone, `AV In`'s audio input 3003 present, the receiver still
+      on video `HDMI 2`, the driver and proxy link and the room's Video
+      End Point intact. The owner's picks in the room (#74) landed `HDMI
+      2` in 43 s and 42 s; the input binding id of the `SET_INPUT` in the
+      Lua tab was not reported.
 
 ## What to paste back
 

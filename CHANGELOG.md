@@ -22,13 +22,12 @@ listed; what a prerelease brought is in the release that follows it.
   Control4 asks for (70 to 1024 pixels); choose File ▸ Refresh Navigators
   after adding the device (#40, #50).
 - A device counts a 1.0 device in the project as a device of the same
-  driver: while one exists it never picks the projector by itself, and
-  Attention reads "1.0 device N runs it too: clear one" (with that device's
-  number, and its room where it fits) when the 1.0 device has the same
-  address on its Network tab and Control4 reports that address (a 1.0
+  driver: Attention reads "1.0 device N runs it too: clear one" (with that
+  device's number, and its room where it fits) when the 1.0 device has the
+  same address on its Network tab and Control4 reports that address (a 1.0
   device is matched by its address only). Status and Attention call a 1.0
-  device "1.0 device N" wherever they name one. The driver only reports this
-  and never changes the other device (#42, #48).
+  device "1.0 device N" wherever they name one. The driver only reports
+  this and never changes the other device (#42, #48).
 - A device made by another file, such as a 1.0 device updated with the new
   file by mistake, sends nothing to the projector, and Attention names the
   file it was made with and the way back (#42).
@@ -42,19 +41,25 @@ listed; what a prerelease brought is in the release that follows it.
   new chapter "Moving from 1.0" gives the steps, one sitting with the room
   free, and the way back. Never Update Driver a 1.0 device with the new
   file, and never delete and re-add a device to fix it. Events, commands,
-  variables, conditionals, properties and connections keep their names, so
-  each programming line is the same item on the new device (#42).
-- A held key on a Navigator or a remote, an arrow included, is one press on
-  the projector device, not a repeat: Control4's projector type documents
-  how a hold starts but not how it ends. Holding to scroll may come back once the beta
-  shows that Control4 sends the end of a hold (#42).
+  variables and conditionals keep their names, so each programming line is
+  the same item on the new device; three properties have shorter names and
+  the HDMI audio inputs are gone (both below). Seen at the house's move:
+  adding the device to the room left the room's video end point as it was,
+  so make the device the room's video end point in the room's properties, as
+  the chapter says; and Navigators, the Control4 app and Halo remotes list
+  the projector in the room's Watch list with its own picture (#42, #40).
+- A held key is one press on the projector device, never a repeat:
+  Control4's projector type documents how a hold starts but not how it
+  ends. On the house, Navigators and Halo remotes offered no arrow keys for
+  the projector device, so whether Control4 sends a projector the end of a
+  hold was never seen, and holding to scroll a menu is not offered (#42).
 - UDP 4352, where the projector's status messages arrive: a device with no
   address leaves the port to a device of this driver that has one, when
   Control4 reports that device's address; a device takes it as soon as it
   gets an address; and a device that could not take it tries again after 2,
   10 and 60 seconds and then every minute, no longer every hour. After a move
   from 1.0, the new device listens within about a minute of the 1.0 device's
-  deletion. Until then, while the new device cannot take the port and
+  deletion (9 seconds on the house). Until then, while the new device cannot take the port and
   another device of this driver is in the project, Control Ports ends
   "UDP held" and Attention "UDP 4352 held by 1.0 device N?" (naming the
   first of those devices); while the new device also has no address and
@@ -90,33 +95,37 @@ listed; what a prerelease brought is in the release that follows it.
   the Lua log has the full detail (times, device numbers, the whole firmware
   string, every port, every Attention item) each time a row changes (#55,
   #61).
-- Three properties are renamed so that their names show whole in
-  Composer's label column: MAC Address Override is now MAC Override, Find
+- Three properties have shorter names, so that they show whole in
+  Composer's label column: 1.0's MAC Address Override is MAC Override, Find
   And Follow Address is Follow Address, and Input Switch Delay (s) is Input
-  Delay (s). A device updated in place keeps what was typed: at its first
-  start the driver copies each value set under an old name into the new
-  one, once, and logs it ("properties: carried …"). The old names stay in
-  the driver, hidden, and are kept holding the same values, so a return to
-  an earlier build shows what was set last; a value set under a new name
-  always wins (#61).
-- The HDMI inputs HDMI 1, HDMI 2 and HDMI 3 are now listed once in
-  Composer's Connections, as video inputs: an HDMI input carries the
-  picture and the sound in one cable, as Control4's own example of a TV
-  driver declares it, so the three separate HDMI audio inputs of the same
-  names are gone. AV In
-  keeps its stereo audio input, and the outputs and the room connection are
-  unchanged. Connect a source's HDMI output to the projector's HDMI input
-  only. When moving from 1.0, an audio connection into one of the 1.0
-  device's HDMI audio inputs has no counterpart on the new device: move the
-  HDMI output only. A device of an earlier 2.0 beta updated in place loses
-  the three inputs and any connection made to them, which Control4 advises
-  against for an update; read the device's Connections before updating, and
-  afterwards connect such a source's HDMI output to the HDMI input of the
-  same name. That update changes the driver's capabilities, so reboot the
-  controller from System Manager once after it (Composer's "Restart
-  Director?" is not enough), then choose File ▸ Refresh Navigators. A
-  source pick or programming line that still names one of the old HDMI
-  audio inputs selects that HDMI input (#68).
+  Delay (s). When moving a 1.0 device, type its values into the new names.
+  A device of 2.0 beta 1, 2 or 3 updated in place keeps what was typed: at
+  its first start the driver copies each value set under an old name into
+  the new one, once, and logs it ("properties: carried …"), as the house's
+  MAC Override showed. The old names stay in the driver, hidden, and are
+  kept holding the same values, so that one of those betas installed again
+  shows what was set last (not tried on a controller); a value set under a
+  new name always wins (#61).
+- The HDMI inputs HDMI 1, HDMI 2 and HDMI 3 are listed once in Composer's
+  Connections, as video inputs: an HDMI input carries the picture and the
+  sound in one cable, as Control4's own example of a TV driver declares
+  it, so there are no separate HDMI audio inputs of the same names (1.0
+  and the first four 2.0 betas had them). AV In keeps its stereo audio
+  input, and the outputs and the room connection are unchanged. Connect a
+  source's HDMI output to the projector's HDMI input only. When moving
+  from 1.0, an audio connection into one of the 1.0 device's HDMI audio
+  inputs has no counterpart on the new device: move the HDMI output only.
+  A device of 2.0 beta 1 to 4 updated in place loses the three inputs and
+  any connection made to them, which Control4 advises against for an
+  update; read the device's Connections before updating, and afterwards
+  connect such a source's HDMI output to the HDMI input of the same name.
+  That update changes the driver's capabilities, so reboot the controller
+  from System Manager once after it (Composer's "Restart Director?" is not
+  enough), then choose File ▸ Refresh Navigators; a device of beta 5 needs
+  neither. On the house, Composer listed the three inputs until that
+  reboot; after it they were gone and every other connection kept its
+  binding. A source pick or programming line that still names one of the
+  old HDMI audio inputs selects that HDMI input (#68).
 
 ### Fixed
 - Attention no longer reads "PJLink held by another client" while the
@@ -142,16 +151,16 @@ listed; what a prerelease brought is in the release that follows it.
   the picture (#55, #61).
 - After a power-on the projector's only PJLink session could stay busy
   until the driver restarted; the driver then reported that another system
-  held the port, and inputs failed with "connection refused". The cause is
-  assumed, not yet measured: a connection the driver gave up on while it
-  waited for the projector's greeting was closed with nothing written on
-  it, and the controller may keep such a connection open, so the projector
-  greets it later and waits for its line for ever. A check on the
-  controller will tell, and the issue stays open until it has run. The
-  driver no longer depends on how the controller closes such a connection:
-  before it gives up on one it writes a harmless status query on it
-  (`%1CLSS ?`), so the projector, as its firmware reads, answers and closes
-  it itself. Every PJLink connection the driver closes, once it is open,
+  held the port, and inputs failed with "connection refused". It has not
+  happened since: from beta 3 on, the house saw no lasting hold. The cause
+  was never measured, and the check on the controller that would have
+  shown it was dropped. It is assumed to be a connection the driver gave up
+  on while it waited for the projector's greeting, closed with nothing
+  written on it, which the controller may keep open, so that the projector
+  greets it later and waits for its line for ever. The driver no longer
+  depends on how the controller closes such a connection: before it gives
+  up on one it writes a harmless status query on it (`%1CLSS ?`), so the
+  projector, as its firmware reads, answers and closes it itself. Every PJLink connection the driver closes, once it is open,
   carries a line first, the command or that query (except one the
   projector refuses at once with PJLINK ERRA, where it waits for no line), and is closed so that
   the line goes out before the close; a connection whose greeting the driver
@@ -194,10 +203,30 @@ listed; what a prerelease brought is in the release that follows it.
   up to about five minutes while it is not answering (#48, #52).
 
 ### Known limits
-- What Composer, Navigators and Halo remotes show for a projector-type
-  device (the room's end point, Control4's own programming for projectors,
-  whether the Watch list still lists it) is checked in the 2.0 beta; the
-  manual says what to look at (#42, #40).
+- The driver does not set or follow the projector's address by itself:
+  that waits for checks on the controller that have not run. It searches
+  the local network and offers what it finds, and a projector that moves to
+  a new address is offered, not followed: click Use This Address, or type
+  the address under Connections ▸ Network. The search and Use This Address
+  have not been tried on a controller either: if nothing is offered while
+  the projector is on, type the address. A DHCP reservation for the
+  projector keeps its address (#25).
+- No volume or mute in Control4: the projector's volume steps stay switched
+  off, since the Composer checks of its audio paths have not run. AV In's
+  audio input, Optical Out and HDMI 2 eARC Out are in Connections but have
+  not been tried; let the room's receiver or soundbar own the sound (#26).
+- Power On Delay (s) holds back only the message that tells Control4 the
+  projector is on. Whether Control4 waits for that message before it powers
+  the room's other devices, and whether a Room Off sent meanwhile still
+  reaches them, has not been measured: keep it at 0 unless you have watched
+  what it does in your room, and sequence the room with programming on
+  Powered On instead (#24).
+- Of the projector's menu keys, Settings, Back, Home and OK have been seen
+  working; Up, Down, Left, Right and Menu are sent the same way and have not
+  been seen. HDMI 3 and AV In are selected by the codes the projector's
+  firmware gives them, not yet checked on a projector (#10).
+- Run so far only on controller OS 3.4.3, managed with Composer Pro 3.4.2;
+  OS 4.x has not been tried (#2).
 
 ## 1.0 "Deckard", build 40 (2026-12-03)
 
