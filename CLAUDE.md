@@ -19,6 +19,7 @@ Control4 DriverWorks driver for the AWOL Vision LTV-3500 Pro ultra-short-throw l
 
 - **Control4 AV guidelines** (owner, 2026-12-03: "fully AV compliant to C4 best practices"): the projector behaves like Control4's own displays; checklist `docs/c4-av-guidelines.md`; sources `~/c4-tools/reference/docs-driverworks-proxyprotocol/source/includes/` (`17_projector_protocol_notifications/`, `18_projector_proxy_commands/`, `28_tv_proxy_commands/` to `30_tv_capabilities/`). Every feature contract has a "Control4 guidelines" section; a departure only where the projector cannot, with its reason.
 - Lifecycle corner cases of anything automatic go into `docs/edge-cases-*.md` and the contract before code.
+- **pjsim follows the driver** (owner, 2026-12-08): `~/projects/gpu-toolkit` `gpu_toolkit/pjsim.py` models this driver's timing and state logic (power, queue, transport, address, follower, finder, listener, `config.lua`). A change to any of these updates pjsim in the same sitting: a new row in its `BUILDS` with the branch behind `self.build`, a test in `tests/test_pjsim.py` mirroring the driver's new spec case, the affected question re-run on the GPU and `results/pjsim.md` updated. Say in the PR which pjsim build models it, or why it needs none (docs, UI text, Composer-only).
 - Before adding an action, property, report or module ask whether a dealer other than this house would use it after the first install.
 - Needs the owner's hands: a controller reboot from System Manager, the projector's remote or menu, saying when the room is free. Otherwise act and report.
 
