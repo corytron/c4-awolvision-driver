@@ -156,7 +156,7 @@ prints, and `tools/devctl.py status` showing the driver polling
 ([`dev-loop.md`](dev-loop.md)).
 
 This pass never talks to the projector
-([`v1-design.md`](v1-design.md#114-dev-loop-checks) section 11.4). The dev
+([`v1-design.md`](v1-testing.md#114-dev-loop-checks) section 11.4). The dev
 device sits in a scratch room, never in the room of AWOL's device or of the
 release device, and is addressed to the VM's live fake projector:
 `tools/fakepj.py serve --live --bind 192.0.2.7 --notify 10.0.2.10:4352
