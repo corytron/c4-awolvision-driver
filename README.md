@@ -1,7 +1,6 @@
 # Control4 driver for the AWOL Vision LTV-3500 Pro
 
 [![CI](https://github.com/corytron/c4-awolvision-driver/actions/workflows/ci.yml/badge.svg)](https://github.com/corytron/c4-awolvision-driver/actions/workflows/ci.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/corytron/c4-awolvision-driver/badge)](https://scorecard.dev/viewer/?uri=github.com/corytron/c4-awolvision-driver)
 [![Changelog](https://img.shields.io/badge/changelog-CHANGELOG.md-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/github/license/corytron/c4-awolvision-driver)](LICENSE)
 
@@ -359,7 +358,7 @@ tools/               build.sh; check.sh (every check, as CI runs it) and setup-c
                      automation (composer/)
 deploy/              house.yaml: the desired state of the author's house
 docs/                status, design notes, contracts, research, checklists (see docs/README.md)
-.github/             the workflows (CI, Release, drift, labels, Scorecard, code scanning triage,
+.github/             the workflows (CI, Release, labels, code scanning triage,
                      Dependabot auto-merge), the labels, the release-note templates, the release
                      names and their meanings, Dependabot's settings, the issue and pull request
                      templates, CODEOWNERS

@@ -251,7 +251,7 @@ models and firmware, `composer` for what Composer and Director do, and
 `hardware` for what needs the controller, the projector, the receiver or a
 phone to close. The issue forms set `bug`, `enhancement` or `beta-feedback`;
 the maintainer adds the rest. Three labels belong to automation: `deploy`
-marks the one issue the drift workflow keeps open while `deploy/house.yaml`
+marks the one issue `deploy.py drift --issue` opens by request while `deploy/house.yaml`
 and the recorded deployment differ, `security` also marks the one code
 scanning issue the triage workflow keeps ([SECURITY.md](SECURITY.md)), and
 `dependencies` marks Dependabot's pull requests. Labels sort issues and pull
