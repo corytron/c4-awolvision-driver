@@ -2,7 +2,7 @@
 
 Seven throwaway drivers whose only job is to answer questions about what
 Director and Composer do, for part A of the hardware session of
-[`v1-design.md` §11.5](../../docs/v1-design.md#115-the-hardware-session-of-2026-12-03)
+[`v1-design.md` §11.5](../../docs/archive/v1-design-history.md#115-the-hardware-session-of-2026-12-03)
 (steps A2 and A3). Each check's question comes from
 [`edge-cases-control4.md` §12](../../docs/edge-cases-control4.md#12-composer-checks-that-remain)
 (K1 to K12), §11.5 (K13 to K17, K19, PTK1, PTK2, K3's lettered steps, K8, K9
@@ -382,7 +382,7 @@ run before K4 has.
   row (address, state), the row's right-click menu (read, Escape), Tools ▸
   Network Tools (its colour), its properties, and Copy All of every script that
   names it. Note its **driver file name**: K8's last step needs it.
-- **K20** ([§11.5](../../docs/v1-design.md#115-the-hardware-session-of-2026-12-03)):
+- **K20** ([§11.5](../../docs/archive/v1-design-history.md#115-the-hardware-session-of-2026-12-03)):
   read the Denon driver's model string and its connections (which receiver HDMI
   output is bound to the projector's input) in Composer. One look by the owner
   at the receiver's menu for the HDMI output set for ARC or eARC, changing
@@ -421,7 +421,7 @@ or `ReceivedFromNetwork`, the `OnDriverDestroyed` / `OnDriverInit` /
 VM, the listener's TCP 4352 and 4660 lines at the noted times. Expected: no
 connection at all.
 
-**Means** ([V4](../../docs/v1-design.md#2-decisions), 6001's row of §3.3): no
+**Means** ([V4](../../docs/v1-decisions-a.md#2-decisions), 6001's row of §3.3): no
 connection, so route C stands and 6001 declares 4352 and 4660 as written. A
 connection to 4352 that the probe did not make (EC N7): 6001 declares TCP
 4660 only, decided before release, and the driver still never uses
@@ -507,7 +507,7 @@ and on the VM, for each 4363 connection, the `fin` line (with its delay after
 the accept, about 3000 ms if the Close took effect) or none, then
 `late greeting acked`, `late greeting reset` or `late greeting no answer`.
 
-**Means** (V4, [§6.4](../../docs/v1-design.md#64-constants-and-switches-configlua)):
+**Means** (V4, [§6.4](../../docs/v1-wire-state.md#64-constants-and-switches-configlua)):
 - `Write`, `ReadUntil` with a function and `Close` work: route C is settled
   for OS 3.4.3 and `common/tcp_tx.lua` stands as built. The client cannot
   write or read: the route A back end of `tcp_tx` (V4), if K2 allows it.
@@ -524,7 +524,7 @@ the accept, about 3000 ms if the Close took effect) or none, then
 - Two `recv` lines: one frame per `Write` holds (V6, AC5).
 - `GetDeviceMAC(6001)` answers right after an exchange: V16's learning by
   ARP works as designed (the VM's MAC here, cut to two octets).
-- Steps 7 and 8, the late port (#55, [`projector-driver-design.md` §11](../../docs/projector-driver-design.md#11-beta-3-2026-12-05-55-then-52)
+- Steps 7 and 8, the late port (#55, [`projector-driver-design.md` §11](../../docs/archive/projector-driver-design-betas.md#11-beta-3-2026-12-05-55-then-52)
   G1): a `fin` about 3000 ms after the accept, then `late greeting reset`:
   that `Close` releases the socket, the assumed cause of #55 is ruled out and
   the path that held the session is still unknown (#55 stayed open for it
@@ -638,7 +638,7 @@ this section runs.
    and `OnDriverLateInit DIT_UPDATING; 6001 address …`.
 6. **K9 Bind UDP 4352** again, then **K9 Release UDP 4352**.
 
-**Means** ([V18](../../docs/v1-design.md#2-decisions)): `CreateServer` true and
+**Means** ([V18](../../docs/v1-decisions-a.md#2-decisions)): `CreateServer` true and
 both datagrams delivered whole, with the sender: `LISTEN_UDP` stays true and
 no delimiter is right. `CreateServer` false (and `PortInUse` true before: the
 port is another driver's, EC X3): `LISTEN_UDP` false, polling only, Status
@@ -689,7 +689,7 @@ This search is the one packet of part A that is meant to reach the projector: a
 read it answers (§11.5; the other, a `%1CLSS ?` read, only if 6001 is misaimed). The magic packets reach every device on the LAN and wake
 none: no device has the documentation MAC.
 
-**Means** ([§5.5, §5.6](../../docs/v1-design.md#55-wake-on-lan)):
+**Means** ([§5.5, §5.6](../../docs/v1-wire-state.md#55-wake-on-lan)):
 `SendWOL` with a port argument sends the 102-byte packet on 3.4.3, in both
 MAC spellings: `projector/wol.lua` as built (ports 9 and 7 in a release).
 Nothing reaches the VM: the finding goes to the issue before any wake test.
@@ -753,7 +753,7 @@ for that step (K19 above all needs one).
 4. **The default end points** (set-up steps 2 and 3): what the room's Video End
    Point and Video Audio End Point became for each proxy.
 
-**Means** ([V2](../../docs/v1-design.md#2-decisions), V30, owner question Q10):
+**Means** ([V2](../../docs/v1-decisions-a.md#2-decisions), V30, owner question Q10):
 `tv` stays unless `projector` shows something the owner values and costs
 nothing `tv` gives; the differences go to Q10 for his answer, before the
 first device exists on the house. A projector probe that Composer shows
@@ -945,7 +945,7 @@ answer`. Watch Probe Source A first, so the room is on.
 **Read**: the `OnWatchedVariableChanged` lines after each notification, or
 none; what Composer and the Navigator show.
 
-**Means** (EC R11; [V21](../../docs/v1-design.md#2-decisions)): no room
+**Means** (EC R11; [V21](../../docs/v1-decisions-a.md#2-decisions)): no room
 variable moves and only the device's power display follows: "notify the
 truth only" is safe at any moment, as designed. An unsolicited `OFF` (or
 `INPUT_CHANGED`) changes 1000, 1002 or 1010: the notifications are not
@@ -1001,7 +1001,7 @@ and variable 1009); the `SET_INPUT` lines (`INPUT` 1000, A's video on
 HDMI 1, or 3003, its audio on AV In; `OUTPUT` 4000 or 4001); and, for
 each of the two frames, whether anything differs.
 
-**Means** ([V29, V53](../../docs/v1-design.md#2-decisions), §3.3): Composer routes a
+**Means** ([V29, V53](../../docs/v1-decisions-a.md#2-decisions), §3.3): Composer routes a
 source's audio through 3003 and out of 4000 on **both** frames: the audio
 connections stay in release 1, as the default says. It refuses or never routes
 on either: they are left out (they can be added later). 4001 binds and routes
@@ -1254,8 +1254,8 @@ of K3e, parked with it.
 
 ## References
 
-- [`v1-design.md` §11.5](../../docs/v1-design.md#115-the-hardware-session-of-2026-12-03):
-  the session and its checks; [§2](../../docs/v1-design.md#2-decisions)
+- [`v1-design.md` §11.5](../../docs/archive/v1-design-history.md#115-the-hardware-session-of-2026-12-03):
+  the session and its checks; [§2](../../docs/v1-decisions-a.md#2-decisions)
   (V64: the variants) and [§3](../../docs/v1-design.md#3-the-release-1-frame): the
   decisions and the frame they settle.
 - [`edge-cases-control4.md` §12](../../docs/edge-cases-control4.md#12-composer-checks-that-remain):

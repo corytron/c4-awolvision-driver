@@ -19,7 +19,7 @@ Documentation tab
 No build of v1 has been installed yet, so every step is **Open**. A step
 marked **pending** expects the contract's default and names the hardware
 or Composer check that may change it
-([`v1-design.md`](v1-design.md#115-the-hardware-session-of-2026-12-03)).
+([`v1-design.md`](archive/v1-design-history.md#115-the-hardware-session-of-2026-12-03)).
 
 **Amended 2026-12-03** for the amendments of the contract (power-on timing,
 #24; address finding and following, #25; audio, built dormant, #26; the
@@ -29,7 +29,7 @@ number moved. Steps that need the VM's fake projector say so; the others
 are for the house's projector, with the room free.
 
 **Settling pass, 2026-12-03 (v1 V68).** The hardware session of that day ran from the VM, not in
-Composer ([`v1-design.md`](v1-design.md#115-the-hardware-session-of-2026-12-03), "Results"): it measured the
+Composer ([`v1-design.md`](archive/v1-design-history.md#115-the-hardware-session-of-2026-12-03), "Results"): it measured the
 projector's timings and settled some expectations marked pending below. No step has been run in Composer, no
 build is installed and every step is still **Open**. What changed in the steps: 3 and 42 (the icon is a grey
 figure of the projector itself), 12 (the measured times), 13 (the off is confirmed with one OK: the projector is dark about 6 s after the key, Control4 reports it at about 20 s),
@@ -447,7 +447,7 @@ device is disarmed (step 33) or the cutover is done.
 
 ## H. Moving from AWOL's own driver
 
-The cutover of [`v1-design.md`](v1-design.md#92-the-cutover-sitting)
+The cutover of [`v1-design.md`](v1-failures.md#92-the-cutover-sitting)
 section 9.2, the manual's section 5 in dealer words. The room is free
 throughout; the Windows session keeps every value it clears in its local
 record on the Windows machine, never in the repository. Each step has the

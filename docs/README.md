@@ -146,6 +146,17 @@ follow them, and each says where its numbers are cited.
   module's interface, the wire contracts, the state machines, the answer to
   every edge case and guideline, the move from AWOL's own driver, the
   Composer surface, and the hardware session that settles what is pending.
+  Since 2026-12-08 (#85) the contract is split so an agent reads only the part it needs, section and
+  decision numbers unchanged: [`v1-design.md`](v1-design.md) is the index (the decision index V1 to V68, the
+  file map, precedence, marks and section 3, the frame the ledger spec reads), with
+  [`v1-acceptance.md`](v1-acceptance.md) (1), [`v1-decisions-a.md`](v1-decisions-a.md),
+  [`v1-decisions-b.md`](v1-decisions-b.md), [`v1-decisions-c.md`](v1-decisions-c.md) (2),
+  [`v1-modules-a.md`](v1-modules-a.md), [`v1-modules-b.md`](v1-modules-b.md),
+  [`v1-modules-c.md`](v1-modules-c.md) (4), [`v1-wire-state.md`](v1-wire-state.md) (5, 6),
+  [`v1-failures.md`](v1-failures.md) (7 to 9), [`v1-surface.md`](v1-surface.md) (10) and
+  [`v1-testing.md`](v1-testing.md) (11.1 to 11.4); the amendment passes, the hardware session (11.5), the work
+  split (12) and the owner's questions (13) are in
+  [`archive/v1-design-history.md`](archive/v1-design-history.md) (record).
   Four documents of 2026-12-03 sit beside it and amend it by reference (below);
   its "Precedence, numbering and the fold" block says which text wins where
   they differ, and it carries the owner's twenty numbered replies (section 13.1)
@@ -177,6 +188,9 @@ follow them, and each says where its numbers are cited.
   the first build of the real driver that creates any device, the renderer `tools/icons/render_device.py`
   (numpy, by hand), the standard-library checker `tools/make_icons.py` and its tests, the Navigator question
   and its check K17.
+- Archives (records, cut 2026-12-08, #85): [`archive/status-history.md`](archive/status-history.md) (the status page as it stood
+  on 2026-12-06) and [`archive/projector-driver-design-betas.md`](archive/projector-driver-design-betas.md) (the contracts of
+  betas 2 to 4, sections 10 to 12 of the next entry).
 - [`projector-driver-design.md`](projector-driver-design.md) (contract,
   2026-12-04, #42, #43, #40): release 2.0, the projector driver. The owner's
   decisions (the `projector` proxy; projector only, with 1.0's
