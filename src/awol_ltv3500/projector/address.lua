@@ -674,6 +674,7 @@ function A:reapply_revert(w)
 	self.log.warn("address: the address was set back to %s inside %d ms of the write: writing %s again", tostring(w.from),
 		self:cfg("REVERT_MS", 0), tostring(w.address))
 	self.known = w.from
+	self:call("power", "hint", "address", "follow")   -- #78: the re-apply is a follow to the same projector
 	local fl = self:obj("follower")
 	if not fl or type(fl.write) ~= "function" then return self:dealer_edit(w.from) end
 	local gen = self.gen
@@ -1156,6 +1157,11 @@ end
 function A:wrote_aborted(info)
 	self.log.warn("address: the address changed during the confirmation of %s: the dealer's address stands",
 		tostring(info and info.address))
+	-- #78: every end of a follow resets power before the settle flags release a waiter parked on it, as a
+	-- confirmed follow does: a silence confirmed while the follow settled is evidence about an address that is
+	-- no longer the question, never a proxy OFF. sync() may end here with nothing done (a revert read inside
+	-- the write window) or in a re-apply that tells power nothing of its own.
+	self:call("power", "hint", "address", "follow")
 	self:sync()
 	self:end_confirm(false)
 	self:notify()
