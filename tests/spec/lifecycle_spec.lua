@@ -2872,6 +2872,25 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 			assert.equal(H.HOST, again[1].was)
 			assert.equal(H.MOVED, again[1].address)
 		end)
+
+		-- #78: silence at the old address confirmed while the follow settles parks power's waiter; an end of the follow
+		-- that did not reset power (a revert seen inside the write window, path W, or a re-apply, path R) released it
+		-- and sent a proxy OFF while the projector was on at the new address. AC7, checked after every case, fails then.
+		for _, shape in ipairs({ { "W", 0, 1000 }, { "R", 30000, 1000 }, { "R", 30000, 3000 } }) do
+			for _, revert in ipairs({ 300, 900, 1500, 2500, 3500 }) do
+				for _, down in ipairs({ 3, 14 }) do
+					case(("#78 path %s: REVERT_MS %d, ARP_LAG_MS %d, a revert %d ms after the write, down %d s: no OFF "
+						.. "before silence is confirmed"):format(shape[1], shape[2], shape[3], revert, down), function(s)
+						s:configure({ config = { REVERT_MS = shape[2], ARP_LAG_MS = shape[3] } })
+						s:installed_armed()
+						s.c4.composer_revert = revert
+						s.c4.composer_revert_times = 1
+						s:move(H.MOVED, { down_s = down })
+						s:advance(120000)
+					end)
+				end
+			end
+		end
 	end)
 
 	describe("CT14: Composer's Network page and Network Tools", function()

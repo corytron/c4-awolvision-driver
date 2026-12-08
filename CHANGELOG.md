@@ -172,6 +172,11 @@ listed; what a prerelease brought is in the release that follows it.
   old HDMI audio inputs selects that HDMI input (#68).
 
 ### Fixed
+- A projector the driver follows to a new address is no longer reported Off
+  for a moment when Composer puts the old address back during the follow:
+  the driver now treats the silence at the old address as out of date in
+  that case too, and Off is sent only once the projector really stops
+  answering (#78).
 - Attention no longer reads "PJLink held by another client" while the
   projector is only starting: it is raised only when PJLink is still busy
   after the driver's second rest, about a minute later (Status still says

@@ -42,8 +42,8 @@ Every open item is an issue (`gh issue list --state open`).
   Round 3 (steps 82 to 85, the owner's test of a real address change); Round 1 passed (Discussion #80). It holds 2.0.
 - **#75** Release 2.0 "Rachael": documents merged (#76); released from beta 6 once Rounds 2 and 3 pass, then the
   Release workflow, the desired-state pull request and the update in place.
-- **#78** Follow: an `ARP_LAG_MS` of 3 s or more can send a false proxy `OFF` before silence is confirmed (CT13).
-  Beta 6 ships 1000 ms, so it does not arise; fix in a later release.
+- **#78** Follow: a revert by Composer during a follow could send a false proxy `OFF` (with the shipped 1000 ms, a
+  revert within 1 s of the write). Fixed on `fix/early-off-78` (both ends of a follow reset power), in the next build.
 - **#79** Follow: a discovery pass keeps retrying a refusing candidate for up to about 90 s after an Off; results
   are discarded and nothing is written. Low impact.
 - **#81** An address the driver writes after a page clear is live but missing from project backups.
