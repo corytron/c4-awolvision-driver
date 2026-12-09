@@ -9,7 +9,7 @@
 # v1.0-beta.1, build: the build number its package carries, which Composer shows
 # as Driver Version); drivers: names the release's packages without .c4z.
 environment: house
-release: v2.0-beta.7
-build: 82
+release: v2.0
+build: 90
 drivers: awol_ltv3500
 debug_mode: Off
