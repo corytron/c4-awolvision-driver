@@ -80,6 +80,7 @@ M.REASONS = {
 	wake_not_sent = "WOL not sent", no_mac = "MAC not known yet",
 	no_address = "no address", startup_guard = "no On at a restart",
 	unknown_input = "no such input", projector_off = "projector is off",
+	moved = "projector moved",
 	dropped_at_start = "Director restarted", superseded_by_off = "cancelled by Off",
 	superseded_by_on = "cancelled by On", silence = "went quiet",
 	already_off = "already off", stayed_off = "stayed off",

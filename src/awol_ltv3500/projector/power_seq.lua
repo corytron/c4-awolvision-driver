@@ -675,6 +675,13 @@ function S:poll_done(result)
 	if self.obs == "UNREACHABLE" then
 		self.backoff = math.min((self.backoff or self.cfg.POLL_BACKOFF_MS) * 2, self.cfg.POLL_BACKOFF_MAX_MS)
 	end
+	if self.obs == "UNREACHABLE" and self.moved_away and self.confirmed and not self:addr("moved_to") then
+		-- #95: the offer that made the silence Not Answering is gone (OFFER_MS, a clear) and the bound address is
+		-- still silent: nothing says the projector is elsewhere any more, so the silence is decided again, as Off
+		self.log.info("power: the projector's other address is no longer offered: the silence is decided again")
+		self.moved_away = nil
+		return self:silence_confirmed()
+	end
 	local it = self.intent
 	if it and it.r9 and self.obs == "OFF" then
 		local e = self.classify(result)

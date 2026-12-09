@@ -463,6 +463,12 @@ function P:drive()
 		if obs == "UNREACHABLE" then return self:end_intent("failed", "not_answering", nil, EV.OFF_FAILED) end
 		return
 	end
+	if obs == "UNREACHABLE" and self.moved_away and not it.woke then
+		-- #95: the projector is on at an address the driver did not follow; a wake at the bound address would fail
+		-- and end Off. Refused, naming the way out (Use This Address); the proxy keeps what it was told
+		if it.applying then self:inputs_cancel(it, "the projector moved") end
+		return self:end_intent("refused", "moved")
+	end
 	if (obs == "OFF" or obs == "UNREACHABLE") and not it.woke then
 		if it.no_wake then return self:end_intent("refused", "projector_off") end
 		return self:begin_wake()
