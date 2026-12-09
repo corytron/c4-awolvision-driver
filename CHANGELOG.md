@@ -15,6 +15,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 2.1 "Owl", build 104 (2026-12-09)
+
 ### Changed
 - A projector that moves to a new address the driver does not follow by
   itself (Follow Address Off, for example) is no longer reported Off, or
