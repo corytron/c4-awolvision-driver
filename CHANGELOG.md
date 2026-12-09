@@ -15,6 +15,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 2.0 "Rachael", build 90 (2026-12-08)
+
 ### Added
 - Navigators, the Control4 app and Halo remotes show the driver's own picture
   of the projector instead of a stock symbol: a crisp, symmetric low-poly
