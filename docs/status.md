@@ -7,9 +7,9 @@ decisions; where they and this page disagree about the present, this page and th
 
 ## What runs on the house
 
-- **Prerelease 2.1-beta.1 "Owl", build 99**, one device of `awol_ltv3500.c4z` (the `projector` proxy,
-  "AWOL Vision LTV-3500 Pro Projector (community)"), installed in place on 2026-12-09 (deployment 8418901031);
-  `deploy/house.yaml` reads `release: v2.1-beta.1`, `build: 99`, `drivers: awol_ltv3500`, `debug_mode: Off`.
+- **Release 2.1 "Owl", build 104**, one device of `awol_ltv3500.c4z` (the `projector` proxy,
+  "AWOL Vision LTV-3500 Pro Projector (community)"), installed in place on 2026-12-09 (deployment 8419157861; 2.1-beta.1, build 99, was on it for an hour before);
+  `deploy/house.yaml` reads `release: v2.1`, `build: 104`, `drivers: awol_ltv3500`, `debug_mode: Off`.
   It is release 2.0 "Rachael" (build 90, 2026-12-08) plus the #95 fix: a projector that moved to an address the
   driver does not follow is Not Answering, never Off. Automatic address finding and following are on.
   Beta 6 turns automatic address finding and following on (`Follow Address` On, `MAC Override` set; contract
@@ -29,9 +29,10 @@ decisions; where they and this page disagree about the present, this page and th
 ## On GitHub
 
 - **Releases:** `v1.0-beta.1`, `v1.0` "Deckard" (build 40), prereleases `v2.0-beta.1` to `v2.0-beta.7` "Rachael"
-  (builds 45, 50, 57, 61, 65, 73, 82), `v2.0` "Rachael" (build 90), prerelease `v2.1-beta.1` "Owl" (build 99). The environment `house` records every install.
-- **`main`** holds 2.1-beta.1: release 2.0, the #95 fix (pull request #101), the codename (#103) and the
-  desired-state commit (#105).
+  (builds 45, 50, 57, 61, 65, 73, 82), `v2.0` "Rachael" (build 90), prerelease `v2.1-beta.1` "Owl" (build 99), `v2.1` "Owl" (build 104), released without a hardware check of the
+  move (the owner's decision). The environment `house` records every install.
+- **`main`** holds release 2.1: release 2.0, the #95 fix (pull request #101), the codename (#103) and the
+  desired-state commit with the stamped CHANGELOG (#107).
 - Public repo, Apache-2.0; `main` protected (pull requests only, four CI checks, branch current); CodeQL, secret
   scanning and push protection on; project board 4 "AWOL projector driver"; labels as `.github/labels.json`.
 - Discussions hold the releases and the install rounds up to #80; reports now go in the issue or PR.
@@ -44,6 +45,8 @@ Every open item is an issue (`gh issue list --state open`).
   not reproduced in the fake runtime yet.
 - **#102** Two minor edges of Not Answering (moved), from the #95 review: a spurious Powered On after a Director
   start while moved, and a newer finder offer hiding the held one (likely the cause of #94).
+- **#55** (reopened 2026-12-09) Another client held PJLink at a Control4 power-on on 2026-12-09 12:45 and the input
+  step was refused; the holder is unknown.
 - **#79** Follow: a discovery pass keeps retrying a refusing candidate for up to about 90 s after an Off; results
   are discarded and nothing is written. Low impact.
 - **#81** An address the driver writes after a page clear is live but missing from project backups.
@@ -53,7 +56,7 @@ Every open item is an issue (`gh issue list --state open`).
 - **#85** This slimming of CLAUDE.md and the contracts.
 
 Closed as not planned (2026-12-06): #66 (the e2e check's AC3 fails about one run in three on the VM; CI does not
-run e2e) and #55 (PJLink hold; betas 3 to 5 showed none on the house).
+run e2e).
 
 ## Open questions for the owner
 
