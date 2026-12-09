@@ -15,6 +15,13 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Changed
+- A projector that moves to a new address the driver does not follow by
+  itself (Follow Address Off, for example) is no longer reported Off, or
+  Turned Off Outside Control4, while it is still on: Power State reads Not
+  Answering, Control4 is not told the projector is off, and Use This Address
+  brings it back to On with no power event (#95).
+
 ## 2.0 "Rachael", build 90 (2026-12-08)
 
 ### Added
