@@ -7,9 +7,10 @@ decisions; where they and this page disagree about the present, this page and th
 
 ## What runs on the house
 
-- **Prerelease 2.0-beta.6 "Rachael", build 73**, one device of `awol_ltv3500.c4z` (the `projector` proxy,
-  "AWOL Vision LTV-3500 Pro Projector (community)"), installed in place (deploy issue #84, closed);
-  `deploy/house.yaml` reads `release: v2.0-beta.6`, `build: 73`, `drivers: awol_ltv3500`, `debug_mode: Off`.
+- **Prerelease 2.0-beta.7 "Rachael", build 82**, one device of `awol_ltv3500.c4z` (the `projector` proxy,
+  "AWOL Vision LTV-3500 Pro Projector (community)"), installed in place on 2026-12-08 (deployment 8383928385);
+  `deploy/house.yaml` reads `release: v2.0-beta.7`, `build: 82`, `drivers: awol_ltv3500`, `debug_mode: Off`.
+  Beta 7 is beta 6 plus the #78 fix.
   Beta 6 turns automatic address finding and following on (`Follow Address` On, `MAC Override` set; contract
   [`follow-enable-design.md`](follow-enable-design.md)). The three HDMI audio inputs are gone since beta 5 (#68,
   [`hdmi-audio-design.md`](hdmi-audio-design.md), departure D7); the room's audio goes to the receiver.
@@ -38,12 +39,14 @@ decisions; where they and this page disagree about the present, this page and th
 
 Every open item is an issue (`gh issue list --state open`).
 
-- **#77** Beta 6 is on the house. Left: Round 2 of its checklist (steps 78 to 81, the install read-back) and
-  Round 3 (steps 82 to 85, the owner's test of a real address change); Round 1 passed (Discussion #80). It holds 2.0.
-- **#75** Release 2.0 "Rachael": documents merged (#76); released from beta 6 once Rounds 2 and 3 pass, then the
-  Release workflow, the desired-state pull request and the update in place.
-- **#78** Follow: a revert by Composer during a follow could send a false proxy `OFF` (with the shipped 1000 ms, a
-  revert within 1 s of the write). Fixed on `fix/early-off-78` (both ends of a follow reset power), in the next build.
+- **#77** Automatic finding and following: Rounds 1 to 3 passed. Round 3 ran on the house on 2026-12-08, on beta 7:
+  a move while on was followed in 13 s with Power State On throughout, and a Control4 On after a move in standby was
+  followed back and landed in 51 s (results in a #77 comment). It left #94 and #95.
+- **#75** Release 2.0 "Rachael": documents merged (#76); to be released from beta 7, then the desired-state pull
+  request and the update in place.
+- **#94** Follow Off: the "Now at …? Follow is Off" offer cleared itself 4 s after it was raised (Round 3, 84 (b));
+  not reproduced in the fake runtime yet.
+- **#95** Follow Off: a projector that moved while on is reported Off ("Off outside Control4"); the owner's decision.
 - **#79** Follow: a discovery pass keeps retrying a refusing candidate for up to about 90 s after an Off; results
   are discarded and nothing is written. Low impact.
 - **#81** An address the driver writes after a page clear is live but missing from project backups.
