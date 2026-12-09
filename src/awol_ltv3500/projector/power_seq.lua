@@ -68,6 +68,12 @@ function S:came_up(from, pj_answered)
 	end
 	local it = self.intent
 	if it and it.kind == "off" then return self:off_met_answer(from) end
+	-- #95: Not Answering because the projector had moved (power_evidence silence_confirmed): it answers again, at the
+	-- bound address or at the one the dealer's click followed, and it was on all along: On, with no power event
+	if from == "UNREACHABLE" and self.moved_away and not it then
+		self.moved_away = nil
+		return self:back_on("moved")
+	end
 	local ours = it ~= nil or from == "WAKING"
 	local late = self.late
 	self.late, self.adopted = nil, nil   -- an adoption whose boot went off before ready is not this boot's

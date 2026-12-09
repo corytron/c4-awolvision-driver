@@ -247,6 +247,7 @@ function P:set_state(new, why)
 	why = why or {}
 	why.events = why.events or {}
 	self.obs, self.since, self.since_epoch = new, self:now(), self:epoch()
+	self.moved_away = nil   -- #95: only a silence_confirmed that leads to UNREACHABLE sets it, after this
 	-- V38: the hold is decided before what Control4 is told. A boot a Control4 ON caused holds the proxy ON
 	-- for the dealer's delay; the observed state leaving BOOTING and ON cancels a hold, never sends it late.
 	if new == "BOOTING" then

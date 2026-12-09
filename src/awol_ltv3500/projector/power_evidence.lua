@@ -267,6 +267,19 @@ function S:silence_confirmed()
 	self:stage_clear()
 	local obs = self.obs
 	if obs == "SHUTTING_DOWN" then return self:check_off_done() end
+	-- #95: silence at the bound address while the projector announced itself at an address the driver did not
+	-- follow (Follow Address Off, a pending edit, the caps, ...) is a projector somewhere else: Not Answering, and
+	-- Control4 is told nothing (no proxy OFF, no Turned Off Outside Control4). A command under way keeps v1's path.
+	if self.intent == nil and (obs == "UNKNOWN" or obs == "BOOTING" or obs == "ON" or obs == "UNREACHABLE") then
+		local moved = self:addr("moved_to")
+		if moved then
+			self.log.info("power: silent at the bound address, and the projector announced itself at %s: not "
+				.. "answering, not off", tostring(moved))
+			self:set_state("UNREACHABLE", { reason = "moved", address = moved })
+			self.moved_away = moved   -- came_up: the same projector, on all along (set after set_state, which clears it)
+			return
+		end
+	end
 	if obs == "UNKNOWN" or obs == "BOOTING" or obs == "ON" or obs == "UNREACHABLE" then return self:went_off(obs) end
 end
 

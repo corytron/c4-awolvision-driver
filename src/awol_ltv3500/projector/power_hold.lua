@@ -104,6 +104,7 @@ function H:address_changed()
 	self:obj("identity", "reset")
 	self:forget()
 	local before = self.SEEN[self.obs] or (self.resolve and self.resolve.before)
+	if self.obs == "UNREACHABLE" and self.moved_away then before = "on" end   -- #95: it moved, it was not off
 	if not self:address() then
 		self:wake_over("no address")
 		local waiting = self.intent and self.intent.landed_wait

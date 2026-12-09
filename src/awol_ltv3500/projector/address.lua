@@ -1619,6 +1619,18 @@ function A:current_offer()
 	return o, o == nil and stale
 end
 
+-- #95 (owner, 2026-12-08): the address this projector announced itself at and the driver did not follow (a fresh
+-- held offer with a reason rows.lua shows as "Now at ...?"), or nil. Power asks it when the bound address falls
+-- silent: the projector is somewhere else, so it is not answering, not off.
+local MOVED = { address_switched_off = true, build_not_measured = true, write_refused = true, arp_unconfirmed = true,
+	pending = true, outside = true, flapping = true }
+
+function A:moved_to()
+	local o = self:current_offer()
+	if type(o) ~= "table" or not MOVED[o.why] or o.address == nil or o.address == self.known then return nil end
+	return o.address
+end
+
 function A:use_this(done)
 	done = type(done) == "function" and done or function() end
 	if self.stopped or not self.started then return false, "nothing_to_use" end
