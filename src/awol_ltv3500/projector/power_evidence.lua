@@ -270,7 +270,8 @@ function S:silence_confirmed()
 	-- #95: silence at the bound address while the projector announced itself at an address the driver did not
 	-- follow (Follow Address Off, a pending edit, the caps, ...) is a projector somewhere else: Not Answering, and
 	-- Control4 is told nothing (no proxy OFF, no Turned Off Outside Control4). A command under way keeps v1's path.
-	if self.intent == nil and (obs == "UNKNOWN" or obs == "BOOTING" or obs == "ON" or (obs == "UNREACHABLE" and self.moved_away)) then
+	local fresh = obs == "UNKNOWN" or obs == "BOOTING" or obs == "ON" or (obs == "UNREACHABLE" and self.moved_away)
+	if self.intent == nil and fresh then
 		local moved = self:addr("moved_to")
 		if moved then
 			self.log.info("power: silent at the bound address, and the projector announced itself at %s: not "
