@@ -1,4 +1,4 @@
-# Status of the AWOL projector driver (2026-12-08)
+# Status of the AWOL projector driver (2026-12-09)
 
 The single page of the present: what is built, what runs on the house, what is open. Contracts keep their
 decisions; where they and this page disagree about the present, this page and the code win. History
@@ -7,10 +7,11 @@ decisions; where they and this page disagree about the present, this page and th
 
 ## What runs on the house
 
-- **Prerelease 2.0-beta.7 "Rachael", build 82**, one device of `awol_ltv3500.c4z` (the `projector` proxy,
-  "AWOL Vision LTV-3500 Pro Projector (community)"), installed in place on 2026-12-08 (deployment 8383928385);
-  `deploy/house.yaml` reads `release: v2.0-beta.7`, `build: 82`, `drivers: awol_ltv3500`, `debug_mode: Off`.
-  Beta 7 is beta 6 plus the #78 fix.
+- **Prerelease 2.1-beta.1 "Owl", build 99**, one device of `awol_ltv3500.c4z` (the `projector` proxy,
+  "AWOL Vision LTV-3500 Pro Projector (community)"), installed in place on 2026-12-09 (deployment 8418901031);
+  `deploy/house.yaml` reads `release: v2.1-beta.1`, `build: 99`, `drivers: awol_ltv3500`, `debug_mode: Off`.
+  It is release 2.0 "Rachael" (build 90, 2026-12-08) plus the #95 fix: a projector that moved to an address the
+  driver does not follow is Not Answering, never Off. Automatic address finding and following are on.
   Beta 6 turns automatic address finding and following on (`Follow Address` On, `MAC Override` set; contract
   [`follow-enable-design.md`](follow-enable-design.md)). The three HDMI audio inputs are gone since beta 5 (#68,
   [`hdmi-audio-design.md`](hdmi-audio-design.md), departure D7); the room's audio goes to the receiver.
@@ -27,10 +28,10 @@ decisions; where they and this page disagree about the present, this page and th
 
 ## On GitHub
 
-- **Releases:** `v1.0-beta.1`, `v1.0` "Deckard" (build 40), prereleases `v2.0-beta.1` to `v2.0-beta.6` "Rachael"
-  (builds 45, 50, 57, 61, 65, 73). The environment `house` records every install.
-- **`main`** holds beta 6 (pull request #82) and its desired-state commit (#83); release 2.0's documents are in
-  (#76).
+- **Releases:** `v1.0-beta.1`, `v1.0` "Deckard" (build 40), prereleases `v2.0-beta.1` to `v2.0-beta.7` "Rachael"
+  (builds 45, 50, 57, 61, 65, 73, 82), `v2.0` "Rachael" (build 90), prerelease `v2.1-beta.1` "Owl" (build 99). The environment `house` records every install.
+- **`main`** holds 2.1-beta.1: release 2.0, the #95 fix (pull request #101), the codename (#103) and the
+  desired-state commit (#105).
 - Public repo, Apache-2.0; `main` protected (pull requests only, four CI checks, branch current); CodeQL, secret
   scanning and push protection on; project board 4 "AWOL projector driver"; labels as `.github/labels.json`.
 - Discussions hold the releases and the install rounds up to #80; reports now go in the issue or PR.
@@ -39,14 +40,10 @@ decisions; where they and this page disagree about the present, this page and th
 
 Every open item is an issue (`gh issue list --state open`).
 
-- **#77** Automatic finding and following: Rounds 1 to 3 passed. Round 3 ran on the house on 2026-12-08, on beta 7:
-  a move while on was followed in 13 s with Power State On throughout, and a Control4 On after a move in standby was
-  followed back and landed in 51 s (results in a #77 comment). It left #94 and #95.
-- **#75** Release 2.0 "Rachael": documents merged (#76); to be released from beta 7, then the desired-state pull
-  request and the update in place.
 - **#94** Follow Off: the "Now at …? Follow is Off" offer cleared itself 4 s after it was raised (Round 3, 84 (b));
   not reproduced in the fake runtime yet.
-- **#95** Follow Off: a projector that moved while on is reported Off ("Off outside Control4"); the owner's decision.
+- **#102** Two minor edges of Not Answering (moved), from the #95 review: a spurious Powered On after a Director
+  start while moved, and a newer finder offer hiding the held one (likely the cause of #94).
 - **#79** Follow: a discovery pass keeps retrying a refusing candidate for up to about 90 s after an Off; results
   are discarded and nothing is written. Low impact.
 - **#81** An address the driver writes after a page clear is live but missing from project backups.
