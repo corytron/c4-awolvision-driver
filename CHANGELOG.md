@@ -39,6 +39,11 @@ listed; what a prerelease brought is in the release that follows it.
   of the projector was not followed (#77).
 
 ### Changed
+- Following was tested with the real projector: a projector whose address
+  is changed by hand while it is on is followed within about 15 seconds
+  without ever showing Off, and one that moved while in standby is followed
+  during the next Control4 power-on, which then lands in about 50 seconds.
+  The Documentation tab's "Not yet checked" says what was shown (#77).
 - The driver is now a projector in Control4: a new file, `awol_ltv3500.c4z`,
   listed in Composer as **AWOL Vision LTV-3500 Pro Projector (community)**.
   It succeeds 1.0's `awol_projector.c4z`, a TV-type driver that gets no
