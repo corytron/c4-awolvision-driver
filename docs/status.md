@@ -45,8 +45,6 @@ Every open item is an issue (`gh issue list --state open`).
   not reproduced in the fake runtime yet.
 - **#102** Two minor edges of Not Answering (moved), from the #95 review: a spurious Powered On after a Director
   start while moved, and a newer finder offer hiding the held one (likely the cause of #94).
-- **#55** (reopened 2026-12-09) Another client held PJLink at a Control4 power-on on 2026-12-09 12:45 and the input
-  step was refused; the holder is unknown.
 - **#79** Follow: a discovery pass keeps retrying a refusing candidate for up to about 90 s after an Off; results
   are discarded and nothing is written. Low impact.
 - **#81** An address the driver writes after a page clear is live but missing from project backups.
@@ -56,7 +54,8 @@ Every open item is an issue (`gh issue list --state open`).
 - **#85** This slimming of CLAUDE.md and the contracts.
 
 Closed as not planned (2026-12-06): #66 (the e2e check's AC3 fails about one run in three on the VM; CI does not
-run e2e).
+run e2e) and #55 (PJLink hold; one sighting on 2026-12-09, likely the projector busy after a fast
+Off/On; parked by the owner, reopened if it comes back).
 
 ## Open questions for the owner
 
