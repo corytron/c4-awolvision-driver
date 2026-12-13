@@ -114,9 +114,7 @@ end
 -- place, and the first of them to come (the cancel's OnError, the kernel's failure, or an OnConnect after all) closes
 -- it again and lets it go; so does the backstop, should none come.
 local function drain(conn)
-	local client = conn.client
-	local ok, err = pcall(client.Close, client, false)
-	if not ok then conn.tx.log.warn("tcp_tx: Close failed: %s", tostring(err)) end
+	-- kept first: a cancel whose OnError ran inside Close would otherwise be released before it was kept
 	draining[conn] = true
 	local cfg = conn.tx.ctx.config
 	local ms = whole(type(cfg) == "table" and cfg.CONNECT_DRAIN_MS or nil, DRAIN_MS)
@@ -126,6 +124,9 @@ local function drain(conn)
 		conn.tx.log.debug("tcp_tx: %s: a connect still pending after %d ms: closed", where(conn), ms)
 		close_client(conn, false)
 	end)
+	local client = conn.client
+	local ok, err = pcall(client.Close, client, false)
+	if not ok then conn.tx.log.warn("tcp_tx: Close failed: %s", tostring(err)) end
 end
 
 local function close_now(conn)
@@ -136,12 +137,18 @@ local function close_now(conn)
 	close_client(conn, false)
 end
 
--- A callback of a client whose connection is over: a drained connect has ended (closed now), or one whose Close
--- Director did not act on (closed again). A connect that completed after all is closed at once: no connection of
--- the driver's is left open (the transport's own Close lines a PJLink one first).
+-- A callback of a drained connection (the only kind whose callbacks are still in place once it is over): its connect
+-- has ended, so it is closed again and let go. One that completed after all is closed at once: no connection of the
+-- driver's is left open (the transport's own Close lines a PJLink one first). From the 1 ms timer under the switch
+-- CLOSE_FROM_TIMER, as every other Close.
+local later   -- below: the 1 ms timer's queue
+
 local function stray(conn)
+	if not conn.client then return end
+	local cfg = conn.tx.ctx.config
+	if type(cfg) == "table" and cfg.CLOSE_FROM_TIMER == true then return later(conn.tx, { stray = conn }) end
 	-- flush: nothing of a caller's is queued on it; a line of the transport's may be
-	if conn.client then close_client(conn, true) end
+	close_client(conn, true)
 end
 
 -- Caller callbacks run from one 1 ms timer per tx, in order, each under
@@ -153,6 +160,8 @@ local function flush(tx)
 	for _, item in ipairs(items) do
 		if item.close then
 			close_now(item.close)
+		elseif item.stray then
+			if item.stray.client then close_client(item.stray, true) end
 		elseif item.epoch == generation and not tx.stopped then
 			local ok, err = pcall(item.fn, unpack(item.args, 1, item.n))
 			if not ok then tx.log.error("tcp_tx: a callback failed: %s", tostring(err)) end
@@ -160,7 +169,7 @@ local function flush(tx)
 	end
 end
 
-local function later(tx, item)
+later = function(tx, item)
 	tx.queue[#tx.queue + 1] = item
 	if not tx.flush_timer then tx.flush_timer = tx.ctx.timer(1, function() flush(tx) end) end
 end

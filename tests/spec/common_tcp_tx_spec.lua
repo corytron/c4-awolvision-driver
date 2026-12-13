@@ -971,6 +971,34 @@ describe("common.tcp_tx", function()
 			assert.equal(0, drains())
 		end)
 
+		it("under CLOSE_FROM_TIMER the second Close of a drained connect runs from the timer, not its callback",
+			function()
+			local s = setup({ config = { CLOSE_FROM_TIMER = true } })
+			s.tx:exchange(pjlink_opts(line_for), function() end)
+			local c = s.clients[1]
+			s.clock.advance(3001)
+			assert.equal(1, c:count("Close"))
+			c:err(110, "Connection timed out")
+			assert.equal(1, c:count("Close"), "not inside OnError")
+			s.clock.advance(1)
+			assert.equal(2, c:count("Close"))
+			assert.equal(0, drains())
+		end)
+
+		it("a cancel whose OnError runs inside Close is closed again and not kept", function()
+			local s = setup()
+			s.tx:exchange(pjlink_opts(line_for), function() end)
+			local c = s.clients[1]
+			local close = c.Close
+			c.Close = function(me, flush)
+				close(me, flush)
+				if me:count("Close") == 1 then me:err(125, "Operation canceled") end
+			end
+			s.clock.advance(3001)
+			assert.equal(2, c:count("Close"))
+			assert.equal(0, drains())
+		end)
+
 		it("an exchange that ends normally lets its client go: its callbacks become no-ops", function()
 			local s = setup()
 			local got, done = recorder()
