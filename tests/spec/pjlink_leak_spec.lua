@@ -674,6 +674,7 @@ describe("#110: no socket left behind with the projector off (OS 3.4.3's ignored
 			assert.same({}, bad)
 			assert.is_true(open <= 8, open .. " sockets open at once")
 			assert.is_true(#fake.tcp_clients() > 20, "the standby polls connected")
+			assert.is_true((w.c4.gc_collects or 0) > 10, "the clients let go were collected")
 		end)
 	end
 

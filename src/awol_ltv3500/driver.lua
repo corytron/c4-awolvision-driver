@@ -894,7 +894,9 @@ end
 -- Building the objects (section 4.18) ----------------------------------------------
 
 local function base_ctx(extra)
-	local ctx = { now = now, epoch = epoch, timer = timer, log = log, config = config }
+	-- collect (#110): a full collection, so a TCP client tcp_tx let go is destroyed and Director frees its socket
+	local ctx = { now = now, epoch = epoch, timer = timer, log = log, config = config,
+		collect = function() collectgarbage("collect") end }
 	for k, v in pairs(extra) do ctx[k] = v end
 	return ctx
 end

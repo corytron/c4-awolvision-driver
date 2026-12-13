@@ -8,7 +8,8 @@
 -- step that is over, from acting.
 --
 --   local tx = tcp_tx.new({ client = fn() -> C4:CreateTCPClient(), timer = fn(ms, fn) -> { cancel },
---                           now = fn() -> ms, log = common.log, config = projector.config })
+--                           now = fn() -> ms, log = common.log, config = projector.config,
+--                           collect = fn() -> collectgarbage("collect"), optional, #110 })
 --   local run = tx:exchange(opts, done)   run:cancel(reason)
 --   local link = tx:open(opts, on_open, on_closed)
 --   link:send(bytes, { ms, max }, done)    link:is_open()    link:close(why)
@@ -35,6 +36,9 @@ local draining = {}    -- every connection ended while its connect was pending, 
 local DRAIN_MS = 200000 -- default backstop of a drain: past Linux's 127 s of SYN retries (config CONNECT_DRAIN_MS)
 
 local function nop() end
+-- the callback a released client is left with: a wrapper of the client's callbacks passes it through as is
+M.NOP = nop
+local collecting = false   -- a collection is due (#110)
 local NOLOG = { debug = nop, info = nop, warn = nop, error = nop }
 
 -- A whole number from 1 to a day (a timer's ms, a line's max); `default` when not a number.
@@ -96,6 +100,16 @@ local function release(conn)
 	for _, name in ipairs({ "OnConnect", "OnRead", "OnError", "OnDisconnect" }) do
 		if type(client[name]) == "function" then pcall(client[name], client, nop) end
 	end
+	-- #110 (the house, build 116): Director frees a socket whose connect it never ended only when the client object is
+	-- destroyed, so a client let go is collected soon, not whenever Lua's collector next runs (one second later, once
+	-- for every client let go meanwhile; not inside the client's own callback, where it is still referenced).
+	local collect = conn.tx.ctx.collect   -- the driver's: collectgarbage("collect")
+	if collecting or type(collect) ~= "function" then return end
+	collecting = true
+	conn.tx.ctx.timer(1000, function()
+		collecting = false
+		pcall(collect)
+	end)
 end
 
 -- _2-Close.md: closes the connection; flush false: queued writes are not sent.

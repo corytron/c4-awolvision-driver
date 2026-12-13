@@ -185,6 +185,11 @@ result = { outcome, written, line, greeting, at, t = { connect, greeting, reply 
   the kernel's `OnError`, or an `OnConnect` after all) closes it again, with
   flush, as does the backstop. After a connection's last `Close`, tcp_tx
   keeps nothing of the client, and the client's callbacks become no-ops.
+  The house showed (build 116) that Director frees such a socket only when
+  the client object is destroyed: tcp_tx asks the driver for a full
+  collection (`ctx.collect`) one second after it lets a client go, and the
+  transport's PJLink wrapper passes tcp_tx's no-op (`tcp_tx.NOP`) through
+  unwrapped, so nothing of the request keeps the client reachable.
   None of this reaches the caller, who hears `connect_timeout` at the
   deadline as before.
 - `done` runs from a 1 ms timer, never inside a socket callback. Whether a

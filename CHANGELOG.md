@@ -15,6 +15,12 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Fixed
+- The sockets of attempts to reach a projector that is off are now freed as
+  soon as the controller is done with them. 2.2 freed them only slowly, and
+  not at all for PJLink, so they still built up, about half as fast as
+  before (#110).
+
 ## 2.2 "Spider", build 116 (2026-12-13)
 
 ### Fixed

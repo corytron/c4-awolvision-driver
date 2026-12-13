@@ -999,6 +999,27 @@ describe("common.tcp_tx", function()
 			assert.equal(0, drains())
 		end)
 
+		it("a client let go is collected one second later, once for every client let go meanwhile", function()
+			local clock = new_clock()
+			local collects, list = 0, {}
+			local tx = tcp_tx.new({ timer = clock.timer, now = function() return clock.now end,
+				collect = function() collects = collects + 1 end,
+				client = function() local c = new_client() list[#list + 1] = c return c end })
+			tx:open({ host = HOST, port = 4660 }, function() end, function() end)
+			tx:open({ host = HOST, port = 4661 }, function() end, function() end)
+			list[1]:connect()
+			list[2]:connect()
+			list[1]:disconnect(0, "")
+			list[2]:disconnect(0, "")
+			assert.equal(0, collects, "not inside the client's own callback")
+			clock.advance(999)
+			assert.equal(0, collects)
+			clock.advance(1)
+			assert.equal(1, collects)
+			clock.advance(60000)
+			assert.equal(1, collects)
+		end)
+
 		it("an exchange that ends normally lets its client go: its callbacks become no-ops", function()
 			local s = setup()
 			local got, done = recorder()
