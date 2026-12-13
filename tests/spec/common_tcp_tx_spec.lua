@@ -872,6 +872,150 @@ describe("common.tcp_tx", function()
 		end)
 	end)
 
+	-- #110: on the house's OS 3.4.3 a Close did not end a pending connect, and the driver forgot the client and ignored
+	-- its later callbacks: Director kept one descriptor per timed-out connect until its table of 4096 was full.
+	describe("#110: no client is let go while Director may still hold its socket", function()
+		local base = 0
+		before_each(function() base = tcp_tx.draining() end)
+		local function drains() return tcp_tx.draining() - base end
+
+		local function nops(c)
+			for _, name in ipairs({ "connect", "read", "error", "disconnect" }) do
+				c.cb[name](c, 0, "")   -- the no-ops tcp_tx left: nothing happens
+			end
+		end
+
+		it("a connect that times out is cancelled and kept; the kernel's failure closes it again and lets it go",
+			function()
+			local s = setup()
+			local got, done = recorder()
+			s.tx:exchange(pjlink_opts(line_for), done)
+			local c = s.clients[1]
+			s.clock.advance(3001)
+			assert.equal("connect_timeout", got[1][1].outcome, "the caller hears it at the deadline, as before")
+			assert.equal(1, c:count("Close"))
+			assert.equal(1, drains(), "kept while its connect may still be under way")
+			s.clock.advance(124000)
+			c:err(110, "Connection timed out")   -- the kernel gave up on the SYN: Close ignored on OS 3.4.3
+			assert.equal(2, c:count("Close"), "closed again at its OnError")
+			assert.equal(0, drains())
+			assert.equal(2, c:count("OnError"), "its callbacks replaced by no-ops")
+			nops(c)
+			assert.equal(2, c:count("Close"))
+			assert.equal(1, #got)
+		end)
+
+		it("a timed-out connect that completes after all is closed at once with nothing written", function()
+			local s = setup()
+			local got, done = recorder()
+			s.tx:exchange(pjlink_opts(line_for), done)
+			local c = s.clients[1]
+			s.clock.advance(3000)
+			c:connect()
+			assert.equal(2, c:count("Close"))
+			assert.equal(true, c.calls[#c.calls - 4][2], "the second Close with flush")
+			assert.same({}, c.writes)
+			assert.equal(0, drains())
+			s.clock.advance(10000)
+			assert.equal(1, #got)
+		end)
+
+		it("a pending connect no callback ever ends is closed again at the backstop (CONNECT_DRAIN_MS)", function()
+			local s = setup({ config = { CONNECT_DRAIN_MS = 150000 } })
+			local _, done = recorder()
+			s.tx:open({ host = HOST, port = 4660, connect_ms = 3000 }, done, done)
+			local c = s.clients[1]
+			s.clock.advance(3000)
+			assert.equal(1, drains())
+			s.clock.advance(149999)
+			assert.equal(1, c:count("Close"))
+			s.clock.advance(1)
+			assert.equal(2, c:count("Close"))
+			assert.equal(0, drains())
+			assert.equal(0, s.clock.pending())
+		end)
+
+		it("a link at rest the projector closes is closed and let go (no CLOSE_WAIT)", function()
+			local s = setup()
+			local closed = {}
+			s.tx:open({ host = HOST, port = 4660 }, function() end, function(why) closed[#closed + 1] = why end)
+			local c = s.clients[1]
+			c:connect()
+			s.clock.advance(60000)
+			c:disconnect(0, "")
+			assert.equal(1, c:count("Close"))
+			s.clock.advance(1)
+			assert.same({ "disconnected" }, closed)
+			nops(c)
+			assert.equal(1, c:count("Close"))
+			assert.equal(0, drains())
+		end)
+
+		it("stop and invalidate with a connect pending: cancelled, kept, closed again at its OnError", function()
+			local s = setup()
+			s.tx:exchange(pjlink_opts(line_for), function() end)
+			s.tx:stop()
+			local c = s.clients[1]
+			assert.equal(1, c:count("Close"))
+			assert.equal(1, drains())
+			c:err(110, "Connection timed out")
+			assert.equal(2, c:count("Close"))
+			assert.equal(0, drains())
+			local t = setup()
+			t.tx:open({ host = HOST, port = 4660 }, function() end, function() end)
+			tcp_tx.invalidate()
+			local d = t.clients[1]
+			assert.equal(1, drains())
+			d:connect()   -- connected after all
+			assert.equal(2, d:count("Close"))
+			assert.equal(0, drains())
+		end)
+
+		it("under CLOSE_FROM_TIMER the second Close of a drained connect runs from the timer, not its callback",
+			function()
+			local s = setup({ config = { CLOSE_FROM_TIMER = true } })
+			s.tx:exchange(pjlink_opts(line_for), function() end)
+			local c = s.clients[1]
+			s.clock.advance(3001)
+			assert.equal(1, c:count("Close"))
+			c:err(110, "Connection timed out")
+			assert.equal(1, c:count("Close"), "not inside OnError")
+			s.clock.advance(1)
+			assert.equal(2, c:count("Close"))
+			assert.equal(0, drains())
+		end)
+
+		it("a cancel whose OnError runs inside Close is closed again and not kept", function()
+			local s = setup()
+			s.tx:exchange(pjlink_opts(line_for), function() end)
+			local c = s.clients[1]
+			local close = c.Close
+			c.Close = function(me, flush)
+				close(me, flush)
+				if me:count("Close") == 1 then me:err(125, "Operation canceled") end
+			end
+			s.clock.advance(3001)
+			assert.equal(2, c:count("Close"))
+			assert.equal(0, drains())
+		end)
+
+		it("an exchange that ends normally lets its client go: its callbacks become no-ops", function()
+			local s = setup()
+			local got, done = recorder()
+			s.tx:exchange(pjlink_opts(line_for), done)
+			local c = s.clients[1]
+			c:connect()
+			c:data("PJLINK 0\r")
+			c:data("%1POWR=1\r")
+			s.clock.advance(1)
+			assert.equal("replied", got[1][1].outcome)
+			assert.equal(1, c:count("Close"))
+			assert.equal(2, c:count("OnConnect"))
+			nops(c)
+			assert.equal(1, c:count("Close"))
+		end)
+	end)
+
 	describe("through the fake runtime and the fake projector", function()
 		local fake, fake_projector, c4, pj
 

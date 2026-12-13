@@ -76,7 +76,7 @@ written.
 
 | Spec | Cases that matter |
 | --- | --- |
-| `common_tcp_tx_spec.lua` | every outcome of §4.1 with a stub client; the line ends (CR, LF, CR LF, CR CR); empty lines skipped; overflow; `on_line` writes inside the callback; deadlines close the client and ignore the late `OnError`; `done` once, from a timer; `invalidate()` silences late callbacks; the link: one send at a time, closes itself after a timeout and on unsolicited bytes |
+| `common_tcp_tx_spec.lua` | every outcome of §4.1 with a stub client; the line ends (CR, LF, CR LF, CR CR); empty lines skipped; overflow; `on_line` writes inside the callback; deadlines close the client, and a pending connect is kept and closed again at its later callback or backstop (#110); `done` once, from a timer; `invalidate()` silences late callbacks; the link: one send at a time, closes itself after a timeout and on unsolicited bytes |
 | `common_md5_spec.lua` | RFC 1321's vectors; the PJLink specification's vector (`03` §3.3.1, `JBMIAProjectorLink`, `498e4a67`); the placeholder password |
 | `pjlink_spec.lua` | every line of §5.2 byte for byte; V23's refusals (`POWR 1`, `POWR 10`, `SVOL`, `INPT 35`, a line without `%`); every reply form of `08` R2.2 with its class; `PJLINK 0 ` with the space; `PJLINK 1` with a lower-case seed; `ERRA`; leading NULs; datagrams with and without CR, upper-case MACs, two items in one datagram |
 | `k01_spec.lua` | the v1 frames byte for byte (``k01s`000`` with 0x60); no query rows; never-send ids refused; `k01y`/`k01n` |

@@ -15,6 +15,13 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Fixed
+- With the projector off, the driver left one network socket open on the
+  controller for every attempt to reach it (about one a minute). After about
+  three days the controller ran out, and every network driver on it stopped
+  working until the controller was restarted. Each attempt now closes its
+  socket once the controller is done with it (#110).
+
 ## 2.1 "Owl", build 104 (2026-12-09)
 
 ### Changed

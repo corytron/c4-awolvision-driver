@@ -1026,6 +1026,15 @@ new_tcp_client = function(c4, env, record)
 		self.state, self.host, self.port, self.buffer = "connecting", host, port, ""
 		self.connect_at = c4.now_ms   -- tracking
 		arp_touch(c4, host)
+		-- c4.tcp_syn_timeout_ms (#110): the kernel gives up on a SYN nothing answers after n ms (Linux: 127 s, six
+		-- retries) and Director reports the failure; unset, such a connect waits until something ends it.
+		local syn = c4.tcp_syn_timeout_ms
+		if type(syn) == "number" then
+			local at = self.connect_at
+			net_later(env, at + syn, function()
+				if self.state == "connecting" and self.connect_at == at then tcp_event(self, { kind = "timeout" }) end
+			end)
+		end
 		if never_reports(c4, host, port) then return self end
 		net.next_id = net.next_id + 1
 		self.id = "t" .. net.next_id
@@ -1103,6 +1112,7 @@ new_tcp_client = function(c4, env, record)
 		record("TCPClient:Close", flush)
 		local was = self.state
 		self.closes = self.closes + 1   -- tracking: the first Close's time, the state it met, and where it came from
+		self.last_close_at = c4.now_ms  -- tracking: the last Close's time (#110: a Close after Director ended it)
 		if self.closed_at == nil then
 			self.closed_at, self.close_state = c4.now_ms, was
 			self.close_from = self.in_callback or "outside its callbacks"
@@ -1163,7 +1173,7 @@ end
 
 -- The tracked clients (tcp_log above), oldest first, as copies:
 --   { id, host, port, state, device_id, created_at, connect_at, connected_at, closed_at, close_state, close_from,
---     close_flush, closes, writes, sent, dropped, reads, kept, ended_at, end_kind, torn_down_at, open }
+--     close_flush, closes, writes, sent, dropped, reads, kept, ended_at, end_kind, torn_down_at, open, leaked }
 -- id is the transport's connection id ("t1"; nil before Connect). state is this file's: idle, connecting,
 -- connected, closed (the driver's Close) or done (Director ended it). closed_at, close_state, close_from and
 -- close_flush describe the first Close: the time, the state it met, "connect", "read", "error" or "disconnect" when it
@@ -1172,20 +1182,26 @@ end
 -- (not connected, after the Close, or still queued at a Close(false)). kept: c4.tcp_close_keeps kept the socket at the
 -- Close (state stays connected until the peer ends it). ended_at and end_kind: Director's end (refused, timeout,
 -- closed, reset). torn_down_at: fake.restart ended its runtime with the client still open. open: connecting or
--- connected, and not torn down (Director still holds a socket for it).
+-- connected, and not torn down (Director still holds a socket for it). leaked (#110): the driver lost it with its
+-- descriptor still held, as the house's OS 3.4.3 did: Director ended it (ended_at) and no Close came at or after that
+-- end; or it was closed while connecting, the cancel was ignored (c4.tcp_ignore_cancel), and it connected after all
+-- and is still open. Neither counts once fake.restart has torn its runtime down.
 -- filter (optional): { port = n, open = true | false }.
 function fake.tcp_clients(filter)
 	filter = filter or {}
 	local out = {}
 	for _, c in ipairs(tcp_log) do
 		local open = (c.state == "connecting" or c.state == "connected") and c.torn_down_at == nil
+		local leaked = c.torn_down_at == nil and ((c.state == "done"
+			and (c.last_close_at or -1) < c.ended_at) or (c.state == "connected" and c.cancel_ignored == true))
 		if (filter.port == nil or tonumber(filter.port) == c.port) and (filter.open == nil or filter.open == open) then
 			out[#out + 1] = { id = c.id, host = c.host, port = c.port, state = c.state, device_id = c.c4.device_id,
 				created_at = c.created_at, connect_at = c.connect_at, connected_at = c.connected_at,
 				closed_at = c.closed_at, close_state = c.close_state, close_from = c.close_from,
 				close_flush = c.close_flush, closes = c.closes, writes = c.writes, sent = c.sent, dropped = c.dropped,
 				reads = c.reads, kept = c.kept == true, ended_at = c.ended_at, end_kind = c.end_kind,
-				torn_down_at = c.torn_down_at, open = open }
+				torn_down_at = c.torn_down_at, open = open, leaked = leaked, last_close_at = c.last_close_at,
+				cancel_ignored = c.cancel_ignored == true }
 		end
 	end
 	return out
