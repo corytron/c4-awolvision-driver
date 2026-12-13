@@ -15,6 +15,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 2.3 "Piano", build 122 (2026-12-13)
+
 ### Fixed
 - The sockets of attempts to reach a projector that is off are now freed as
   soon as the controller is done with them. 2.2 freed them only slowly, and
