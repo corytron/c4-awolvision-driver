@@ -15,6 +15,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 2.2 "Spider", build 116 (2026-12-13)
+
 ### Fixed
 - With the projector off, the driver left one network socket open on the
   controller for every attempt to reach it (about one a minute). After about
