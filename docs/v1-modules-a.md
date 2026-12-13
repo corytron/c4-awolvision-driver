@@ -176,6 +176,17 @@ result = { outcome, written, line, greeting, at, t = { connect, greeting, reply 
 - Every step has its deadline; a deadline closes the client (`Close(false)`)
   and its late `OnError` is ignored; generation numbers keep every callback
   of a closed connection, and every timer of a finished step, from acting.
+- **Amended 2026-12-13 (#110):** no client is let go while Director may still
+  hold its socket. On the house's OS 3.4.3 a `Close` did not end a pending
+  connect, and Director kept one descriptor per timed-out connect until its
+  4096 were gone (2026-12-12). A connection that ends while its connect is
+  pending is still closed, then kept (`CONNECT_DRAIN_MS`, 200 s, past
+  Linux's 127 s of SYN retries); its first later callback (the cancel's or
+  the kernel's `OnError`, or an `OnConnect` after all) closes it again, with
+  flush, as does the backstop. After a connection's last `Close`, tcp_tx
+  keeps nothing of the client, and the client's callbacks become no-ops.
+  None of this reaches the caller, who hears `connect_timeout` at the
+  deadline as before.
 - `done` runs from a 1 ms timer, never inside a socket callback. Whether a
   `Close` made inside `OnRead` takes effect at once is K14's question;
   `CLOSE_FROM_TIMER` (default false) moves it to that timer.
