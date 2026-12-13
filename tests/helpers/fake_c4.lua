@@ -2902,6 +2902,18 @@ end
 -- `driver` is a directory under src/ ("awol_ltv3500"); `properties`
 -- overrides the defaults from driver.xml; opts.device_id sets
 -- C4:GetDeviceID(). Returns the environment (driver globals) and the fake C4.
+-- The driver's collectgarbage (#110): a full collection is counted (c4.gc_collects), not run: run for real it would
+-- walk the whole spec runner's heap every second of fake time. Every other option is Lua's own.
+local function gc_stub(c4)
+	return function(opt, ...)
+		if opt == "collect" or opt == nil then
+			c4.gc_collects = (c4.gc_collects or 0) + 1
+			return 0
+		end
+		return collectgarbage(opt, ...)
+	end
+end
+
 function fake.load_driver(driver, properties, opts)
 	forget_driver_modules()
 
@@ -2913,6 +2925,7 @@ function fake.load_driver(driver, properties, opts)
 	end
 	env.C4 = new_c4(env)
 	env.C4SystemEvents = fake.SYSTEM_EVENTS
+	env.collectgarbage = gc_stub(env.C4)
 	env.C4.driver_file = driver .. ".c4z"
 	if opts and opts.device_id then env.C4.device_id = opts.device_id end
 	env._G = env
@@ -3157,6 +3170,7 @@ function fake.restart(env, opts)
 		env2.Properties[name] = value
 	end
 	env2.C4 = new_c4(env2)
+	env2.collectgarbage = gc_stub(env2.C4)
 	env2.C4SystemEvents = env.C4SystemEvents
 	local c4 = env2.C4
 	for _, name in ipairs(CARRIED) do c4[name] = old[name] end

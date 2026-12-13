@@ -847,6 +847,21 @@ describe("projector.transport", function()
 			return h
 		end
 
+		it("#110: a PJLink client let go keeps tcp_tx's bare no-op as every callback, nothing of the request", function()
+			local h = hand()
+			h.tr:pjlink(INPT_Q, { op = "input_read" }, h.cb("read"))
+			local c = h.clients[1]
+			c.connect()
+			c.line("PJLINK 0 \r")
+			c.line("%1INPT=31\r")
+			h.c4.advance(2)
+			assert.equal("replied", h.one("read").outcome)
+			assert.equal(1, c.closes)
+			for _, name in ipairs({ "OnConnect", "OnError", "OnDisconnect", "OnRead" }) do
+				assert.equal(tcp_tx.NOP, c.cb[name], name .. " still wraps a note of the request")
+			end
+		end)
+
 		it("gives up GREETING_MS after OnConnect: a connect at 2.5 s that greets at 4 s gets the caller's line, and "
 			.. "one that does not greet is busy at 5.5 s, lined, and drains", function()
 			local h = hand()

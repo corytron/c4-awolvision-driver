@@ -241,6 +241,8 @@ function M.new(ctx)
 	end
 	if type(base) == "function" then
 		self.ptx = tcp_tx.new({ now = ctx.now, timer = ctx.timer, log = self.log, config = self.cfg,
+			collect = ctx.collect or (type(ctx.tx) == "table" and type(rawget(ctx.tx, "ctx")) == "table"
+				and ctx.tx.ctx.collect) or nil,
 			client = function()
 				local c, req = base(), self.making
 				if c == nil or req == nil then return c end
@@ -537,6 +539,12 @@ function T:_watched(req, real)
 	local w = {}
 	local function watch(name, note)
 		w[name] = function(_, fn)
+			-- tcp_tx letting the client go (#110): its no-op as is, so nothing of this request stays reachable from the
+			-- controller's client and both can be collected
+			if fn == tcp_tx.NOP then
+				real[name](real, fn)
+				return w
+			end
 			real[name](real, function(...)
 				local ok, err = pcall(note, req)
 				if not ok then self.log.error("transport: a PJLink %s note failed: %s", name, tostring(err)) end
