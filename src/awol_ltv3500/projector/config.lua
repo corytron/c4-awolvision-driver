@@ -118,6 +118,7 @@ M.HISTORY_MAX = 50
 M.POWER_OFF_PATH = "standby"
 M.K01_KEEP = true -- one kept 4660 connection; measured 2026-12-03 (H21: a kept link stays open 5 minutes idle)
 M.CLOSE_FROM_TIMER = false -- close a socket from a timer, not in its callback; pending K14
+M.CONNECT_DRAIN_MS = 200000 -- a timed-out connect kept until it ends, then closed (#110); past Linux's 127 s
 M.LISTEN_UDP = true -- pending K9, G7
 M.UNBLANK_ON_POWER_ON = true -- measured 2026-12-03 (C11: the stored blank survives an off), owner question Q3 (yes)
 M.GUARD_STARTUP_ON = true -- pending owner question Q5, K10

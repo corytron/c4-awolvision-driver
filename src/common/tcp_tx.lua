@@ -12,7 +12,7 @@
 --   local run = tx:exchange(opts, done)   run:cancel(reason)
 --   local link = tx:open(opts, on_open, on_closed)
 --   link:send(bytes, { ms, max }, done)    link:is_open()    link:close(why)
---   tx:stop()           tcp_tx.invalidate()
+--   tx:stop()           tcp_tx.invalidate()      tcp_tx.draining() -> n
 --
 -- A result (section 4.1's table, the fields this module knows): { outcome,
 -- written, line, greeting, at, t = { connect, greeting, reply }, code, msg }.
@@ -31,6 +31,8 @@ local M = {}
 
 local generation = 0   -- bumped by M.invalidate(): every connection made before is dead
 local live = {}        -- every connection whose client is not closed yet, of every tx
+local draining = {}    -- every connection ended while its connect was pending, kept until that connect ends (#110)
+local DRAIN_MS = 200000 -- default backstop of a drain: past Linux's 127 s of SYN retries (config CONNECT_DRAIN_MS)
 
 local function nop() end
 local NOLOG = { debug = nop, info = nop, warn = nop, error = nop }
@@ -73,19 +75,73 @@ local function scan(data, want)
 	return false, pos - 1, nil, true
 end
 
+local function where(conn)
+	return tostring(conn.opts.host) .. ":" .. tostring(conn.opts.port)
+end
+
 local function alive(conn)
 	return conn.state ~= "ended" and conn.epoch == generation and not conn.tx.stopped
+end
+
+-- #110: after its Close the driver keeps nothing of a client, and the client nothing of the driver: its callbacks
+-- become no-ops (they held conn, which held the client), so the object can be destroyed once Director is done with
+-- it (_1-Overview.md: a client cleans up its resources once it is no longer referenced).
+local function release(conn)
+	local client = conn.client
+	draining[conn], conn.client, conn.reader = nil, nil, nil
+	local h = conn.drain_timer
+	conn.drain_timer = nil
+	if h and type(h.cancel) == "function" then pcall(h.cancel, h) end
+	if not client then return end
+	for _, name in ipairs({ "OnConnect", "OnRead", "OnError", "OnDisconnect" }) do
+		if type(client[name]) == "function" then pcall(client[name], client, nop) end
+	end
+end
+
+-- _2-Close.md: closes the connection; flush false: queued writes are not sent.
+local function close_client(conn, flush)
+	local client = conn.client
+	if not client then return end
+	local ok, err = pcall(client.Close, client, flush == true)
+	if not ok then conn.tx.log.warn("tcp_tx: Close failed: %s", tostring(err)) end
+	release(conn)
+end
+
+-- #110: on the house's OS 3.4.3 a Close did not end a connect still pending: the socket stayed in SYN_SENT until the
+-- kernel gave up (or connected later), and Director kept its descriptor for good, the driver having forgotten the
+-- client and ignored its later callbacks. So a connection that ends while its connect is pending is closed as before
+-- (_2-Close.md: that cancels it, and OnError follows), and also drains: the client stays referenced, its callbacks in
+-- place, and the first of them to come (the cancel's OnError, the kernel's failure, or an OnConnect after all) closes
+-- it again and lets it go; so does the backstop, should none come.
+local function drain(conn)
+	local client = conn.client
+	local ok, err = pcall(client.Close, client, false)
+	if not ok then conn.tx.log.warn("tcp_tx: Close failed: %s", tostring(err)) end
+	draining[conn] = true
+	local cfg = conn.tx.ctx.config
+	local ms = whole(type(cfg) == "table" and cfg.CONNECT_DRAIN_MS or nil, DRAIN_MS)
+	conn.drain_timer = conn.tx.ctx.timer(ms, function()
+		conn.drain_timer = nil
+		if not draining[conn] then return end
+		conn.tx.log.debug("tcp_tx: %s: a connect still pending after %d ms: closed", where(conn), ms)
+		close_client(conn, false)
+	end)
 end
 
 local function close_now(conn)
 	if conn.closed then return end
 	conn.closed, live[conn], conn.tx.conns[conn] = true, nil, nil
-	local client = conn.client
-	if not client then return end
-	-- _2-Close.md: closes the connection or cancels a pending connect (whose
-	-- OnError follows, ignored); false: queued writes are not flushed.
-	local ok, err = pcall(client.Close, client, false)
-	if not ok then conn.tx.log.warn("tcp_tx: Close failed: %s", tostring(err)) end
+	if not conn.client then return end
+	if conn.pending then return drain(conn) end
+	close_client(conn, false)
+end
+
+-- A callback of a client whose connection is over: a drained connect has ended (closed now), or one whose Close
+-- Director did not act on (closed again). A connect that completed after all is closed at once: no connection of
+-- the driver's is left open (the transport's own Close lines a PJLink one first).
+local function stray(conn)
+	-- flush: nothing of a caller's is queued on it; a line of the transport's may be
+	if conn.client then close_client(conn, true) end
 end
 
 -- Caller callbacks run from one 1 ms timer per tx, in order, each under
@@ -151,10 +207,6 @@ local function result(tx, outcome, written, t, extra)
 	extra = extra or {}
 	return { outcome = outcome, written = written, at = tx.ctx.now(), t = t, line = extra.line,
 		greeting = extra.greeting, code = extra.code, msg = extra.msg }
-end
-
-local function where(conn)
-	return tostring(conn.opts.host) .. ":" .. tostring(conn.opts.port)
 end
 
 local function stop_conn(conn)
@@ -336,10 +388,23 @@ local function start(conn)
 		return done, n, verdict
 	end
 	local set_ok, err = pcall(function()
-		client:OnConnect(function() on_connect(conn) end)                              -- _6-OnConnect.md
-		client:OnRead(function(_, data) on_read(conn, data) end)                       -- _9-OnRead.md
-		client:OnError(function(_, code, msg) on_failure(conn, false, code, msg) end)  -- _8-OnError.md
-		client:OnDisconnect(function(_, code, msg) on_failure(conn, true, code, msg) end) -- _7-OnDisconnect.md
+		-- A connection that is over closes its client at any callback still to come (#110: none is ignored).
+		client:OnConnect(function()                                    -- _6-OnConnect.md
+			conn.pending = false
+			if conn.closed then return stray(conn) end
+			on_connect(conn)
+		end)
+		client:OnRead(function(_, data) on_read(conn, data) end)       -- _9-OnRead.md
+		client:OnError(function(_, code, msg)                          -- _8-OnError.md
+			conn.pending = false
+			if conn.closed then return stray(conn) end
+			on_failure(conn, false, code, msg)
+		end)
+		client:OnDisconnect(function(_, code, msg)                     -- _7-OnDisconnect.md
+			conn.pending = false
+			if conn.closed then return stray(conn) end
+			on_failure(conn, true, code, msg)
+		end)
 		-- _11-Option.md: nodelay before Connect, so a frame leaves in one segment.
 		if o.nodelay and client:Option("nodelay", true) == nil then
 			tx.log.warn("tcp_tx: %s: the nodelay option was refused", where(conn))
@@ -349,7 +414,9 @@ local function start(conn)
 	conn.state = "connecting"
 	arm(conn, whole(o.connect_ms, 3000), function(c) finish(c, "connect_timeout") end)
 	-- _3-Connect.md: the client, or nil (a connect already in progress, or an error).
+	conn.pending = true
 	local c_ok, ret = pcall(client.Connect, client, o.host, tonumber(o.port))
+	if not c_ok or ret == nil then conn.pending = false end   -- no connect under way: a Close ends it
 	if conn.state ~= "connecting" then return end
 	if not c_ok then return finish(conn, "error", { msg = "Connect: " .. tostring(ret) }) end
 	if ret == nil then finish(conn, "error", { msg = "Connect returned nil" }) end
@@ -446,7 +513,7 @@ local function silence(set)
 	end
 end
 
--- Ends this tx: every connection closed, no callback of it ever runs again.
+-- Ends this tx: every connection closed (a connect still pending drains, #110), no callback of it ever runs again.
 function Tx:stop()
 	if self.stopped then return end
 	self.stopped = true
@@ -457,10 +524,17 @@ function Tx:stop()
 end
 
 -- OnDriverDestroyed: every run and link of every tx closed, their callbacks
--- no-ops. Connections made afterwards work as usual.
+-- no-ops (a connect still pending drains, #110). Connections made afterwards work as usual.
 function M.invalidate()
 	generation = generation + 1
 	silence(live)
+end
+
+-- How many connections drain: ended while their connect was pending, closed when it ends (#110).
+function M.draining()
+	local n = 0
+	for _ in pairs(draining) do n = n + 1 end
+	return n
 end
 
 return M

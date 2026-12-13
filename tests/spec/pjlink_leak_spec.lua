@@ -635,3 +635,62 @@ describe("#55: the projector's one PJLink session after the driver's own exchang
 		end)
 	end)
 end)
+
+-- #110 (the house, 2026-12-12): with the projector off, the driver leaked one socket per timed-out connect, to PJLink
+-- and to port 4660 alike, until Director's 4096 descriptors were gone and every network driver on the controller
+-- failed. The model, [inferred] from the house's /proc: a Close does not stop a pending connect (fake_c4's
+-- c4.tcp_ignore_cancel), the kernel gives up on the SYN after 127 s (c4.tcp_syn_timeout_ms) and Director reports it,
+-- and a client the driver lets go without a Close at or after Director's end keeps its descriptor (fake.tcp_clients'
+-- `leaked`).
+describe("#110: no socket left behind with the projector off (OS 3.4.3's ignored cancel)", function()
+	local function leaks(w, settle_ms)
+		local out, open = {}, 0
+		for _, c in ipairs(fake.tcp_clients()) do
+			if c.leaked then
+				out[#out + 1] = string.format("%s :%d %s (closed %s, ended %s)", tostring(c.id), c.port, c.state,
+					tostring(c.last_close_at), tostring(c.ended_at))
+			end
+			-- a socket still open is one whose connect may still be under way, never older than the kernel's give-up
+			if c.open then
+				open = open + 1
+				local age = w.c4.now_ms - (c.connect_at or c.created_at)
+				if age > settle_ms then out[#out + 1] = string.format("%s :%d open for %d ms", tostring(c.id), c.port, age) end
+			end
+		end
+		return out, open
+	end
+
+	for _, ports in ipairs({ "silent", "refused" }) do
+		it("30 min in standby (ports " .. ports .. "): every client closed at or after its end, none open past 127 s",
+			function()
+			local w = world({ set = { ["switches.standby.ports"] = ports } })
+			w.c4.tcp_ignore_cancel = true
+			w.c4.tcp_syn_timeout_ms = 127000
+			w:run(60000)
+			w:proxy("OFF")
+			w:run(30 * 60000)
+			if ports == "silent" then assert.equal("Off", w:row("Power State")) end   -- the house's standby
+			local bad, open = leaks(w, 127000 + 1000)
+			assert.same({}, bad)
+			assert.is_true(open <= 8, open .. " sockets open at once")
+			assert.is_true(#fake.tcp_clients() > 20, "the standby polls connected")
+		end)
+	end
+
+	it("a wake while timed-out connects are still pending: they complete, are closed at once, and the wake lands",
+		function()
+		local w = world()
+		w.c4.tcp_ignore_cancel = true
+		w.c4.tcp_syn_timeout_ms = 127000
+		w:run(60000)
+		w:proxy("OFF")
+		w:run(10 * 60000)
+		w:proxy("ON")
+		w:proxy("SET_INPUT", { INPUT = HDMI2 })
+		w:run(3 * 60000)
+		assert.equal("On", w:row("Power State"))
+		assert.equal("On, HDMI 2", w:row("Status"))
+		local bad = leaks(w, 127000 + 1000)
+		assert.same({}, bad)
+	end)
+end)
