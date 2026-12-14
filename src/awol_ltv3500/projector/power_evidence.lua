@@ -46,8 +46,11 @@ function S:forget(keep_stages)
 	if not keep_stages then self:stage_clear() end
 end
 
+-- Strictly within FRESH_READ_MS: the standby's job carries the deadline last_answer + FRESH_READ_MS and the queue
+-- expires a job at its deadline (now >= deadline), so an answer exactly FRESH_READ_MS old is not fresh (#55: an Off at
+-- that instant passed this test, its standby expired unsent, the retry did the same, and the Off failed not_sent).
 function S:fresh()
-	return self.last_answer ~= nil and self:now() - self.last_answer <= self.cfg.FRESH_READ_MS
+	return self.last_answer ~= nil and self:now() - self.last_answer < self.cfg.FRESH_READ_MS
 end
 
 -- The facts readiness.decide judges (§4.20).

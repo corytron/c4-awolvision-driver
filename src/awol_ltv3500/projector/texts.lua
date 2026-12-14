@@ -238,7 +238,7 @@ local ATTENTION = {
 	pjlink_off = "PJLink off: Settings ▸ General ▸ PJLink",
 	password_needed = "PJLink wants a password: enter it",
 	password_refused = "PJLink password refused: correct it",
-	pjlink_held = "PJLink held by another client: stop it",
+	pjlink_held = "PJLink held: other client or stalled",
 	hung = "Projector hangs: unplug it a minute",
 	-- {address} is the bound address, where Use This Projector takes the MAC: right only when the projector was
 	-- replaced (the beta 3 review); otherwise the address is corrected, which the manual says

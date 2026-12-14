@@ -193,7 +193,7 @@ with no answer or up between; if H7 shows that standby refuses instead,
 | BOOTING | silence confirmed | — | OFF | — | proxy `OFF` (turned off again, `EP` R3) |
 | ON | Control4 `OFF` | a reply line within `FRESH_READ_MS` (else up to two `input_read`s first), identity not held | SHUTTING_DOWN | the off path (§6.6) | Status "Turning off …" |
 | ON | Control4 `OFF` | the off path's server unusable | ON | outcome failed with the reason; no switch to the other path (a different meaning, `EP` rule 9) | Power Off Failed |
-| ON | Control4 `OFF` | no reply line after the two reads (PJLink held, switched off, or asking a password) | ON | outcome failed `no_fresh_answer`; the standby toggle is never sent without a fresh answer, and the path is never switched to the shutdown (the coordinator's decision) | Power Off Failed |
+| ON | Control4 `OFF` | no reply line after the two reads (PJLink held, switched off, or asking a password) | ON | the Off waits up to `OFF_PJLINK_WAIT_MS`, reading every `OFF_PJLINK_RETRY_MS`, and goes at the first fresh answer (#55, P17); past it outcome failed `no_fresh_answer`; the standby toggle is never sent without a fresh answer, and the path is never switched to the shutdown (the coordinator's decision) | Power Off Failed |
 | ON | silence confirmed, no intent | — | OFF | `transport:k01_close` | proxy `OFF`; events Powered Off, Turned Off Outside Control4 |
 | ON | Control4 `ON` | — | ON | `inputs:apply` when an input came | — |
 | SHUTTING_DOWN | the off failed with `written = false` | — | ON | one more attempt allowed (nothing reached the projector) | — |
