@@ -15,6 +15,18 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Fixed
+- A power-off that comes while the projector's PJLink port has stalled
+  (it can take connections and answer no one for a few minutes after a
+  quick off and on) now waits, up to 10 minutes, and is sent as soon as
+  the projector answers again. Before, it was dropped and the projector
+  stayed on (#55).
+- A power-off soon after a power-on now waits up to 5 minutes, instead of
+  90 seconds, for the projector's second control port, which can take
+  that long to open after a start (#55).
+- Attention no longer blames another client for a stalled PJLink port:
+  it reads "PJLink held: other client or stalled".
+
 ## 2.2 "Spider", build 126 (2026-12-13)
 
 ### Fixed

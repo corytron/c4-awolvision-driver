@@ -340,7 +340,7 @@ describe("projector.texts", function()
 			{ { key = "pjlink_off" }, "PJLink off: Settings ▸ General ▸ PJLink" },
 			{ { key = "password_needed" }, "PJLink wants a password: enter it" },
 			{ { key = "password_refused" }, "PJLink password refused: correct it" },
-			{ { key = "pjlink_held" }, "PJLink held by another client: stop it" },
+			{ { key = "pjlink_held" }, "PJLink held: other client or stalled" },
 			{ { key = "hung" }, "Projector hangs: unplug it a minute" },
 			{ { key = "another_device", address = "10.0.2.160", seen = MAC2, stored = MAC1 },
 				"Other unit at 10.0.2.160" },

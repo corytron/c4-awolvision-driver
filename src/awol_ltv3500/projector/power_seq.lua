@@ -403,9 +403,10 @@ function S:fresh_read(it)
 				it.followed, it.reads, it.busy = true, 0, false
 				return self:drive()
 			end
+			if self:off_waits_for_pjlink(it) then return end
 			-- cause: the reads' reason key (PJLink held, switched off, a password), for the text (§10.2)
 			self:end_intent("failed", "no_fresh_answer", { reads = it.reads - 1, cause = it.read_reason,
-				path = self.cfg.POWER_OFF_PATH }, EV.OFF_FAILED)
+				path = self.cfg.POWER_OFF_PATH, waited_ms = it.waited_ms }, EV.OFF_FAILED)
 		end)
 	end
 	self:submit({ op = "input_read", kind = "query", prio = "user", key = "power_fresh",
@@ -495,7 +496,14 @@ function S:off_waits_for_k01(it, result)
 	if result.outcome ~= "refused" or self:off_op() ~= "power_off" or self.obs ~= "SHUTTING_DOWN" then return false end
 	local now = self:now()
 	it.k01_since = it.k01_since or now
-	if now - it.k01_since >= (tonumber(self.cfg.OFF_K01_WAIT_MS) or 0) then return false end
+	local wait = tonumber(self.cfg.OFF_K01_WAIT_MS) or 0
+	if now - it.k01_since >= wait then return false end
+	-- #55: the Off's span (LATE_ADOPT_MS) covers the whole wait and the standby after it
+	local need = it.k01_since + wait + self.cfg.FRESH_READ_MS + self.cfg.POLL_TRANSITION_MS
+	if it.deadline < need then
+		it.deadline = need
+		self:arm("deadline", need - now, self.intent_deadline)
+	end
 	it.busy = true   -- drive() leaves the Off alone until the timer says so
 	if not it.k01_waiting then self.log.info("power: 4660 is not open yet: the off waits for it") end
 	it.k01_waiting = true
@@ -503,9 +511,39 @@ function S:off_waits_for_k01(it, result)
 	return true
 end
 
+-- #55 (2026-12-14): after a fast off and on the projector's PJLink server can accept connections and greet no one for
+-- minutes (01:13 to 01:18 and 01:55 to 01:57 that night), while 4660 has not opened yet. An Off in that stretch has no
+-- fresh answer, and the standby is a toggle that is never sent without one, so beta 1 to 2.2 ended it failed
+-- no_fresh_answer and the projector stayed on. Nothing was written, so the Off can wait with no risk: it reads again
+-- every OFF_PJLINK_RETRY_MS, for OFF_PJLINK_WAIT_MS from the first failed pair of reads, and is sent at the first fresh
+-- answer. Power State stays what it was (On, or Turning Off in a wait for 4660); a newer On ends it superseded, the
+-- projector going off by other means lands it, and past the wait it fails no_fresh_answer as before (detail.waited_ms).
+function S:off_waits_for_pjlink(it)
+	local wait = tonumber(self.cfg.OFF_PJLINK_WAIT_MS) or 0
+	-- On (the reads before the standby) or Turning Off with nothing written (the wait for 4660, a boot the Off met)
+	if wait <= 0 or (self.obs ~= "ON" and self.obs ~= "SHUTTING_DOWN") or it.written then return false end
+	local now = self:now()
+	it.pj_since = it.pj_since or now
+	if now - it.pj_since >= wait then
+		it.waited_ms = now - it.pj_since
+		return false
+	end
+	-- the Off's span covers the wait and one more pair of reads and the standby after it
+	local need = it.pj_since + wait + self.cfg.FRESH_READ_MS + (tonumber(self.cfg.OFF_PJLINK_RETRY_MS) or 0)
+	if it.deadline < need then
+		it.deadline = need
+		self:arm("deadline", need - now, self.intent_deadline)
+	end
+	it.busy = true   -- drive() leaves the Off alone until the timer says so
+	if not it.pj_waiting then self.log.info("power: PJLink gives no answer: the off waits and goes at the first") end
+	it.pj_waiting = true
+	self:arm("offretry", tonumber(self.cfg.OFF_PJLINK_RETRY_MS) or self.cfg.POLL_TRANSITION_MS, S.off_retry)
+	return true
+end
+
 function S:off_retry()
 	local it = self.intent
-	if not it or it.kind ~= "off" or it.written or not it.k01_waiting then return end
+	if not it or it.kind ~= "off" or it.written or not (it.k01_waiting or it.pj_waiting) then return end
 	it.busy, it.reads = false, 0
 	self:drive()   -- begin_off in Turning Off (off_ready); in another state what that state needs
 end

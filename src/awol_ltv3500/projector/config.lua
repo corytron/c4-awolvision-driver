@@ -80,8 +80,14 @@ M.OFF_CONFIRM_READ_MS = 1000
 -- once, at 58 s, and not within 60 s in eight wakes), while a wake is over at PJLink's first answer. A Control4 Off
 -- whose 4660 connect is refused (nothing written, so safe to try again) waits for it this long from the first
 -- refusal, trying every POLL_TRANSITION_MS, then fails `not_sent`. Provisional: the hardware has timed 4660's first
--- answer once.
-M.OFF_K01_WAIT_MS = 90000
+-- answer once. 300 s since #55 (2026-12-14): 4660 was still refused 227 s after a wake on the house, and pjsim's
+-- question (e) lost 13 % of Offs after a PJLink stall at 90 s and none at 300 s.
+M.OFF_K01_WAIT_MS = 300000
+-- #55: an Off with no fresh answer (PJLink accepting and greeting no one, as after a fast off and on) waits this long
+-- from its first failed pair of reads, reading again every OFF_PJLINK_RETRY_MS, and goes at the first fresh answer;
+-- the longest stall seen was about 5.5 min (2026-12-14). 0 restores the immediate no_fresh_answer.
+M.OFF_PJLINK_WAIT_MS = 600000
+M.OFF_PJLINK_RETRY_MS = 5000
 
 -- Inputs.
 M.INPUT_SETTLE_MS = 2000 -- measured 2026-12-03: the read-back shows the new input at 2.1 to 2.3 s
