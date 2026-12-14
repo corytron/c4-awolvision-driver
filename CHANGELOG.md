@@ -24,6 +24,9 @@ listed; what a prerelease brought is in the release that follows it.
 - A power-off soon after a power-on now waits up to 5 minutes, instead of
   90 seconds, for the projector's second control port, which can take
   that long to open after a start (#55).
+- A power-off sent exactly 3 seconds after the projector's last answer
+  could expire unsent in the driver's own queue and fail; the timing
+  edge is closed (#55).
 - Attention no longer blames another client for a stalled PJLink port:
   it reads "PJLink held: other client or stalled".
 

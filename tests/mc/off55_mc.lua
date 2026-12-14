@@ -4,7 +4,9 @@
 -- follows during the stall. Not part of `busted tests` (no _spec suffix); run it as
 --   MC_SEED=1 MC_N=200 busted --pattern=_mc tests/mc
 -- or across cores with tools/mc_off55.sh. Each trial prints one line: ok or FAIL with its parameters, so a failure
--- replays alone with MC_ONLY=<seed>:<trial>.
+-- replays alone with MC_ONLY=<seed>:<trial>; MC_TRACE=1 prints the driver's log at debug level.
+-- Pinned regressions (each failed before its fix): MC_ONLY=1:1 (an Off waiting for 4660 when PJLink stalls) and
+-- MC_ONLY=307:138 (an Off exactly FRESH_READ_MS after the last answer: its standby expired unsent: fresh()).
 local fake = require("helpers.fake_c4")
 local fake_projector = require("helpers.fake_projector")
 local log = require("common.log")
@@ -33,8 +35,14 @@ local World = {}
 World.__index = World
 
 local function world(set)
-	log.sink = function() end
 	local w = setmetatable({ held_ms = 0 }, World)
+	log.sink = function(...)
+		if os.getenv("MC_TRACE") and w.c4 then
+			local parts = {}
+			for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
+			io.stdout:write(string.format("%9.1f ", w.c4.now_ms / 1000), table.concat(parts, " "), "\n")
+		end
+	end
 	local s = { ["settings.notify_ip"] = CONTROLLER }
 	for k, v in pairs(set or {}) do s[k] = v end
 	w.pj = fake_projector.new({ set = s, start = "on", host = HOST, controller = CONTROLLER })
@@ -44,6 +52,7 @@ local function world(set)
 	w.pj:attach(fake, w.c4)
 	fake.as(w.env, w.env.OnDriverInit, "DIT_ADDING")
 	fake.as(w.env, w.env.OnDriverLateInit, "DIT_ADDING")
+	if os.getenv("MC_TRACE") then log.set_debug(true) end
 	w.c4.advance(0)
 	return w
 end
