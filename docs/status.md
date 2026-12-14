@@ -1,4 +1,4 @@
-# Status of the AWOL projector driver (2026-12-09)
+# Status of the AWOL projector driver (2026-12-13)
 
 The single page of the present: what is built, what runs on the house, what is open. Contracts keep their
 decisions; where they and this page disagree about the present, this page and the code win. History
@@ -7,9 +7,14 @@ decisions; where they and this page disagree about the present, this page and th
 
 ## What runs on the house
 
-- **Release 2.1 "Owl", build 104**, one device of `awol_ltv3500.c4z` (the `projector` proxy,
-  "AWOL Vision LTV-3500 Pro Projector (community)"), installed in place on 2026-12-09 (deployment 8419157861; 2.1-beta.1, build 99, was on it for an hour before);
-  `deploy/house.yaml` reads `release: v2.1`, `build: 104`, `drivers: awol_ltv3500`, `debug_mode: Off`.
+- **Release 2.2 "Spider", build 126**, one device of `awol_ltv3500.c4z` (the `projector` proxy,
+  "AWOL Vision LTV-3500 Pro Projector (community)"), installed in place on 2026-12-13 (deployment 8518207205);
+  `deploy/house.yaml` reads `release: v2.2`, `build: 126`, `drivers: awol_ltv3500`, `debug_mode: Off`.
+  It is 2.1 "Owl" (build 104, 2026-12-09) plus the #110 fix: a connect that times out is kept until it ends and then
+  let go (no-op callbacks, a forced collection), so Director frees its socket. Build 104 leaked one socket per
+  timed-out connect and exhausted Director's descriptors on 2026-12-12; build 116 freed them too slowly; build 126
+  holds the count flat on the house (projector off, watch of 2026-12-13). 2.3 was made and retired: its fix ships
+  as build 126 of 2.2 (the owner's decision).
   It is release 2.0 "Rachael" (build 90, 2026-12-08) plus the #95 fix: a projector that moved to an address the
   driver does not follow is Not Answering, never Off. Automatic address finding and following are on.
   Beta 6 turns automatic address finding and following on (`Follow Address` On, `MAC Override` set; contract
@@ -30,9 +35,9 @@ decisions; where they and this page disagree about the present, this page and th
 
 - **Releases:** `v1.0-beta.1`, `v1.0` "Deckard" (build 40), prereleases `v2.0-beta.1` to `v2.0-beta.7` "Rachael"
   (builds 45, 50, 57, 61, 65, 73, 82), `v2.0` "Rachael" (build 90), prerelease `v2.1-beta.1` "Owl" (build 99), `v2.1` "Owl" (build 104), released without a hardware check of the
-  move (the owner's decision). The environment `house` records every install.
-- **`main`** holds release 2.1: release 2.0, the #95 fix (pull request #101), the codename (#103) and the
-  desired-state commit with the stamped CHANGELOG (#107).
+  move (the owner's decision), `v2.2` "Spider" (build 126; build 116 replaced in place). The environment `house` records every install.
+- **`main`** holds release 2.2: release 2.1 and the #110 fix (pull requests #111, #116), with the desired-state
+  commit for build 126 (#121).
 - Public repo, Apache-2.0; `main` protected (pull requests only, four CI checks, branch current); CodeQL, secret
   scanning and push protection on; project board 4 "AWOL projector driver"; labels as `.github/labels.json`.
 - Discussions hold the releases and the install rounds up to #80; reports now go in the issue or PR.
@@ -41,6 +46,7 @@ decisions; where they and this page disagree about the present, this page and th
 
 Every open item is an issue (`gh issue list --state open`).
 
+- **#112** Minor follow-ups of the #110 fix, from its review.
 - **#94** Follow Off: the "Now at …? Follow is Off" offer cleared itself 4 s after it was raised (Round 3, 84 (b));
   not reproduced in the fake runtime yet.
 - **#102** Two minor edges of Not Answering (moved), from the #95 review: a spurious Powered On after a Director
