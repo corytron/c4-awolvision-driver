@@ -1,4 +1,4 @@
-# Status of the AWOL projector driver (2026-12-13)
+# Status of the AWOL projector driver (2026-12-14)
 
 The single page of the present: what is built, what runs on the house, what is open. Contracts keep their
 decisions; where they and this page disagree about the present, this page and the code win. History
@@ -7,13 +7,17 @@ decisions; where they and this page disagree about the present, this page and th
 
 ## What runs on the house
 
-- **Release 2.2 "Spider", build 126**, one device of `awol_ltv3500.c4z` (the `projector` proxy,
-  "AWOL Vision LTV-3500 Pro Projector (community)"), installed in place on 2026-12-13 (deployment 8518207205);
-  `deploy/house.yaml` reads `release: v2.2`, `build: 126`, `drivers: awol_ltv3500`, `debug_mode: Off`.
-  It is 2.1 "Owl" (build 104, 2026-12-09) plus the #110 fix: a connect that times out is kept until it ends and then
+- **Release 2.2 "Spider", build 137**, one device of `awol_ltv3500.c4z` (the `projector` proxy,
+  "AWOL Vision LTV-3500 Pro Projector (community)"), installed in place on 2026-12-14 (deployment 8541861692);
+  `deploy/house.yaml` reads `release: v2.2`, `build: 137`, `drivers: awol_ltv3500`, `debug_mode: Off`.
+  Build 137 adds the #55 fix to build 126: an Off that comes while the projector's PJLink port has stalled (it takes
+  connections and answers no one for minutes after a fast off and on) waits up to 10 minutes and is sent at the first
+  answer, and the 4660 wait is 5 minutes instead of 90 s (whole-driver Monte Carlo `tests/mc/off55_mc.lua`: 3200 of
+  3200 Offs land, build 126 failed 318 of 400; pjsim question (e)).
+  Build 126 is 2.1 "Owl" (build 104, 2026-12-09) plus the #110 fix: a connect that times out is kept until it ends and then
   let go (no-op callbacks, a forced collection), so Director frees its socket. Build 104 leaked one socket per
   timed-out connect and exhausted Director's descriptors on 2026-12-12; build 116 freed them too slowly; build 126
-  holds the count flat on the house (projector off, watch of 2026-12-13). 2.3 was made and retired: its fix ships
+  holds the count flat on the house (projector off, watches of 2026-12-13). 2.3 was made and retired: its fix ships
   as build 126 of 2.2 (the owner's decision).
   It is release 2.0 "Rachael" (build 90, 2026-12-08) plus the #95 fix: a projector that moved to an address the
   driver does not follow is Not Answering, never Off. Automatic address finding and following are on.
@@ -35,9 +39,9 @@ decisions; where they and this page disagree about the present, this page and th
 
 - **Releases:** `v1.0-beta.1`, `v1.0` "Deckard" (build 40), prereleases `v2.0-beta.1` to `v2.0-beta.7` "Rachael"
   (builds 45, 50, 57, 61, 65, 73, 82), `v2.0` "Rachael" (build 90), prerelease `v2.1-beta.1` "Owl" (build 99), `v2.1` "Owl" (build 104), released without a hardware check of the
-  move (the owner's decision), `v2.2` "Spider" (build 126; build 116 replaced in place). The environment `house` records every install.
-- **`main`** holds release 2.2: release 2.1 and the #110 fix (pull requests #111, #116), with the desired-state
-  commit for build 126 (#121).
+  move (the owner's decision), `v2.2` "Spider" (build 137; builds 116 and 126 replaced in place). The environment `house` records every install.
+- **`main`** holds release 2.2: release 2.1, the #110 fix (pull requests #111, #116) and the #55 fix (#125), with the
+  desired-state commit for build 137 (#126).
 - Public repo, Apache-2.0; `main` protected (pull requests only, four CI checks, branch current); CodeQL, secret
   scanning and push protection on; project board 4 "AWOL projector driver"; labels as `.github/labels.json`.
 - Discussions hold the releases and the install rounds up to #80; reports now go in the issue or PR.
@@ -46,6 +50,8 @@ decisions; where they and this page disagree about the present, this page and th
 
 Every open item is an issue (`gh issue list --state open`).
 
+- **#127** The update to build 137 recorded a stale saved On as "not sent in time" for a few seconds (cosmetic).
+- **#124** Minor follow-ups of the #55 fix, from its review.
 - **#112** Minor follow-ups of the #110 fix, from its review.
 - **#94** Follow Off: the "Now at …? Follow is Off" offer cleared itself 4 s after it was raised (Round 3, 84 (b));
   not reproduced in the fake runtime yet.
@@ -60,8 +66,7 @@ Every open item is an issue (`gh issue list --state open`).
 - **#85** This slimming of CLAUDE.md and the contracts.
 
 Closed as not planned (2026-12-06): #66 (the e2e check's AC3 fails about one run in three on the VM; CI does not
-run e2e) and #55 (PJLink hold; one sighting on 2026-12-09, likely the projector busy after a fast
-Off/On; parked by the owner, reopened if it comes back).
+run e2e). #55 (PJLink stalls after a fast off and on) came back on 2026-12-14 and is fixed in build 137.
 
 ## Open questions for the owner
 
