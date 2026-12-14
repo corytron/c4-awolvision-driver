@@ -1657,8 +1657,8 @@ describe("projector.power", function()
 			assert.equal("landed", rec_of(h, "off")[1].result)
 		end)
 
-		it("an Off with PJLink held: two reads, no standby, failed no_fresh_answer naming the cause (§6.1)", function()
-			h = harness().settled()
+		it("an Off with PJLink held and OFF_PJLINK_WAIT_MS 0: two reads, failed no_fresh_answer (§6.1)", function()
+			h = harness({ cfg = { OFF_PJLINK_WAIT_MS = 0 } }).settled()
 			h.run(25000)
 			h.sim.pjlink = "busy"
 			h.pw:request_off({ from = "proxy" })
@@ -1669,6 +1669,71 @@ describe("projector.power", function()
 			assert.equal("no_fresh_answer", off.reason)
 			assert.same({ reads = 2, cause = "pjlink_held", path = config.POWER_OFF_PATH }, off.detail)
 			assert.equal(6, off.event)
+		end)
+
+		it("#55: an Off with PJLink held waits for it, Power State On, and goes once at the first answer", function()
+			h = harness().settled()
+			h.run(25000)
+			h.sim.pjlink = "busy"
+			h.pw:request_off({ from = "proxy" })
+			h.run(180000)   -- three minutes of a stalled PJLink, as on 2026-12-14
+			assert.equal(0, #h.jobs("power_off"), "never the standby without a fresh answer")
+			assert.same({}, rec_of(h, "off"), "no Power Off Failed while it waits")
+			assert.equal("ON", h.obs(), "nothing was sent: the projector is still on")
+			h.sim.pjlink = "ok"
+			h.run(60000)
+			assert.equal(1, #h.jobs("power_off"), "the standby, once")
+			assert.equal("OFF", h.obs())
+			local off = rec_of(h, "off")
+			assert.equal(1, #off)
+			assert.equal("landed", off[1].result)
+		end)
+
+		it("#55: past OFF_PJLINK_WAIT_MS the waiting Off fails no_fresh_answer, naming the wait", function()
+			h = harness().settled()
+			h.run(25000)
+			h.sim.pjlink = "busy"
+			h.pw:request_off({ from = "proxy" })
+			h.run(config.OFF_PJLINK_WAIT_MS - 30000)
+			assert.same({}, rec_of(h, "off"))
+			h.run(120000)
+			assert.equal(0, #h.jobs("power_off"))
+			local off = rec_of(h, "off")
+			assert.equal(1, #off)
+			assert.equal("failed", off[1].result)
+			assert.equal("no_fresh_answer", off[1].reason)
+			assert.equal("pjlink_held", off[1].detail.cause)
+			assert.is_true(off[1].detail.waited_ms >= config.OFF_PJLINK_WAIT_MS)
+			assert.equal(6, off[1].event)
+		end)
+
+		it("#55: an On during the wait ends the waiting Off superseded, and no standby is ever sent", function()
+			h = harness().settled()
+			h.run(25000)
+			h.sim.pjlink = "busy"
+			h.pw:request_off({ from = "proxy" })
+			h.run(60000)
+			h.pw:request_on({ from = "proxy" })
+			h.run(5000)
+			h.sim.pjlink = "ok"
+			h.run(60000)
+			assert.equal(0, #h.jobs("power_off"), "the old Off never goes after the On")
+			assert.equal("superseded", rec_of(h, "off")[1].result)
+			assert.equal("ON", h.obs())
+		end)
+
+		it("#55: the projector turned off by other means during the wait lands the Off, nothing sent", function()
+			h = harness().settled()
+			h.run(25000)
+			h.sim.pjlink = "busy"
+			h.pw:request_off({ from = "proxy" })
+			h.run(60000)
+			h.sim.power = "standby"   -- the remote
+			h.sim.pjlink = "ok"
+			h.run(120000)
+			assert.equal(0, #h.jobs("power_off"))
+			assert.equal("OFF", h.obs())
+			assert.equal("landed", rec_of(h, "off")[1].result)
 		end)
 
 		it("Room Off with the projector already off (EC R9): one read, nothing sent, landed", function()
@@ -3093,8 +3158,8 @@ describe("projector.power", function()
 			local off = rec_of(h, "off")
 			assert.equal(1, #off)
 			assert.equal("landed", off[1].result)
-			-- the settle ends with no follow: it fails as in v1
-			h = harness({ address_object = true }).settled()
+			-- the settle ends with no follow and no #55 wait: it fails as in v1
+			h = harness({ address_object = true, cfg = { OFF_PJLINK_WAIT_MS = 0 } }).settled()
 			h.run(25000)
 			h.ad.settling = true
 			h.sim.pjlink = "busy"

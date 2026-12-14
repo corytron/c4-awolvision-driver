@@ -487,8 +487,16 @@ running one of the same kind shares its record. Reasons:
 
 What the code does, as §6.1 records: a fresh answer is a **reply line** within
 `FRESH_READ_MS`; a 4660 connect is not one, so with PJLink held or switched
-off a standby off ends failed `no_fresh_answer` after two reads (the
-coordinator's decision), and the path is never switched. An `OFF` received
+off a standby off is never sent without one (the coordinator's decision), and
+the path is never switched. Amended for #55 (2026-12-14): after the two reads
+the Off waits, reading again every `OFF_PJLINK_RETRY_MS` (5 s) for
+`OFF_PJLINK_WAIT_MS` (10 min) from the first failed pair, and goes at the first
+fresh answer, in On or in Turning Off (a wait for 4660 it met); only past the
+wait does it end failed `no_fresh_answer`, its detail naming `waited_ms` (edge
+case P17). The wait for 4660 (`OFF_K01_WAIT_MS`) grew from 90 s to 300 s: the
+house saw 4660 still refused 227 s after a wake, and pjsim's question (e) lost
+13 % of such Offs at 90 s and none at 300 s. Both waits extend the Off's
+deadline to cover themselves. An `OFF` received
 while waking stops the burst and gets its one record later: when the late
 boot is put back off, or at `LATE_ADOPT_MS` (`stayed_off`). A late boot after
 a failed wake applies the asked input with no second record. At start a
