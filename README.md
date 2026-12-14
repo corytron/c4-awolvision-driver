@@ -9,14 +9,11 @@
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) ·
 [Code of conduct](CODE_OF_CONDUCT.md) · [License](LICENSE) and [notice](NOTICE)
 
-> **Version 1.0 "Deckard" was released on 2026-12-03** and runs on the
-> author's house. **Version 2.0 is in progress:** the driver becomes a
-> projector in Control4, in a new file, `awol_ltv3500.c4z`, the successor of
-> 1.0's `awol_projector.c4z` (issues #42, #43 and #40). A 1.0 device does not
-> become a 2.0 device by an update: it moves by the manual's chapter "Moving
-> from 1.0", step by step with the way back. Many of the driver's Composer
-> checks are still to run; [`docs/status.md`](docs/status.md) says where it
-> stands.
+> **Version 2.2 "Spider" (build 126, 2026-12-13) is the current release** and
+> runs on the author's house. It makes the projector an ordinary Control4
+> projector in `awol_ltv3500.c4z`. A device of 1.0's `awol_projector.c4z`
+> moves to it by the manual's chapter "Moving from 1.0", never by Update
+> Driver. [`docs/status.md`](docs/status.md) says where it stands.
 
 A Control4 DriverWorks driver for the AWOL Vision LTV-3500 Pro
 ultra-short-throw laser projector, working over the projector's own local
