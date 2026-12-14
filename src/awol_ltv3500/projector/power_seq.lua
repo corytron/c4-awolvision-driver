@@ -535,6 +535,7 @@ function S:off_waits_for_pjlink(it)
 		self:arm("deadline", need - now, self.intent_deadline)
 	end
 	it.busy = true   -- drive() leaves the Off alone until the timer says so
+	it.k01_since = nil   -- a wait for 4660 starts again after this one: the two waits never share a budget
 	if not it.pj_waiting then self.log.info("power: PJLink gives no answer: the off waits and goes at the first") end
 	it.pj_waiting = true
 	self:arm("offretry", tonumber(self.cfg.OFF_PJLINK_RETRY_MS) or self.cfg.POLL_TRANSITION_MS, S.off_retry)

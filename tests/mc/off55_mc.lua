@@ -82,17 +82,22 @@ local function trial(s, i)
 		k01 = math.floor(r(15, 300)),              -- 4660 opens this many s after PJLink in the boot [assumed]
 		stall_at = math.floor(r(0, 60000)),        -- the stall begins this long after the On landed
 		stall = math.floor(r(30000, 420000)),      -- and lasts
-		off_at = math.floor(r(0, 120000)),         -- the Control4 Off this long after the On landed
+		off_at = 0,                                -- the Control4 Off: set below, mostly inside the stall
 		on_again = r(0, 1) < 0.2,                  -- a Control4 On during the stall, after the Off
 		on_after = math.floor(r(5000, 120000)),
 		-- what stalls PJLink: the projector itself (accepts, greets no one) or a real other client holding it
 		kind = r(0, 1) < 0.75 and "hung" or "holder",
 	}
+	-- 80 % inside the stall (from 10 s before it to its end), 20 % anywhere in the first 2 min
+	if r(0, 1) < 0.8 then p.off_at = math.max(0, math.floor(p.stall_at - 10000 + r(0, p.stall + 10000)))
+	else p.off_at = math.floor(r(0, 120000)) end
 	local w = world({ ["timing.resume.k01_after_s"] = p.k01, ["timing.cold.k01_after_s"] = p.k01 })
 	local problems = {}
 	local function bad(fmt, ...) problems[#problems + 1] = string.format(fmt, ...) end
 	-- the toggle: the projector must never come back on by itself after it went to standby, unless an On was asked
 	local asked_on, went_off_at, back_on = false, nil, false
+	local standby_at_on
+	local function standbys() return w.pj:count({ kind = "rx", server = "k01", cmd = "power_off" }) end
 	local function watch(x)
 		local pw = x:power()
 		if pw == "standby" or pw == "off" or pw == "shutting_down" then went_off_at = went_off_at or x.c4.now_ms
@@ -118,10 +123,18 @@ local function trial(s, i)
 			else w.pj:fault("holder", { hold_s = 30, gap_s = 0.1 }) end
 		end },
 		{ t = p.stall_at + p.stall, f = function() w.pj:clear(p.kind) end },
-		{ t = p.off_at, f = function() went_off_at = nil; back_on = false; w:proxy("OFF") end },
+		{ t = p.off_at, f = function()
+			went_off_at = nil
+			back_on = false
+			w:proxy("OFF")
+		end },
 	}
 	if p.on_again then
-		events[#events + 1] = { t = p.off_at + p.on_after, f = function() asked_on = true; w:proxy("ON") end }
+		events[#events + 1] = { t = p.off_at + p.on_after, f = function()
+			asked_on = true
+			standby_at_on = standbys()
+			w:proxy("ON")
+		end }
 	end
 	table.sort(events, function(a, b) return a.t < b.t end)
 	for _, e in ipairs(events) do
@@ -137,12 +150,15 @@ local function trial(s, i)
 	if p.on_again then
 		-- the newest command wins: on, and no standby after the On
 		if power ~= "on" then bad("an On came last, the projector is %s (Power State %s, %s)", power, state, la) end
+		if state ~= "On" then bad("an On came last, Power State %s", state) end
+		if standbys() ~= standby_at_on then bad("a standby went after the On (%d -> %d)", standby_at_on, standbys()) end
 	else
 		if power ~= "standby" and power ~= "off" then
 			bad("the Off did not land: projector %s, Power State %s, Last Action %s", power, state, la)
 		end
 		if state ~= "Off" then bad("Power State %s with the projector %s", state, power) end
 		if back_on then bad("the projector came back on after the Off (a second toggle?)") end
+		if not la:find("Off") or la:find("not sent") or la:find("failed") then bad("Last Action %s", la) end
 	end
 	if w.held_ms > EXCHANGE_MS + 1000 then bad("the PJLink thread served one connection %d ms", w.held_ms) end
 	return p, problems
