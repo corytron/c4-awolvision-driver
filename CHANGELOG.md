@@ -15,6 +15,8 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+## 2.2 "Spider", build 137 (2026-12-14)
+
 ### Fixed
 - A power-off that comes while the projector's PJLink port has stalled
   (it can take connections and answer no one for a few minutes after a
