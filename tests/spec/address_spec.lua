@@ -242,7 +242,7 @@ local function new_world(opts)
 		end
 		local arp, ref = c4.arp(), idn.mac_ or idn.tentative
 		idn.verdict_ = (ref == nil or arp == nil or arp == ref) and "same" or "mismatch"
-		w.power.last_answer = w.clock.now()   -- S:contact_up, before the check
+		w.reached = w.clock.now()   -- transport:reached_at, before the check
 		w.ad:sync()
 		return true
 	end
@@ -280,6 +280,7 @@ local function new_world(opts)
 			end
 			w.clock.timer(1, function() done(result) end)
 		end,
+		reached_at = function() return w.reached end,
 		k01_close = function() w.k01_closes = w.k01_closes + 1 end,
 	}
 	-- the controller's software (AF24): with `by_version`, measured as driver.lua measures it, from os_version against
@@ -1145,6 +1146,18 @@ describe("projector.address", function()
 			w.contact()
 			assert.is_nil(w.ad:moved_to(), "a later silence is an Off")
 			assert.is_true(w.log.has("(found) is gone: the projector answers at " .. HOST))
+		end)
+
+		it("#102: a dealer's edit or clear ends the finder's offer too", function()
+			for _, to in ipairs({ HOST3, false }) do
+				local w = moved_world({ switch = false })
+				found(w, HOST2)
+				assert.equal(HOST2, w.ad:moved_to())
+				w.c4.addr = to or nil
+				w.ad:sync()
+				assert.is_nil(offered(w))
+				assert.is_nil(w.ad:moved_to())
+			end
 		end)
 
 		it("#102: a follow ends a finder offer that names the address it left", function()

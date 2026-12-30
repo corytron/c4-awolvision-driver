@@ -733,10 +733,10 @@ function A:dealer_edit(bound, quiet)
 		self.tentative = nil
 	end
 	self.known = bound
-	self:drop_held("the address changed to " .. tostring(bound))
 	self.follow_failed, self.refused, self.cand_status = nil, nil, nil
 	self.queue = {}
 	self:abandon_reads("edited")
+	self:drop_offers("the address changed to " .. tostring(bound))   -- after the pass, whose end may leave an offer
 	self:abort_unverified()
 	self:set_chosen(true)
 	self:persist()
@@ -753,10 +753,10 @@ function A:dealer_cleared()
 	local r = self.rec
 	r.pending, r.wrote = nil, nil
 	self.known = nil
-	self:drop_held("the address was cleared")
 	self.follow_failed, self.refused, self.cand_status = nil, nil, nil
 	self.queue = {}
 	self:abandon_reads("cleared")
+	self:drop_offers("the address was cleared")
 	self:abort_unverified()
 	self:set_chosen(true)
 	self:persist()
@@ -788,8 +788,8 @@ function A:after_sync()
 		r.last_seen, changed = { address = self.known, at = now }, true
 	end
 	-- the verdict may be older than the offer (it stands until the silence is confirmed), and this compare runs every
-	-- SYNC_MS: only an answer from the bound address after the offer says the projector is there (#94)
-	local function back(at) return self:answered_since(at) end
+	-- SYNC_MS: only a contact with the bound address after the offer says the projector is there (#94)
+	local function back(at) return self:reached_since(at) end
 	if self:drop_offers("the projector answers at " .. tostring(self.known), back) then changed = true end
 	if changed then
 		self:persist()
@@ -1637,11 +1637,11 @@ function A:drop_offers(reason, test)
 	return gone
 end
 
--- Whether the bound address has answered since `at` (power's last answer, taken only from the bound address).
-function A:answered_since(at)
-	local power = self:obj("power")
-	local last = power and tonumber(power.last_answer)
-	return last ~= nil and last > at
+-- Whether the host at the bound address has been reached since `at`, on either port (transport's fact: power's last_up
+-- also moves on the kept 4660 link, which stays open when the projector leaves).
+function A:reached_since(at)
+	local ok, last = self:call("transport", "reached_at")
+	return ok and last ~= nil and last > at
 end
 
 -- The held offer or the finder's; nil, stale when there is none or it is older than OFFER_MS. The finder's carries no

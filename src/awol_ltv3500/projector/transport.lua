@@ -12,6 +12,8 @@
 --   tr:probe(done)                opens the 4660 link if it is not open: "connected" or a failure
 --   tr:k01_close(why)             the projector went off, the address changed, or stop
 --   tr:health(server) -> { state, since, rest_until, detail, reason, last, audio_noreply, rests }
+--   tr:reached_at() -> ms | nil   when the bound host was last shown to be there: an answer, or a connection it took
+--                                (never the kept 4660 link standing open, which a host that left does not close)
 --   tr:host_health(host) -> { state = "busy" | "resting", busy, rest_until } | nil   -- one host's busy rest
 --   tr:usable(server, op) -> true | false, why, reason
 --   tr:pjlink_wait() -> "connecting" | "greeting" | "held" | nil   -- what the bound exchange waits for (H1 A4)
@@ -288,6 +290,16 @@ function T:health(server)
 	return self.hl:copy(server)
 end
 
+function T:reached_at()
+	self:_check_address()
+	return self.reached
+end
+
+-- The bound host was there at `at`: a result of one that is no longer bound says nothing.
+function T:_reached(req, at)
+	if at and not req.at and req.host == self:_check_address() then self.reached = math.max(self.reached or at, at) end
+end
+
 -- The address: a change resets both servers and closes the link ("unknown:
 -- entered by start, address change", §6.2).
 function T:_check_address()
@@ -300,6 +312,7 @@ function T:_check_address()
 		self.log.info("transport: address %s -> %s", tostring(old), tostring(host))
 		self:k01_close("address changed")
 		self.hl:reset("address changed")
+		self.reached = nil
 	end
 	return host
 end
@@ -372,6 +385,8 @@ function T:_deliver(req, f, note)
 	end
 	-- no note for a host that is not the bound address (the transport notices a move first, so a result that
 	-- comes after it never lands in the new address's table), nor for a gate's "unverified" (AF21)
+	-- an exchange that ended without its reply shows the host at its connect only: it may have left since (#94)
+	if r.outcome == "replied" then self:_reached(req, self:_now()) else self:_reached(req, req.connected_at) end
 	if note and not req.at and r.outcome ~= "unverified" then
 		self:_check_address()
 		if req.host == self.host then self.hl:note(req.server, r, { audio = req.audio }) end
@@ -962,6 +977,7 @@ function T:_opened(lk, req, r, go)
 	if r.outcome == "connected" then
 		lk.open, lk.t = true, r.t
 		self.hl:k01_up()
+		self:_reached(req, self:_now())
 		return go(lk, r)
 	end
 	self.lk = nil

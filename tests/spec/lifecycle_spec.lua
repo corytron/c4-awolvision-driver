@@ -2805,6 +2805,50 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 			assert.equal("Off", s:row("Power State"))
 		end)
 
+		-- The projector away for 60 s with Follow Address Off, then back at the bound address.
+		local function away_and_back(s, before_return)
+			s:installed_armed()
+			s:set_property("Follow Address", "Off")
+			s:advance(5000)
+			s:move(H.MOVED, { down_s = 0 })
+			s:advance(60000)
+			assert.equal("Not Answering", s:row("Power State"))
+			if before_return then before_return() end
+			s:move(H.HOST, { down_s = 0 })
+		end
+
+		for name, fault in pairs({ ["PJLink answering"] = false, ["PJLink hung"] = "hung" }) do
+			case("#94: back at its address, first seen on 4660: the notice goes at once, " .. name, function(s)
+				away_and_back(s, fault and function() s.pj:fault(fault, { server = "pjlink" }) end)
+				assert(s:wait(function() return s:row("Power State") == "On" end, 90000, 250), s:row("Power State"))
+				s:advance(1000)
+				assert.equal(nil, tostring(s:row("Attention")):match("Now at"), s:row("Attention"))
+			end)
+		end
+
+		case("#94: back at its address, a standby by remote within seconds is Off, not Not Answering", function(s)
+			away_and_back(s)
+			assert(s:wait(function() return s:row("Power State") == "On" end, 90000, 250), s:row("Power State"))
+			s:advance(2000)
+			s.pj:key("power")
+			s:advance(90000)
+			assert.equal("Off", s:row("Power State"))
+		end)
+
+		case("#94: the kept 4660 link standing open says nothing about a projector that left", function(s)
+			s:installed_armed()
+			s:set_property("Follow Address", "Off")
+			s.pj:fault("hung", { server = "pjlink" })
+			s:advance(120000)   -- PJLink rests: the poll probes 4660 and keeps the link, which the move does not close
+			s:move(H.MOVED, { down_s = 0 })
+			for t = 1, 24 do
+				s:advance(5000)
+				assert.truthy(tostring(s:row("Attention")):find("Now at " .. H.MOVED .. "? Follow is Off", 1, true),
+					"gone after " .. 5 * t .. " s: " .. tostring(s:row("Attention")))
+			end
+			assert.equal("Not Answering", s:row("Power State"))
+		end)
+
 		case("#95: the projector moves back to the bound address: On again, Control4 told nothing", function(s)
 			s:installed_armed()
 			s:set_property("Follow Address", "Off")
