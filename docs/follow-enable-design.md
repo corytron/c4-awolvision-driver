@@ -128,6 +128,13 @@ amends the contract as stated:
     PJLink accepts (`v1-design.md:3566`). The e2e's FW2 case follows from
     the 100 s search, and its window had to be widened
     (`tests/e2e/projector_e2e.lua:671-679`).
+- **G-14, the pass-level abort (#79).** `finder:abort_pass(why)` ends a
+  ladder or passive pass nobody waits on: it cancels the read under way and
+  its retries, forgets the candidates not yet classified, closes an open
+  window that would classify (without classifying), and runs the waiting
+  dones with what is known. A pass a Find Projector click opened or joined is
+  never aborted (it returns false). `address:switched()` calls it when Follow
+  Address goes Off, after the bump of `act` that discards the results.
 - **G-10, AF10(d) at run time (amends AF10).** After two follows in a row
   are undone because ARP did not confirm them, automatic following stops
   for the run. A new block reason, `arp_unconfirmed`, turns candidates into

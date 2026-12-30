@@ -663,6 +663,76 @@ describe("projector.finder", function()
 		end)
 	end)
 
+	describe("abort_pass (#79)", function()
+		local function tries(w, host)
+			local n = 0
+			for _, c in ipairs(w.calls) do
+				if c.host == host then n = n + 1 end
+			end
+			return n
+		end
+
+		it("ends a passive pass at once: the refusing candidate is not read again, and the dones run", function()
+			local w = new_world({ config = shipped(), hosts = { [HOST] = { refuse = true } } })
+			w.fd:heard(ackn(HOST, MAC))
+			local got
+			w.fd:evaluate(function(list) got = list end)
+			w.clock.advance(5000)   -- refused once; the +10 s retry waits
+			assert.is_nil(got)
+			assert.is_true(w.fd:abort_pass("test"))
+			assert.is_table(got, "the waiting done runs with what is known")
+			assert.is_false(w.fd.evaluating)
+			w.clock.advance(w.config.VERIFY_MS + 10000)
+			assert.equal(1, tries(w, HOST), "no retry at 10, 30 or 90 s")
+			assert.is_nil(next(w.fd.timers), "no timer is left behind")
+			-- a later pass starts normally and is patient again
+			w.fd:heard(ackn(HOST, MAC))
+			w.fd:evaluate(function() end)
+			w.clock.advance(w.config.VERIFY_MS)
+			assert.equal(5, tries(w, HOST), "one try before, four in the new pass")
+		end)
+
+		it("closes a ladder window that would classify, without reading", function()
+			local w = new_world({ config = shipped(), hosts = { [HOST] = { refuse = true } } })
+			local got
+			assert.is_true(w.fd:window(function(list) got = list end, { owner = "ladder" }))
+			w.clock.advance(100)
+			w.fd:heard(ackn(HOST, MAC))
+			assert.is_true(w.fd:abort_pass("test"))
+			assert.is_table(got)
+			assert.is_nil(w.fd.window_)
+			w.clock.advance(w.config.SEARCH_WINDOW_MS + w.config.VERIFY_MS)
+			assert.equal(0, tries(w, HOST))
+			assert.is_nil(next(w.fd.timers))
+		end)
+
+		it("does not abort a pass a click waits on, and the click still gets its result", function()
+			local w = new_world({ config = shipped(), hosts = { [HOST] = { refuse = true } } })
+			w.fd:heard(ackn(HOST, MAC))
+			local click
+			w.fd:evaluate(function(list) click = list end, { click = true })
+			w.clock.advance(100)
+			assert.is_false(w.fd:abort_pass("test"))
+			w.clock.advance(w.config.VERIFY_MS)
+			assert.same({ [HOST] = "unreachable" }, classes(click))
+			-- and a window a click joined
+			local w2 = new_world({ config = shipped() })
+			w2.fd:window(function() end, { owner = "ladder" })
+			local got
+			w2.fd:window(function(list) got = list end, { owner = "click" })
+			assert.is_false(w2.fd:abort_pass("test"))
+			w2.clock.advance(100)
+			w2.fd:heard(ackn(HOST, MAC))
+			w2.clock.advance(w2.config.SEARCH_WINDOW_MS + w2.config.VERIFY_MS)
+			assert.same({ [HOST] = "eligible" }, classes(got))
+		end)
+
+		it("does nothing when no pass runs", function()
+			local w = new_world({ config = shipped() })
+			assert.is_false(w.fd:abort_pass("test"))
+		end)
+	end)
+
 	describe("the classes (§6.2)", function()
 		it("is `eligible` for an LTV-3500Pro in the anchor's /24 that nobody holds", function()
 			local w = new_world()
