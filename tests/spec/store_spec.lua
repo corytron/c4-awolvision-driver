@@ -84,6 +84,7 @@ describe("projector.store", function()
 			["awol.seen"] = { power = "unreachable", input = "34", blank = "11", at = 1764720000 },
 			["awol.controller"] = "10.0.2.10",
 			["awol.intent"] = { kind = "on", input = 1001, received = 1764720000, deadline = 1764720180 },
+			["awol.off_wait"] = { at = 1764720000 },
 			["awol.unsupported"] = { sver = "V1.00.1A.20250506", pjlink = { blank_read = true }, k01 = {} },
 			["awol.debug_until"] = 1764748800,
 			["awol.wake_seen"] = { ok = 3, failed = 1, last_ok = 1764720000 },

@@ -179,8 +179,11 @@ function M.status(s)
 	elseif power == "BOOTING" then
 		return "Projector starting (" .. elapsed(s.elapsed_ms) .. ")"
 	elseif power == "ON" then
-		return "On, " .. (status_input(s.input) or "input not read") .. (DEGRADED[s.pjlink or ""] or "")
+		-- #124: a waiting Off names PJLink itself, so the port's own suffix gives way
+		return "On, " .. (status_input(s.input) or "input not read")
+			.. (s.off_waits and "; Off awaits PJLink" or (DEGRADED[s.pjlink or ""] or ""))
 	elseif power == "SHUTTING_DOWN" then
+		if s.off_waits then return "Turning off; projector not ready" end
 		return s.wake_again and "Turning off; will wake again" or ("Turning off (" .. elapsed(s.elapsed_ms) .. ")")
 	elseif power == "OFF" then
 		-- after a failed wake too: the failure is in Last Action and Attention (section 10.1)

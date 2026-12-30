@@ -279,8 +279,12 @@ function S:silence_confirmed()
 		if moved then
 			self.log.info("power: silent at the bound address, and the projector announced itself at %s: not "
 				.. "answering, not off", tostring(moved))
+			-- #102: set_state uses up `resolve`. At a start, a projector last seen on, or already Not Answering when the
+			-- driver stopped (this same move), was on all along: announced, so back_on fires no Powered On
+			local before = self.resolve and self.resolve.before
 			self:set_state("UNREACHABLE", { reason = "moved", address = moved })
 			self.moved_away = moved   -- came_up: the same projector, on all along (set after set_state, which clears it)
+			if before == "on" or before == "unreachable" then self.announced = true end
 			return
 		end
 	end

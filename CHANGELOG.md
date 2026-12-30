@@ -15,6 +15,24 @@ listed; what a prerelease brought is in the release that follows it.
 
 ## Unreleased
 
+### Changed
+- Status says when a power-off is waiting for the projector:
+  "On, HDMI 1; Off awaits PJLink", or "Turning off; projector not
+  ready" (#124).
+- Another power-off during that wait starts its time limit again, since
+  you asked again (#124).
+- A power-off that was still waiting when the driver or Director restarted
+  is recorded in Last Action as dropped. It is not sent after the restart,
+  because it could turn the projector on (#124).
+
+### Fixed
+- An update of the driver could record "On: not sent in time" for a
+  power-on nobody had asked for. The driver no longer saves a power-on that
+  is over at once, and a power-off always clears a saved one (#127).
+- After a Director restart while the projector was at another address,
+  Powered On no longer fires when it answers again, if it was on all along
+  (#102).
+
 ## 2.2 "Spider", build 137 (2026-12-14)
 
 ### Fixed

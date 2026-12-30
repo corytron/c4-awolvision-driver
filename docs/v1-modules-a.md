@@ -496,7 +496,11 @@ wait does it end failed `no_fresh_answer`, its detail naming `waited_ms` (edge
 case P17). The wait for 4660 (`OFF_K01_WAIT_MS`) grew from 90 s to 300 s: the
 house saw 4660 still refused 227 s after a wake, and pjsim's question (e) lost
 13 % of such Offs at 90 s and none at 300 s. Both waits extend the Off's
-deadline to cover themselves. An `OFF` received
+deadline to cover themselves. Amended for #124: an `OFF` received during a
+wait starts that wait's time again; an Off that ends at its deadline while it
+waits names `cause` and `waited_ms` too; `state().off_waits` is true while it
+waits (Status); and `awol.off_wait` (§3.11) lets the next start record an Off
+that a restart cut off, which is never resumed. An `OFF` received
 while waking stops the burst and gets its one record later: when the late
 boot is put back off, or at `LATE_ADOPT_MS` (`stayed_off`). A late boot after
 a failed wake applies the asked input with no second record. At start a
@@ -510,7 +514,9 @@ nothing is retried once. A resumed `ON` keeps its window from receipt and lands
 start-up, an address change or a silence to the next), at the first PJLink
 answer, so a factory reset is caught when PJLink answers again.
 
-- **Persists** `awol.intent` (on receipt; deleted when the intent ends),
+- **Persists** `awol.intent` (when the On outlives the call that received it;
+  deleted when the intent ends or an Off begins), `awol.off_wait` (while an Off
+  waits),
   `awol.seen` (on each change of the observed power), `awol.wake_seen`.
 - **Never**: sends Wake-on-LAN, an off or an input outside a sequence a
   Control4 command started; sends anything at start-up but reads; sends the

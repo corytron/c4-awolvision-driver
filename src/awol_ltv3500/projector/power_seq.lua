@@ -405,8 +405,7 @@ function S:fresh_read(it)
 			end
 			if self:off_waits_for_pjlink(it) then return end
 			-- cause: the reads' reason key (PJLink held, switched off, a password), for the text (§10.2)
-			self:end_intent("failed", "no_fresh_answer", { reads = it.reads - 1, cause = it.read_reason,
-				path = self.cfg.POWER_OFF_PATH, waited_ms = it.waited_ms }, EV.OFF_FAILED)
+			self:end_intent("failed", "no_fresh_answer", self:no_answer_detail(it), EV.OFF_FAILED)
 		end)
 	end
 	self:submit({ op = "input_read", kind = "query", prio = "user", key = "power_fresh",
@@ -450,6 +449,7 @@ function S:off_done(it, result, info)
 	result = type(result) == "table" and result or { outcome = "error", written = false }
 	if result.written then
 		it.written, it.written_at, it.reply = true, self:now(), result.outcome
+		self:off_unmark()   -- sent: no longer waiting (#124)
 		self:disarm("deadline")
 		self.log.info("power: the off was written (%s): watching for silence; never sent again", tostring(result.outcome))
 		self:arm("offwin", self.cfg.OFF_WINDOW_MS, S.off_window_end)
@@ -507,6 +507,7 @@ function S:off_waits_for_k01(it, result)
 	it.busy = true   -- drive() leaves the Off alone until the timer says so
 	if not it.k01_waiting then self.log.info("power: 4660 is not open yet: the off waits for it") end
 	it.k01_waiting = true
+	self:off_wait_began(it)
 	self:arm("offretry", self.cfg.POLL_TRANSITION_MS, S.off_retry)
 	return true
 end
@@ -524,10 +525,7 @@ function S:off_waits_for_pjlink(it)
 	if wait <= 0 or (self.obs ~= "ON" and self.obs ~= "SHUTTING_DOWN") or it.written then return false end
 	local now = self:now()
 	it.pj_since = it.pj_since or now
-	if now - it.pj_since >= wait then
-		it.waited_ms = now - it.pj_since
-		return false
-	end
+	if now - it.pj_since >= wait then return false end
 	-- the Off's span covers the wait and one more pair of reads and the standby after it
 	local need = it.pj_since + wait + self.cfg.FRESH_READ_MS + (tonumber(self.cfg.OFF_PJLINK_RETRY_MS) or 0)
 	if it.deadline < need then
@@ -538,6 +536,7 @@ function S:off_waits_for_pjlink(it)
 	it.k01_since = nil   -- a wait for 4660 starts again after this one: the two waits never share a budget
 	if not it.pj_waiting then self.log.info("power: PJLink gives no answer: the off waits and goes at the first") end
 	it.pj_waiting = true
+	self:off_wait_began(it)
 	self:arm("offretry", tonumber(self.cfg.OFF_PJLINK_RETRY_MS) or self.cfg.POLL_TRANSITION_MS, S.off_retry)
 	return true
 end
@@ -547,6 +546,53 @@ function S:off_retry()
 	if not it or it.kind ~= "off" or it.written or not (it.k01_waiting or it.pj_waiting) then return end
 	it.busy, it.reads = false, 0
 	self:drive()   -- begin_off in Turning Off (off_ready); in another state what that state needs
+end
+
+-- #124: an Off waits for PJLink or for 4660 and its standby is not written: Status says so.
+function S:off_waiting()
+	local it = self.intent
+	return it ~= nil and it.kind == "off" and not it.written and (it.pj_waiting or it.k01_waiting) and true or false
+end
+
+-- A wait begins: the marker awol.off_wait, with which the next start records an Off that a restart cut off. The Off is
+-- never resumed: after a restart nothing says that nobody has used the projector since, and the standby is a toggle.
+-- The marker goes when the standby is written (off_done) and when the Off ends (end_intent, request_on).
+function S:off_wait_began(it)
+	if it.marked then return end
+	it.marked = true
+	self:off_mark()
+	self:refresh("off_waiting")
+end
+
+function S:off_mark() self:obj("store", "put", "awol.off_wait", { at = self:epoch() }) end
+
+function S:off_unmark() self:obj("store", "delete", "awol.off_wait") end
+
+-- A second Off during a wait: the user asked again, so the wait's budget starts again, and the Off's span with it.
+function S:off_wait_restart(it)
+	if it.written or not it.marked then return end
+	local c, now, need = self.cfg, self:now(), it.deadline
+	if it.pj_since then
+		it.pj_since = now
+		need = math.max(need, now + c.OFF_PJLINK_WAIT_MS + c.FRESH_READ_MS + c.OFF_PJLINK_RETRY_MS)
+	end
+	if it.k01_since then
+		it.k01_since = now
+		need = math.max(need, now + c.OFF_K01_WAIT_MS + c.FRESH_READ_MS + c.POLL_TRANSITION_MS)
+	end
+	if need > it.deadline then
+		it.deadline = need
+		self:arm("deadline", need - now, self.intent_deadline)
+	end
+	self:off_mark()
+	self.log.info("power: asked again: the Off's wait starts again")
+end
+
+-- What no_fresh_answer's record carries (§10.2): the pairs' reads, why they had no answer, the path and the wait.
+function S:no_answer_detail(it)
+	local since = it.pj_since or it.k01_since
+	return { reads = math.min(it.reads or 0, 2), cause = it.read_reason, path = self.cfg.POWER_OFF_PATH,
+		waited_ms = since and self:now() - since or nil }
 end
 
 function S:check_off_done()
