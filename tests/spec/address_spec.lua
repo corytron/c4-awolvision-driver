@@ -242,6 +242,7 @@ local function new_world(opts)
 		end
 		local arp, ref = c4.arp(), idn.mac_ or idn.tentative
 		idn.verdict_ = (ref == nil or arp == nil or arp == ref) and "same" or "mismatch"
+		w.reached = w.clock.now()   -- transport:reached_at, before the check
 		w.ad:sync()
 		return true
 	end
@@ -279,6 +280,7 @@ local function new_world(opts)
 			end
 			w.clock.timer(1, function() done(result) end)
 		end,
+		reached_at = function() return w.reached end,
 		k01_close = function() w.k01_closes = w.k01_closes + 1 end,
 	}
 	-- the controller's software (AF24): with `by_version`, measured as driver.lua measures it, from os_version against
@@ -1063,6 +1065,119 @@ describe("projector.address", function()
 			assert.equal(0, #w.reads)
 		end)
 
+		-- A Find Projector click whose one answer is `mac` at `addr`.
+		local function found(w, addr, mac)
+			w.fd:window(function() end, { owner = "click" })
+			run(w, 100)
+			w.fd:heard({ cmd = "ACKN", mac = mac or MAC, ip = addr })
+			run(w, 10000)
+		end
+
+		it("#94: the standing compare with a verdict older than the offer keeps it; an answer there ends it", function()
+			local w = moved_world({ switch = false })
+			w.contact()   -- "same", and it stands until the silence is confirmed
+			run(w, 1000)
+			candidate(w)
+			run(w, w.config.SYNC_MS + 1000)
+			assert.equal("address_switched_off", offered(w).why)
+			assert.equal(HOST2, w.ad:moved_to())
+			w.c4.hosts[HOST] = MAC
+			w.contact()
+			assert.is_nil(offered(w))
+			assert.is_true(w.log.has("is gone: the projector answers at " .. HOST))
+		end)
+
+		it("#94: another device that answers at the bound address does not end the offer", function()
+			local w = moved_world({ switch = false, hosts = { [HOST] = MAC2 } })
+			candidate(w)
+			run(w, 1000)
+			w.contact()
+			assert.equal("address_switched_off", offered(w).why)
+		end)
+
+		it("#94: an offer that ends by OFFER_MS, an edit or a clear says so", function()
+			for text, act in pairs({
+				["older than OFFER_MS"] = function(w) run(w, w.config.OFFER_MS + 1) w.ad:info() end,
+				["the address changed to " .. HOST3] = function(w) w.c4.addr = HOST3 w.ad:sync() end,
+				["the address was cleared"] = function(w) w.c4.addr = nil w.ad:sync() end,
+			}) do
+				local w = moved_world({ switch = false })
+				candidate(w)
+				act(w)
+				assert.is_nil(offered(w), text)
+				assert.is_true(w.log.has("is gone: " .. text), text)
+			end
+		end)
+
+		it("#94, #102: a newer finder offer of the same address does not hide the held one and its reason", function()
+			local w = moved_world({ switch = false })
+			candidate(w)
+			run(w, 5000)
+			found(w, HOST2)
+			assert.equal("this", w.fd:offer().class)
+			assert.equal("address_switched_off", offered(w).why)
+			assert.equal(HOST2, w.ad:moved_to())
+		end)
+
+		it("#102: a newer finder offer of another unit does not hide the held one", function()
+			local w = moved_world({ switch = false })
+			candidate(w)
+			run(w, 5000)
+			found(w, HOST3, MAC2)
+			assert.equal("other_unit", w.fd:offer().class)
+			assert.same({ HOST2, "address_switched_off" }, { offered(w).address, offered(w).why })
+			assert.equal(HOST2, w.ad:moved_to())
+		end)
+
+		it("#102: a newer finder offer of this projector at a third address wins, and is a move", function()
+			local w = moved_world({ switch = false })
+			candidate(w, HOST3)
+			run(w, 5000)
+			found(w, HOST2)
+			assert.equal(HOST2, offered(w).address)
+			assert.equal(HOST2, w.ad:moved_to())
+		end)
+
+		it("#102: a finder offer of this projector is no move any more once the bound address answered", function()
+			local w = moved_world({ switch = false })
+			found(w, HOST2)
+			assert.equal(HOST2, w.ad:moved_to())
+			w.c4.hosts[HOST] = MAC
+			w.contact()
+			assert.is_nil(w.ad:moved_to(), "a later silence is an Off")
+			assert.is_true(w.log.has("(found) is gone: the projector answers at " .. HOST))
+		end)
+
+		it("#102: a dealer's edit or clear ends the finder's offer too", function()
+			for _, to in ipairs({ HOST3, false }) do
+				local w = moved_world({ switch = false })
+				found(w, HOST2)
+				assert.equal(HOST2, w.ad:moved_to())
+				w.c4.addr = to or nil
+				w.ad:sync()
+				assert.is_nil(offered(w))
+				assert.is_nil(w.ad:moved_to())
+			end
+		end)
+
+		it("#102: a follow ends a finder offer that names the address it left", function()
+			local w = moved_world()
+			w.power_state = "ON"
+			w.probe_ev = "answer"   -- found at HOST3 while the bound address answers: not followed
+			found(w, HOST3)
+			assert.equal(HOST3, w.ad:moved_to())
+			w.probe_ev = "silent"
+			followed(w, 15000)
+			assert.equal(HOST2, w.c4.get())
+			assert.is_nil(w.ad:moved_to())
+		end)
+
+		it("#102: this projector found at the bound address is not a move", function()
+			local w = moved_world({ switch = false, hosts = { [HOST] = MAC } })
+			found(w, HOST)
+			assert.is_nil(w.ad:moved_to())
+		end)
+
 		it("G1: a controller build K3 did not measure, or flags off, say `build_not_measured`", function()
 			local w = moved_world({ measured = false })
 			candidate(w)
@@ -1716,6 +1831,53 @@ describe("projector.address", function()
 			assert.is_true(w.ad:use_this(function(ok, why) got = { ok = ok, why = why } end))
 			run(w, 5000)
 			assert.same({ true, HOST2 }, { got.ok, w.c4.get() })
+		end)
+
+		-- An armed device whose ladder pass reads a candidate that refused once; its retry waits (#79).
+		local function ladder_reading()
+			local w = new_world({ pj = { [HOST] = { refuse = true } }, hosts = { [HOST] = MAC } })
+			run(w, 8000)
+			w.fd:heard({ cmd = "ACKN", mac = MAC, ip = HOST })
+			run(w, 6000)
+			assert.equal(1, reads_at(w, HOST))
+			assert.is_true(w.ad.discovering)
+			return w
+		end
+
+		it("#79: Follow Address Off ends the ladder's pass; On again, the next search finds and adopts", function()
+			local w = ladder_reading()
+			w.switch = false
+			w.ad:switched()
+			assert.is_false(w.ad.discovering)
+			run(w, w.config.VERIFY_MS + 10000)
+			assert.equal(1, reads_at(w, HOST), "no retry at 10, 30 or 90 s after Off")
+			assert.equal(0, #w.c4.sets)
+			w.pj[HOST] = {}
+			w.switch = true
+			w.ad:switched()
+			run(w, 8000)
+			w.fd:heard({ cmd = "ACKN", mac = MAC, ip = HOST })
+			run(w, 20000)
+			assert.equal(HOST, w.c4.get())
+		end)
+
+		it("#79: an address the dealer types ends the ladder's pass too", function()
+			local w = ladder_reading()
+			w.c4.addr = HOST3
+			w.ad:sync()
+			assert.is_false(w.ad.discovering)
+			run(w, w.config.VERIFY_MS + 10000)
+			assert.equal(1, reads_at(w, HOST))
+			assert.same({ HOST3, 0 }, { w.c4.get(), #w.c4.sets })
+		end)
+
+		it("#79: Off just after an announcement starts no passive pass", function()
+			local w = new_world({ hosts = { [HOST] = MAC } })
+			candidate(w, HOST)
+			w.switch = false
+			w.ad:switched()
+			run(w, w.config.VERIFY_MS)
+			assert.equal(0, #w.reads)
 		end)
 
 		it("stops reading at once when the dealer types another address, which stands (AF2, CT10)", function()

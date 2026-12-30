@@ -32,6 +32,8 @@
 --                                connect_timeout end at once instead of being read again) }; returns a handle for
 --                                fd:read_cancel once the reads have started (nil when done is called without a read)
 --   fd:read_cancel(handle) -> bool   the reads stop now, retries and deadline with them; done is not called
+--   fd:abort_pass(why) -> bool   the pass under way ends now, its reads and retries with it (#79); false when there is
+--                                none or a click waits on it
 --   fd:decide(list, ctl) -> "adopt", entry [, "override"] | "offer", entry, why | "offers", { entry... }
 --                                | "none", why, entry
 --                                ctl = { can_adopt = bool, why = key, alone = true | false | nil }       (§6.3)
@@ -213,6 +215,8 @@ function M.new(ctx)
 		window_ = nil,
 		evaluating = false,
 		eval_q = {},
+		pass = 0,           -- bumped by abort_pass: a classification of an older pass ends where it stands
+		cur_run = nil,      -- the read of the classification under way, for abort_pass
 		eval_click = false, -- the pass under way classifies for a click (G-1: no retry of refused reads)
 		click_scope = false, -- true while the dones of a window a click opened or joined run
 		claims_ = nil,
@@ -548,7 +552,9 @@ function F:classify(cand, done, opts)
 	done = type(done) == "function" and done or function() end
 	local click = type(opts) == "table" and opts.click == true
 	local e = self:entry(cand)
+	local pass = self.pass
 	self:after(1, function()
+		if pass ~= self.pass then return end
 		if e.class then return guard(self, done, e.class, e.strings or {}, e) end
 		local mine = self:val("mac")
 		local bound = self:val("bound")
@@ -568,12 +574,14 @@ function F:classify(cand, done, opts)
 			return self:finish_class(e, done)
 		end
 		self:claims(function(list)
+			if pass ~= self.pass then return end
 			local who = M.claimant(list, e.address, e.mac)
 			if who then
 				e.class, e.claimed_by, e.claimed_name = "claimed", who.from or who.id, who.room
 				return self:finish_class(e, done)
 			end
-			self:read(e.address, { force = cand.force, click = click }, function(status, strings, meta)
+			self.cur_run = self:read(e.address, { force = cand.force, click = click }, function(status, strings, meta)
+				self.cur_run = nil
 				e.strings, e.model = strings, strings.model
 				if status == "password" then
 					e.class = "password"
@@ -615,9 +623,9 @@ function F:evaluate(done, opts)
 	if click then self.eval_click = true end
 	if self.evaluating then return end
 	self.evaluating = true
-	local gen = self.gen
+	local gen, pass = self.gen, self.pass
 	local function nextone()
-		if self.stopped or gen ~= self.gen then return end
+		if self.stopped or gen ~= self.gen or pass ~= self.pass then return end
 		local pending
 		for _, e in ipairs(self.entries) do
 			if not e.class then
@@ -625,18 +633,50 @@ function F:evaluate(done, opts)
 				break
 			end
 		end
-		if not pending then
-			self.evaluating, self.eval_click = false, false
-			self:settle_offer()
-			local waiting = self.eval_q
-			self.eval_q = {}
-			local list = self:list()
-			for _, fn in ipairs(waiting) do guard(self, fn, list) end
-			return
-		end
+		if not pending then return self:eval_finish() end
 		self:classify(pending, nextone, { click = self.eval_click })
 	end
 	nextone()
+end
+
+-- The end of a pass: the offer settles and the dones waiting on it run with the list.
+function F:eval_finish()
+	self.evaluating, self.eval_click = false, false
+	self:settle_offer()
+	local waiting = self.eval_q
+	self.eval_q = {}
+	local list = self:list()
+	for _, fn in ipairs(waiting) do guard(self, fn, list) end
+end
+
+-- #79: a pass no click waits on ends now (Follow Address Off, or the dealer edited or cleared the address): the read
+-- under way and its retries are cancelled, the candidates not classified yet are forgotten (the next pass hears and
+-- reads them afresh), an open window that would classify closes without classifying, and the dones waiting run with
+-- what is known, as at any end. A pass a click waits on is not touched: false. No timer of a read, no retry and no
+-- queued classification is left behind; an exchange already on the wire ends, and closes, by the transport's rules.
+function F:abort_pass(why)
+	if self.stopped then return false end
+	local w = self.window_
+	if (w and w.click) or (self.evaluating and self.eval_click) then return false end
+	if not self.evaluating and not (w and w.classify) then return false end
+	self.log.info("finder: the pass under way ends (%s)", tostring(why))
+	self.pass = self.pass + 1
+	if self.cur_run then
+		self:read_cancel(self.cur_run)
+		self.cur_run = nil
+	end
+	local kept = {}
+	for _, e in ipairs(self.entries) do
+		if e.class then kept[#kept + 1] = e end
+	end
+	self.entries = kept
+	if self.evaluating then self:eval_finish() end
+	if w and w.classify and self.window_ == w then
+		self:cancel(w.timer)
+		w.classify = false
+		self:window_end(w)
+	end
+	return true
 end
 
 -- The one candidate `Use This Address` takes (AF14): exactly one eligible entry; else exactly one entry the
@@ -657,6 +697,9 @@ function F:settle_offer()
 	end
 	local pick = (#elig == 1 and elig[1]) or (#elig == 0 and #other == 1 and other[1]) or nil
 	if not pick then
+		if self.offer_ then
+			self.log.info("finder: the offer of %s is gone: the pass left no single candidate", tostring(self.offer_.address))
+		end
 		self.offer_ = nil
 		return
 	end
@@ -806,6 +849,7 @@ function F:window(done, opts)
 		return self:refused(done, "the search failed")
 	end
 	if sent ~= true then return self:refused(done, why or "refused") end
+	if self.offer_ then self.log.info("finder: the offer of %s is gone: a new search", tostring(self.offer_.address)) end
 	self.entries, self.overflow, self.overflow_keys, self.offer_ = {}, 0, {}, nil
 	w = { dones = { done }, started = self:now(), classify = opts.classify ~= false, owner = opts.owner,
 		click = opts.owner == "click" }

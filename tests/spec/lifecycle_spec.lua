@@ -2769,6 +2769,111 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 			assert.equal(0, s:fired(c, H.EVENT.on_outside), "Turned On Outside Control4 after the click")
 		end)
 
+		-- #94 (Round 3, step 84 (b): the notice went 4.3 s after it came): the standing compare of SYNC_MS falls anywhere
+		-- between the announcement and the confirmed silence, while the verdict is still the old address's `same`.
+		for phase = 0, 28, 4 do
+			case("#94: the offer outlives the standing compare, whenever it comes: +" .. phase .. " s", function(s)
+				s:installed_armed()
+				s:set_property("Follow Address", "Off")
+				s:advance(5000 + phase * 1000)
+				s:move(H.MOVED, { down_s = 0 })
+				for t = 1, 60 do
+					s:advance(1000)
+					assert.truthy(tostring(s:row("Attention")):find("Now at " .. H.MOVED .. "? Follow is Off", 1, true),
+						"gone after " .. t .. " s: " .. tostring(s:row("Attention")))
+				end
+				assert.equal("Not Answering", s:row("Power State"))
+			end)
+		end
+
+		case("#94, #102: Find Projector while it is away keeps the notice; back at its address, an Off is an Off", function(s)
+			s:installed_armed()
+			s:set_property("Follow Address", "Off")
+			s:advance(5000)
+			s:move(H.MOVED, { down_s = 0 })
+			s:advance(20000)
+			s:action("FindProjector")
+			s:advance(20000)
+			assert.truthy(tostring(s:row("Attention")):find("Now at " .. H.MOVED .. "? Follow is Off", 1, true),
+				s:row("Attention"))
+			assert.equal("Not Answering", s:row("Power State"))
+			s:move(H.HOST, { down_s = 0 })
+			s:advance(90000)
+			assert.equal("On", s:row("Power State"))
+			assert.equal("None", s:row("Attention"))
+			s:standby_by_remote()
+			assert.equal("Off", s:row("Power State"))
+		end)
+
+		-- #102, item 1 with the whole driver: a Director start while the projector is away. The offer is not kept over a
+		-- restart: the projector's next %2LKUP raises it again (heard before the silence is confirmed, or after a Find).
+		for name, away_ms in pairs({ ["Not Answering before the start"] = 60000, ["moved just before it"] = 1000 }) do
+			case("#102: a Director start while away, then back: On, with no power event, " .. name, function(s)
+				s:installed_armed()
+				s:set_property("Follow Address", "Off")
+				s:advance(5000)
+				s:move(H.MOVED, { down_s = 0 })
+				s:advance(away_ms)
+				local m = s:mark("start")
+				s:restart("director", "DIT_STARTUP")
+				s:datagram("%2LKUP=" .. H.MAC:upper() .. "\r", H.MOVED)
+				s:advance(60000)
+				assert.equal("Not Answering", s:row("Power State"))
+				s:move(H.HOST, { down_s = 0 })
+				assert(s:wait(function() return s:row("Power State") == "On" end, 330000, 250), s:row("Power State"))
+				s:advance(10000)
+				assert.equal(0, s:fired(m, H.EVENT.powered_on), "Powered On")
+				assert.equal(0, s:fired(m, H.EVENT.on_outside), "Turned On Outside Control4")
+				assert.equal(0, s:fired(m, H.EVENT.powered_off), "Powered Off")
+				assert.equal(0, #s:notified(m, "OFF"))
+				assert.equal(nil, tostring(s:row("Attention")):match("Now at"), s:row("Attention"))
+			end)
+		end
+
+		-- The projector away for 60 s with Follow Address Off, then back at the bound address.
+		local function away_and_back(s, before_return)
+			s:installed_armed()
+			s:set_property("Follow Address", "Off")
+			s:advance(5000)
+			s:move(H.MOVED, { down_s = 0 })
+			s:advance(60000)
+			assert.equal("Not Answering", s:row("Power State"))
+			if before_return then before_return() end
+			s:move(H.HOST, { down_s = 0 })
+		end
+
+		for name, fault in pairs({ ["PJLink answering"] = false, ["PJLink hung"] = "hung" }) do
+			case("#94: back at its address, first seen on 4660: the notice goes at once, " .. name, function(s)
+				away_and_back(s, fault and function() s.pj:fault(fault, { server = "pjlink" }) end)
+				assert(s:wait(function() return s:row("Power State") == "On" end, 90000, 250), s:row("Power State"))
+				s:advance(1000)
+				assert.equal(nil, tostring(s:row("Attention")):match("Now at"), s:row("Attention"))
+			end)
+		end
+
+		case("#94: back at its address, a standby by remote within seconds is Off, not Not Answering", function(s)
+			away_and_back(s)
+			assert(s:wait(function() return s:row("Power State") == "On" end, 90000, 250), s:row("Power State"))
+			s:advance(2000)
+			s.pj:key("power")
+			s:advance(90000)
+			assert.equal("Off", s:row("Power State"))
+		end)
+
+		case("#94: the kept 4660 link standing open says nothing about a projector that left", function(s)
+			s:installed_armed()
+			s:set_property("Follow Address", "Off")
+			s.pj:fault("hung", { server = "pjlink" })
+			s:advance(120000)   -- PJLink rests: the poll probes 4660 and keeps the link, which the move does not close
+			s:move(H.MOVED, { down_s = 0 })
+			for t = 1, 24 do
+				s:advance(5000)
+				assert.truthy(tostring(s:row("Attention")):find("Now at " .. H.MOVED .. "? Follow is Off", 1, true),
+					"gone after " .. 5 * t .. " s: " .. tostring(s:row("Attention")))
+			end
+			assert.equal("Not Answering", s:row("Power State"))
+		end)
+
 		case("#95: the projector moves back to the bound address: On again, Control4 told nothing", function(s)
 			s:installed_armed()
 			s:set_property("Follow Address", "Off")

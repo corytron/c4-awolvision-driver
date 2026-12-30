@@ -707,10 +707,12 @@ end
 -- settle flag are free at once (Use This Address works, parked commands go on). The bump of `act` that comes with each
 -- of these already refuses the write (prepare_write); a run past its reads is left to that and to the confirmation.
 -- The run's done comes back through run_candidate or adopt, which free the pipeline; the `not followed` status it
--- leaves is dropped, since the run was stopped, not refused.
+-- leaves is dropped, since the run was stopped, not refused. The finder's own pass (the ladder's or the passive one)
+-- ends too, since the same bump discards its result (#79); one a click waits on goes on.
 function A:abandon_reads(why)
 	local ok, dropped = self:call("follower", "abandon", why)
 	if ok and dropped then self.cand_status = nil end
+	self:call("finder", "abort_pass", why)
 end
 
 function A:dealer_edit(bound, quiet)
@@ -731,9 +733,10 @@ function A:dealer_edit(bound, quiet)
 		self.tentative = nil
 	end
 	self.known = bound
-	self.held_offer, self.follow_failed, self.refused, self.cand_status = nil, nil, nil, nil
+	self.follow_failed, self.refused, self.cand_status = nil, nil, nil
 	self.queue = {}
 	self:abandon_reads("edited")
+	self:drop_offers("the address changed to " .. tostring(bound))   -- after the pass, whose end may leave an offer
 	self:abort_unverified()
 	self:set_chosen(true)
 	self:persist()
@@ -750,9 +753,10 @@ function A:dealer_cleared()
 	local r = self.rec
 	r.pending, r.wrote = nil, nil
 	self.known = nil
-	self.held_offer, self.follow_failed, self.refused, self.cand_status = nil, nil, nil, nil
+	self.follow_failed, self.refused, self.cand_status = nil, nil, nil
 	self.queue = {}
 	self:abandon_reads("cleared")
+	self:drop_offers("the address was cleared")
 	self:abort_unverified()
 	self:set_chosen(true)
 	self:persist()
@@ -783,7 +787,10 @@ function A:after_sync()
 	if not ls or ls.address ~= self.known or now - ls.at >= M.LAST_SEEN_REFRESH_S then
 		r.last_seen, changed = { address = self.known, at = now }, true
 	end
-	if self.held_offer then self.held_offer, changed = nil, true end
+	-- the verdict may be older than the offer (it stands until the silence is confirmed), and this compare runs every
+	-- SYNC_MS: only a contact with the bound address after the offer says the projector is there (#94)
+	local function back(at) return self:reached_since(at) end
+	if self:drop_offers("the projector answers at " .. tostring(self.known), back) then changed = true end
 	if changed then
 		self:persist()
 		self:notify()
@@ -1060,7 +1067,8 @@ function A:wrote_confirmed(info)
 	self.fails = {}
 	-- an ARP-confirmed write shows the table tracks a write on this controller: G-10 counts again from none
 	if how ~= "click" then self.arp_undos = 0 end
-	self.follow_failed, self.held_offer, self.refused = nil, nil, nil
+	self.follow_failed, self.refused = nil, nil
+	self:drop_offers("the address was written (" .. tostring(how) .. ")")
 	if how == "follow" then
 		r.follows = r.follows or {}
 		r.follows[#r.follows + 1] = now
@@ -1534,7 +1542,7 @@ function A:passive_round()
 	if self.passive_t or self.discovering or not self:switch_on() then return end
 	self.passive_t = self:after(M.PASSIVE_DEBOUNCE_MS, function()
 		self.passive_t = nil
-		if self:state() ~= "armed" or self.discovering then return end
+		if self:state() ~= "armed" or self.discovering or not self:switch_on() then return end   -- Off meanwhile (#79)
 		local fd = self:obj("finder")
 		if not fd then return end
 		local gen, act = self.gen, self.act
@@ -1605,16 +1613,50 @@ end
 
 -- Use This Address (AF14) ------------------------------------------------------------------------------
 
--- The held offer or the finder's, whichever is younger; nil, stale when there is none or it is older than OFFER_MS.
+-- A held offer that goes away says why (#94: one cleared with no line, and nothing was left to read).
+function A:drop_held(reason)
+	local h = self.held_offer
+	if not h then return false end
+	self.held_offer = nil
+	self.log.info("address: the offer of %s (%s) is gone: %s", tostring(h.address), tostring(h.why), reason)
+	return true
+end
+
+-- The held offer, and the finder's when it names this projector away from the bound address: moved_to reads both, so
+-- one left behind would make a later Off read as Not Answering. test(at), when given, says which are over.
+function A:drop_offers(reason, test)
+	local gone = false
+	local h = self.held_offer
+	if h and (not test or test(h.at)) then gone = self:drop_held(reason) end
+	local ok, f = self:call("finder", "offer")
+	if ok and f and f.class == "this" and f.address ~= self.known and (not test or test(f.at)) then
+		self:call("finder", "clear_offer")
+		self.log.info("address: the offer of %s (found) is gone: %s", tostring(f.address), reason)
+		gone = true
+	end
+	return gone
+end
+
+-- Whether the host at the bound address has been reached since `at`, on either port (transport's fact: power's last_up
+-- also moves on the kept 4660 link, which stays open when the projector leaves).
+function A:reached_since(at)
+	local ok, last = self:call("transport", "reached_at")
+	return ok and last ~= nil and last > at
+end
+
+-- The held offer or the finder's; nil, stale when there is none or it is older than OFFER_MS. The finder's carries no
+-- reason, without which rows.lua shows no `Now at ...?` and power reads the silence as Off (#94, #102). So it wins only
+-- when it is younger and names the same projector at another address; one for another unit never hides the held one.
 function A:current_offer()
 	local fd = self:obj("finder")
 	local f, stale = nil, false
 	if fd and type(fd.offer) == "function" then f, stale = fd:offer() end
 	local h = self.held_offer
 	if h and self:now() - h.at > self:cfg("OFFER_MS", 600000) then
-		self.held_offer, h, stale = nil, nil, true
+		self:drop_held("older than OFFER_MS")
+		h, stale = nil, true
 	end
-	if h and f then return (f.at > h.at) and f or h, false end
+	if h and f then return (f.at > h.at and f.mac == h.mac and f.address ~= h.address) and f or h, false end
 	local o = h or f
 	return o, o == nil and stale
 end
@@ -1627,7 +1669,9 @@ local MOVED = { address_switched_off = true, build_not_measured = true, write_re
 
 function A:moved_to()
 	local o = self:current_offer()
-	if type(o) ~= "table" or not MOVED[o.why] or o.address == nil or o.address == self.known then return nil end
+	if type(o) ~= "table" or o.address == nil or o.address == self.known then return nil end
+	-- the finder's offer carries no reason: this projector at another address than the bound one is a move too (#102)
+	if not (MOVED[o.why] or (o.why == nil and o.class == "this")) then return nil end
 	return o.address
 end
 
@@ -1657,7 +1701,7 @@ function A:use_this(done)
 		if ok then
 			local fd = self:obj("finder")
 			if fd then fd:clear_offer() end
-			self.held_offer = nil
+			self:drop_held("Use This Address took it")
 			self:notify()
 		end
 		pcall(done, ok, reason, detail)

@@ -128,6 +128,15 @@ amends the contract as stated:
     PJLink accepts (`v1-design.md:3566`). The e2e's FW2 case follows from
     the 100 s search, and its window had to be widened
     (`tests/e2e/projector_e2e.lua:671-679`).
+  - G-1 also made the ladder's and the passive path's classification go on
+    for up to 90 s after Follow Address went Off (#79; its results were
+    already discarded). `finder:abort_pass(why)` ends such a pass: the read
+    under way and its retries stop, the candidates not yet classified are
+    forgotten, an open window that would classify closes, and the dones
+    waiting run with what is known. A pass that a Find Projector click
+    opened or joined goes on. The address module calls it wherever it
+    abandons the follower's reads: the switch, a dealer's edit and a clear
+    (§5.2 of the address-follow contract: every verification cancelled).
 - **G-10, AF10(d) at run time (amends AF10).** After two follows in a row
   are undone because ARP did not confirm them, automatic following stops
   for the run. A new block reason, `arp_unconfirmed`, turns candidates into
