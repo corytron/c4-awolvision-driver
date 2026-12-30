@@ -16,15 +16,17 @@ listed; what a prerelease brought is in the release that follows it.
 ## Unreleased
 
 ### Fixed
-- With Follow Address Off, the "Now at ...? Follow is Off" notice could vanish
-  when a later search found the same projector at the same address; it now
-  stays until the address changes, the projector answers at the bound
-  address, or ten minutes pass, and a notice that clears says why in the log
-  (#94, a cause found in the replay; not yet confirmed on the house).
-- A projector that moved while a search had just found it again was read as
-  Off instead of Not Answering (#102, second half).
-- Turning Follow Address Off now also ends a search under way at once; before,
-  it kept reading a candidate that refused for up to 90 seconds (#79).
+- With Follow Address Off, the "Now at ...? Follow is Off" notice for a
+  projector that moved could vanish a few seconds after it came, and the
+  projector then showed Off while it was on. The notice now stays until the
+  address changes, the projector answers at its old address again, or ten
+  minutes pass, and the log says why it went (#94).
+- Find Projector no longer makes that notice disappear, and a projector that
+  is silent after a search found it at another address shows Not Answering
+  instead of Off (#102, second half).
+- Turning Follow Address Off, or typing or clearing the address, now also
+  ends a search under way at once. Before, it could keep reading a projector
+  that was still starting for up to 90 seconds (#79).
 
 ## 2.2 "Spider", build 137 (2026-12-14)
 

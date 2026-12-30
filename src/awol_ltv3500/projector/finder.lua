@@ -32,6 +32,8 @@
 --                                connect_timeout end at once instead of being read again) }; returns a handle for
 --                                fd:read_cancel once the reads have started (nil when done is called without a read)
 --   fd:read_cancel(handle) -> bool   the reads stop now, retries and deadline with them; done is not called
+--   fd:abort_pass(why) -> bool   the pass under way ends now, its reads and retries with it (#79); false when there is
+--                                none or a click waits on it
 --   fd:decide(list, ctl) -> "adopt", entry [, "override"] | "offer", entry, why | "offers", { entry... }
 --                                | "none", why, entry
 --                                ctl = { can_adopt = bool, why = key, alone = true | false | nil }       (§6.3)
@@ -647,10 +649,11 @@ function F:eval_finish()
 	for _, fn in ipairs(waiting) do guard(self, fn, list) end
 end
 
--- #79: a pass nobody waits on ends now (Follow Address went Off): the read under way and its retries are cancelled,
--- the candidates not classified yet are forgotten (the next pass hears and reads them afresh), an open window that
--- would classify closes without classifying, and the dones waiting run with what is known, as at any end. A pass a
--- click waits on is not touched: false. Nothing is left behind: no timer, no read, no queued classification.
+-- #79: a pass no click waits on ends now (Follow Address Off, or the dealer edited or cleared the address): the read
+-- under way and its retries are cancelled, the candidates not classified yet are forgotten (the next pass hears and
+-- reads them afresh), an open window that would classify closes without classifying, and the dones waiting run with
+-- what is known, as at any end. A pass a click waits on is not touched: false. No timer of a read, no retry and no
+-- queued classification is left behind; an exchange already on the wire ends, and closes, by the transport's rules.
 function F:abort_pass(why)
 	if self.stopped then return false end
 	local w = self.window_
@@ -846,6 +849,7 @@ function F:window(done, opts)
 		return self:refused(done, "the search failed")
 	end
 	if sent ~= true then return self:refused(done, why or "refused") end
+	if self.offer_ then self.log.info("finder: the offer of %s is gone: a new search", tostring(self.offer_.address)) end
 	self.entries, self.overflow, self.overflow_keys, self.offer_ = {}, 0, {}, nil
 	w = { dones = { done }, started = self:now(), classify = opts.classify ~= false, owner = opts.owner,
 		click = opts.owner == "click" }
