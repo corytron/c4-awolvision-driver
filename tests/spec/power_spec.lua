@@ -4886,6 +4886,28 @@ describe("projector.power", function()
 			end
 		end)
 
+		it("a restart after its standby was written, before the Off lands, records no dropped Off", function()
+			for dit in pairs({ DIT_STARTUP = true, DIT_UPDATING = true }) do
+				waiting()
+				h.sim.pjlink = "ok"
+				local t = 0
+				while h.sim.offs == 0 and t < 60000 do
+					h.run(100)
+					t = t + 100
+				end
+				h.run(1000)   -- the standby's reply is in
+				assert.equal(1, h.sim.offs, "set-up: the standby went out")
+				assert.same({}, rec_of(h, "off"), "set-up: the Off has not landed")
+				local kept = h.store.data
+				h.pw:stop()
+				h = harness({ start = "standby", store = kept })
+				h.pw:start(dit)
+				h.run(60000)
+				assert.same({}, rec_of(h, "off"), dit)
+				assert.equal(0, h.sim.offs)
+			end
+		end)
+
 		it("a marker an older build left behind for hours is cleared without a record", function()
 			h = harness({ store = { ["awol.off_wait"] = { at = E0 - 7200 } } })
 			h.pw:start("DIT_UPDATING")
