@@ -436,6 +436,7 @@ local function harness(opts)
 		function ad.wake_ended() ad.calls[#ad.calls + 1] = "wake_ended" end
 		function ad.proven() ad.calls[#ad.calls + 1] = "proven" end
 		function ad.verified() return ad.is_verified end
+		function ad.moved_to() return ad.moved end   -- #95: where the projector announced itself, when not here
 		function ad.count(_, what)
 			local n = 0
 			for _, c in ipairs(ad.calls) do if c == what then n = n + 1 end end
@@ -4571,6 +4572,372 @@ describe("projector.power", function()
 			assert.equal("hdmi3", s.pj:get("source"))
 			assert.equal(1, s.pj:count({ kind = "exec", action = "power:resume" }))
 			s.check()
+		end)
+	end)
+
+	-- #127: an update recorded "On: not sent in time" from an awol.intent no running On stood behind.
+	describe("#127: awol.intent never outlives its On", function()
+		local SPAN = config.WAKE_WINDOW_MS + config.BOOT_WINDOW_MS + config.INPUT_WINDOW_ON_MS + config.INPUT_HOLD_MS
+
+		-- each brings an On into being and returns the harness with it running, queued or already over
+		local KINDS = {
+			["on an On projector"] = function(o)
+				local x = harness(o).settled()
+				x.pw:request_on({ from = "proxy" })
+				return x
+			end,
+			["on an On projector, with an input"] = function(o)
+				local x = harness(o).settled()
+				x.pw:request_on({ from = "proxy", input = 1001 })
+				return x
+			end,
+			["a wake with an input"] = function(o)
+				o.start = "standby"
+				local x = harness(o).settled()
+				x.pw:request_on({ from = "proxy", input = 1001 })
+				x.run(5000)
+				return x
+			end,
+			["folded twice"] = function(o)
+				o.start = "standby"
+				local x = harness(o).settled()
+				x.pw:request_on({ from = "proxy" })
+				x.run(1000)
+				x.pw:request_on({ from = "programming", input = 1002 })
+				return x
+			end,
+			["landed, waiting for the Power On Delay"] = function(o)
+				o.start, o.report_ms = "standby", 100000
+				local x = harness(o).settled()
+				x.pw:request_on({ from = "proxy", input = 1001 })
+				x.wait_for("ON", 120000)
+				x.run(5000)
+				assert.is_truthy(x.pw.intent.landed_wait, "set-up")
+				return x
+			end,
+			["resumed after an update"] = function(o)
+				o.start = "standby"
+				o.store = { ["awol.intent"] = { kind = "on", input = 1001, received = E0 - 10, deadline = E0 + 200 } }
+				local x = harness(o)
+				x.pw:start("DIT_UPDATING")
+				x.run(12000)
+				assert.equal("WAKING", x.obs(), "set-up")
+				return x
+			end,
+			["parked behind a written Off"] = function(o)
+				local x = harness(o).settled()
+				x.pw:request_off({ from = "proxy" })
+				x.run(1000)
+				x.pw:request_on({ from = "proxy", input = 1001 })
+				assert.is_truthy(x.pw.next, "set-up")
+				return x
+			end,
+			["in the place of a waiting Off"] = function(o)
+				local x = harness(o).settled()
+				x.run(25000)
+				x.sim.pjlink = "busy"
+				x.pw:request_off({ from = "proxy" })
+				x.run(30000)
+				x.pw:request_on({ from = "proxy", input = 1001 })
+				return x
+			end,
+			["failed, its late boot adopted"] = function(o)
+				o.start, o.sim = "standby", { boot = { up = 200000, pj = 205000 } }
+				local x = harness(o).settled()
+				x.pw:request_on({ from = "proxy", input = 1001 })
+				x.run(125000)
+				x.wait_for("BOOTING", 150000)
+				assert.is_truthy(x.pw.adopted or x.pw.adopting, "set-up")
+				return x
+			end,
+		}
+		local WAYS = {
+			["left to land"] = function() end,
+			["an input only accepted"] = function(x) x.inputs.result = "accepted" end,
+			["a failed input"] = function(x) x.inputs.result = "failed" end,
+			["an input step that never ends"] = function(x) x.inputs.apply_ms = 10 ^ 9 end,
+			["a Control4 Off"] = function(x) x.pw:request_off({ from = "proxy" }) end,
+			["an Off, then an On, then an Off"] = function(x)
+				x.pw:request_off({ from = "proxy" })
+				x.run(700)
+				x.pw:request_on({ from = "proxy" })
+				x.run(700)
+				x.pw:request_off({ from = "proxy" })
+			end,
+			["the remote"] = function(x) x.sim.power = "standby" end,
+			["a projector that never answers again"] = function(x) x.sim.mode = function() return "silent" end end,
+			["a projector that only refuses"] = function(x) x.sim.mode = function() return "refused" end end,
+			["the address cleared"] = function(x)
+				x.address = nil
+				x.pw:hint("address")
+			end,
+			["the address edited"] = function(x) x.pw:hint("address") end,
+			["a held identity"] = function(x)
+				x.identity.is_held = true
+				x.pw:hint("identity")
+			end,
+			["no MAC"] = function(x) x.identity.the_mac = nil end,
+		}
+
+		it("every kind of On, ended every way, leaves none", function()
+			for kind, begin in pairs(KINDS) do
+				for way, ending in pairs(WAYS) do
+					h = begin({})
+					ending(h)
+					-- an On parked behind an Off begins its own span only when the Off is over
+					h.run(2 * SPAN + config.OFF_PJLINK_WAIT_MS)
+					local what = kind .. ", ended by " .. way
+					assert.is_nil(h.pw.intent, what)
+					assert.is_nil(h.pw.next, what)
+					assert.is_nil(h.store.data["awol.intent"], what)
+					assert.is_nil(h.store.data["awol.off_wait"], what)
+					invariants(h)
+				end
+			end
+		end)
+
+		it("while an On runs or is parked its intent is there to resume", function()
+			for _, kind in ipairs({ "a wake with an input", "folded twice", "landed, waiting for the Power On Delay",
+				"resumed after an update", "parked behind a written Off", "in the place of a waiting Off" }) do
+				h = KINDS[kind]({})
+				assert.is_truthy(h.store.data["awol.intent"], kind)
+			end
+		end)
+
+		it("an On that ends inside its own call is never written: a set that lands after the delete would stay", function()
+			-- [assumed] the order of the two in Director: PersistSetValue has a thread of its own (EC F6), and nothing
+			-- says PersistDeleteValue goes through it. Here the set lands 5 ms later and the delete at once
+			for name, opts in pairs({ ["already on"] = {}, ["no MAC"] = { start = "standby", mac = false } }) do
+				h = harness(opts).settled()
+				local clk, data = h.clk, h.store.data
+				function h.store.put(_, k, v)
+					local value = deep(v)
+					clk.timer(5, function() data[k] = value end)
+					return true
+				end
+				h.pw:request_on({ from = "proxy" })
+				h.run(10000)
+				assert.equal(1, #rec_of(h, "on"), name)
+				assert.is_nil(data["awol.intent"], name)
+			end
+		end)
+
+		it("an On asked for from inside the Off's own records leaves nothing behind the Off", function()
+			h = harness({ start = "standby" }).settled()
+			h.pw:request_on({ from = "proxy" })
+			h.run(1000)
+			local real = h.pw.ctx.on_outcome
+			h.pw.ctx.on_outcome = function(rec)
+				real(rec)
+				if rec.reason == "superseded_by_off" then
+					h.pw.ctx.on_outcome = real
+					h.pw:request_on({ from = "programming" })
+				end
+			end
+			h.pw:request_off({ from = "proxy" })
+			assert.equal("off", h.pw:state().intent.kind)
+			assert.is_nil(h.store.data["awol.intent"])
+		end)
+	end)
+
+	describe("#102: a Director start while the projector is at another address", function()
+		local function away(before)
+			h = harness({ address_object = true, store = { ["awol.seen"] = { power = before } } })
+			h.ad.moved = "10.0.2.170"
+			h.sim.pjlink, h.sim.k01 = "silent", "silent"
+			h.pw:start("DIT_STARTUP")
+			h.run(20000)
+			assert.equal("UNREACHABLE", h.obs(), "set-up: Not Answering (moved)")
+			assert.same({}, h.events)
+		end
+		local function back()
+			h.ad.moved, h.sim.pjlink, h.sim.k01 = nil, "ok", "ok"
+			h.pw:hint("datagram")
+			h.run(10000)
+			assert.equal("ON", h.obs())
+		end
+
+		it("last seen on, or already Not Answering: on all along, no Powered On when it answers", function()
+			for _, before in ipairs({ "on", "unreachable" }) do
+				away(before)
+				back()
+				assert.same({}, h.events, before)
+			end
+		end)
+
+		it("last seen off: it was turned on meanwhile, Powered On", function()
+			away("off")
+			back()
+			assert.same({ 1 }, h.events)
+		end)
+	end)
+
+	describe("#124: a waiting Off", function()
+		local WAIT = config.OFF_PJLINK_WAIT_MS
+		local function waiting(opts)
+			h = harness(opts).settled()
+			h.run(25000)
+			h.sim.pjlink = "busy"
+			h.pw:request_off({ from = "proxy" })
+			h.run(30000)
+			assert.is_true(h.pw.intent.pj_waiting, "set-up: the Off waits")
+		end
+		-- an Off whose 4660 refuses, its reads answered
+		local function waiting_k01()
+			h = harness().settled()
+			h.sim.k01 = "refused"
+			h.pw:request_off({ from = "proxy" })
+			h.run(10000)
+			assert.equal("SHUTTING_DOWN", h.obs())
+			assert.is_true(h.pw.intent.k01_waiting, "set-up: the Off waits")
+		end
+
+		it("a second Off starts the wait again, and still sends one standby", function()
+			waiting()
+			h.run(WAIT - 60000)
+			h.pw:request_off({ from = "proxy" })
+			h.run(WAIT - 60000)
+			assert.same({}, rec_of(h, "off"), "past the first Off's 10 minutes, inside the second's")
+			h.sim.pjlink = "ok"
+			h.run(60000)
+			assert.equal(1, h.sim.offs)
+			assert.equal(1, #rec_of(h, "off"))
+			assert.equal("landed", rec_of(h, "off")[1].result)
+		end)
+
+		it("a second Off starts the wait for 4660 again too", function()
+			waiting_k01()
+			h.run(config.OFF_K01_WAIT_MS - 30000)
+			h.pw:request_off({ from = "proxy" })
+			h.run(config.OFF_K01_WAIT_MS - 30000)
+			assert.same({}, rec_of(h, "off"))
+			h.sim.k01 = "ok"
+			h.run(60000)
+			assert.equal(1, h.sim.offs)
+			assert.equal("landed", rec_of(h, "off")[1].result)
+		end)
+
+		it("ending at its deadline says why and how long, as at the wait's end", function()
+			waiting()
+			h.pw:intent_deadline()
+			local off = rec_of(h, "off")[1]
+			assert.equal("no_fresh_answer", off.reason)
+			assert.equal("pjlink_held", off.detail.cause)
+			assert.equal(config.POWER_OFF_PATH, off.detail.path)
+			assert.is_true(off.detail.waited_ms > 10000 and off.detail.waited_ms <= 30000)
+		end)
+
+		it("keeps awol.off_wait while it waits, and no awol.intent", function()
+			for _, wait in ipairs({ waiting, waiting_k01 }) do
+				wait()
+				assert.is_truthy(h.store.data["awol.off_wait"])
+				assert.is_nil(h.store.data["awol.intent"])
+				assert.is_true(h.pw:state().off_waits, "Status says so")
+			end
+		end)
+
+		it("clears the marker on every end", function()
+			local ENDS = {
+				sent = function() h.sim.pjlink, h.sim.k01 = "ok", "ok" end,
+				["its wait over"] = function() end,
+				["an On"] = function() h.pw:request_on({ from = "proxy" }) end,
+				["the remote"] = function() h.sim.power = "standby" end,
+				["the address cleared"] = function()
+					h.address = nil
+					h.pw:hint("address")
+				end,
+				["a held identity"] = function() h.identity.is_held = true end,
+			}
+			for _, wait in ipairs({ waiting, waiting_k01 }) do
+				for name, ending in pairs(ENDS) do
+					wait()
+					ending()
+					h.run(WAIT + 60000)
+					assert.equal(1, #rec_of(h, "off"), name)
+					assert.is_nil(h.store.data["awol.off_wait"], name)
+					assert.is_nil(h.pw:state().off_waits, name)
+				end
+			end
+		end)
+
+		it("an Off that never waited writes no marker", function()
+			h = harness().settled()
+			h.pw:request_off({ from = "proxy" })
+			h.run(60000)
+			for _, p in ipairs(h.store.puts) do assert.are_not.equal("awol.off_wait", p.key) end
+		end)
+
+		it("cut off by a restart is recorded as dropped and never sent", function()
+			for dit, reason in pairs({ DIT_STARTUP = "dropped_at_start", DIT_UPDATING = "expired" }) do
+				waiting()
+				local kept = h.store.data
+				h.pw:stop()
+				h = harness({ store = kept })
+				h.pw:start(dit)
+				local off = rec_of(h, "off")
+				assert.equal(1, #off, dit)
+				assert.same({ "refused", reason }, { off[1].result, off[1].reason })
+				assert.is_nil(off[1].event)
+				assert.is_nil(h.store.data["awol.off_wait"])
+				h.run(WAIT)
+				assert.equal(0, h.sim.offs, "the projector answers, and nothing is sent")
+				assert.equal("ON", h.obs())
+				assert.equal(1, #h.records)
+			end
+		end)
+
+		it("a restart after its standby was written, before the Off lands, records no dropped Off", function()
+			for dit in pairs({ DIT_STARTUP = true, DIT_UPDATING = true }) do
+				waiting()
+				h.sim.pjlink = "ok"
+				local t = 0
+				while h.sim.offs == 0 and t < 60000 do
+					h.run(100)
+					t = t + 100
+				end
+				h.run(1000)   -- the standby's reply is in
+				assert.equal(1, h.sim.offs, "set-up: the standby went out")
+				assert.same({}, rec_of(h, "off"), "set-up: the Off has not landed")
+				local kept = h.store.data
+				h.pw:stop()
+				h = harness({ start = "standby", store = kept })
+				h.pw:start(dit)
+				h.run(60000)
+				assert.same({}, rec_of(h, "off"), dit)
+				assert.equal(0, h.sim.offs)
+			end
+		end)
+
+		it("a marker an older build left behind for hours is cleared without a record", function()
+			h = harness({ store = { ["awol.off_wait"] = { at = E0 - 7200 } } })
+			h.pw:start("DIT_UPDATING")
+			h.run(10000)
+			assert.same({}, h.records)
+			assert.is_nil(h.store.data["awol.off_wait"])
+		end)
+
+		it("a saved On beside the marker is resumed as ever", function()
+			h = harness({ start = "standby", store = { ["awol.off_wait"] = { at = E0 - 5 },
+				["awol.intent"] = { kind = "on", received = E0 - 3, deadline = E0 + 200 } } })
+			h.pw:start("DIT_UPDATING")
+			h.run(90000)
+			assert.equal("ON", h.obs())
+			assert.equal("landed", rec_of(h, "on")[1].result)
+			assert.equal(0, h.sim.offs)
+		end)
+
+		-- item 4 is left out: on the house the stall of 2026-12-14 itself began with PJLink silent, and a PJLink app
+		-- that restarts refuses for a moment (docs/edge-cases-projector.md P17)
+		it("PJLink silent or refusing for a moment is no sign of the remote: the Off still goes (#55)", function()
+			for _, mode in ipairs({ "silent", "refused" }) do
+				waiting()
+				h.sim.pjlink = mode
+				h.run(4000)
+				h.sim.pjlink = "ok"
+				h.run(60000)
+				assert.equal(1, h.sim.offs, mode)
+				assert.equal("landed", rec_of(h, "off")[1].result, mode)
+			end
 		end)
 	end)
 end)

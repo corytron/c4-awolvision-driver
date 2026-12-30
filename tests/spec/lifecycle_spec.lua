@@ -2805,6 +2805,31 @@ describe("P18: CT7 to CT17, Control4's side of the address, continued", function
 			assert.equal("Off", s:row("Power State"))
 		end)
 
+		-- #102, item 1 with the whole driver: a Director start while the projector is away. The offer is not kept over a
+		-- restart: the projector's next %2LKUP raises it again (heard before the silence is confirmed, or after a Find).
+		for name, away_ms in pairs({ ["Not Answering before the start"] = 60000, ["moved just before it"] = 1000 }) do
+			case("#102: a Director start while away, then back: On, with no power event, " .. name, function(s)
+				s:installed_armed()
+				s:set_property("Follow Address", "Off")
+				s:advance(5000)
+				s:move(H.MOVED, { down_s = 0 })
+				s:advance(away_ms)
+				local m = s:mark("start")
+				s:restart("director", "DIT_STARTUP")
+				s:datagram("%2LKUP=" .. H.MAC:upper() .. "\r", H.MOVED)
+				s:advance(60000)
+				assert.equal("Not Answering", s:row("Power State"))
+				s:move(H.HOST, { down_s = 0 })
+				assert(s:wait(function() return s:row("Power State") == "On" end, 330000, 250), s:row("Power State"))
+				s:advance(10000)
+				assert.equal(0, s:fired(m, H.EVENT.powered_on), "Powered On")
+				assert.equal(0, s:fired(m, H.EVENT.on_outside), "Turned On Outside Control4")
+				assert.equal(0, s:fired(m, H.EVENT.powered_off), "Powered Off")
+				assert.equal(0, #s:notified(m, "OFF"))
+				assert.equal(nil, tostring(s:row("Attention")):match("Now at"), s:row("Attention"))
+			end)
+		end
+
 		-- The projector away for 60 s with Follow Address Off, then back at the bound address.
 		local function away_and_back(s, before_return)
 			s:installed_armed()

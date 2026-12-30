@@ -7,6 +7,8 @@
 -- replays alone with MC_ONLY=<seed>:<trial>; MC_TRACE=1 prints the driver's log at debug level.
 -- Pinned regressions (each failed before its fix): MC_ONLY=1:1 (an Off waiting for 4660 when PJLink stalls) and
 -- MC_ONLY=307:138 (an Off exactly FRESH_READ_MS after the last answer: its standby expired unsent: fresh()).
+-- #124: as many trials again cut into the wait, half with the remote (off, and on again after a random time), half with
+-- a restart (Director, an update, a power cut); their ids begin with T (MC_ONLY=T1:5).
 local fake = require("helpers.fake_c4")
 local fake_projector = require("helpers.fake_projector")
 local log = require("common.log")
@@ -84,6 +86,23 @@ function World:until_(cond, ms, each)
 	return nil
 end
 
+-- To a landed fast On: an Off, p.gap ms, then the On. False when it did not get there.
+local function fast_off_on(w, p, bad)
+	w:run(60000)
+	w:proxy("OFF")
+	if not w:until_(function(x) return x:row("Power State") == "Off" end, 120000) then
+		bad("the first Off never landed")
+	end
+	w:run(p.gap)
+	w:proxy("ON")
+	w:proxy("SET_INPUT", { INPUT = HDMI2 })
+	if w:until_(function(x) return x:row("Power State") == "On" end, 180000) then return true end
+	bad("the On never landed")
+	return false
+end
+
+function World:standbys() return self.pj:count({ kind = "rx", server = "k01", cmd = "power_off" }) end
+
 local function trial(s, i)
 	local r = rng(s * 1000003 + i * 7919 + 17)
 	local p = {
@@ -106,24 +125,13 @@ local function trial(s, i)
 	-- the toggle: the projector must never come back on by itself after it went to standby, unless an On was asked
 	local asked_on, went_off_at, back_on = false, nil, false
 	local standby_at_on
-	local function standbys() return w.pj:count({ kind = "rx", server = "k01", cmd = "power_off" }) end
+	local function standbys() return w:standbys() end
 	local function watch(x)
 		local pw = x:power()
 		if pw == "standby" or pw == "off" or pw == "shutting_down" then went_off_at = went_off_at or x.c4.now_ms
 		elseif went_off_at and not asked_on and (pw == "booting" or pw == "on") then back_on = true end
 	end
-	w:run(60000)
-	w:proxy("OFF")
-	if not w:until_(function(x) return x:row("Power State") == "Off" end, 120000) then
-		bad("the first Off never landed")
-	end
-	w:run(p.gap)
-	w:proxy("ON")
-	w:proxy("SET_INPUT", { INPUT = HDMI2 })
-	if not w:until_(function(x) return x:row("Power State") == "On" end, 180000) then
-		bad("the On never landed")
-		return p, problems
-	end
+	if not fast_off_on(w, p, bad) then return p, problems end
 	-- from here, times are from the On's landing
 	local t_on = w.c4.now_ms
 	local events = {
@@ -173,28 +181,133 @@ local function trial(s, i)
 	return p, problems
 end
 
+-- Every standby the projector got had a PJLink reply line no older than FRESH_READ_MS (the toggle's rule). The slack is
+-- the exchange itself: the job starts within FRESH_READ_MS and then connects and writes.
+local function check_fresh(w, bad)
+	for _, off in ipairs(w.pj:log({ kind = "rx", server = "k01", cmd = "power_off" })) do
+		local last
+		for _, tx in ipairs(w.pj:log({ kind = "tx", server = "pjlink" })) do
+			if tx.t_ms <= off.t_ms and tostring(tx.bytes):find("=", 1, true) then last = tx.t_ms end
+		end
+		if not last or off.t_ms - last > config.FRESH_READ_MS + config.CONNECT_MS then
+			bad("a standby at %d ms with no fresh PJLink answer (the last at %s)", off.t_ms, tostring(last))
+		end
+	end
+end
+
+-- #124: the wait is cut by the remote or by a restart.
+local function cut_trial(s, i)
+	local r = rng(s * 1000003 + i * 7919 + 500009)
+	local p = {
+		gap = math.floor(r(5000, 60000)), k01 = math.floor(r(15, 300)),
+		stall_at = math.floor(r(0, 30000)), stall = math.floor(r(90000, 420000)),
+		cut = r(0, 1) < 0.5 and "remote" or "restart",
+	}
+	p.off_at = p.stall_at + math.floor(r(4000, 30000))    -- past FRESH_READ_MS: the Off waits
+	p.cut_at = p.off_at + math.floor(r(15000, 50000))     -- inside the stall, the Off waiting
+	p.back = math.floor(r(500, 90000))                    -- the remote's second press, this long after it went dark
+	p.clears = r(0, 1) < 0.5                              -- the projector's restart ends the stall, or it goes on
+	p.how = ({ "director", "update", "power" })[math.min(3, 1 + math.floor(r(0, 3)))]
+	p.down = math.floor(r(1000, 120000))
+	local w = world({ ["timing.resume.k01_after_s"] = p.k01, ["timing.cold.k01_after_s"] = p.k01 })
+	local problems = {}
+	local function bad(fmt, ...) problems[#problems + 1] = string.format(fmt, ...) end
+	if not fast_off_on(w, p, bad) then return p, problems end
+	w:run(p.stall_at)
+	w.pj:fault("hung", { server = "pjlink" })
+	w:run(p.off_at - p.stall_at)
+	local base = w:standbys()
+	w:proxy("OFF")
+	w:run(p.cut_at - p.off_at)
+	if w.c4.persist["awol.off_wait"] == nil then bad("the Off is not waiting at the cut") end
+	local status = w:row("Status")
+	if not (status:find("Off awaits") or status:find("not ready")) then bad("Status of the waiting Off: %s", status) end
+	local rest = p.stall_at + p.stall - p.cut_at
+	if p.cut == "remote" then
+		if w:power() == "on" then
+			w.pj:key("power")
+			w.pj:key("ok")   -- the power-off dialog
+		else
+			w.pj:set("power", "standby")   -- the fake ignores the remote until 4660 is open (PW7)
+		end
+		if not w:until_(function(x) return x:power() == "standby" end, 60000) then
+			bad("the remote did not turn it off: %s", w:power())
+		end
+		if p.clears then w.pj:clear("hung") end
+		local landed_at   -- the standbys counted when Power State first read Off: the Off is over then
+		local function watch(x)
+			if landed_at == nil and x:row("Power State") == "Off" then landed_at = x:standbys() end
+		end
+		w:run(p.back, watch)
+		w.pj:key("power")
+		w:run(math.max(rest, 0), watch)
+		w.pj:clear("hung")
+		w:run(15 * 60000, watch)
+		local sent = w:standbys()
+		p.sent = sent - base   -- 1: too short an off to be confirmed as silence, so the Off still went
+		if sent - base > 1 then bad("%d standbys for one Off", sent - base) end
+		if landed_at and sent ~= landed_at then bad("a standby after the Off was over: the remote's On undone") end
+		if landed_at == base and w:power() ~= "on" then bad("the remote turned it on, the projector is %s", w:power()) end
+		if not landed_at and sent == base then bad("the Off neither landed nor went") end
+	else
+		w.env, w.c4 = fake.restart(w.env, { how = p.how, gap_ms = p.down })
+		local la = w:row("Last Action")
+		if not la:find(p.how == "update" and "Off: not sent in time" or "Off: Director restarted", 1, true) then
+			bad("the dropped Off is not recorded: %s", la)
+		end
+		w:run(math.max(rest, 0))
+		w.pj:clear("hung")
+		w:run(15 * 60000)
+		if w:standbys() ~= base then bad("a standby after a %s restart", p.how) end
+		if w:power() ~= "on" then bad("the projector is %s after a restart that dropped the Off", w:power()) end
+	end
+	local want = w:power() == "on" and "On" or "Off"
+	if w:row("Power State") ~= want then bad("Power State %s, the projector %s", w:row("Power State"), w:power()) end
+	for _, key in ipairs({ "awol.off_wait", "awol.intent" }) do
+		if w.c4.persist[key] ~= nil then bad("%s is still stored", key) end
+	end
+	check_fresh(w, bad)
+	return p, problems
+end
+
+local function describe_trial(p)
+	local out = {}
+	for k, v in pairs(p) do out[#out + 1] = k .. "=" .. tostring(v) end
+	table.sort(out)
+	return table.concat(out, " ")
+end
+
+-- N trials, or the one MC_ONLY names with this prefix; one line each, and none may fail.
+local function run_trials(fn, prefix)
+	local s, lo, hi = seed, 1, N
+	if only then
+		local t, s2, i2 = only:match("^(T?)(%d+):(%d+)$")
+		if t ~= prefix then return end
+		s, lo, hi = tonumber(s2), tonumber(i2), tonumber(i2)
+	end
+	local fails = {}
+	io.stdout:write("\n")   -- busted's dots leave the line open, and mc_off55.sh counts lines
+	for i = lo, hi do
+		local ok, p, problems = pcall(fn, s, i)
+		if not ok then problems, p = { "error: " .. tostring(p) }, {} end
+		local id = prefix .. s .. ":" .. i
+		if #problems > 0 then
+			fails[#fails + 1] = id
+			io.stdout:write(string.format("MC FAIL %s %s :: %s\n", id, describe_trial(p), table.concat(problems, " | ")))
+		else
+			io.stdout:write(string.format("MC ok %s %s\n", id, describe_trial(p)))
+		end
+		io.stdout:flush()
+	end
+	assert.same({}, fails)
+end
+
 describe("#55 Monte Carlo (seed " .. seed .. ", " .. N .. " trials)", function()
 	it("every Off lands, or the newest On wins; no second toggle; no PJLink connection held", function()
-		local fails = {}
-		local lo, hi = 1, N
-		if only then
-			local s2, i2 = only:match("(%d+):(%d+)")
-			seed, lo, hi = tonumber(s2), tonumber(i2), tonumber(i2)
-		end
-		for i = lo, hi do
-			local ok, p, problems = pcall(trial, seed, i)
-			if not ok then problems, p = { "error: " .. tostring(p) }, {} end
-			local desc = string.format("kind=%s gap=%s k01=%s stall_at=%s stall=%s off_at=%s on_again=%s on_after=%s",
-				tostring(p.kind), tostring(p.gap), tostring(p.k01), tostring(p.stall_at), tostring(p.stall), tostring(p.off_at),
-				tostring(p.on_again), tostring(p.on_after))
-			if #problems > 0 then
-				fails[#fails + 1] = seed .. ":" .. i
-				io.stdout:write(string.format("MC FAIL %d:%d %s :: %s\n", seed, i, desc, table.concat(problems, " | ")))
-			else
-				io.stdout:write(string.format("MC ok %d:%d %s\n", seed, i, desc))
-			end
-			io.stdout:flush()
-		end
-		assert.same({}, fails)
+		run_trials(trial, "")
+	end)
+
+	it("#124: the remote or a restart during the wait: no stale standby, none without a fresh answer", function()
+		run_trials(cut_trial, "T")
 	end)
 end)

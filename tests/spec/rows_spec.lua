@@ -131,7 +131,11 @@ describe("projector.rows", function()
 				x.power.observed, x.power.since = "SHUTTING_DOWN", NOW_MS - 8000
 				x.health.pjlink.state = "ok"
 			end))
-			assert.equal("Turning off; will wake again", say(function(x) x.power.will_wake = true end))
+			assert.equal("Turning off; projector not ready", say(function(x) x.power.off_waits = true end))
+			assert.equal("On, HDMI 1; Off awaits PJLink", say(function(x) x.power.observed = "ON" end))
+			assert.equal("Turning off; will wake again", say(function(x)
+				x.power.observed, x.power.off_waits, x.power.will_wake = "SHUTTING_DOWN", nil, true
+			end))
 			assert.equal("Not answering since 21:14", say(function(x)
 				x.power.observed, x.power.will_wake = "UNREACHABLE", false
 			end))

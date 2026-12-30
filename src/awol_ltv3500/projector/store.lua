@@ -36,6 +36,10 @@
 -- * Strict writes: a put whose known fields are malformed is refused and logged (a bug, not data).
 -- * Writes only on change (deep compare); values kept in memory, the store read once (EC T6).
 -- * Never raises: a failing get, set or delete is logged.
+-- * `awol.off_wait` (#124) is `{ at = <epoch> }`: a Control4 Off is waiting for the projector (power_seq.lua). A
+--   marker, never a desired state: the next start deletes it and records the Off as dropped, never resumes it. It is a
+--   key of its own because an older driver never touches a key it does not know, while an "off" in awol.intent would be
+--   taken by one as malformed and stay there.
 -- * `awol.address` (address-follow §5.1, V46) records what the driver did and what the dealer did with the
 --   Network page's address, never a desired state: every field is optional, `{ ever = true,
 --   pending = { address, at }, wrote = { address, from, mac, at, how, confirmed },
@@ -60,7 +64,7 @@ M.SCHEMA = 1
 M.SCHEMA_KEY = "awol.schema"
 M.KEYS = {
 	"awol.schema", "awol.identity", "awol.seen", "awol.controller", "awol.intent",
-	"awol.unsupported", "awol.debug_until", "awol.wake_seen", "awol.address", "awol.renamed",
+	"awol.unsupported", "awol.debug_until", "awol.wake_seen", "awol.address", "awol.renamed", "awol.off_wait",
 }
 
 -- The longest an update resume may last after the command was received (seconds). V20's
@@ -217,6 +221,7 @@ local SPECS = {
 	["awol.intent"] = { kind = "table", required = { "kind", "received", "deadline" }, fields = {
 		kind = oneof({ "on", "input" }), input = binding, received = epoch, deadline = epoch,
 	} },
+	["awol.off_wait"] = { kind = "table", required = { "at" }, fields = { at = epoch } },
 	["awol.unsupported"] = { kind = "table", fields = { sver = text(128), pjlink = opset, k01 = opset } },
 	["awol.debug_until"] = { kind = "number", check = epoch },
 	["awol.wake_seen"] = { kind = "table", fields = { ok = count, failed = count, last_ok = epoch } },
