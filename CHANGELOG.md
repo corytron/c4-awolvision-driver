@@ -32,15 +32,18 @@ listed; what a prerelease brought is in the release that follows it.
   clears a saved one (#127).
 - After a Director restart while the projector was at another address,
   Powered On no longer fires when it answers again, if it was on all along
-  and announced its new address after the restart (#102).
+  and announced its new address after the restart, less than ten minutes
+  before (#102).
 - With Follow Address Off, the "Now at ...? Follow is Off" notice for a
   projector that moved could vanish a few seconds after it came, and the
   projector then showed Off while it was on. The notice now stays until the
   address changes, the projector answers at its old address again, or ten
-  minutes pass, and the log says why it went (#94).
+  minutes pass, and the log says why it went (#94). After those ten
+  minutes a projector still silent at its old address shows Off, as before
+  (#133).
 - Find Projector no longer makes that notice disappear, and a projector that
   is silent after a search found it at another address shows Not Answering
-  instead of Off (#102).
+  instead of Off, for the same ten minutes (#102).
 - Turning Follow Address Off, or typing or clearing the address, now also
   ends at once a search the driver started by itself. Before, it could keep
   reading a projector that was still starting for up to 90 seconds (#79).

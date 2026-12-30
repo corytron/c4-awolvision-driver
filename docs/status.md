@@ -20,7 +20,8 @@ decisions; where they and this page disagree about the present, this page and th
   holds the count flat on the house (projector off, watches of 2026-12-13). 2.3 was made and retired: its fix ships
   as build 126 of 2.2 (the owner's decision).
   It is release 2.0 "Rachael" (build 90, 2026-12-08) plus the #95 fix: a projector that moved to an address the
-  driver does not follow is Not Answering, never Off. Automatic address finding and following are on.
+  driver does not follow is Not Answering while its offer stands (10 minutes), then Off (#133). Automatic address
+  finding and following are on.
   Beta 6 turns automatic address finding and following on (`Follow Address` On, `MAC Override` set; contract
   [`follow-enable-design.md`](follow-enable-design.md)). The three HDMI audio inputs are gone since beta 5 (#68,
   [`hdmi-audio-design.md`](hdmi-audio-design.md), departure D7); the room's audio goes to the receiver.
@@ -52,6 +53,8 @@ decisions; where they and this page disagree about the present, this page and th
 
 Every open item is an issue (`gh issue list --state open`).
 
+- **#133** A projector that moved while on and is not followed reads Off about 11 minutes later, with the Off sent to
+  Control4 and the events fired. Reproduced in the fake runtime on builds 137 and 150.
 - **#127** The update to build 137 recorded a stale saved On as "not sent in time" for a few seconds (cosmetic).
   Pull request #131 (not on the house yet) closes two ways a saved On could be left behind, possible causes; what the
   house showed was not reproduced. A stale On saved there already can show once more at the next update; if it shows
@@ -62,8 +65,10 @@ Every open item is an issue (`gh issue list --state open`).
   AFK1); every contract row that names one stays pending. Release 2.0 ships `Power On Delay (s)` as built and the
   manual says what was not measured.
 
-Known limits of what is on `main` (no open issue):
+Known limits of what is on `main`:
 
+- A moved projector reads Off once its offer is 10 minutes old (#133): always with Follow Address Off; with it On only
+  when the move is offered but not written.
 - A waiting Off can still be sent after a quick off and on with the remote (#124 item 4, left out on purpose; P17).
 - Offers do not survive a Director restart: a moved projector that stays silent then reads Off (pull request #130).
 
