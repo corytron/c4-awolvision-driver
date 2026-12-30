@@ -275,7 +275,7 @@ function M.status(ctx)
 		held = info.held and info.verdict == "mismatch", other_line = info.family == "other",
 		power = st.observed, elapsed_ms = now() - (st.since or now()), since = st.since_epoch,
 		input = (O.inputs:current()), pjlink = pj and pj.state, wake_failed_at = st.wake_failed_at,
-		wake_again = st.will_wake, report_at = st.report_at,
+		wake_again = st.will_wake, report_at = st.report_at, off_waits = st.off_waits,
 	}
 	local ainfo = address_info(ctx)
 	if ainfo then

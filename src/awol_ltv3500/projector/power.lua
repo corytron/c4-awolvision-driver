@@ -138,6 +138,8 @@ evidence.install(P)   -- what an exchange result says, the readiness facts and t
 hold.install(P)       -- the report hold, takes_input, probe_now and the hooks of the address module
 confirm.install(P)    -- the OK that confirms the projector's power-off dialog
 
+local MARK_MAX_S = 3600   -- how old a waiting Off's marker may be and still be told at a start (#124)
+
 local TIMERS = { "poll", "settle", "boot", "wake", "deadline", "offwin", "offhold", "offok", "offretry", "report" }
 
 function M.new(ctx)
@@ -311,7 +313,8 @@ end
 function P:begin_intent(it)
 	self.intent = it
 	self.intent_gen = (self.intent_gen or 0) + 1
-	if it.kind == "on" then self:persist_intent(it) end
+	-- #127: an Off leaves no On to resume, whatever a callback asked for while this one was being taken
+	if it.kind == "off" then self:obj("store", "delete", "awol.intent") end
 	self:arm("deadline", it.deadline - self:now(), P.intent_deadline)
 end
 
@@ -327,6 +330,7 @@ function P:end_intent(result, reason, detail, event)
 	-- whose standby was written sets its own state: off_window_end)
 	if it.kind == "off" and result ~= "landed" then self:off_undo(it) end
 	if it.kind == "on" then self:obj("store", "delete", "awol.intent") end
+	if it.kind == "off" then self:off_unmark() end
 	self.log.info("power: %s %s (%s)", it.kind, result, tostring(reason))
 	self:record(it, result, reason, detail, event)
 	local nx = self.next
@@ -362,9 +366,9 @@ function P:request_on(opts)
 		if row and target == cur and cur.landed_wait then
 			cur.landed_wait, cur.applying, cur.step_done = nil, nil, nil
 		end
-		self:persist_intent(target)
 		self.log.info("power: On folded into the running On")
 		if target == cur and self.obs == "ON" and row and not cur.applying then self:apply_on() end
+		if self.intent == target or self.next == target then self:persist_intent(target) end
 		return
 	end
 	local it = self:new_intent("on", opts, row)
@@ -385,6 +389,7 @@ function P:request_on(opts)
 		end
 		-- nothing of the off is out (a fresh read, the wait for 4660, a boot awaited): withdrawn, its timers with it
 		self.intent = nil
+		self:off_unmark()
 		for _, name in ipairs({ "wake", "offretry", "settle" }) do self:disarm(name) end
 		self:record(cur, "superseded", "superseded_by_on")
 	end
@@ -393,6 +398,10 @@ function P:request_on(opts)
 	-- the Off met: Starting, the On's own power-on at ready)
 	if cur then self:off_undo(cur) end
 	self:drive()
+	-- #127: kept for the update resume only when it outlives this call. An On that ends at once (the projector is on
+	-- already, no MAC) was a PersistSetValue and a PersistDeleteValue in one turn, and the SDK promises no order
+	-- between the two: values are set from a thread of their own (EC F6), so the set could land last and stay
+	if self.intent == it then self:persist_intent(it) end
 end
 
 function P:request_off(opts)
@@ -414,6 +423,7 @@ function P:request_off(opts)
 	if cur and cur.kind == "off" then
 		cur.cancel_requested = false
 		self.log.info("power: Off folded into the running Off")
+		self:off_wait_restart(cur)
 		return self:refresh("off")
 	end
 	local it = self:new_intent("off", opts)
@@ -487,8 +497,9 @@ function P:intent_deadline()
 			return self:end_intent("landed", "stayed_off")
 		end
 		-- a boot the Off met (E1) that never became ready by the rule is never_ready, as a BOOTING one
-		return self:end_intent("failed", (self.obs == "BOOTING" or it.boot) and "never_ready" or "no_fresh_answer",
-			nil, EV.OFF_FAILED)
+		local never = self.obs == "BOOTING" or it.boot
+		return self:end_intent("failed", never and "never_ready" or "no_fresh_answer",
+			not never and self:off_waiting() and self:no_answer_detail(it) or nil, EV.OFF_FAILED)
 	end
 	if self.obs == "WAKING" then
 		self:wake_over("the On's deadline passed")
@@ -511,6 +522,16 @@ function P:start(dit)
 	self.started, self.dit, self.start_at, self.told = true, dit, self:now(), nil
 	local seen = self:obj("store", "get", "awol.seen")
 	local saved = self:obj("store", "get", "awol.intent")
+	-- #124: an Off was waiting when the driver stopped: recorded as dropped, never resumed. A marker past MARK_MAX_S
+	-- (an older build ran meanwhile, which leaves the key alone) is no news and only goes
+	local mark = self:obj("store", "get", "awol.off_wait")
+	if mark ~= nil then
+		self:off_unmark()
+		if type(mark) == "table" and self:epoch() - (tonumber(mark.at) or 0) <= MARK_MAX_S then
+			self:record({ kind = "off", from = "resume" }, "refused",
+				dit == "DIT_UPDATING" and "expired" or "dropped_at_start")
+		end
+	end
 	-- intent: an awol.intent was found, so a Control4 On was running: a boot found now is not an
 	-- outside change (§6.1, §6.5)
 	self.resolve = { before = type(seen) == "table" and seen.power or nil, start = true, dit = dit,
@@ -564,6 +585,7 @@ function P:state()
 		word = M.WORDS[self.obs], outside = self.outside, will_wake = self.next ~= nil,
 		wake_failed_at = self.wake_failed_at, off_path = self.cfg.POWER_OFF_PATH,
 		intent = it and { kind = it.kind, input = it.input, deadline = it.deadline, started = it.started } or nil,
+		off_waits = self:off_waiting() or nil,   -- #124: an Off is waiting for the projector (Status says so)
 	})
 end
 

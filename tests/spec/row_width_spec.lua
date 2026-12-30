@@ -180,6 +180,8 @@ describe("the read-only rows fit Composer's field (G3)", function()
 						c.add(power .. " " .. pj, raw.status({ address = IP, power = power, pjlink = pj, input = inputs[i],
 							elapsed_ms = MS, since = EPOCH, report_at = EPOCH, wake_again = wake, changed_at = EPOCH }))
 					end
+					c.add(power .. " " .. pj .. ", an Off waits", raw.status({ address = IP, power = power, pjlink = pj,
+						input = inputs[i], elapsed_ms = MS, since = EPOCH, off_waits = true }))
 				end
 			end
 		end

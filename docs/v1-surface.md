@@ -23,7 +23,8 @@ has a field in `FIELDS` and the texts spec walks every template to prove it.
 | WAKING | `Waking the projector (35 s)` |
 | BOOTING | `Projector starting (12 s)` |
 | ON | `On, HDMI 1` · `On, Android home or app` · `On, other source` · `On, input not read` |
-| SHUTTING_DOWN | `Turning off (8 s)` · with a pending `ON`: `Turning off; will wake again` |
+| SHUTTING_DOWN | `Turning off (8 s)` · with a pending `ON`: `Turning off; will wake again` · the Off waiting for PJLink or 4660 (#124): `Turning off; projector not ready` |
+| ON, a Control4 Off waiting for PJLink (#124) | `On, HDMI 1; Off awaits PJLink`, in place of the degradation below |
 | OFF | `Off since 21:14` (after a failed wake too: the failure is in Last Action and Attention) |
 | UNREACHABLE | `Not answering as a projector at 10.0.2.160 since 14:02` |
 | a degradation while on | the state, then ` (PJLink busy)`, ` (PJLink switched off)`, ` (PJLink password needed)` |
