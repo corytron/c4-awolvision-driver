@@ -1,4 +1,4 @@
-# Status of the AWOL projector driver (2026-12-14)
+# Status of the AWOL projector driver (2026-12-30)
 
 The single page of the present: what is built, what runs on the house, what is open. Contracts keep their
 decisions; where they and this page disagree about the present, this page and the code win. History
@@ -40,8 +40,9 @@ decisions; where they and this page disagree about the present, this page and th
 - **Releases:** `v1.0-beta.1`, `v1.0` "Deckard" (build 40), prereleases `v2.0-beta.1` to `v2.0-beta.7` "Rachael"
   (builds 45, 50, 57, 61, 65, 73, 82), `v2.0` "Rachael" (build 90), prerelease `v2.1-beta.1` "Owl" (build 99), `v2.1` "Owl" (build 104), released without a hardware check of the
   move (the owner's decision), `v2.2` "Spider" (build 137; builds 116 and 126 replaced in place). The environment `house` records every install.
-- **`main`** holds release 2.2: release 2.1, the #110 fix (pull requests #111, #116) and the #55 fix (#125), with the
-  desired-state commit for build 137 (#126).
+- **`main`** (build 150 on 2026-12-30) holds release 2.2: release 2.1, the #110 fix (pull requests #111, #116) and the
+  #55 fix (#125), with the desired-state commit for build 137 (#126). On top of it, **unreleased and not on the house**: pull request
+  #131 (#124, half of #102, two possible causes of #127) and pull request #130 (#94, #79, the other half of #102).
 - Public repo, Apache-2.0; `main` protected (pull requests only, four CI checks, branch current); CodeQL, secret
   scanning and push protection on; project board 4 "AWOL projector driver"; labels as `.github/labels.json`.
 - Discussions hold the releases and the install rounds up to #80; reports now go in the issue or PR.
@@ -51,22 +52,23 @@ decisions; where they and this page disagree about the present, this page and th
 Every open item is an issue (`gh issue list --state open`).
 
 - **#127** The update to build 137 recorded a stale saved On as "not sent in time" for a few seconds (cosmetic).
-- **#124** Minor follow-ups of the #55 fix, from its review.
+  Pull request #131 (not on the house yet) closes two ways a saved On could be left behind, possible causes; what the
+  house showed was not reproduced. A stale On saved there already can show once more at the next update; if it shows
+  at the update after that, these were not the cause.
 - **#112** Minor follow-ups of the #110 fix, from its review.
-- **#94** Follow Off: the "Now at …? Follow is Off" offer cleared itself 4 s after it was raised (Round 3, 84 (b));
-  not reproduced in the fake runtime yet.
-- **#102** Two minor edges of Not Answering (moved), from the #95 review: a spurious Powered On after a Director
-  start while moved, and a newer finder offer hiding the held one (likely the cause of #94).
-- **#79** Follow: a discovery pass keeps retrying a refusing candidate for up to about 90 s after an Off; results
-  are discarded and nothing is written. Low impact.
 - **#81** An address the driver writes after a page clear is live but missing from project backups.
 - **#2** v1 research umbrella: still open under it, the Composer probe checks of part A (K1 to K20, PTK1, PTK2,
   AFK1); every contract row that names one stays pending. Release 2.0 ships `Power On Delay (s)` as built and the
   manual says what was not measured.
-- **#85** This slimming of CLAUDE.md and the contracts.
 
-Closed as not planned (2026-12-06): #66 (the e2e check's AC3 fails about one run in three on the VM; CI does not
-run e2e). #55 (PJLink stalls after a fast off and on) came back on 2026-12-14 and is fixed in build 137.
+Known limits of what is on `main` (no open issue):
+
+- A waiting Off can still be sent after a quick off and on with the remote (#124 item 4, left out on purpose; P17).
+- Offers do not survive a Director restart: a moved projector that stays silent then reads Off (pull request #130).
+
+Closed on 2026-12-30, fixed on `main`: #79, #94, #102, #124. Closed as not planned (2026-12-06): #66 (the e2e check's
+AC3 fails about one run in three on the VM; CI does not run e2e). #55 (PJLink stalls after a fast off and on) came
+back on 2026-12-14 and is fixed in build 137.
 
 ## Open questions for the owner
 

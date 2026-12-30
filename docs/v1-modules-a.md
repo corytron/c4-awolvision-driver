@@ -482,7 +482,7 @@ running one of the same kind shares its record. Reasons:
 | on | superseded | `superseded_by_off` |
 | off | landed | `silence`, `already_off`, `stayed_off` |
 | off | failed (event 6) | `still_answering`, `refusing`, `path_unusable`, `no_fresh_answer`, `never_ready`, `not_sent`, `not_answering` |
-| off | refused (event 6) | `identity_held`, `no_address` |
+| off | refused | `identity_held`, `no_address` (faults: event 6); `dropped_at_start`, `expired` (a waiting Off that a restart or an update cut off, #124: no event) |
 | off | superseded | `superseded_by_on` |
 
 What the code does, as §6.1 records: a fresh answer is a **reply line** within
