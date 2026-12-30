@@ -41,8 +41,9 @@ decisions; where they and this page disagree about the present, this page and th
   (builds 45, 50, 57, 61, 65, 73, 82), `v2.0` "Rachael" (build 90), prerelease `v2.1-beta.1` "Owl" (build 99), `v2.1` "Owl" (build 104), released without a hardware check of the
   move (the owner's decision), `v2.2` "Spider" (build 137; builds 116 and 126 replaced in place). The environment `house` records every install.
 - **`main`** (build 150 on 2026-12-30) holds release 2.2: release 2.1, the #110 fix (pull requests #111, #116) and the
-  #55 fix (#125), with the desired-state commit for build 137 (#126). On top of it, **unreleased and not on the house**: pull request
-  #131 (#124, half of #102, two possible causes of #127) and pull request #130 (#94, #79, the other half of #102).
+  #55 fix (#125), with the desired-state commit for build 137 (#126). On top of it, **unreleased and not on the
+  house**: pull request #131 (#124, half of #102, two possible causes of #127) and pull request #130 (#94, #79, the
+  other half of #102).
 - Public repo, Apache-2.0; `main` protected (pull requests only, four CI checks, branch current); CodeQL, secret
   scanning and push protection on; project board 4 "AWOL projector driver"; labels as `.github/labels.json`.
 - Discussions hold the releases and the install rounds up to #80; reports now go in the issue or PR.
